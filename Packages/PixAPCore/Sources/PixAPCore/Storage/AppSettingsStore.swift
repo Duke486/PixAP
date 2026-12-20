@@ -757,7 +757,7 @@ public final class AppSettingsStore: @unchecked Sendable {
     }
 
     public var crossAdapt: Bool {
-        get { defaults.bool(forKey: k("cross_adapt")) }
+        get { defaults.object(forKey: k("cross_adapt")) != nil ? defaults.bool(forKey: k("cross_adapt")) : Self.defaultCrossAdaptForPlatform }
         set {
             guard newValue != crossAdapt else { return }
             defaults.set(newValue, forKey: k("cross_adapt"))
@@ -767,7 +767,7 @@ public final class AppSettingsStore: @unchecked Sendable {
 
     public var crossAdaptWidth: Int {
         get {
-            guard defaults.object(forKey: k("cross_adapt_width")) != nil else { return 100 }
+            guard defaults.object(forKey: k("cross_adapt_width")) != nil else { return Self.defaultAdaptWidthForPlatform }
             return min(max(defaults.integer(forKey: k("cross_adapt_width")), 50), 2160)
         }
         set {
@@ -779,7 +779,7 @@ public final class AppSettingsStore: @unchecked Sendable {
     }
 
     public var hCrossAdapt: Bool {
-        get { defaults.bool(forKey: k("h_cross_adapt")) }
+        get { defaults.object(forKey: k("h_cross_adapt")) != nil ? defaults.bool(forKey: k("h_cross_adapt")) : Self.defaultCrossAdaptForPlatform }
         set {
             guard newValue != hCrossAdapt else { return }
             defaults.set(newValue, forKey: k("h_cross_adapt"))
@@ -789,7 +789,7 @@ public final class AppSettingsStore: @unchecked Sendable {
 
     public var hCrossAdaptWidth: Int {
         get {
-            guard defaults.object(forKey: k("h_cross_adapt_width")) != nil else { return 100 }
+            guard defaults.object(forKey: k("h_cross_adapt_width")) != nil else { return Self.defaultAdaptWidthForPlatform }
             return min(max(defaults.integer(forKey: k("h_cross_adapt_width")), 50), 2160)
         }
         set {
@@ -800,18 +800,15 @@ public final class AppSettingsStore: @unchecked Sendable {
         }
     }
 
-    public func effectiveColumns(isLandscape: Bool, containerWidth: Double) -> Int {
-        if isLandscape {
-            if hCrossAdapt {
-                return max(2, Int(floor(containerWidth / Double(max(50, hCrossAdaptWidth)))))
-            }
-            return max(2, hCrossCount)
-        } else {
-            if crossAdapt {
-                return max(2, Int(floor(containerWidth / Double(max(50, crossAdaptWidth)))))
-            }
-            return max(2, crossCount)
-        }
+    public func resolvedCrossCount(preferPadDefaults: Bool? = nil) -> Int {
+        defaults.object(forKey: k("cross_count")) != nil ? max(1, crossCount) : ((preferPadDefaults ?? isPadDevice) ? 3 : 2)
+    }
+    public func resolvedHCrossCount(preferPadDefaults: Bool? = nil) -> Int {
+        defaults.object(forKey: k("h_cross_count")) != nil ? max(1, hCrossCount) : ((preferPadDefaults ?? isPadDevice) ? 4 : 3)
+    }
+    public func effectiveColumns(isLandscape: Bool, containerWidth: Double, preferPadDefaults: Bool? = nil) -> Int {
+        let fixed = isLandscape ? resolvedHCrossCount(preferPadDefaults: preferPadDefaults) : resolvedCrossCount(preferPadDefaults: preferPadDefaults)
+        return Self.resolveEffectiveColumnsForPlatform(isPad: preferPadDefaults ?? isPadDevice, isLandscape: isLandscape, containerWidth: containerWidth, adapt: isLandscape ? hCrossAdapt : crossAdapt, fixedCount: fixed)
     }
 
     // 用户决策：色彩模式固定三档（跟随系统 / 浅色 / 深色），深色模式默认 OLED 纯黑（#000000），不做独立的 AMOLED 开关。

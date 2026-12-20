@@ -76,9 +76,11 @@ struct SearchResultFilterSheetView: View {
                     ) {
                         draft.reset()
                     }
+                    .macPlainButtonIfNeeded()
                 }
                 .listRowBackground(Color.pixapCardBackground)
             }
+            .macSettingsPolish()
             .scrollContentBackground(.hidden)
             .background(Color.pixapGroupedBackground.ignoresSafeArea())
             .navigationTitle(PixAPL10n.text("filter", language: lang, fallback: "筛选"))

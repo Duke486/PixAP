@@ -18,40 +18,30 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
     let moreModel = MoreSettingsModel()
     private lazy var more: UIHostingController<MoreRootView> = {
         isMoreLoaded = true
-        let hc = UIHostingController(
-            rootView: MoreRootView(model: moreModel, pad: UIDevice.current.isPadOrMac)
-        )
-        hc.overrideUserInterfaceStyle = Self.resolvedInterfaceStyle(
-            for: PixAPRuntime.shared.settings.themeMode
-        )
+        let hc = UIHostingController(rootView: MoreRootView(model: moreModel))
+        hc.overrideUserInterfaceStyle = Self.resolvedInterfaceStyle(for: PixAPRuntime.shared.settings.themeMode)
         hc.view.backgroundColor = .pixapGroupedBackground
         return hc
     }()
-    private lazy var homeFeed: HomeFeedViewController = {
+    lazy var homeFeed: HomeFeedViewController = {
         isHomeLoaded = true
         let vc = HomeFeedViewController()
         vc.railInset = currentRailInset
-        vc.onRequestLogin = { [weak self] in
-            self?.presentNativeLogin()
-        }
+        vc.onRequestLogin = { [weak self] in self?.presentNativeLogin() }
         return vc
     }()
     lazy var rankingFeed: RankingViewController = {
         isRankingLoaded = true
         let vc = RankingViewController()
         vc.railInset = currentRailInset
-        vc.onRequestLogin = { [weak self] in
-            self?.presentNativeLogin()
-        }
+        vc.onRequestLogin = { [weak self] in self?.presentNativeLogin() }
         return vc
     }()
     lazy var quickViewFeed: QuickViewViewController = {
         isQuickViewLoaded = true
         let vc = QuickViewViewController()
         vc.railInset = currentRailInset
-        vc.onRequestLogin = { [weak self] in
-            self?.presentNativeLogin()
-        }
+        vc.onRequestLogin = { [weak self] in self?.presentNativeLogin() }
         return vc
     }()
     lazy var searchFeed: SearchViewController = {
@@ -60,14 +50,14 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
         vc.railInset = currentRailInset
         return vc
     }()
-    private lazy var searchNav: UINavigationController = {
+    lazy var searchNav: UINavigationController = {
         let nav = UINavigationController(rootViewController: searchFeed)
         nav.navigationBar.prefersLargeTitles = true
         nav.setNavigationBarHidden(true, animated: false)
         nav.enableSystemEdgeSwipeBack(allowModalRootEdgeDismiss: false)
         return nav
     }()
-    private var destinations: [UITab] = []
+    var destinations: [UITab] = []
     private var didCheckStartupUpdate = false
     private var navObservers: [NSObjectProtocol] = []
     #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
@@ -514,6 +504,7 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
 
     // 用户决策：紧凑模式（iPhone / iPad 窄分屏）下进入「更多」任意二级及深层子页面时自动隐藏底部 Tab 栏，返回一级页时平滑恢复，避免悬浮底栏遮挡页面内容。
     func refreshNavigation(animated: Bool) {
+        moreModel.syncWideMode(usesFloatingRail)
         let isOnMoreSubpage = !usesFloatingRail
             && destinations.indices.contains(4)
             && selectedTab === destinations[4]
@@ -526,7 +517,7 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
 
     func reserveRailSpace(_ width: CGFloat) {
         currentRailInset = width
-        if moreModel.wide != usesFloatingRail { moreModel.wide = usesFloatingRail }
+        moreModel.syncWideMode(usesFloatingRail)
         if moreModel.railInset != width { moreModel.railInset = width }
         if isHomeLoaded, homeFeed.railInset != width { homeFeed.railInset = width }
         if isRankingLoaded, rankingFeed.railInset != width { rankingFeed.railInset = width }
@@ -606,12 +597,19 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
     }
 
     @objc func openPreferencesCommand() {
-        moreModel.selected = "quality"
-        moreModel.path = ["quality"]
-        select(4)
+        if macOpenPreferencesCommand() { return }
+        moreModel.selected = "quality"; moreModel.path = ["quality"]; select(4)
+    }
+
+    @objc func openAboutAndCheckUpdatesCommand() {
+        if macOpenAboutAndCheckUpdatesCommand() { return }
+        moreModel.selected = "about"; moreModel.path = ["about"]; select(4)
+        UpdateManager.shared.checkImmediatelyForAbout()
+        if case .updateAvailable(let info) = UpdateManager.shared.activeAboutStatus { UpdateManager.shared.openDetails(for: info) }
     }
 
     @objc func refreshActiveTabCommand() {
+        if macRefreshActiveTabCommand() { return }
         guard let currentTab = selectedTab, let index = destinations.firstIndex(of: currentTab) else { return }
         switch index {
         case 0: homeFeed.fetchFeed(reset: true)

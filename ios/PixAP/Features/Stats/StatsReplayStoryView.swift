@@ -99,6 +99,44 @@ struct StatsReplayStoryView: View {
                     .accessibilityAction(named: Text(l10n("previous_page", "上一页"))) {
                         stepPage(-1)
                     }
+                    #if targetEnvironment(macCatalyst)
+                    .overlay {
+                        if geo.size.width >= 640 {
+                            HStack {
+                                Button {
+                                    stepPage(-1)
+                                } label: {
+                                    Image(systemName: "chevron.left")
+                                        .font(.system(size: 16, weight: .semibold))
+                                        .foregroundStyle(.white)
+                                        .frame(width: 40, height: 40)
+                                        .glassEffect(.regular.interactive(), in: Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .opacity(currentPage > 0 ? 1 : 0)
+                                .disabled(currentPage == 0)
+                                .accessibilityLabel(l10n("previous_page", "上一页"))
+
+                                Spacer()
+
+                                Button {
+                                    stepPage(1)
+                                } label: {
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 16, weight: .semibold))
+                                        .foregroundStyle(.white)
+                                        .frame(width: 40, height: 40)
+                                        .glassEffect(.regular.interactive(), in: Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .opacity(currentPage < totalPages - 1 ? 1 : 0)
+                                .disabled(currentPage >= totalPages - 1)
+                                .accessibilityLabel(l10n("next_page", "下一页"))
+                            }
+                            .padding(.horizontal, 28)
+                        }
+                    }
+                    #endif
                 }
 
                 // Bottom subtle navigation cue or Poster CTA
@@ -136,6 +174,16 @@ struct StatsReplayStoryView: View {
             revealTask?.cancel()
             revealTask = nil
         }
+        #if targetEnvironment(macCatalyst)
+        .background(
+            MacReplayKeyHandlerRepresentable(
+                onPrev: { stepPage(-1) },
+                onNext: { stepPage(1) },
+                onDismiss: { onDismiss() }
+            )
+            .frame(width: 0, height: 0)
+        )
+        #endif
         .accessibilityIdentifier("stats-replay-story-view")
     }
 
@@ -665,3 +713,67 @@ struct StatsReplayStoryView: View {
         }
     }
 }
+
+#if targetEnvironment(macCatalyst)
+private struct MacReplayKeyHandlerRepresentable: UIViewControllerRepresentable {
+    let onPrev: () -> Void
+    let onNext: () -> Void
+    let onDismiss: () -> Void
+
+    func makeUIViewController(context: Context) -> MacReplayKeyHandlerViewController {
+        let vc = MacReplayKeyHandlerViewController()
+        vc.onPrev = onPrev
+        vc.onNext = onNext
+        vc.onDismiss = onDismiss
+        return vc
+    }
+
+    func updateUIViewController(_ uiViewController: MacReplayKeyHandlerViewController, context: Context) {
+        uiViewController.onPrev = onPrev
+        uiViewController.onNext = onNext
+        uiViewController.onDismiss = onDismiss
+    }
+}
+
+private final class MacReplayKeyHandlerViewController: UIViewController {
+    var onPrev: (() -> Void)?
+    var onNext: (() -> Void)?
+    var onDismiss: (() -> Void)?
+
+    override var canBecomeFirstResponder: Bool { true }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+        view.isUserInteractionEnabled = false
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if view.window != nil {
+            becomeFirstResponder()
+        }
+    }
+
+    override var keyCommands: [UIKeyCommand]? {
+        [
+            UIKeyCommand(input: UIKeyCommand.inputLeftArrow, modifierFlags: [], action: #selector(handlePrev)),
+            UIKeyCommand(input: UIKeyCommand.inputRightArrow, modifierFlags: [], action: #selector(handleNext)),
+            UIKeyCommand(input: " ", modifierFlags: [], action: #selector(handleNext)),
+            UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(handleDismiss)),
+        ]
+    }
+
+    @objc private func handlePrev() {
+        onPrev?()
+    }
+
+    @objc private func handleNext() {
+        onNext?()
+    }
+
+    @objc private func handleDismiss() {
+        onDismiss?()
+    }
+}
+#endif

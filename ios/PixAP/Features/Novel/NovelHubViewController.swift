@@ -285,6 +285,37 @@ final class NovelHubViewModel: ObservableObject {
     @Published var recentTags: [String] = []
     private var autocompleteTask: Task<Void, Never>?
 
+    #if targetEnvironment(macCatalyst)
+    var isSearchFieldFocusedForMac: Bool = false
+    @Published var macClearSearchFocusTick: UInt64 = 0
+
+    var isActiveTabRefreshingForMac: Bool {
+        switch selectedTab {
+        case 0: return loadingRecommended
+        case 1: return loadingRanking
+        case 2: return loadingQuick
+        case 3: return loadingTrends
+        default: return false
+        }
+    }
+
+    func refreshActiveTabForMac() {
+        switch selectedTab {
+        case 0:
+            Task { await refreshRecommended() }
+        case 1:
+            Task { await refreshRanking() }
+        case 2:
+            Task { await refreshQuickView() }
+        case 3:
+            refreshRecentTags()
+            Task { await loadTrendTags() }
+        default:
+            break
+        }
+    }
+    #endif
+
     func refreshRecentTags() {
         let records = (try? PixAPRuntime.shared.tagHistoryStore.all()) ?? []
         recentTags = Array(records.prefix(12).map(\.name))
@@ -820,7 +851,35 @@ final class NovelHubViewController: UIViewController {
         ]
     }
 
-    @objc private func handleEscape() { dismiss(animated: true) }
+    @objc private func handleEscape() {
+        #if targetEnvironment(macCatalyst)
+        if viewModel.selectedTab == 3 {
+            let hasQuery = !viewModel.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let hasFocus = viewModel.isSearchFieldFocusedForMac || hasFocusedTextInput(in: view)
+            if hasQuery || hasFocus {
+                if hasQuery {
+                    viewModel.searchText = ""
+                    viewModel.autocompleteTags = []
+                }
+                viewModel.isSearchFieldFocusedForMac = false
+                viewModel.macClearSearchFocusTick &+= 1
+                view.endEditing(true)
+                becomeFirstResponder()
+                return
+            }
+        }
+        #endif
+        dismiss(animated: true)
+    }
+
+    #if targetEnvironment(macCatalyst)
+    private func hasFocusedTextInput(in root: UIView) -> Bool {
+        if root.isFirstResponder && (root is UITextField || root is UITextView) {
+            return true
+        }
+        return root.subviews.contains { hasFocusedTextInput(in: $0) }
+    }
+    #endif
     @objc private func selectTab0() { viewModel.selectedTab = 0 }
     @objc private func selectTab1() { viewModel.selectedTab = 1 }
     @objc private func selectTab2() { viewModel.selectedTab = 2 }
@@ -845,6 +904,16 @@ final class NovelHubViewController: UIViewController {
         present(picker, animated: true)
     }
 }
+
+#if targetEnvironment(macCatalyst)
+extension NovelHubViewController: MacRefreshable {
+    @discardableResult
+    func performMacRefresh() -> Bool {
+        viewModel.refreshActiveTabForMac()
+        return true
+    }
+}
+#endif
 
 /// SwiftUI bridge around the shared Liquid Glass `NativeErrorStateView` for novel feeds.
 struct NovelNativeErrorStateView: UIViewRepresentable {
@@ -978,6 +1047,14 @@ private struct NovelHubRootView: View {
             viewModel.prepareForBookmarkRestrictSwitch()
             Task { await viewModel.refreshQuickView() }
         }
+        #if targetEnvironment(macCatalyst)
+        .onChange(of: isSearchFieldFocused) { _, focused in
+            viewModel.isSearchFieldFocusedForMac = focused
+        }
+        .onChange(of: viewModel.macClearSearchFocusTick) { _, _ in
+            isSearchFieldFocused = false
+        }
+        #endif
     }
 
     private func resetSecondaryBarVisibility() {
@@ -1137,6 +1214,40 @@ private struct NovelHubRootView: View {
 
             Spacer(minLength: 4)
 
+            #if targetEnvironment(macCatalyst)
+            HStack(spacing: 8) {
+                if viewModel.selectedTab == 1 {
+                    Button(action: onPickRankDate) {
+                        Image(systemName: "calendar")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(viewModel.rankDate != nil ? Color.accentColor : .primary)
+                            .frame(width: 40, height: 40)
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                }
+                Button {
+                    viewModel.refreshActiveTabForMac()
+                } label: {
+                    Group {
+                        if viewModel.isActiveTabRefreshingForMac {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(.primary)
+                        }
+                    }
+                    .frame(width: 40, height: 40)
+                    .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(viewModel.isActiveTabRefreshingForMac)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel(novelHubL10n("refresh", fallback: "刷新"))
+            }
+            #else
             if viewModel.selectedTab == 1 {
                 Button(action: onPickRankDate) {
                     Image(systemName: "calendar")
@@ -1149,6 +1260,7 @@ private struct NovelHubRootView: View {
             } else {
                 Color.clear.frame(width: UIDevice.current.isPadOrMac ? 72 : 40, height: 40)
             }
+            #endif
         }
     }
 
@@ -1389,6 +1501,7 @@ private struct NovelHubRootView: View {
                         .foregroundStyle(.secondary)
                     TextField(novelHubL10n("novel_search_hub_placeholder", fallback: "搜索小说关键词 / 小说 ID / 粘贴链接"), text: $viewModel.searchText)
                         .textFieldStyle(.plain)
+                        .macCleanTextField()
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .submitLabel(.search)

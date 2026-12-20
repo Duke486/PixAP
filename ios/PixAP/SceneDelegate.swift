@@ -1,4 +1,7 @@
 import LocalAuthentication
+#if targetEnvironment(macCatalyst)
+import PhotosUI
+#endif
 import PixAPCore
 import UIKit
 
@@ -54,6 +57,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     private var appLockWindow: UIWindow?
     private var appLockOverlay: AppLockOverlayView?
     private var lastBackgroundedUptime: TimeInterval?
+    #if targetEnvironment(macCatalyst)
+    private var lastResignedActiveUptime: TimeInterval?
+    #endif
     private var isAppUnlockedForCurrentLaunch = false
     private var isAuthenticatingAppLock = false
     private var hasAutoPromptedBiometricsForCurrentLock = false
@@ -94,10 +100,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
         #if targetEnvironment(macCatalyst)
         windowScene.title = "PixAP"
-        windowScene.sizeRestrictions?.minimumSize = CGSize(width: 820, height: 620)
+        windowScene.sizeRestrictions?.minimumSize = CGSize(width: 680, height: 560)
         if let titlebar = windowScene.titlebar {
             titlebar.titleVisibility = .hidden
             titlebar.toolbar = nil
+            titlebar.separatorStyle = .none
         }
         #endif
 
@@ -204,6 +211,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func sceneDidDisconnect(_ scene: UIScene) {
         endStatsSessionIfActive()
+        #if targetEnvironment(macCatalyst)
+        lastResignedActiveUptime = nil
+        #endif
         appLockWindow?.isHidden = true
         appLockWindow?.rootViewController = nil
         appLockWindow = nil
@@ -231,9 +241,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         isShowingRootOOBE = needsOOBE
         pendingOOBEAfterUnlock = needsOOBE && isAppLocked
 
-        let shell: UIViewController = UIDevice.current.isPadOrMac
-            ? PadRailShellController()
-            : PhoneTabShellController()
+        // 用户决策：统一使用 PadRailShellController 作为壳层（继承自 PhoneTabShellController），
+        // 普通 iPhone 与折叠屏外屏懒加载不挂载侧栏零额外开销；iPad / Mac 及 iPhone Duo 展开内屏实时切换为完整左侧液态玻璃悬浮 Rail。
+        let shell: UIViewController = PadRailShellController()
         applyWindowAppearance(to: window)
         setRootViewController(shell, in: window, animated: animated)
         if needsOOBE {
@@ -461,12 +471,36 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
     }
 
+    #if targetEnvironment(macCatalyst)
+    @MainActor
+    private func hasActiveSystemPanelPresented() -> Bool {
+        guard var top = window?.rootViewController else { return false }
+        while let presented = top.presentedViewController, !presented.isBeingDismissed {
+            top = presented
+            if top is UIDocumentPickerViewController
+                || top is PHPickerViewController
+                || top is UIActivityViewController {
+                return true
+            }
+        }
+        return false
+    }
+    #endif
+
     func sceneWillResignActive(_ scene: UIScene) {
         endStatsSessionIfActive()
         // Never stack a redundant privacy cover while the system Face ID / Touch ID prompt is presenting.
         guard !isAuthenticatingAppLock else { return }
         let s = PixAPRuntime.shared.settings
-        guard (s.nsfwAppSwitcherMask || s.appLockEnabled),
+        #if targetEnvironment(macCatalyst)
+        if s.appLockEnabled && !isAppLocked && !hasActiveSystemPanelPresented() {
+            lastResignedActiveUptime = ProcessInfo.processInfo.systemUptime
+        }
+        let shouldMaskOnResign = false
+        #else
+        let shouldMaskOnResign = s.nsfwAppSwitcherMask || s.appLockEnabled
+        #endif
+        guard shouldMaskOnResign,
               let windowScene = scene as? UIWindowScene, privacyCovers.isEmpty else { return }
         for window in windowScene.windows where !window.isHidden && window !== appLockWindow {
             // Use thick material + high-opacity veil so high-contrast NSFW contours cannot bleed through the App Switcher.
@@ -511,6 +545,22 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func sceneDidBecomeActive(_ scene: UIScene) {
         privacyCovers.forEach { $0.removeFromSuperview() }
         privacyCovers.removeAll()
+        #if targetEnvironment(macCatalyst)
+        if let resignedUptime = lastResignedActiveUptime {
+            lastResignedActiveUptime = nil
+            let s = PixAPRuntime.shared.settings
+            if s.appLockEnabled && !isAppLocked,
+               let windowScene = scene as? UIWindowScene {
+                let elapsed = max(0, ProcessInfo.processInfo.systemUptime - resignedUptime)
+                if elapsed >= Double(s.appLockTimeoutSeconds) {
+                    isAppUnlockedForCurrentLaunch = false
+                    hasAutoPromptedBiometricsForCurrentLock = false
+                    presentAppLockOverlay(in: windowScene, autoTriggerBiometrics: true)
+                    return
+                }
+            }
+        }
+        #endif
         if isAppLocked, let windowScene = scene as? UIWindowScene {
             let shouldAutoPrompt = !hasAutoPromptedBiometricsForCurrentLock
             presentAppLockOverlay(in: windowScene, autoTriggerBiometrics: shouldAutoPrompt)
@@ -585,6 +635,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let wasLocked = (appLockWindow != nil) || !isAppUnlockedForCurrentLaunch
         isAppUnlockedForCurrentLaunch = true
         hasAutoPromptedBiometricsForCurrentLock = false
+        #if targetEnvironment(macCatalyst)
+        lastResignedActiveUptime = nil
+        #endif
         let lockWin = appLockWindow
         appLockWindow = nil
         appLockOverlay = nil
@@ -644,7 +697,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             #endif
             let lang = PixAPRuntime.shared.settings.language
             appLockOverlay?.setStatus(
-                PixAPL10n.text("app_lock_unavailable", language: lang, fallback: "请先在系统设置中启用设备密码或面容 ID")
+                PixAPL10n.text(
+                    PixAPPlatformCapabilities.appLockUnavailableKey,
+                    language: lang,
+                    fallback: PixAPPlatformCapabilities.appLockUnavailableFallback
+                )
             )
             return
         }
@@ -700,10 +757,11 @@ private final class AppLockRootViewController: UIViewController {
     override var preferredStatusBarStyle: UIStatusBarStyle { .default }
 
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
-        if UIDevice.current.userInterfaceIdiom == .phone {
+        let size = view.window?.bounds.size ?? view.bounds.size
+        if !UIDevice.current.isPadOrMac(for: size) {
             return PixAPRuntime.shared.settings.allowPhoneLandscape ? .allButUpsideDown : .portrait
         }
-        return .all
+        return UIDevice.current.isNativePadOrMac ? .all : .allButUpsideDown
     }
 
     override func viewDidLoad() {
@@ -722,6 +780,19 @@ private final class AppLockRootViewController: UIViewController {
         super.viewDidAppear(animated)
         becomeFirstResponder()
     }
+
+    #if targetEnvironment(macCatalyst)
+    override var keyCommands: [UIKeyCommand]? {
+        [
+            UIKeyCommand(input: "\r", modifierFlags: [], action: #selector(handleUnlockKeyCommand)),
+            UIKeyCommand(input: " ", modifierFlags: [], action: #selector(handleUnlockKeyCommand)),
+        ]
+    }
+
+    @objc private func handleUnlockKeyCommand() {
+        onUnlockTapped()
+    }
+    #endif
 }
 
 private final class AppLockOverlayView: UIView {
@@ -787,7 +858,11 @@ private final class AppLockOverlayView: UIView {
         title.textAlignment = .center
         title.numberOfLines = 0
 
-        statusLabel.text = PixAPL10n.text("app_lock_subtitle", language: lang, fallback: "使用面容 ID、触控 ID 或密码解锁")
+        statusLabel.text = PixAPL10n.text(
+            PixAPPlatformCapabilities.appLockSubtitleKey,
+            language: lang,
+            fallback: PixAPPlatformCapabilities.appLockSubtitleFallback
+        )
         statusLabel.font = UIFontMetrics(forTextStyle: .footnote)
             .scaledFont(for: .systemFont(ofSize: 13.5))
         statusLabel.adjustsFontForContentSizeCategory = true

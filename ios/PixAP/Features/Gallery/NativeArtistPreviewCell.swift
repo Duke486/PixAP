@@ -74,6 +74,12 @@ final class NativeArtistPreviewCell: UICollectionViewCell {
         onToggleFollow = nil
         onTogglePrivateFollow = nil
         onTapArtwork = nil
+        #if targetEnvironment(macCatalyst)
+        footerRow.backgroundColor = .clear
+        for btn in thumbButtons {
+            btn.backgroundColor = .clear
+        }
+        #endif
     }
 
     private var lastShadowBounds: CGRect = .zero
@@ -160,6 +166,10 @@ final class NativeArtistPreviewCell: UICollectionViewCell {
             btn.backgroundColor = .clear
             btn.translatesAutoresizingMaskIntoConstraints = false
             btn.addTarget(self, action: #selector(handleThumbTap(_:)), for: .touchUpInside)
+            #if targetEnvironment(macCatalyst)
+            btn.addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(handleMacThumbHover(_:))))
+            btn.addInteraction(UIPointerInteraction(delegate: self))
+            #endif
             slot.addSubview(btn)
 
             NSLayoutConstraint.activate([
@@ -191,6 +201,11 @@ final class NativeArtistPreviewCell: UICollectionViewCell {
         footerRow.backgroundColor = .clear
         footerRow.translatesAutoresizingMaskIntoConstraints = false
         footerRow.addGestureRecognizer(footerTap)
+        #if targetEnvironment(macCatalyst)
+        footerRow.addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(handleMacFooterHover(_:))))
+        footerRow.addInteraction(UIPointerInteraction(delegate: self))
+        outerCard.addInteraction(UIPointerInteraction(delegate: self))
+        #endif
         innerClipView.addSubview(footerRow)
 
         avatarView.contentMode = .scaleAspectFill
@@ -398,4 +413,41 @@ final class NativeArtistPreviewCell: UICollectionViewCell {
         guard idx < currentIllusts.count, idx < thumbImageViews.count else { return }
         onTapArtwork?(idx, thumbImageViews[idx])
     }
+
+    #if targetEnvironment(macCatalyst)
+    @objc private func handleMacThumbHover(_ gesture: UIHoverGestureRecognizer) {
+        guard let btn = gesture.view as? UIButton else { return }
+        let highlighted = btn.isEnabled && (gesture.state == .began || gesture.state == .changed)
+        UIView.animate(withDuration: 0.14, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+            btn.backgroundColor = highlighted ? UIColor.white.withAlphaComponent(0.10) : .clear
+        }
+    }
+
+    @objc private func handleMacFooterHover(_ gesture: UIHoverGestureRecognizer) {
+        let highlighted = (gesture.state == .began || gesture.state == .changed)
+        UIView.animate(withDuration: 0.14, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+            self.footerRow.backgroundColor = highlighted ? UIColor.quaternarySystemFill : .clear
+        }
+    }
+    #endif
 }
+
+#if targetEnvironment(macCatalyst)
+extension NativeArtistPreviewCell: UIPointerInteractionDelegate {
+    func pointerInteraction(_ interaction: UIPointerInteraction, styleFor region: UIPointerRegion) -> UIPointerStyle? {
+        if let btn = interaction.view as? UIButton, !btn.isEnabled {
+            return nil
+        }
+        if let targetView = interaction.view, targetView === outerCard {
+            let params = UIPreviewParameters()
+            params.visiblePath = UIBezierPath(
+                roundedRect: outerCard.bounds,
+                cornerRadius: outerCard.layer.cornerRadius
+            )
+            let preview = UITargetedPreview(view: outerCard, parameters: params)
+            return UIPointerStyle(effect: .hover(preview, preferredTintMode: .none, prefersShadow: true, prefersScaledContent: false))
+        }
+        return UIPointerStyle(effect: .automatic(UITargetedPreview(view: interaction.view ?? contentView)))
+    }
+}
+#endif

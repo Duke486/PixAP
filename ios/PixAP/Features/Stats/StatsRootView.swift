@@ -64,7 +64,7 @@ struct StatsRootView: View {
         }
         .animation(.spring(duration: 0.32, bounce: 0.06), value: viewModel.lockState)
         .navigationTitle(l10n("stats_title", "统计"))
-        .navigationBarTitleDisplayMode(.large)
+        .macInlineNavigationTitleIfNeeded().macSettingsPolish()
         .toolbarColorScheme(model.preferredColorScheme, for: .navigationBar)
         .toolbar {
             if viewModel.lockState == .unlocked {
@@ -211,7 +211,7 @@ struct StatsRootView: View {
                         .accessibilityHidden(true)
                 }
             }
-            .preferredColorScheme(model.preferredColorScheme)
+            .macSheetSize(width: 620, height: 720).preferredColorScheme(model.preferredColorScheme)
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
         }
@@ -227,7 +227,7 @@ struct StatsRootView: View {
                         .accessibilityHidden(true)
                 }
             }
-            .preferredColorScheme(model.preferredColorScheme)
+            .macSheetSize(width: 500, height: 540).preferredColorScheme(model.preferredColorScheme)
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
@@ -482,7 +482,7 @@ struct StatsRootView: View {
             Image(systemName: "lock.open.trianglebadge.exclamationmark")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Text(l10n("stats_passcode_advisory", "开启系统密码或面容 ID 后可自动锁定本页"))
+            Text(l10n(PixAPPlatformCapabilities.statsPasscodeAdvisoryKey, PixAPPlatformCapabilities.statsPasscodeAdvisoryFallback))
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Spacer()

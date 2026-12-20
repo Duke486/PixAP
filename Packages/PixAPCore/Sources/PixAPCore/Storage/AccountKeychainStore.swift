@@ -87,90 +87,26 @@ private struct AppleSecurityKeychainBackend: KeychainRawBackend {
     }
 
     func readDataOutcome(service: String, account: String) -> KeychainRawReadResult {
-        #if canImport(Security)
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        var result: AnyObject?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        if status == errSecItemNotFound { return .notFound }
-        guard status == errSecSuccess else { return .failure(Int32(status)) }
-        guard let data = result as? Data else { return .notFound }
-        return .data(data)
-        #else
-        return .notFound
-        #endif
+        switch PixAPKeychainSupport.readDataOutcome(service: service, account: account) {
+        case .data(let data):
+            return .data(data)
+        case .notFound:
+            return .notFound
+        case .failure(let status):
+            return .failure(status)
+        }
     }
 
     func writeData(_ data: Data, service: String, account: String) -> Bool {
-        #if canImport(Security)
-        let baseQuery: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-        ]
-        let attributes: [String: Any] = [
-            kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-        ]
-        let updateStatus = SecItemUpdate(baseQuery as CFDictionary, attributes as CFDictionary)
-        if updateStatus == errSecSuccess {
-            return true
-        }
-        if updateStatus == errSecItemNotFound {
-            var addQuery = baseQuery
-            addQuery[kSecValueData as String] = data
-            addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
-            if addStatus == errSecSuccess {
-                return true
-            }
-            if addStatus == errSecDuplicateItem {
-                // Concurrent writer raced between update and add: retry update, then replace once if needed.
-                if SecItemUpdate(baseQuery as CFDictionary, attributes as CFDictionary) == errSecSuccess {
-                    return true
-                }
-                SecItemDelete(baseQuery as CFDictionary)
-                return SecItemAdd(addQuery as CFDictionary, nil) == errSecSuccess
-            }
-            return false
-        }
-        if updateStatus == errSecDuplicateItem {
-            SecItemDelete(baseQuery as CFDictionary)
-            var addQuery = baseQuery
-            addQuery[kSecValueData as String] = data
-            addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            return SecItemAdd(addQuery as CFDictionary, nil) == errSecSuccess
-        }
-        return false
-        #else
-        return false
-        #endif
+        PixAPKeychainSupport.writeData(data, service: service, account: account)
     }
 
     func deleteData(service: String, account: String) {
-        #if canImport(Security)
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-        ]
-        SecItemDelete(query as CFDictionary)
-        #endif
+        _ = PixAPKeychainSupport.deleteData(service: service, account: account)
     }
 
     func deleteAllData(service: String) {
-        #if canImport(Security)
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-        ]
-        SecItemDelete(query as CFDictionary)
-        #endif
+        PixAPKeychainSupport.deleteAllData(service: service)
     }
 }
 

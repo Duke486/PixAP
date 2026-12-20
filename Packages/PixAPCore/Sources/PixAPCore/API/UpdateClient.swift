@@ -11,31 +11,34 @@ public struct ReleaseUpdateInfo: Codable, Equatable, Sendable, Identifiable {
     public let recentReleases: [ReleaseHistoryEntry]
     public let publishedAt: Date?
     public let hasUpdate: Bool
+    public let macDownloadURL: String?
+    public let macAssetName: String?
+    public let iosDownloadURL: String?
+    public let iosAssetName: String?
+    public let resolvedPlatform: UpdatePlatform
+    public let hasPlatformSpecificNotes: Bool
 
     public var id: String { tagName }
 
     public init(
-        tagName: String,
-        version: String,
-        htmlURL: String,
-        releaseNotes: String,
-        localizedReleaseNotes: [String: String] = [:],
-        recentReleases: [ReleaseHistoryEntry] = [],
-        publishedAt: Date? = nil,
-        hasUpdate: Bool
+        tagName: String, version: String, htmlURL: String, releaseNotes: String,
+        localizedReleaseNotes: [String: String] = [:], recentReleases: [ReleaseHistoryEntry] = [],
+        publishedAt: Date? = nil, hasUpdate: Bool,
+        macDownloadURL: String? = nil, macAssetName: String? = nil,
+        iosDownloadURL: String? = nil, iosAssetName: String? = nil,
+        resolvedPlatform: UpdatePlatform = .current, hasPlatformSpecificNotes: Bool = false
     ) {
-        self.tagName = tagName
-        self.version = version
-        self.htmlURL = htmlURL
-        self.releaseNotes = releaseNotes
-        self.localizedReleaseNotes = localizedReleaseNotes
-        self.recentReleases = recentReleases
-        self.publishedAt = publishedAt
-        self.hasUpdate = hasUpdate
+        self.tagName = tagName; self.version = version; self.htmlURL = htmlURL
+        self.releaseNotes = releaseNotes; self.localizedReleaseNotes = localizedReleaseNotes
+        self.recentReleases = recentReleases; self.publishedAt = publishedAt; self.hasUpdate = hasUpdate
+        self.macDownloadURL = macDownloadURL; self.macAssetName = macAssetName
+        self.iosDownloadURL = iosDownloadURL; self.iosAssetName = iosAssetName
+        self.resolvedPlatform = resolvedPlatform; self.hasPlatformSpecificNotes = hasPlatformSpecificNotes
     }
 
     private enum CodingKeys: String, CodingKey {
         case tagName, version, htmlURL, releaseNotes, localizedReleaseNotes, recentReleases, publishedAt, hasUpdate
+        case macDownloadURL, macAssetName, iosDownloadURL, iosAssetName, resolvedPlatform, hasPlatformSpecificNotes
     }
 
     public init(from decoder: Decoder) throws {
@@ -48,6 +51,12 @@ public struct ReleaseUpdateInfo: Codable, Equatable, Sendable, Identifiable {
         recentReleases = try c.decodeIfPresent([ReleaseHistoryEntry].self, forKey: .recentReleases) ?? []
         publishedAt = try c.decodeIfPresent(Date.self, forKey: .publishedAt)
         hasUpdate = try c.decode(Bool.self, forKey: .hasUpdate)
+        macDownloadURL = try c.decodeIfPresent(String.self, forKey: .macDownloadURL)
+        macAssetName = try c.decodeIfPresent(String.self, forKey: .macAssetName)
+        iosDownloadURL = try c.decodeIfPresent(String.self, forKey: .iosDownloadURL)
+        iosAssetName = try c.decodeIfPresent(String.self, forKey: .iosAssetName)
+        resolvedPlatform = try c.decodeIfPresent(UpdatePlatform.self, forKey: .resolvedPlatform) ?? .current
+        hasPlatformSpecificNotes = try c.decodeIfPresent(Bool.self, forKey: .hasPlatformSpecificNotes) ?? false
     }
 
     /// Returns a copy marked as an available update (`hasUpdate = true`) for Debug Menu simulation
@@ -62,7 +71,13 @@ public struct ReleaseUpdateInfo: Codable, Equatable, Sendable, Identifiable {
             localizedReleaseNotes: localizedReleaseNotes,
             recentReleases: recentReleases,
             publishedAt: publishedAt,
-            hasUpdate: true
+            hasUpdate: true,
+            macDownloadURL: macDownloadURL,
+            macAssetName: macAssetName,
+            iosDownloadURL: iosDownloadURL,
+            iosAssetName: iosAssetName,
+            resolvedPlatform: resolvedPlatform,
+            hasPlatformSpecificNotes: hasPlatformSpecificNotes
         )
     }
 }
@@ -289,6 +304,7 @@ public enum UpdateClient {
     public static func checkAnonymousDebugPing(
         currentVersion: String,
         anonymousEndpointOverride: URL? = nil,
+        platform: UpdatePlatform = .current,
         session: URLSession = .shared
     ) async throws -> ReleaseUpdateInfo {
         guard let endpoint = anonymousEndpointOverride ?? anonymousUpdateEndpoint else {
@@ -302,7 +318,7 @@ public enum UpdateClient {
         guard (200..<300).contains(http.statusCode) else {
             throw PixAPTransportError.malformedHTTPResponse("HTTP \(http.statusCode)")
         }
-        return try parseReleasePayload(data, currentVersion: currentVersion)
+        return try parseReleasePayload(data, currentVersion: currentVersion, platform: platform)
     }
 
     // 用户决策：检查更新优先请求 GitHub Releases API（附带 ETag 条件缓存并持久化至 Caches 减少冷启配额消耗）；遭遇 403/429 限流或请求失败时自动降级到 github.com releases.atom 与 releases/latest 网页接口，避免共享出口 IP 频繁提示检查失败。
@@ -311,6 +327,7 @@ public enum UpdateClient {
         allowAnonymousCounting: Bool = false,
         pendingPeriod: AnonymousActivePeriod = [],
         anonymousEndpointOverride: URL? = nil,
+        platform: UpdatePlatform = .current,
         session: URLSession = .shared
     ) async throws -> UpdateCheckOutcome {
         var lastError: Error?
@@ -322,6 +339,7 @@ public enum UpdateClient {
                     currentVersion: currentVersion,
                     pendingPeriod: pendingPeriod,
                     useSharedCache: anonymousEndpointOverride == nil,
+                    platform: platform,
                     session: session
                 )
                 return UpdateCheckOutcome(info: info, countedViaAnonymousEndpoint: true)
@@ -332,7 +350,7 @@ public enum UpdateClient {
         }
 
         do {
-            let info = try await fetchFromGitHubAPI(currentVersion: currentVersion, session: session)
+            let info = try await fetchFromGitHubAPI(currentVersion: currentVersion, platform: platform, session: session)
             return UpdateCheckOutcome(info: info, countedViaAnonymousEndpoint: false)
         } catch {
             if isCancellationError(error) { throw error }
@@ -340,7 +358,7 @@ public enum UpdateClient {
         }
 
         do {
-            let info = try await fetchFromReleasesAtom(currentVersion: currentVersion, session: session)
+            let info = try await fetchFromReleasesAtom(currentVersion: currentVersion, platform: platform, session: session)
             return UpdateCheckOutcome(info: info, countedViaAnonymousEndpoint: false)
         } catch {
             if isCancellationError(error) { throw error }
@@ -348,7 +366,7 @@ public enum UpdateClient {
         }
 
         do {
-            let info = try await fetchFromLatestWebEndpoint(currentVersion: currentVersion, session: session)
+            let info = try await fetchFromLatestWebEndpoint(currentVersion: currentVersion, platform: platform, session: session)
             return UpdateCheckOutcome(info: info, countedViaAnonymousEndpoint: false)
         } catch {
             if isCancellationError(error) { throw error }
@@ -361,6 +379,7 @@ public enum UpdateClient {
         currentVersion: String,
         pendingPeriod: AnonymousActivePeriod,
         useSharedCache: Bool,
+        platform: UpdatePlatform,
         session: URLSession
     ) async throws -> ReleaseUpdateInfo {
         let cached = useSharedCache ? conditionalCacheStore.snapshot(for: anonymousCacheChannel) : nil
@@ -376,14 +395,10 @@ public enum UpdateClient {
         }
         if http.statusCode == 304, let cached {
             do {
-                let info = try parseReleasePayload(cached.payload, currentVersion: currentVersion)
-                if info.hasUsableReleaseNotes {
-                    return info
-                }
-                if useSharedCache {
-                    conditionalCacheStore.clear(channel: anonymousCacheChannel)
-                }
-                return await ReleaseNotesLocalizer.enrichFromDefaultAsset(info, session: session)
+                let info = try parseReleasePayload(cached.payload, currentVersion: currentVersion, platform: platform)
+                if info.hasUsableReleaseNotes { return info }
+                if useSharedCache { conditionalCacheStore.clear(channel: anonymousCacheChannel) }
+                return await ReleaseNotesLocalizer.enrichFromDefaultAsset(info, platform: platform, session: session)
             } catch {
                 conditionalCacheStore.clear(channel: anonymousCacheChannel)
                 throw error
@@ -392,7 +407,7 @@ public enum UpdateClient {
         guard (200..<300).contains(http.statusCode) else {
             throw PixAPTransportError.malformedHTTPResponse("Invalid anonymous update HTTP status: \(http.statusCode)")
         }
-        let info = try parseReleasePayload(data, currentVersion: currentVersion)
+        let info = try parseReleasePayload(data, currentVersion: currentVersion, platform: platform)
         if useSharedCache {
             if info.hasUsableReleaseNotes, let etag = http.value(forHTTPHeaderField: "ETag"), !etag.isEmpty {
                 conditionalCacheStore.store(channel: anonymousCacheChannel, etag: etag, payload: data)
@@ -401,13 +416,14 @@ public enum UpdateClient {
             }
         }
         if !info.hasUsableReleaseNotes {
-            return await ReleaseNotesLocalizer.enrichFromDefaultAsset(info, session: session)
+            return await ReleaseNotesLocalizer.enrichFromDefaultAsset(info, platform: platform, session: session)
         }
         return info
     }
 
     private static func fetchFromGitHubAPI(
         currentVersion: String,
+        platform: UpdatePlatform = .current,
         session: URLSession = .shared
     ) async throws -> ReleaseUpdateInfo {
         var req = URLRequest(url: latestReleaseAPI, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
@@ -415,9 +431,7 @@ public enum UpdateClient {
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         req.setValue("PixAP", forHTTPHeaderField: "User-Agent")
         let cached = conditionalCacheStore.snapshot(for: githubAPICacheChannel)
-        if let cached {
-            req.setValue(cached.etag, forHTTPHeaderField: "If-None-Match")
-        }
+        if let cached { req.setValue(cached.etag, forHTTPHeaderField: "If-None-Match") }
 
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse else {
@@ -425,8 +439,7 @@ public enum UpdateClient {
         }
         if http.statusCode == 304, let cached {
             do {
-                let info = try parseReleasePayload(cached.payload, currentVersion: currentVersion)
-                return await ReleaseNotesLocalizer.enrichFromGitHubPayload(info, payloadData: cached.payload, session: session)
+                return try await resolveGitHubReleasePayload(cached.payload, currentVersion: currentVersion, platform: platform, session: session)
             } catch {
                 conditionalCacheStore.clear(channel: githubAPICacheChannel)
                 throw error
@@ -435,17 +448,18 @@ public enum UpdateClient {
         guard (200..<300).contains(http.statusCode) else {
             throw PixAPTransportError.malformedHTTPResponse("Invalid GitHub release HTTP status: \(http.statusCode)")
         }
-        let info = try parseReleasePayload(data, currentVersion: currentVersion)
-        if info.hasUsableReleaseNotes, let etag = http.value(forHTTPHeaderField: "ETag"), !etag.isEmpty {
+        let resolved = try await resolveGitHubReleasePayload(data, currentVersion: currentVersion, platform: platform, session: session)
+        if resolved.hasUsableReleaseNotes, let etag = http.value(forHTTPHeaderField: "ETag"), !etag.isEmpty {
             conditionalCacheStore.store(channel: githubAPICacheChannel, etag: etag, payload: data)
-        } else if !info.hasUsableReleaseNotes {
+        } else if !resolved.hasUsableReleaseNotes {
             conditionalCacheStore.clear(channel: githubAPICacheChannel)
         }
-        return await ReleaseNotesLocalizer.enrichFromGitHubPayload(info, payloadData: data, session: session)
+        return resolved
     }
 
     private static func fetchFromReleasesAtom(
         currentVersion: String,
+        platform: UpdatePlatform = .current,
         session: URLSession = .shared
     ) async throws -> ReleaseUpdateInfo {
         var req = URLRequest(url: releasesAtomURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
@@ -457,12 +471,13 @@ public enum UpdateClient {
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw PixAPTransportError.malformedHTTPResponse("Invalid GitHub Atom feed HTTP status")
         }
-        let info = try parseAtomFeed(data, currentVersion: currentVersion)
-        return await ReleaseNotesLocalizer.enrichFromDefaultAsset(info, session: session)
+        let info = try parseAtomFeed(data, currentVersion: currentVersion, platform: platform)
+        return await ReleaseNotesLocalizer.enrichFromDefaultAsset(info, platform: platform, session: session)
     }
 
     private static func fetchFromLatestWebEndpoint(
         currentVersion: String,
+        platform: UpdatePlatform = .current,
         session: URLSession = .shared
     ) async throws -> ReleaseUpdateInfo {
         var jsonReq = URLRequest(url: latestReleaseWebEndpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
@@ -474,18 +489,18 @@ public enum UpdateClient {
             let (data, response) = try await session.data(for: jsonReq)
             if let http = response as? HTTPURLResponse {
                 if (200..<300).contains(http.statusCode) {
-                    if let info = try? parseWebLatestJSONPayload(data, finalURL: http.url, currentVersion: currentVersion) {
-                        return await ReleaseNotesLocalizer.enrichFromDefaultAsset(info, session: session)
+                    if let info = try? parseWebLatestJSONPayload(data, finalURL: http.url, currentVersion: currentVersion, platform: platform) {
+                        return await ReleaseNotesLocalizer.enrichFromDefaultAsset(info, platform: platform, session: session)
                     }
                     if let finalURL = http.url,
-                       let info = try? parseReleaseRedirectURL(finalURL, currentVersion: currentVersion) {
-                        return await ReleaseNotesLocalizer.enrichFromDefaultAsset(info, session: session)
+                       let info = try? parseReleaseRedirectURL(finalURL, currentVersion: currentVersion, platform: platform) {
+                        return await ReleaseNotesLocalizer.enrichFromDefaultAsset(info, platform: platform, session: session)
                     }
                 } else if (300..<400).contains(http.statusCode),
                           let location = http.value(forHTTPHeaderField: "Location"),
                           let redirectURL = URL(string: location, relativeTo: latestReleaseWebEndpoint)?.absoluteURL,
-                          let info = try? parseReleaseRedirectURL(redirectURL, currentVersion: currentVersion) {
-                    return await ReleaseNotesLocalizer.enrichFromDefaultAsset(info, session: session)
+                          let info = try? parseReleaseRedirectURL(redirectURL, currentVersion: currentVersion, platform: platform) {
+                    return await ReleaseNotesLocalizer.enrichFromDefaultAsset(info, platform: platform, session: session)
                 }
             }
         } catch {
@@ -502,13 +517,13 @@ public enum UpdateClient {
             throw PixAPTransportError.malformedHTTPResponse("Invalid GitHub web release response")
         }
         if let finalURL = http.url,
-           let info = try? parseReleaseRedirectURL(finalURL, currentVersion: currentVersion) {
-            return await ReleaseNotesLocalizer.enrichFromDefaultAsset(info, session: session)
+           let info = try? parseReleaseRedirectURL(finalURL, currentVersion: currentVersion, platform: platform) {
+            return await ReleaseNotesLocalizer.enrichFromDefaultAsset(info, platform: platform, session: session)
         }
         if let location = http.value(forHTTPHeaderField: "Location"),
            let redirectURL = URL(string: location, relativeTo: latestReleaseWebEndpoint)?.absoluteURL {
-            let info = try parseReleaseRedirectURL(redirectURL, currentVersion: currentVersion)
-            return await ReleaseNotesLocalizer.enrichFromDefaultAsset(info, session: session)
+            let info = try parseReleaseRedirectURL(redirectURL, currentVersion: currentVersion, platform: platform)
+            return await ReleaseNotesLocalizer.enrichFromDefaultAsset(info, platform: platform, session: session)
         }
         throw PixAPTransportError.malformedHTTPResponse("Unable to resolve GitHub latest release tag")
     }
@@ -550,39 +565,24 @@ public enum UpdateClient {
         return trimmed
     }
 
-    public static func parseReleasePayload(_ data: Data, currentVersion: String) throws -> ReleaseUpdateInfo {
-        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let rawTag = json["tag_name"] as? String else {
+    public static func parseReleasePayload(
+        _ data: Data,
+        currentVersion: String,
+        platform: UpdatePlatform = .current
+    ) throws -> ReleaseUpdateInfo {
+        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw PixAPTransportError.malformedHTTPResponse("Invalid GitHub release payload")
         }
-        let tag = rawTag.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !tag.isEmpty else {
-            throw PixAPTransportError.malformedHTTPResponse("Empty GitHub release tag_name")
-        }
-        let htmlUrl = sanitizeReleaseURL(json["html_url"] as? String)
-        let notes = (json["body"] as? String) ?? ""
-        let localizedNotes = (json["localized_bodies"] as? [String: Any])
-            .map(ReleaseNotesLocalizer.parseLocalizedJSONDictionary) ?? [:]
-        let recent = ReleaseNotesLocalizer.parseRecentReleasesArray(json["recent_releases"], limit: 6)
-        let publishedRaw = (json["published_at"] as? String) ?? (json["created_at"] as? String)
-        let publishedAt = publishedRaw.flatMap(parseISO8601Date(_:))
-        let cleanRemote = stripLeadingV(tag)
-        let hasUpdate = shouldOfferUpdate(remote: cleanRemote, current: currentVersion)
-        return ReleaseUpdateInfo(
-            tagName: tag,
-            version: cleanRemote,
-            htmlURL: htmlUrl,
-            releaseNotes: notes,
-            localizedReleaseNotes: localizedNotes,
-            recentReleases: recent,
-            publishedAt: publishedAt,
-            hasUpdate: hasUpdate
-        )
+        return try parseReleaseJSONObject(json, currentVersion: currentVersion, platform: platform)
     }
 
     /// Parses GitHub's `releases.atom` Atom XML feed (Fallback 1 when `api.github.com` is rate-limited).
-    /// Skips pre-release tags (e.g. `-alpha`, `-beta`, `-rc`) so stable users never get pushed pre-releases.
-    public static func parseAtomFeed(_ data: Data, currentVersion: String) throws -> ReleaseUpdateInfo {
+    /// Skips pre-release tags (e.g. `-alpha`, `-beta`, `-rc`) and incompatible platform tags.
+    public static func parseAtomFeed(
+        _ data: Data,
+        currentVersion: String,
+        platform: UpdatePlatform = .current
+    ) throws -> ReleaseUpdateInfo {
         let delegate = AtomReleaseFeedParser()
         let parser = XMLParser(data: data)
         parser.delegate = delegate
@@ -599,7 +599,10 @@ public enum UpdateClient {
                 ?? extractTag(fromAtomID: entry.id)
                 ?? extractTag(fromReleaseTitle: entry.title)
             guard let rawTag = resolvedTag?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !rawTag.isEmpty, !isPrereleaseTag(rawTag), seenTags.insert(rawTag).inserted else {
+                  !rawTag.isEmpty,
+                  !isPrereleaseTag(rawTag),
+                  isTagCompatible(rawTag, with: platform),
+                  seenTags.insert(rawTag).inserted else {
                 continue
             }
             let rawHTMLURL: String = {
@@ -633,7 +636,8 @@ public enum UpdateClient {
             releaseNotes: first.releaseNotes,
             recentReleases: recentEntries,
             publishedAt: first.publishedAt,
-            hasUpdate: shouldOfferUpdate(remote: first.version, current: currentVersion)
+            hasUpdate: shouldOfferUpdate(remote: first.version, current: currentVersion),
+            resolvedPlatform: platform
         )
     }
 
@@ -642,15 +646,16 @@ public enum UpdateClient {
     public static func parseWebLatestJSONPayload(
         _ data: Data,
         finalURL: URL? = nil,
-        currentVersion: String
+        currentVersion: String,
+        platform: UpdatePlatform = .current
     ) throws -> ReleaseUpdateInfo {
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let rawTag = json["tag_name"] as? String else {
             throw PixAPTransportError.malformedHTTPResponse("Invalid GitHub web latest release JSON")
         }
         let tag = rawTag.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !tag.isEmpty else {
-            throw PixAPTransportError.malformedHTTPResponse("Empty GitHub web latest release tag_name")
+        guard !tag.isEmpty, isTagCompatible(tag, with: platform) else {
+            throw PixAPTransportError.malformedHTTPResponse("Empty or incompatible GitHub web latest release tag_name")
         }
 
         let rawHTMLURL: String = {
@@ -659,12 +664,8 @@ public enum UpdateClient {
             }
             if let updatePath = json["update_url"] as? String {
                 let trimmed = updatePath.trimmingCharacters(in: .whitespacesAndNewlines)
-                if trimmed.hasPrefix("https://") || trimmed.hasPrefix("http://") {
-                    return trimmed
-                }
-                if trimmed.hasPrefix("/"), !trimmed.hasPrefix("//") {
-                    return "https://github.com\(trimmed)"
-                }
+                if trimmed.hasPrefix("https://") || trimmed.hasPrefix("http://") { return trimmed }
+                if trimmed.hasPrefix("/"), !trimmed.hasPrefix("//") { return "https://github.com\(trimmed)" }
             }
             let encodedTag = tag.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? tag
             return "https://github.com/Duke486/PixAP/releases/tag/\(encodedTag)"
@@ -679,15 +680,22 @@ public enum UpdateClient {
             htmlURL: htmlURL,
             releaseNotes: "",
             publishedAt: nil,
-            hasUpdate: hasUpdate
+            hasUpdate: hasUpdate,
+            resolvedPlatform: platform
         )
     }
 
     /// Extracts the latest release tag from a redirected GitHub release URL
     /// such as `https://github.com/Duke486/PixAP/releases/tag/v2.2.1` (Fallback 2b).
-    public static func parseReleaseRedirectURL(_ url: URL, currentVersion: String) throws -> ReleaseUpdateInfo {
-        guard let tag = extractTag(fromReleaseURLString: url.absoluteString), !tag.isEmpty else {
-            throw PixAPTransportError.malformedHTTPResponse("GitHub release URL does not contain a tag segment")
+    public static func parseReleaseRedirectURL(
+        _ url: URL,
+        currentVersion: String,
+        platform: UpdatePlatform = .current
+    ) throws -> ReleaseUpdateInfo {
+        guard let tag = extractTag(fromReleaseURLString: url.absoluteString),
+              !tag.isEmpty,
+              isTagCompatible(tag, with: platform) else {
+            throw PixAPTransportError.malformedHTTPResponse("GitHub release URL does not contain a compatible tag segment")
         }
         let cleanRemote = stripLeadingV(tag)
         let hasUpdate = shouldOfferUpdate(remote: cleanRemote, current: currentVersion)
@@ -697,7 +705,8 @@ public enum UpdateClient {
             htmlURL: sanitizeReleaseURL(url.absoluteString),
             releaseNotes: "",
             publishedAt: nil,
-            hasUpdate: hasUpdate
+            hasUpdate: hasUpdate,
+            resolvedPlatform: platform
         )
     }
 
@@ -873,7 +882,7 @@ public enum UpdateClient {
     private static func extractTag(fromReleaseTitle raw: String) -> String? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        if let regex = try? NSRegularExpression(pattern: #"\bv?\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z.-]+)?\b"#),
+        if let regex = try? NSRegularExpression(pattern: #"\b(?:(?:macos|mac|ios|mobile)-)?v?\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z.-]+)?\b"#, options: [.caseInsensitive]),
            let match = regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
            let range = Range(match.range, in: trimmed) {
             return String(trimmed[range])
@@ -1068,6 +1077,10 @@ public enum UpdateClient {
         return markers.contains { withoutBuild.contains($0) }
     }
 
+    internal static func shouldOfferReleaseUpdate(remote: String, current: String) -> Bool {
+        shouldOfferUpdate(remote: remote, current: current)
+    }
+
     private static func shouldOfferUpdate(remote: String, current: String) -> Bool {
         // Stable installations must never be prompted to upgrade to a pre-release build.
         if isPrereleaseTag(remote) && !isPrereleaseTag(current) {
@@ -1132,12 +1145,12 @@ public enum UpdateClient {
         return standard.date(from: trimmed)
     }
 
-    private static func stripLeadingV(_ s: String) -> String {
-        let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.hasPrefix("v") || trimmed.hasPrefix("V") {
-            return String(trimmed.dropFirst())
+    internal static func stripLeadingV(_ s: String) -> String {
+        let normalized = parsePlatformTag(s).normalizedTag
+        if normalized.hasPrefix("v") || normalized.hasPrefix("V") {
+            return String(normalized.dropFirst())
         }
-        return trimmed
+        return normalized
     }
 
     internal static func parseSemver(_ s: String) -> [Int] {

@@ -1,7 +1,7 @@
 import PixAPCore
 import UIKit
 
-// MARK: - Dedicated Reader Layout (Full-Bleed Section 0 + Collection Section 1 + Masonry Works Section 2)
+// MARK: - Dedicated Reader Layout (Full-Bleed Section 0 + Featured Works Section 1 + Collection Section 2)
 
 final class SpotlightReaderLayout: UICollectionViewLayout {
     weak var delegate: WaterfallLayoutDelegate?
@@ -289,13 +289,10 @@ final class SpotlightIssueHeaderCell: UICollectionViewCell {
         }
         if let spotlight = currentSpotlight {
             let intro = Self.resolvedIntroText(
-                spotlight: spotlight,
-                categoryStyle: currentCategoryStyle,
-                descriptionText: descriptionText,
-                collectionCount: currentCollectionCount,
-                isInterview: currentIsInterview,
-                isLoading: currentIsLoading,
-                loadFailed: currentLoadFailed
+                spotlight: spotlight, categoryStyle: currentCategoryStyle,
+                descriptionText: descriptionText, workCount: currentWorkCount,
+                collectionCount: currentCollectionCount, isInterview: currentIsInterview,
+                isLoading: currentIsLoading, loadFailed: currentLoadFailed
             )
             let paragraph = NSMutableParagraphStyle()
             paragraph.lineSpacing = 4
@@ -325,6 +322,7 @@ final class SpotlightIssueHeaderCell: UICollectionViewCell {
     private var currentDescription: String = ""
     private var currentTags: [String] = []
     private var currentTagDisplayMap: [String: String] = [:]
+    private var currentWorkCount: Int = 0
     private var currentCollectionCount: Int = 0
     private var currentIsInterview = false
     private var currentIsLoading = false
@@ -361,6 +359,7 @@ final class SpotlightIssueHeaderCell: UICollectionViewCell {
         self.currentDescription = descriptionText
         self.currentTags = tags
         self.currentTagDisplayMap = tagDisplayMap
+        self.currentWorkCount = workCount
         self.currentCollectionCount = collectionCount
         self.currentIsInterview = isInterview
         self.currentIsLoading = isLoading
@@ -397,13 +396,10 @@ final class SpotlightIssueHeaderCell: UICollectionViewCell {
         }
 
         let intro = Self.resolvedIntroText(
-            spotlight: spotlight,
-            categoryStyle: categoryStyle,
-            descriptionText: descriptionText,
-            collectionCount: collectionCount,
-            isInterview: isInterview,
-            isLoading: isLoading,
-            loadFailed: loadFailed
+            spotlight: spotlight, categoryStyle: categoryStyle,
+            descriptionText: descriptionText, workCount: workCount,
+            collectionCount: collectionCount, isInterview: isInterview,
+            isLoading: isLoading, loadFailed: loadFailed
         )
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 4
@@ -442,7 +438,7 @@ final class SpotlightIssueHeaderCell: UICollectionViewCell {
             }
             loadingProgressBar.stopAnimating(animated: true)
         } else if collectionCount > 0 && workCount > 0 {
-            countLabel.text = "本合集共收录 \(collectionCount) 篇亮点特辑 · \(workCount) 件作品"
+            countLabel.text = "本期共收录 \(workCount) 件作品 · \(collectionCount) 篇相关特辑"
             loadingProgressBar.stopAnimating(animated: true)
         } else if collectionCount > 0 {
             countLabel.text = "本合集共收录 \(collectionCount) 篇亮点特辑"
@@ -493,6 +489,7 @@ final class SpotlightIssueHeaderCell: UICollectionViewCell {
             descriptionText: currentDescription,
             tags: currentTags,
             tagDisplayMap: currentTagDisplayMap,
+            workCount: currentWorkCount,
             collectionCount: currentCollectionCount,
             isInterview: currentIsInterview,
             isLoading: currentIsLoading,
@@ -552,14 +549,16 @@ final class SpotlightIssueHeaderCell: UICollectionViewCell {
         spotlight: SpotlightItem,
         categoryStyle: SpotlightCategoryStyle? = nil,
         descriptionText: String,
+        workCount: Int = 0,
         collectionCount: Int,
         isInterview: Bool,
         isLoading: Bool,
         loadFailed: Bool
     ) -> String {
+        let isPureCollection = !isInterview && workCount == 0 && collectionCount > 0
         let style = categoryStyle ?? SpotlightCategoryStyle.resolve(
             for: spotlight,
-            isCollection: !isInterview && collectionCount > 0,
+            isCollection: isPureCollection,
             hasInterviewQA: false
         )
         if !descriptionText.isEmpty {
@@ -579,7 +578,7 @@ final class SpotlightIssueHeaderCell: UICollectionViewCell {
             default:
                 return "本期为 Pixivision \(style.displayLabel)特辑（#\(spotlight.id)），下滑浏览完整图文与收录作品。"
             }
-        } else if collectionCount > 0 {
+        } else if isPureCollection {
             return "本期为 Pixivision 亮点特辑合集（#\(spotlight.id)）。点击下方任意亮点卡片即可进入对应阅读界面。"
         } else {
             return "本期 Pixivision 精选\(style.displayLabel)特辑（#\(spotlight.id)）。点击任意作品即可进入全屏详情并左右翻阅。"
@@ -595,6 +594,7 @@ final class SpotlightIssueHeaderCell: UICollectionViewCell {
         descriptionText: String,
         tags: [String],
         tagDisplayMap: [String: String] = [:],
+        workCount: Int = 0,
         collectionCount: Int,
         isInterview: Bool,
         isLoading: Bool,
@@ -616,7 +616,7 @@ final class SpotlightIssueHeaderCell: UICollectionViewCell {
 
         let resolvedStyle = categoryStyle ?? SpotlightCategoryStyle.resolve(
             for: spotlight,
-            isCollection: !isInterview && collectionCount > 0,
+            isCollection: !isInterview && workCount == 0 && collectionCount > 0,
             hasInterviewQA: false
         )
         let badgeHeight: CGFloat = resolvedStyle.brandPillText.isEmpty ? 18 : 20
@@ -648,13 +648,10 @@ final class SpotlightIssueHeaderCell: UICollectionViewCell {
 
         y += 12
         let intro = resolvedIntroText(
-            spotlight: spotlight,
-            categoryStyle: resolvedStyle,
-            descriptionText: descriptionText,
-            collectionCount: collectionCount,
-            isInterview: isInterview,
-            isLoading: isLoading,
-            loadFailed: loadFailed
+            spotlight: spotlight, categoryStyle: resolvedStyle,
+            descriptionText: descriptionText, workCount: workCount,
+            collectionCount: collectionCount, isInterview: isInterview,
+            isLoading: isLoading, loadFailed: loadFailed
         )
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 4
@@ -726,6 +723,7 @@ final class SpotlightIssueHeaderCell: UICollectionViewCell {
         descriptionText: String,
         tags: [String],
         tagDisplayMap: [String: String] = [:],
+        workCount: Int = 0,
         collectionCount: Int,
         isInterview: Bool = false,
         isLoading: Bool,
@@ -734,20 +732,11 @@ final class SpotlightIssueHeaderCell: UICollectionViewCell {
         topSafeInset: CGFloat
     ) -> CGFloat {
         computeGeometry(
-            totalWidth: totalWidth,
-            spotlight: spotlight,
-            categoryStyle: categoryStyle,
-            displayHeadline: displayHeadline,
-            displaySubtitle: displaySubtitle,
-            descriptionText: descriptionText,
-            tags: tags,
-            tagDisplayMap: tagDisplayMap,
-            collectionCount: collectionCount,
-            isInterview: isInterview,
-            isLoading: isLoading,
-            loadFailed: loadFailed,
-            isPad: isPad,
-            topSafeInset: topSafeInset
+            totalWidth: totalWidth, spotlight: spotlight, categoryStyle: categoryStyle,
+            displayHeadline: displayHeadline, displaySubtitle: displaySubtitle,
+            descriptionText: descriptionText, tags: tags, tagDisplayMap: tagDisplayMap,
+            workCount: workCount, collectionCount: collectionCount, isInterview: isInterview,
+            isLoading: isLoading, loadFailed: loadFailed, isPad: isPad, topSafeInset: topSafeInset
         ).totalHeight
     }
 }

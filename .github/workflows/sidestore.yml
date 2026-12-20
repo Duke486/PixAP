@@ -37,8 +37,17 @@ jobs:
           # later never displaces the newest stable release at versions[0].
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
             | jq -s '
+              def is_stable_ios_tag:
+                ((.tag_name // "") | gsub("^\\s+|\\s+$"; "")) as $tag
+                | ($tag | length > 0)
+                and ($tag | test("^(mac|macos)-"; "i") | not)
+                and (
+                  ($tag | sub("^(ios|mobile)-"; ""; "i") | ltrimstr("v") | ltrimstr("V") | split("+")[0]) as $clean
+                  | ($clean | contains("-") | not)
+                  and ($clean | test("(^|[-_.])(alpha|beta|rc|pre|preview|dev|nightly|canary)([-_.0-9]|$)"; "i") | not)
+                );
               def semver_key:
-                ((.tag_name // "") | ltrimstr("v") | ltrimstr("V") | split("+")[0]) as $clean
+                ((.tag_name // "") | sub("^(ios|mobile)-"; ""; "i") | ltrimstr("v") | ltrimstr("V") | split("+")[0]) as $clean
                 | ($clean | split("-")[0] | split(".")) as $parts
                 | (if ($clean | contains("-")) then 0 else 1 end) as $is_stable
                 | if ($parts | length > 0 and all(.[]; test("^[0-9]+$"))) then
@@ -47,7 +56,7 @@ jobs:
                     [0, 0, 0, 0, 0, 0]
                   end;
               add // []
-              | [.[] | select((.draft | not) and (.prerelease | not) and any(.assets[]?; .name == "PixAP-iOS.ipa"))]
+              | [.[] | select((.draft | not) and (.prerelease | not) and is_stable_ios_tag and any(.assets[]?; .name == "PixAP-iOS.ipa"))]
               | sort_by([semver_key, (.published_at // .created_at // "")])
               | reverse
               | .[0:5]

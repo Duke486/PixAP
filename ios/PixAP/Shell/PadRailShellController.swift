@@ -37,6 +37,10 @@ private final class NativeLiquidGlassRailView: UIView {
 
     private let glassContainer: UIVisualEffectView
     private let trackGlassView: UIVisualEffectView
+    #if targetEnvironment(macCatalyst)
+    private let macHoverPillView = UIView()
+    private var macHoveredIndex: Int?
+    #endif
     private let restingPillView = UIView()
     private let activeGlassLens: UIVisualEffectView
     private var iconViews: [UIImageView] = []
@@ -174,6 +178,14 @@ private final class NativeLiquidGlassRailView: UIView {
         trackGlassView.clipsToBounds = false
         glassContainer.contentView.addSubview(trackGlassView)
 
+        #if targetEnvironment(macCatalyst)
+        macHoverPillView.layer.cornerCurve = .continuous
+        macHoverPillView.isUserInteractionEnabled = false
+        macHoverPillView.alpha = 0
+        macHoverPillView.backgroundColor = UIColor.label.withAlphaComponent(0.08)
+        trackGlassView.contentView.addSubview(macHoverPillView)
+        #endif
+
         // Subtle resting selection indicator inside the track when idle.
         restingPillView.layer.cornerCurve = .continuous
         restingPillView.isUserInteractionEnabled = false
@@ -220,6 +232,13 @@ private final class NativeLiquidGlassRailView: UIView {
         avatarGlassView.contentView.addSubview(avatarButton)
 
         addInteraction(UIPointerInteraction(delegate: self))
+        #if targetEnvironment(macCatalyst)
+        let toolTipInteraction = UIToolTipInteraction()
+        toolTipInteraction.delegate = self
+        addInteraction(toolTipInteraction)
+        let hoverGesture = UIHoverGestureRecognizer(target: self, action: #selector(handleMacHover(_:)))
+        trackGlassView.addGestureRecognizer(hoverGesture)
+        #endif
         updateVisualState(animated: false)
         syncAccessibilityElements()
     }
@@ -272,6 +291,17 @@ private final class NativeLiquidGlassRailView: UIView {
         restingPillView.center = CGPoint(x: w / 2, y: centerYForIndex(selectedIndex))
         restingPillView.layer.cornerRadius = min(pillW, pillH) / 2
 
+        #if targetEnvironment(macCatalyst)
+        if let hovered = macHoveredIndex, !isFingerDown, hovered != selectedIndex {
+            macHoverPillView.bounds = CGRect(x: 0, y: 0, width: pillW, height: pillH)
+            macHoverPillView.center = CGPoint(x: w / 2, y: centerYForIndex(hovered))
+            macHoverPillView.layer.cornerRadius = min(pillW, pillH) / 2
+            macHoverPillView.alpha = 1
+        } else {
+            macHoverPillView.alpha = 0
+        }
+        #endif
+
         let lensW = w + 10
         let lensH = Self.itemHeight + 6
         activeGlassLens.bounds = CGRect(x: 0, y: 0, width: lensW, height: lensH)
@@ -294,6 +324,11 @@ private final class NativeLiquidGlassRailView: UIView {
         if !isFingerDown {
             trackedIndex = clamped
         }
+        #if targetEnvironment(macCatalyst)
+        if macHoveredIndex == clamped {
+            updateMacHoverIndex(nil)
+        }
+        #endif
         updateVisualState(animated: animated)
         syncAccessibilityElements()
     }
@@ -386,6 +421,9 @@ private final class NativeLiquidGlassRailView: UIView {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let touch = touches.first else { return }
+        #if targetEnvironment(macCatalyst)
+        updateMacHoverIndex(nil)
+        #endif
         let loc = touch.location(in: trackGlassView)
         lastTouchY = loc.y
         isFingerDown = true
@@ -404,6 +442,15 @@ private final class NativeLiquidGlassRailView: UIView {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        #if targetEnvironment(macCatalyst)
+        if let touch = touches.first {
+            let loc = touch.location(in: trackGlassView)
+            if !trackGlassView.bounds.insetBy(dx: -16, dy: -16).contains(loc) {
+                finishTouchInteraction()
+                return
+            }
+        }
+        #endif
         let finalIndex: Int
         if let touch = touches.first {
             let loc = touch.location(in: trackGlassView)
@@ -473,7 +520,88 @@ private final class NativeLiquidGlassRailView: UIView {
         PixAPHaptics.impact(.light)
         onTapProfile?()
     }
+
+    #if targetEnvironment(macCatalyst)
+    @objc private func handleMacHover(_ recognizer: UIHoverGestureRecognizer) {
+        switch recognizer.state {
+        case .began, .changed:
+            guard !isFingerDown else {
+                updateMacHoverIndex(nil)
+                return
+            }
+            let pt = recognizer.location(in: trackGlassView)
+            guard trackGlassView.bounds.contains(pt) else {
+                updateMacHoverIndex(nil)
+                return
+            }
+            let rawIndex = Int(floor((pt.y - Self.trackPadding) / Self.itemHeight))
+            if symbols.indices.contains(rawIndex), rawIndex != selectedIndex {
+                updateMacHoverIndex(rawIndex)
+            } else {
+                updateMacHoverIndex(nil)
+            }
+        default:
+            updateMacHoverIndex(nil)
+        }
+    }
+
+    private func updateMacHoverIndex(_ newIndex: Int?) {
+        guard newIndex != macHoveredIndex else { return }
+        macHoveredIndex = newIndex
+        let apply = {
+            if let idx = newIndex, !self.isFingerDown, idx != self.selectedIndex {
+                let w = self.bounds.width > 0 ? self.bounds.width : Self.railWidth
+                let pillW = w - 8
+                let pillH = Self.itemHeight - 6
+                self.macHoverPillView.bounds = CGRect(x: 0, y: 0, width: pillW, height: pillH)
+                self.macHoverPillView.center = CGPoint(x: w / 2, y: self.centerYForIndex(idx))
+                self.macHoverPillView.layer.cornerRadius = min(pillW, pillH) / 2
+                self.macHoverPillView.alpha = 1
+            } else {
+                self.macHoverPillView.alpha = 0
+            }
+        }
+        if UIAccessibility.isReduceMotionEnabled {
+            apply()
+        } else {
+            UIView.animate(
+                withDuration: 0.14,
+                delay: 0,
+                options: [.beginFromCurrentState, .allowUserInteraction],
+                animations: apply
+            )
+        }
+    }
+    #endif
 }
+
+#if targetEnvironment(macCatalyst)
+extension NativeLiquidGlassRailView: UIToolTipInteractionDelegate {
+    func toolTipInteraction(
+        _ interaction: UIToolTipInteraction,
+        configurationAt point: CGPoint
+    ) -> UIToolTipConfiguration? {
+        if hasAccount && !avatarGlassView.isHidden {
+            let avatarPt = convert(point, to: avatarGlassView)
+            if avatarGlassView.bounds.contains(avatarPt),
+               let name = avatarButton.accessibilityLabel, !name.isEmpty {
+                return UIToolTipConfiguration(toolTip: name, in: avatarGlassView.frame)
+            }
+        }
+        let trackPt = convert(point, to: trackGlassView)
+        guard trackGlassView.bounds.contains(trackPt) else { return nil }
+        let idx = Int(floor((trackPt.y - Self.trackPadding) / Self.itemHeight))
+        guard symbols.indices.contains(idx) else { return nil }
+        let fallbackLabels = PixAPL10n.tabLabels(language: PixAPRuntime.shared.settings.language)
+        let title = (titles.indices.contains(idx) && !titles[idx].isEmpty)
+            ? titles[idx]
+            : (fallbackLabels.indices.contains(idx) ? fallbackLabels[idx] : "")
+        guard !title.isEmpty else { return nil }
+        let rect = trackGlassView.convert(itemRect(at: idx), to: self)
+        return UIToolTipConfiguration(toolTip: "\(title) (⌘\(idx + 1))", in: rect)
+    }
+}
+#endif
 
 extension NativeLiquidGlassRailView: UIPointerInteractionDelegate {
     func pointerInteraction(
@@ -516,7 +644,7 @@ final class PadRailShellController: PhoneTabShellController {
         let fileSize: Int?
     }
 
-    private let railView = NativeLiquidGlassRailView()
+    private var railView: NativeLiquidGlassRailView?
     private var avatarPath: String?
     private var avatarSignature: AvatarFileSignature?
     private var cachedAvatarImage: UIImage?
@@ -525,31 +653,37 @@ final class PadRailShellController: PhoneTabShellController {
     private var latestAccountName: String?
     private var latestTabLabels: [String] = []
     private var railShown = false
-    private var compactOverride = false
+    private var lastUsesFloatingRail = false
+    private var appliedSizeClassOverride: UIUserInterfaceSizeClass?
     private static let railWidth: CGFloat = 58
     private static let railMargin: CGFloat = 11
-    override var usesFloatingRail: Bool { isViewLoaded && view.bounds.width >= 600 }
 
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        // Reset `railShown` because `super.viewDidLoad()` invokes `refreshNavigation(animated: false)`
-        // before `railView` is added to the hierarchy; syncing again at the end ensures the
-        // floating Liquid Glass rail is visible on frame 0!
-        railShown = false
-        railView.alpha = 0
-        railView.transform = CGAffineTransform(translationX: -75, y: 0)
-        railView.isUserInteractionEnabled = false
-        railView.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(railView)
+    // 用户决策：iPad / Mac 宽屏（≥ 600pt）及 iPhone Duo 展开内屏（短边 ≥ 550pt、宽 ≥ 600pt）统一启用左侧悬浮液态玻璃 Rail。
+    override var usesFloatingRail: Bool {
+        guard isViewLoaded else { return false }
+        let size = view.bounds.size
+        return size.width >= 600 && UIDevice.current.isPadOrMac(for: size)
+    }
+
+    private func ensureRailViewInstalled() -> NativeLiquidGlassRailView {
+        if let existing = railView {
+            return existing
+        }
+        let rail = NativeLiquidGlassRailView()
+        rail.alpha = 0
+        rail.transform = CGAffineTransform(translationX: -75, y: 0)
+        rail.isUserInteractionEnabled = false
+        rail.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(rail)
         NSLayoutConstraint.activate([
-            railView.leftAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leftAnchor, constant: Self.railMargin),
-            railView.centerYAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerYAnchor),
-            railView.widthAnchor.constraint(equalToConstant: Self.railWidth),
+            rail.leftAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leftAnchor, constant: Self.railMargin),
+            rail.centerYAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerYAnchor),
+            rail.widthAnchor.constraint(equalToConstant: Self.railWidth),
         ])
-        railView.onSelectTab = { [weak self] index in
+        rail.onSelectTab = { [weak self] index in
             self?.select(index)
         }
-        railView.onTapProfile = { [weak self] in
+        rail.onTapProfile = { [weak self] in
             Task { [weak self] in
                 let account = await PixAPRuntime.shared.auth.activeAccount()
                 await MainActor.run { [weak self] in
@@ -566,29 +700,60 @@ final class PadRailShellController: PhoneTabShellController {
         }
         let initialIndex = destinationIndex(for: selectedTab)
             ?? min(max(0, PixAPRuntime.shared.settings.welcomeTabIndex), 4)
-        railView.setSelection(initialIndex, animated: false)
+        rail.setSelection(initialIndex, animated: false)
+        rail.configureAccount(name: latestAccountName, avatar: cachedAvatarImage, labels: latestTabLabels)
+        railView = rail
+        if let path = avatarPath, !path.isEmpty, cachedAvatarImage == nil {
+            updateAccount(name: latestAccountName, avatarPath: path, labels: latestTabLabels)
+        }
+        return rail
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        railShown = false
+        lastUsesFloatingRail = usesFloatingRail
+        if lastUsesFloatingRail {
+            _ = ensureRailViewInstalled()
+        }
         refreshNavigation(animated: false)
     }
 
     override func viewDidAppear(_ animated: Bool) {
-        // 用户决策：iPad / Mac 壳层复用基类 `PhoneTabShellController.viewDidAppear` 的按频率启动更新检查逻辑。
+        // 用户决策：iPad / Mac / 折叠屏内屏壳层复用基类 `PhoneTabShellController.viewDidAppear` 的按频率启动更新检查逻辑。
         super.viewDidAppear(animated)
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        let compact = !usesFloatingRail
-        if compactOverride != compact {
-            compactOverride = compact
-            traitOverrides.horizontalSizeClass = compact ? .compact : .unspecified
+        let floating = usesFloatingRail
+        let desiredOverride: UIUserInterfaceSizeClass = {
+            if floating {
+                // 折叠屏展开内屏（idiom == .phone）显式覆写 .regular，确保内屏竖屏（669×951）下
+                // SwiftUI NavigationSplitView 与所有系统控件完整按 iPad 双栏行为工作。
+                return UIDevice.current.isNativePadOrMac ? .unspecified : .regular
+            }
+            return UIDevice.current.isNativePadOrMac ? .compact : .unspecified
+        }()
+        if appliedSizeClassOverride != desiredOverride {
+            appliedSizeClassOverride = desiredOverride
+            traitOverrides.horizontalSizeClass = desiredOverride
+        }
+        if floating != lastUsesFloatingRail {
+            lastUsesFloatingRail = floating
+            if !UIDevice.current.isNativePadOrMac {
+                setNeedsUpdateOfSupportedInterfaceOrientations()
+            }
         }
         refreshNavigation(animated: view.window != nil)
-        view.bringSubviewToFront(railView)
+        if let railView {
+            view.bringSubviewToFront(railView)
+        }
     }
 
     override func select(_ index: Int) {
         super.select(index)
-        railView.setSelection(index, animated: view.window != nil)
+        railView?.setSelection(index, animated: view.window != nil)
     }
 
     override func tabBarController(
@@ -598,25 +763,28 @@ final class PadRailShellController: PhoneTabShellController {
     ) {
         super.tabBarController(tabBarController, didSelectTab: selectedTab, previousTab: previousTab)
         if let index = destinationIndex(for: selectedTab) {
-            railView.setSelection(index, animated: false)
+            railView?.setSelection(index, animated: false)
         }
     }
 
     override func refreshNavigation(animated: Bool) {
         super.refreshNavigation(animated: animated)
-        let visible = usesFloatingRail && chromeVisible
+        let floating = usesFloatingRail
+        let visible = floating && chromeVisible
+        let activeRail: NativeLiquidGlassRailView? = visible ? ensureRailViewInstalled() : railView
         if visible, let index = destinationIndex(for: selectedTab) {
-            railView.setSelection(index, animated: false)
+            activeRail?.setSelection(index, animated: false)
         }
-        let steadyInset = usesFloatingRail ? view.safeAreaInsets.left + Self.railWidth + 2 * Self.railMargin : 0
+        let steadyInset = floating ? view.safeAreaInsets.left + Self.railWidth + 2 * Self.railMargin : 0
         reserveRailSpace(steadyInset)
         guard visible != railShown else { return }
         railShown = visible
-        railView.isUserInteractionEnabled = visible
-        railView.accessibilityElementsHidden = !visible
+        guard let activeRail else { return }
+        activeRail.isUserInteractionEnabled = visible
+        activeRail.accessibilityElementsHidden = !visible
         let change = {
-            self.railView.alpha = visible ? 1 : 0
-            self.railView.transform = visible ? .identity : CGAffineTransform(translationX: -75, y: 0)
+            activeRail.alpha = visible ? 1 : 0
+            activeRail.transform = visible ? .identity : CGAffineTransform(translationX: -75, y: 0)
         }
         if animated && !UIAccessibility.isReduceMotionEnabled {
             UIView.animate(
@@ -642,7 +810,7 @@ final class PadRailShellController: PhoneTabShellController {
             self.avatarPath = nil
             self.avatarSignature = nil
             self.cachedAvatarImage = nil
-            railView.configureAccount(name: name, avatar: nil, labels: labels)
+            railView?.configureAccount(name: name, avatar: nil, labels: labels)
             return
         }
 
@@ -652,7 +820,11 @@ final class PadRailShellController: PhoneTabShellController {
             cachedAvatarImage = nil
             avatarSignature = nil
         }
-        railView.configureAccount(name: name, avatar: cachedAvatarImage, labels: labels)
+        railView?.configureAccount(name: name, avatar: cachedAvatarImage, labels: labels)
+
+        // Defer decoding the floating rail avatar on ordinary candybar iPhones / folded outer screens
+        // until the rail is actually instantiated on a wide canvas.
+        guard railView != nil || usesFloatingRail else { return }
 
         avatarLoadTask?.cancel()
         avatarLoadGeneration &+= 1
@@ -678,7 +850,7 @@ final class PadRailShellController: PhoneTabShellController {
                 guard let self, self.avatarLoadGeneration == generation else { return }
                 self.avatarSignature = newSignature
                 self.cachedAvatarImage = decoded
-                self.railView.configureAccount(
+                self.railView?.configureAccount(
                     name: self.latestAccountName,
                     avatar: decoded,
                     labels: self.latestTabLabels

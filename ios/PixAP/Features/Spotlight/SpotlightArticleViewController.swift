@@ -483,10 +483,7 @@ final class SpotlightArticleViewController: UIViewController,
     private func buildCollectionView() {
         readerLayout.delegate = self
         readerLayout.isFullWidthItem = { [weak self] indexPath in
-            guard let self, indexPath.section == 1 else {
-                return false
-            }
-            if self.isInterview {
+            guard let self, !self.isInterview, indexPath.section == 2 else {
                 return false
             }
             guard self.collectionDisplayItems.indices.contains(indexPath.item) else {
@@ -574,7 +571,7 @@ final class SpotlightArticleViewController: UIViewController,
     }
 
     private var currentCategoryStyle: SpotlightCategoryStyle {
-        let isColl = !isInterview && !collectionArticles.isEmpty
+        let isColl = !isInterview && works.isEmpty && !collectionArticles.isEmpty
         return SpotlightCategoryStyle.resolve(
             for: spotlight,
             isCollection: isColl,
@@ -1133,7 +1130,7 @@ final class SpotlightArticleViewController: UIViewController,
         }
     }
 
-    @objc private func handleBack() {
+    @objc func handleBack() {
         if let nav = navigationController, nav.viewControllers.count > 1 {
             nav.popViewController(animated: true)
         } else {
@@ -1162,9 +1159,7 @@ final class SpotlightArticleViewController: UIViewController,
         guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased() else { return }
         if scheme == "http" || scheme == "https" {
             PixAPHaptics.impact(.light)
-            let safari = SFSafariViewController(url: url)
-            safari.modalPresentationStyle = .pageSheet
-            present(safari, animated: true)
+            PixAPPlatformCapabilities.openWebURL(url, from: self, modalPresentationStyle: .pageSheet)
         } else if scheme == "mailto" {
             PixAPHaptics.impact(.light)
             UIApplication.shared.open(url)
@@ -1354,6 +1349,9 @@ final class SpotlightArticleViewController: UIViewController,
 
     private func saveEditorialImageToPhotos(_ image: UIImage) {
         let lang = PixAPRuntime.shared.settings.language
+        if MacFinderSaveManager.shared.saveImageIfConfigured(image, fileName: "PixAP_Spotlight_\(UUID().uuidString.prefix(8)).jpg") { res in
+            self.macShowEditorialFinderSaveResult(res, language: lang)
+        } { return }
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
             guard status == .authorized || status == .limited else {
                 DispatchQueue.main.async {
@@ -1363,18 +1361,13 @@ final class SpotlightArticleViewController: UIViewController,
                 }
                 return
             }
-            PHPhotoLibrary.shared().performChanges({
-                PHAssetChangeRequest.creationRequestForAsset(from: image)
-            }) { success, error in
+            PHPhotoLibrary.shared().performChanges({ PHAssetChangeRequest.creationRequestForAsset(from: image) }) { success, error in
                 DispatchQueue.main.async {
                     if success {
                         PixAPHaptics.notification(.success)
-                        NativeHUD.showSuccess(
-                            PixAPL10n.text("saved_to_photos", language: lang, fallback: "已保存到相册")
-                        )
+                        NativeHUD.showSuccess(PixAPL10n.text("saved_to_photos", language: lang, fallback: "已保存到相册"))
                     } else {
-                        let fallback = PixAPL10n.text("save_failed", language: lang, fallback: "保存失败")
-                        NativeHUD.showError(error?.localizedDescription ?? fallback)
+                        NativeHUD.showError(error?.localizedDescription ?? PixAPL10n.text("save_failed", language: lang, fallback: "保存失败"))
                     }
                 }
             }
@@ -1388,8 +1381,8 @@ final class SpotlightArticleViewController: UIViewController,
     func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
         switch section {
         case 0: return 1
-        case 1: return isInterview ? interviewBlocks.count : collectionDisplayItems.count
-        default: return isInterview ? 0 : works.count
+        case 1: return isInterview ? interviewBlocks.count : works.count
+        default: return isInterview ? 0 : collectionDisplayItems.count
         }
     }
 
@@ -1664,51 +1657,51 @@ final class SpotlightArticleViewController: UIViewController,
         }
 
         if indexPath.section == 1 {
-            let displayItem = collectionDisplayItems[indexPath.item]
-            switch displayItem {
-            case .heading(let text):
-                let cell = collectionView.dequeueReusableCell(
-                    withReuseIdentifier: SpotlightCollectionSectionHeaderCell.reuseIdentifier,
-                    for: indexPath
-                ) as! SpotlightCollectionSectionHeaderCell
-                cell.configure(title: text, accentColor: currentCategoryStyle.accentColor)
-                return cell
-            case .article(let entry):
-                let cell = collectionView.dequeueReusableCell(
-                    withReuseIdentifier: SpotlightCollectionCardCell.reuseIdentifier,
-                    for: indexPath
-                ) as! SpotlightCollectionCardCell
-                cell.configure(with: entry)
-                return cell
-            }
+            let work = works[indexPath.item]
+            let cell = collectionView.dequeueReusableCell(
+                withReuseIdentifier: SpotlightWorkCardCell.reuseIdentifier,
+                for: indexPath
+            ) as! SpotlightWorkCardCell
+            cell.configure(
+                entry: work,
+                onTapAuthor: { [weak self] in
+                    self?.openAuthor(
+                        work.authorId,
+                        name: work.authorName,
+                        avatarPath: work.avatarPath,
+                        avatarUrl: work.avatarUrl
+                    )
+                },
+                onImageAspectResolved: { [weak self] ratio in
+                    guard let self, ratio.isFinite, ratio > 0.2 else { return }
+                    let clamped = min(max(ratio, 0.45), 2.4)
+                    let old = self.measuredRatios[work.id]
+                    if old == nil || abs((old ?? 1) - clamped) > 0.04 {
+                        self.measuredRatios[work.id] = clamped
+                        self.readerLayout.invalidateLayout()
+                    }
+                }
+            )
+            return cell
         }
 
-        let work = works[indexPath.item]
-        let cell = collectionView.dequeueReusableCell(
-            withReuseIdentifier: SpotlightWorkCardCell.reuseIdentifier,
-            for: indexPath
-        ) as! SpotlightWorkCardCell
-        cell.configure(
-            entry: work,
-            onTapAuthor: { [weak self] in
-                self?.openAuthor(
-                    work.authorId,
-                    name: work.authorName,
-                    avatarPath: work.avatarPath,
-                    avatarUrl: work.avatarUrl
-                )
-            },
-            onImageAspectResolved: { [weak self] ratio in
-                guard let self, ratio.isFinite, ratio > 0.2 else { return }
-                let clamped = min(max(ratio, 0.45), 2.4)
-                let old = self.measuredRatios[work.id]
-                if old == nil || abs((old ?? 1) - clamped) > 0.04 {
-                    self.measuredRatios[work.id] = clamped
-                    self.readerLayout.invalidateLayout()
-                }
-            }
-        )
-        return cell
+        let displayItem = collectionDisplayItems[indexPath.item]
+        switch displayItem {
+        case .heading(let text):
+            let cell = collectionView.dequeueReusableCell(
+                withReuseIdentifier: SpotlightCollectionSectionHeaderCell.reuseIdentifier,
+                for: indexPath
+            ) as! SpotlightCollectionSectionHeaderCell
+            cell.configure(title: text, accentColor: currentCategoryStyle.accentColor)
+            return cell
+        case .article(let entry):
+            let cell = collectionView.dequeueReusableCell(
+                withReuseIdentifier: SpotlightCollectionCardCell.reuseIdentifier,
+                for: indexPath
+            ) as! SpotlightCollectionCardCell
+            cell.configure(with: entry)
+            return cell
+        }
     }
 
     func waterfallLayout(_ layout: WaterfallLayout, columnCountForSection section: Int) -> Int {
@@ -1723,11 +1716,13 @@ final class SpotlightArticleViewController: UIViewController,
             return SpotlightIssueHeaderCell.exactHeight(
                 totalWidth: max(320, collectionView.bounds.width),
                 spotlight: spotlight,
+                categoryStyle: currentCategoryStyle,
                 displayHeadline: effectiveHeadline(),
                 displaySubtitle: effectiveSubtitle(),
                 descriptionText: effectiveDescription(),
                 tags: articleTags,
                 tagDisplayMap: activeTagDisplayMap,
+                workCount: isInterview ? interviewBlocks.filter { $0.type == "pixiv_illust" }.count : works.count,
                 collectionCount: isInterview ? 0 : collectionArticles.count,
                 isInterview: isInterview,
                 isLoading: isLoading,
@@ -1834,19 +1829,19 @@ final class SpotlightArticleViewController: UIViewController,
             }
         }
         if indexPath.section == 1 {
-            guard collectionDisplayItems.indices.contains(indexPath.item) else { return 220 }
-            switch collectionDisplayItems[indexPath.item] {
-            case .heading:
-                return 34
-            case .article(let entry):
-                return SpotlightCollectionCardCell.preferredHeight(forWidth: width, entry: entry)
-            }
+            guard works.indices.contains(indexPath.item) else { return 300 }
+            let entry = works[indexPath.item]
+            let ratio = measuredRatios[entry.id]
+                ?? min(max(CGFloat(entry.resolvedHeight) / CGFloat(entry.resolvedWidth), 0.55), 1.85)
+            return SpotlightWorkCardCell.preferredHeight(forWidth: width, aspectRatio: ratio)
         }
-        guard works.indices.contains(indexPath.item) else { return 300 }
-        let entry = works[indexPath.item]
-        let ratio = measuredRatios[entry.id]
-            ?? min(max(CGFloat(entry.resolvedHeight) / CGFloat(entry.resolvedWidth), 0.55), 1.85)
-        return SpotlightWorkCardCell.preferredHeight(forWidth: width, aspectRatio: ratio)
+        guard collectionDisplayItems.indices.contains(indexPath.item) else { return 220 }
+        switch collectionDisplayItems[indexPath.item] {
+        case .heading:
+            return 34
+        case .article(let entry):
+            return SpotlightCollectionCardCell.preferredHeight(forWidth: width, entry: entry)
+        }
     }
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
@@ -1904,39 +1899,40 @@ final class SpotlightArticleViewController: UIViewController,
         }
 
         if indexPath.section == 1 {
-            guard collectionDisplayItems.indices.contains(indexPath.item),
-                  case .article(let entry) = collectionDisplayItems[indexPath.item] else {
-                return
+            guard works.indices.contains(indexPath.item) else { return }
+            let cards = works.map { work in
+                work.asCardItem(measuredRatio: measuredRatios[work.id])
             }
-            PixAPHaptics.selection()
-            let childItem = entry.asSpotlightItem()
-            let childReader = SpotlightArticleViewController(spotlight: childItem)
-            childReader.modalPresentationStyle = .fullScreen
-            let options = childReader.makeZoomOptions()
-            childReader.preferredTransition = .zoom(options: options) { [weak self] _ in
-                self?.sourceCollectionCoverView(forSpotlightID: childItem.id)
+            let pager = ArtworkPagerViewController(
+                items: cards,
+                initialIndex: indexPath.item,
+                nsfwMode: nsfwMode,
+                zoomSource: self
+            )
+            pager.modalPresentationStyle = .fullScreen
+            let options = pager.makeZoomOptions()
+            pager.preferredTransition = .zoom(options: options) { [weak self, weak pager] _ in
+                guard let self, let pager else { return nil }
+                return self.sourceImageView(forArtworkID: pager.currentArtworkID)
             }
-            present(childReader, animated: true)
+            present(pager, animated: true)
             return
         }
 
-        guard indexPath.section == 2, works.indices.contains(indexPath.item) else { return }
-        let cards = works.map { work in
-            work.asCardItem(measuredRatio: measuredRatios[work.id])
+        guard indexPath.section == 2,
+              collectionDisplayItems.indices.contains(indexPath.item),
+              case .article(let entry) = collectionDisplayItems[indexPath.item] else {
+            return
         }
-        let pager = ArtworkPagerViewController(
-            items: cards,
-            initialIndex: indexPath.item,
-            nsfwMode: nsfwMode,
-            zoomSource: self
-        )
-        pager.modalPresentationStyle = .fullScreen
-        let options = pager.makeZoomOptions()
-        pager.preferredTransition = .zoom(options: options) { [weak self, weak pager] _ in
-            guard let self, let pager else { return nil }
-            return self.sourceImageView(forArtworkID: pager.currentArtworkID)
+        PixAPHaptics.selection()
+        let childItem = entry.asSpotlightItem()
+        let childReader = SpotlightArticleViewController(spotlight: childItem)
+        childReader.modalPresentationStyle = .fullScreen
+        let options = childReader.makeZoomOptions()
+        childReader.preferredTransition = .zoom(options: options) { [weak self] _ in
+            self?.sourceCollectionCoverView(forSpotlightID: childItem.id)
         }
-        present(pager, animated: true)
+        present(childReader, animated: true)
     }
 
     private func sourceCollectionCoverView(forSpotlightID id: Int) -> UIView? {
@@ -1956,7 +1952,7 @@ final class SpotlightArticleViewController: UIViewController,
             if case .article(let entry) = item { return entry.id == id }
             return false
         }) else { return nil }
-        let indexPath = IndexPath(item: idx, section: 1)
+        let indexPath = IndexPath(item: idx, section: 2)
         if let cell = collectionView.cellForItem(at: indexPath) as? SpotlightCollectionCardCell {
             return cell.transitionImageView
         }
@@ -1981,7 +1977,7 @@ final class SpotlightArticleViewController: UIViewController,
             return (collectionView.cellForItem(at: indexPath) as? SpotlightWorkCardCell)?.transitionImageView
         }
         guard let idx = works.firstIndex(where: { $0.id == id }) else { return nil }
-        let indexPath = IndexPath(item: idx, section: 2)
+        let indexPath = IndexPath(item: idx, section: 1)
         if let cell = collectionView.cellForItem(at: indexPath) as? SpotlightWorkCardCell {
             return cell.transitionImageView
         }

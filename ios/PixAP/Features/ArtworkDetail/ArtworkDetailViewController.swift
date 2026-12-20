@@ -688,12 +688,20 @@ final class ArtworkDetailViewController: UIViewController,
     func resolvedContainerSize() -> CGSize {
         if view.bounds.width > 10 && view.bounds.height > 10 { return view.bounds.size }
         if let winSize = view.window?.bounds.size, winSize.width > 10 && winSize.height > 10 { return winSize }
+        #if targetEnvironment(macCatalyst)
+        if let preferredMacSize = PixAPPlatformCapabilities.macPreferredWindowSize(for: self),
+           preferredMacSize.width > 10 && preferredMacSize.height > 10 {
+            return preferredMacSize
+        }
+        return CGSize(width: 1200, height: 840)
+        #else
         if let sceneSize = UIApplication.shared.connectedScenes
             .compactMap({ $0 as? UIWindowScene })
             .first?.screen.bounds.size, sceneSize.width > 10 && sceneSize.height > 10 {
             return sceneSize
         }
         return UIDevice.current.isPadOrMac ? CGSize(width: 1024, height: 1366) : CGSize(width: 390, height: 844)
+        #endif
     }
 
     // 用户决策：
@@ -715,9 +723,9 @@ final class ArtworkDetailViewController: UIViewController,
         let isLandscape = size.width > size.height
         let settings = PixAPRuntime.shared.settings
         let shouldTwoColumn: Bool
-        if UIDevice.current.isPadOrMac {
-            // 用户决策：iPad 始终横屏双栏；竖屏状态由「竖屏状态作品布局」决定（默认双栏）。
-            shouldTwoColumn = (isLandscape || settings.padPortraitTwoColumn) && size.width >= 680
+        if UIDevice.current.isPadOrMac(for: size) {
+            // 用户决策：iPad 与 iPhone Duo 全屏内屏横屏始终双栏；竖屏由「竖屏状态作品布局」决定（默认双栏，兼容内屏竖屏 669pt）。
+            shouldTwoColumn = (isLandscape || settings.padPortraitTwoColumn) && size.width >= 640
         } else {
             // 用户决策：iPhone 竖屏始终单栏；开启「允许横屏浏览」后横屏为双栏。
             shouldTwoColumn = isLandscape && settings.allowPhoneLandscape
@@ -975,6 +983,17 @@ final class ArtworkDetailViewController: UIViewController,
         backButton.addTarget(self, action: #selector(handleBack), for: .touchUpInside)
         let longBack = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPressBack(_:)))
         backButton.addGestureRecognizer(longBack)
+        #if targetEnvironment(macCatalyst)
+        backButton.showsMenuAsPrimaryAction = false
+        backButton.menu = UIMenu(title: "", children: [
+            UIAction(
+                title: l10n("back_to_home", fallback: "返回首页"),
+                image: UIImage(systemName: "house")
+            ) { [weak self] _ in
+                self?.onDismissToHome()
+            },
+        ])
+        #endif
 
         configureTopCircleButton(jumpButton, symbol: "chevron.down", label: l10n("artwork_info", fallback: "作品简介"))
         jumpButton.addTarget(self, action: #selector(handleQuickJumpTap), for: .touchUpInside)
@@ -1239,7 +1258,24 @@ final class ArtworkDetailViewController: UIViewController,
         // 用户决策：详情页底栏爱心长按直接执行私密收藏并弹出底部轻提示「已私密收藏」。
         configureBottomButton(bookmarkButton, symbol: "heart", label: l10n("bookmark", fallback: "收藏"), action: #selector(handleBookmarkTap))
         bookmarkButton.showsMenuAsPrimaryAction = false
+        #if targetEnvironment(macCatalyst)
+        bookmarkButton.menu = UIMenu(title: "", children: [
+            UIAction(
+                title: l10n("private_bookmark", fallback: "私密收藏"),
+                image: UIImage(systemName: "lock")
+            ) { [weak self] _ in
+                self?.setBookmarked(true, isPrivate: true, showPrivateTip: true)
+            },
+            UIAction(
+                title: l10n("edit_bookmark_tags", fallback: "编辑收藏与标签"),
+                image: UIImage(systemName: "tag")
+            ) { [weak self] _ in
+                self?.presentBookmarkTagEditor()
+            },
+        ])
+        #else
         bookmarkButton.menu = nil
+        #endif
         let heartLongPress = UILongPressGestureRecognizer(target: self, action: #selector(handleBookmarkLongPress(_:)))
         heartLongPress.minimumPressDuration = 0.4
         bookmarkButton.addGestureRecognizer(heartLongPress)
@@ -2254,6 +2290,47 @@ final class ArtworkDetailViewController: UIViewController,
                 return
             }
 
+            #if targetEnvironment(macCatalyst)
+            if MacFinderSaveManager.shared.hasConfiguredFolder {
+                let pdfData = await Task.detached(priority: .userInitiated) {
+                    try? Data(contentsOf: pdfURL)
+                }.value
+                guard !Task.isCancelled else {
+                    try? FileManager.default.removeItem(at: pdfURL)
+                    return
+                }
+                if let pdfData {
+                    let fileName = pdfURL.lastPathComponent
+                    let handled = MacFinderSaveManager.shared.saveFileDataIfConfigured(
+                        pdfData,
+                        fileName: fileName
+                    ) { [weak self] result in
+                        guard let self else { return }
+                        switch result {
+                        case .success:
+                            NativeHUD.showSuccess(self.l10n("mac_saved_to_finder", fallback: "已保存到访达目录"))
+                        case .failure(let error):
+                            NativeHUD.showError(error.localizedDescription)
+                        }
+                    }
+                    if handled {
+                        try? FileManager.default.removeItem(at: pdfURL)
+                        return
+                    }
+                } else {
+                    try? FileManager.default.removeItem(at: pdfURL)
+                    NativeHUD.showError(self.l10n("export_pdf_failed", fallback: "导出 PDF 失败"))
+                    return
+                }
+            }
+            guard self.view.window != nil, !self.isBeingDismissed else {
+                try? FileManager.default.removeItem(at: pdfURL)
+                return
+            }
+            MacFileExportCoordinator.shared.exportFile(at: pdfURL, from: self) {
+                try? FileManager.default.removeItem(at: pdfURL)
+            }
+            #else
             let activity = UIActivityViewController(activityItems: [pdfURL], applicationActivities: nil)
             activity.completionWithItemsHandler = { _, _, _, _ in
                 try? FileManager.default.removeItem(at: pdfURL)
@@ -2276,6 +2353,7 @@ final class ArtworkDetailViewController: UIViewController,
                 }
             }
             self.present(activity, animated: true)
+            #endif
         }
     }
 
@@ -2933,8 +3011,7 @@ final class ArtworkDetailViewController: UIViewController,
         let scheme = resolvedURL.scheme?.lowercased() ?? ""
         if (scheme == "http" || scheme == "https"), !host.isEmpty {
             PixAPHaptics.selection()
-            let safari = SFSafariViewController(url: resolvedURL)
-            present(safari, animated: true)
+            PixAPPlatformCapabilities.openWebURL(resolvedURL, from: self)
         }
     }
 

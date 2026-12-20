@@ -201,6 +201,7 @@ struct NovelSearchResultRootView: View {
                         .foregroundStyle(.secondary)
                     TextField(novelSearchL10n("novel_search_field_placeholder", fallback: "搜索小说"), text: $keyword)
                         .textFieldStyle(.plain)
+                        .macCleanTextField()
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .submitLabel(.search)
@@ -258,6 +259,7 @@ struct NovelSearchResultRootView: View {
                         .frame(height: 34)
                 }
                 .foregroundStyle(filterState.searchAIType == 0 ? Color.primary : Color.accentColor)
+                .macCleanMenuButton()
                 .glassEffect(.regular.interactive(), in: .capsule)
 
                 Menu {
@@ -271,6 +273,7 @@ struct NovelSearchResultRootView: View {
                         .frame(height: 34)
                 }
                 .foregroundStyle(filterState.sort == "date_desc" ? Color.primary : Color.accentColor)
+                .macCleanMenuButton()
                 .glassEffect(.regular.interactive(), in: .capsule)
 
                 Menu {
@@ -285,6 +288,7 @@ struct NovelSearchResultRootView: View {
                         .frame(height: 34)
                 }
                 .foregroundStyle(filterState.searchTarget == "partial_match_for_tags" ? Color.primary : Color.accentColor)
+                .macCleanMenuButton()
                 .glassEffect(.regular.interactive(), in: .capsule)
 
                 Menu {
@@ -300,6 +304,7 @@ struct NovelSearchResultRootView: View {
                         .frame(height: 34)
                 }
                 .foregroundStyle(filterState.starValue == 0 ? Color.primary : Color.accentColor)
+                .macCleanMenuButton()
                 .glassEffect(.regular.interactive(), in: .capsule)
 
                 Menu {
@@ -316,6 +321,7 @@ struct NovelSearchResultRootView: View {
                         .frame(height: 34)
                 }
                 .foregroundStyle(filterState.datePreset == "none" ? Color.primary : Color.accentColor)
+                .macCleanMenuButton()
                 .glassEffect(.regular.interactive(), in: .capsule)
 
                 Menu {
@@ -338,6 +344,7 @@ struct NovelSearchResultRootView: View {
                         .frame(width: 34, height: 34)
                 }
                 .foregroundStyle(filterState.activeFilterCount(includesUgoira: false) > 0 ? Color.accentColor : Color.primary)
+                .macCleanMenuButton()
                 .glassEffect(.regular.interactive(), in: .circle)
             }
             .padding(.horizontal, 12)

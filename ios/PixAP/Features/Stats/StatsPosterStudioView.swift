@@ -94,7 +94,7 @@ struct StatsPosterStudioView: View {
 
     private var language: AppLanguage { viewModel.language }
 
-    private func l10n(_ key: String, _ fallback: String) -> String {
+    func l10n(_ key: String, _ fallback: String) -> String {
         StatsFormatters.l10n(key, language: language, fallback: fallback)
     }
 
@@ -284,7 +284,7 @@ struct StatsPosterStudioView: View {
                             Image(systemName: "arrow.down.to.line")
                                 .font(.subheadline.weight(.semibold))
                         }
-                        Text(l10n("stats_poster_save_photos", "保存到相册"))
+                        Text(macSavePosterButtonTitle)
                             .font(.subheadline.weight(.semibold))
                     }
                     .frame(maxWidth: .infinity)
@@ -469,21 +469,21 @@ struct StatsPosterStudioView: View {
             // Yield one frame so SwiftUI presents the loading spinner before synchronous @3x rendering.
             await Task.yield()
             guard let image = renderHighResPosterImage() else {
-                activeExportAction = nil
-                NativeHUD.showError(l10n("save_failed", "保存失败"))
-                return
+                activeExportAction = nil; NativeHUD.showError(l10n("save_failed", "保存失败")); return
             }
+            if MacFinderSaveManager.shared.saveImageIfConfigured(image, fileName: "PixAP_Stats_\(UUID().uuidString.prefix(8)).png", asPNG: true) { res in
+                self.activeExportAction = nil
+                switch res {
+                case .success: NativeHUD.showSuccess(self.macPosterSavedSuccessMessage)
+                case .failure(let err): NativeHUD.showError(err.localizedDescription)
+                }
+            } { return }
             PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
                 guard status == .authorized || status == .limited else {
-                    Task { @MainActor in
-                        self.activeExportAction = nil
-                        NativeHUD.showError(self.l10n("stats_photos_denied", "请在系统设置中允许访问相册"))
-                    }
+                    Task { @MainActor in self.activeExportAction = nil; NativeHUD.showError(self.l10n("stats_photos_denied", "请在系统设置中允许访问相册")) }
                     return
                 }
-                PHPhotoLibrary.shared().performChanges({
-                    PHAssetChangeRequest.creationRequestForAsset(from: image)
-                }) { success, error in
+                PHPhotoLibrary.shared().performChanges({ PHAssetChangeRequest.creationRequestForAsset(from: image) }) { success, error in
                     Task { @MainActor in
                         self.activeExportAction = nil
                         if success {
@@ -555,7 +555,7 @@ struct StatsPosterRenderableView: View {
     let language: AppLanguage
     var canvasWidth: CGFloat = 390
 
-    private func l10n(_ key: String, _ fallback: String) -> String {
+    func l10n(_ key: String, _ fallback: String) -> String {
         StatsFormatters.l10n(key, language: language, fallback: fallback)
     }
 

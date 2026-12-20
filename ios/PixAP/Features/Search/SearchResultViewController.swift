@@ -123,7 +123,7 @@ final class SearchResultViewController: UIViewController,
     private var mangaRequestToken = 0
     private var mangaAutoFillRemaining = 1
 
-    private var novels: [PixivNovel] = []
+    var novels: [PixivNovel] = []
     private var novelBookmarkInFlightTokens: [Int: UUID] = [:]
     private var novelsNextUrl: String?
     private var isLoadingNovels = false
@@ -133,14 +133,14 @@ final class SearchResultViewController: UIViewController,
     private var novelDatasetResetGeneration = 0
     private var novelAutoFillRemaining = 1
 
-    private var artists: [UserPreviewItem] = []
+    var artists: [UserPreviewItem] = []
     private var artistsNextUrl: String?
     private var isLoadingArtists = false
     private var hasLoadedArtists = false
     private var artistsError: String?
     private var artistRequestToken = 0
 
-    private var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
+    var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
     private var pendingTranslationReload = false
     private var pendingCoreRefetch = false
 
@@ -171,7 +171,7 @@ final class SearchResultViewController: UIViewController,
     private var lastAutoNavigatedURL: String?
     private var lastAutoNavigatedAt: CFTimeInterval = 0
     private weak var standaloneEditAlert: UIAlertController?
-    private weak var standaloneSearchField: UITextField?
+    weak var standaloneSearchField: UITextField?
     private var pendingStandalonePasteAutoJump = false
     private var lastLayoutSafeAreaInsets: UIEdgeInsets = .zero
     private var lastLayoutContainerWidth: CGFloat = 0
@@ -190,17 +190,17 @@ final class SearchResultViewController: UIViewController,
     private let resetButton = UIButton(type: .system)
 
     // Lists
-    private let waterfallLayout = WaterfallLayout()
+    let waterfallLayout = WaterfallLayout()
     private var artworkPrefetcher: ArtworkFeedPrefetcher?
     private lazy var illustCollectionView = UICollectionView(frame: .zero, collectionViewLayout: waterfallLayout)
     private let illustRefresh = UIRefreshControl()
 
     private let novelLayout = UICollectionViewFlowLayout()
-    private lazy var novelCollectionView = UICollectionView(frame: .zero, collectionViewLayout: novelLayout)
+    lazy var novelCollectionView = UICollectionView(frame: .zero, collectionViewLayout: novelLayout)
     private let novelRefresh = UIRefreshControl()
 
     private let artistLayout = UICollectionViewFlowLayout()
-    private lazy var artistCollectionView = UICollectionView(frame: .zero, collectionViewLayout: artistLayout)
+    lazy var artistCollectionView = UICollectionView(frame: .zero, collectionViewLayout: artistLayout)
     private let artistRefresh = UIRefreshControl()
 
     private let loadingIndicator = UIActivityIndicatorView(style: .large)
@@ -308,7 +308,7 @@ final class SearchResultViewController: UIViewController,
         }
     }
 
-    private func liveDisplayConfig() -> FeedDisplayConfig {
+    func liveDisplayConfig() -> FeedDisplayConfig {
         let size = (isViewLoaded && view.bounds.width > 1 && view.bounds.height > 1)
             ? view.bounds.size
             : view.window?.bounds.size
@@ -385,7 +385,7 @@ final class SearchResultViewController: UIViewController,
     }
 
     override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
+        super.viewDidLayoutSubviews(); macSyncLayoutSizeIfNeeded()
         applyLayoutMetrics()
         updateFloatingChromeForActiveScrollView(animated: false)
     }
@@ -1324,7 +1324,7 @@ final class SearchResultViewController: UIViewController,
 
     // MARK: - Actions
 
-    @objc private func handleBack() {
+    @objc func handleBack() {
         if let nav = navigationController, nav.viewControllers.count > 1 {
             nav.popViewController(animated: true)
         } else {
@@ -1616,7 +1616,7 @@ final class SearchResultViewController: UIViewController,
         let host = UIHostingController(rootView: sheet)
         // 用户决策：iPad 搜索结果筛选弹窗使用实色分组底色，避免 Liquid Glass formSheet 过于透明影响可读性。
         host.view.backgroundColor = .pixapGroupedBackground
-        host.modalPresentationStyle = isPad ? .formSheet : .pageSheet
+        host.modalPresentationStyle = isPad ? .formSheet : .pageSheet; host.applyMacPreferredSheetSize(width: 480, height: 500)
         if let spc = host.sheetPresentationController {
             spc.detents = [.medium(), .large()]
             spc.prefersGrabberVisible = true
@@ -1640,7 +1640,7 @@ final class SearchResultViewController: UIViewController,
         let host = UIHostingController(rootView: sheet)
         // 用户决策：iPad 搜索结果筛选弹窗使用实色分组底色，避免 Liquid Glass formSheet 过于透明影响可读性。
         host.view.backgroundColor = .pixapGroupedBackground
-        host.modalPresentationStyle = isPad ? .formSheet : .pageSheet
+        host.modalPresentationStyle = isPad ? .formSheet : .pageSheet; host.applyMacPreferredSheetSize(width: 480, height: 500)
         if let spc = host.sheetPresentationController {
             spc.detents = [.medium(), .large()]
             spc.prefersGrabberVisible = true
@@ -2418,6 +2418,7 @@ final class SearchResultViewController: UIViewController,
         contextMenuConfigurationForItemAt indexPath: IndexPath,
         point: CGPoint
     ) -> UIContextMenuConfiguration? {
+        if let macMenu = macContextMenuConfiguration(for: collectionView, at: indexPath) { return macMenu }
         let list = displayedArtworks
         guard collectionView === illustCollectionView, list.indices.contains(indexPath.item) else { return nil }
         let item = list[indexPath.item]
@@ -2613,7 +2614,7 @@ final class SearchResultViewController: UIViewController,
         }
     }
 
-    private func openNovelReader(_ novel: PixivNovel) {
+    func openNovelReader(_ novel: PixivNovel) {
         let vc = NovelReaderViewController(novelId: novel.id, preloadedNovel: novel, allowAI: filterState.searchAIType != 1)
         let nav = UINavigationController(rootViewController: vc)
         nav.setNavigationBarHidden(true, animated: false)
@@ -2642,7 +2643,7 @@ final class SearchResultViewController: UIViewController,
         updateStatusViews()
     }
 
-    private func openArtistProfile(_ artist: UserPreviewItem) {
+    func openArtistProfile(_ artist: UserPreviewItem) {
         let profileVC = UserProfileViewController(
             userId: artist.id,
             initialName: artist.name,

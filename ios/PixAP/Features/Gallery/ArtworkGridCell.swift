@@ -166,6 +166,11 @@ final class ArtworkGridCell: UICollectionViewCell {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        let targetCornerRadius: CGFloat = UIDevice.current.isPadOrMac ? 18 : 14
+        if contentView.layer.cornerRadius != targetCornerRadius {
+            contentView.layer.cornerRadius = targetCornerRadius
+            lastShadowBounds = .zero
+        }
         let badgeH = badgeEffectView.bounds.height
         if abs(badgeH - lastBadgeHeight) > 0.5 {
             lastBadgeHeight = badgeH
@@ -506,6 +511,9 @@ final class ArtworkGridCell: UICollectionViewCell {
         let heartLongPress = UILongPressGestureRecognizer(target: self, action: #selector(handleBookmarkLongPress(_:)))
         heartLongPress.minimumPressDuration = 0.4
         bookmarkButton.addGestureRecognizer(heartLongPress)
+        #if targetEnvironment(macCatalyst)
+        updateMacBookmarkContextMenu()
+        #endif
         infoContainer.addSubview(bookmarkButton)
 
         buildBadges()
@@ -624,7 +632,24 @@ final class ArtworkGridCell: UICollectionViewCell {
         bookmarkButton.accessibilityLabel = bookmarked
             ? PixAPL10n.text("unbookmark", language: lang, fallback: "取消收藏")
             : PixAPL10n.text("bookmark", language: lang, fallback: "收藏")
+        #if targetEnvironment(macCatalyst)
+        updateMacBookmarkContextMenu()
+        #endif
     }
+
+    #if targetEnvironment(macCatalyst)
+    private func updateMacBookmarkContextMenu() {
+        let lang = PixAPRuntime.shared.settings.language
+        let privateAction = UIAction(
+            title: PixAPL10n.text("private_bookmark", language: lang, fallback: "私密收藏"),
+            image: UIImage(systemName: "lock")
+        ) { [weak self] _ in
+            self?.onPrivateBookmark?()
+        }
+        bookmarkButton.menu = UIMenu(title: "", children: [privateAction])
+        bookmarkButton.showsMenuAsPrimaryAction = false
+    }
+    #endif
 
     /// Lightweight in-place bookmark state update that avoids triggering
     /// `prepareForReuse()`, image reloading, or title translation cancellation.

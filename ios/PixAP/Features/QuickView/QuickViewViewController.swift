@@ -21,7 +21,7 @@ final class QuickViewViewController: UIViewController,
     WaterfallLayoutDelegate,
     ArtworkZoomSourceProviding
 {
-    private enum SubTab: Int, CaseIterable {
+    enum SubTab: Int, CaseIterable {
         case bookmark = 0
         case activity = 1
         case watchlist = 2
@@ -94,22 +94,22 @@ final class QuickViewViewController: UIViewController,
     }
 
     // Tab & Filter state
-    private var currentTab: SubTab = .bookmark
+    var currentTab: SubTab = .bookmark
     private var filterIndices: [SubTab: Int] = [.bookmark: 0, .activity: 0, .watchlist: 0, .following: 0]
     private var selectedBookmarkTag: String?
     private var bookmarkTags: [PixivBookmarkTag] = []
     private var bookmarkTagsGeneration = 0
 
     // Per-tab data caches
-    private var loggedIn = true
+    var loggedIn = true
     private var bookmarkItems: [ArtworkCardItem] = []
     private var bookmarkNextUrl: String?
     private var activityItems: [ArtworkCardItem] = []
     private var activityNextUrl: String?
-    private var watchlistItems: [WatchlistSeriesItem] = []
+    var watchlistItems: [WatchlistSeriesItem] = []
     private var watchlistNextUrl: String?
     private var watchlistNsfwBySeriesId: [Int: Bool] = [:]
-    private var followingItems: [UserPreviewItem] = []
+    var followingItems: [UserPreviewItem] = []
     private var followingNextUrl: String?
     private var loadedTabs: Set<SubTab> = []
     private var loadingTabs: Set<SubTab> = []
@@ -259,14 +259,14 @@ final class QuickViewViewController: UIViewController,
     // Lists
     private let waterfallLayout = WaterfallLayout()
     private lazy var artworkCollectionView = UICollectionView(frame: .zero, collectionViewLayout: waterfallLayout)
-    private let artworkRefresh = UIRefreshControl()
+    let artworkRefresh = UIRefreshControl()
     private var directDownloadLongPressHandler: ArtworkCardDirectDownloadLongPressHandler?
     private var subTabSwipeCoordinator: SubTabHorizontalSwipeCoordinator?
     private var bookmarkSync = FeedBookmarkSyncTracker()
 
     private let listLayout = UICollectionViewFlowLayout()
-    private lazy var listCollectionView = UICollectionView(frame: .zero, collectionViewLayout: listLayout)
-    private let listRefresh = UIRefreshControl()
+    lazy var listCollectionView = UICollectionView(frame: .zero, collectionViewLayout: listLayout)
+    let listRefresh = UIRefreshControl()
 
     // Status & Guest UI
     private let loadingIndicator = UIActivityIndicatorView(style: .medium)
@@ -278,9 +278,7 @@ final class QuickViewViewController: UIViewController,
     private let guestLoginButton = UIButton(type: .system)
     private var tabErrors: [SubTab: String] = [:]
 
-    private var isPad: Bool {
-        UIDevice.current.isPadOrMac && view.bounds.width >= 600
-    }
+    private var isPad: Bool { UIDevice.current.isPadOrMac(for: view.bounds.size) && view.bounds.width >= 600 }
 
     private var activeArtworks: [ArtworkCardItem] {
         currentTab == .activity ? activityItems : bookmarkItems
@@ -467,6 +465,7 @@ final class QuickViewViewController: UIViewController,
         if boundsChanged {
             listLayout.invalidateLayout()
             syncFilterScrollAnchor(for: activeScrollView)
+            if isPad && isFilterBarHidden && currentTab.hasFilterBar { setFilterBarHidden(false, animated: false, forceApply: true) }
         }
     }
 
@@ -934,7 +933,7 @@ final class QuickViewViewController: UIViewController,
     // iPhone 上滑浏览内容时平滑自动隐藏筛选栏，轻微下滑、位于/回到顶部或切换分栏时重新浮现；iPad / Mac 始终常显不动态隐藏。
     private func setFilterBarHidden(_ hidden: Bool, animated: Bool, forceApply: Bool = false) {
         guard !currentTab.filterTitles.isEmpty else { return }
-        let effectiveHidden = UIDevice.current.isPadOrMac ? false : hidden
+        let effectiveHidden = isPad ? false : hidden
         guard forceApply || effectiveHidden != isFilterBarHidden else { return }
         isFilterBarHidden = effectiveHidden
         filterBarAnimationToken += 1
@@ -995,7 +994,7 @@ final class QuickViewViewController: UIViewController,
     }
 
     private func updateFilterBarForScroll(_ scrollView: UIScrollView) {
-        guard !UIDevice.current.isPadOrMac,
+        guard !isPad,
               scrollFilterUpdateSuppressionDepth == 0,
               loggedIn,
               currentTab.hasFilterBar,
@@ -1273,7 +1272,7 @@ final class QuickViewViewController: UIViewController,
         fetch(tab: currentTab, reset: true, force: true)
     }
 
-    @objc private func handleRefresh() {
+    @objc func handleRefresh() {
         fetch(tab: currentTab, reset: true, force: true)
         if currentTab == .bookmark {
             fetchBookmarkTags()
@@ -1748,7 +1747,7 @@ final class QuickViewViewController: UIViewController,
         contextMenuConfigurationForItemAt indexPath: IndexPath,
         point: CGPoint
     ) -> UIContextMenuConfiguration? {
-        guard collectionView === artworkCollectionView else { return nil }
+        guard collectionView === artworkCollectionView else { return macListContextMenuConfiguration(for: collectionView, at: indexPath) }
         let items = activeArtworks
         guard items.indices.contains(indexPath.item) else { return nil }
         let item = items[indexPath.item]
@@ -1931,7 +1930,7 @@ final class QuickViewViewController: UIViewController,
         }
     }
 
-    private func openArtistProfile(_ artist: UserPreviewItem) {
+    func openArtistProfile(_ artist: UserPreviewItem) {
         let profileVC = UserProfileViewController(
             userId: artist.id,
             initialName: artist.name,

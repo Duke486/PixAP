@@ -58,7 +58,7 @@ final class ArtworkZoomViewController: UIViewController,
         }
     }
 
-    private let pages: [ArtworkDetailPayload.PageImage]
+    let pages: [ArtworkDetailPayload.PageImage]
     var currentIndex: Int
     /// Exposes the currently viewed page index so `.zoom` dismissal can return directly
     /// to the page the user swiped to inside the full-screen viewer.
@@ -78,7 +78,7 @@ final class ArtworkZoomViewController: UIViewController,
     let isUgoira: Bool
     private let isManga: Bool
     private let translationContext: TranslationContext
-    private let callbacks: Callbacks
+    let callbacks: Callbacks
 
     let pageVC: UIPageViewController
     private var pullDownPan: UIPanGestureRecognizer?
@@ -89,7 +89,7 @@ final class ArtworkZoomViewController: UIViewController,
     private var settingsObserver: NSObjectProtocol?
     private var translationObserver: NSObjectProtocol?
     let topBar = UIView()
-    private let closeButton = UIButton(type: .system)
+    let closeButton = UIButton(type: .system)
     private let pagePill = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let pageLabel = UILabel()
     private let hdButton = UIButton(type: .system)
@@ -176,16 +176,19 @@ final class ArtworkZoomViewController: UIViewController,
     let bottomBar = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let bottomStack = UIStackView()
     private let saveButton = UIButton(type: .system)
-    private let bookmarkButton = UIButton(type: .system)
+    let bookmarkButton = UIButton(type: .system)
     private let translateButton = UIButton(type: .system)
     private let shareButton = UIButton(type: .system)
+    #if targetEnvironment(macCatalyst)
+    let macDesktopState = MacZoomDesktopState()
+    #endif
 
     var chromeVisible = true
     override var prefersStatusBarHidden: Bool { !chromeVisible }
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
     override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .fade }
 
-    private var isMangaRTL: Bool {
+    var isMangaRTL: Bool {
         // 用户决策：默认关闭「大图查看漫画时向右翻页」开关；开启后查看多页漫画大图采用右滑进入下一页，且每次打开漫画大图均显示「漫画右滑翻页」轻量提示。
         isManga && pages.count > 1 && PixAPRuntime.shared.settings.mangaZoomRTL
     }
@@ -275,6 +278,11 @@ final class ArtworkZoomViewController: UIViewController,
         if ugoiraIsScrubbing {
             return true
         }
+        #if targetEnvironment(macCatalyst)
+        if macDesktopState.isScrubbingZoomSlider {
+            return true
+        }
+        #endif
         return false
     }
 
@@ -390,6 +398,9 @@ final class ArtworkZoomViewController: UIViewController,
         }
 
         buildTopBar()
+        #if targetEnvironment(macCatalyst)
+        buildMacDesktopControls()
+        #endif
         buildMangaTipPill()
         buildBottomBar()
         buildUgoiraScrubberBar()
@@ -515,12 +526,16 @@ final class ArtworkZoomViewController: UIViewController,
     }
 
     private func installFallbackRightEdgeDismissGesture() {
+        #if targetEnvironment(macCatalyst)
+        return
+        #else
         let rightEdge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleFallbackRightEdgePan(_:)))
         rightEdge.edges = .right
         rightEdge.delegate = self
         rightEdge.isEnabled = PixAPRuntime.shared.settings.artworkRightEdgeBack
         view.addGestureRecognizer(rightEdge)
         fallbackRightEdgePan = rightEdge
+        #endif
     }
 
     // 用户决策：
@@ -528,6 +543,9 @@ final class ArtworkZoomViewController: UIViewController,
     // - 漫画向右翻页模式未到末页：保持左边缘正常向右翻下一页；
     // - 画面中间安全区保持放大拖动看图及到边继续翻页，互不干扰。
     private var canTriggerLeftEdgeDismiss: Bool {
+        #if targetEnvironment(macCatalyst)
+        return false
+        #else
         // Allow interrupting non-interactive `.zoom` presentation spring tails so edge-back works
         // immediately after opening without waiting ~0.8s for the spring tail to finish.
         guard !isBlockingInteractionForComicTranslationGuide,
@@ -542,9 +560,13 @@ final class ArtworkZoomViewController: UIViewController,
             return false
         }
         return true
+        #endif
     }
 
     private var canTriggerRightEdgeDismiss: Bool {
+        #if targetEnvironment(macCatalyst)
+        return false
+        #else
         PixAPRuntime.shared.settings.artworkRightEdgeBack
             && !isBlockingInteractionForComicTranslationGuide
             && presentedViewController == nil
@@ -552,6 +574,7 @@ final class ArtworkZoomViewController: UIViewController,
             && !zoomEdgeDismissDriver.isTransitioning
             && !(transitionCoordinator?.isInteractive == true)
             && !ugoiraIsScrubbing
+        #endif
     }
 
     @objc private func handleZoomEdgeHotZoneGate(_ gate: PixAPZoomEdgeHotZoneGateGesture) {
@@ -586,6 +609,13 @@ final class ArtworkZoomViewController: UIViewController,
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        #if targetEnvironment(macCatalyst)
+        if gestureRecognizer === macDesktopState.scrollWheelGesture {
+            return !isBlockingInteractionForComicTranslationGuide
+                && !macDesktopState.isScrubbingZoomSlider
+                && presentedViewController == nil
+        }
+        #endif
         if gestureRecognizer === zoomEdgeGate, let gate = gestureRecognizer as? PixAPZoomEdgeHotZoneGateGesture {
             guard !isChromeRegionBlocked(at: gate.touchDownLocation) else { return false }
             return gate.matchesInwardDirection(in: view)
@@ -824,6 +854,9 @@ final class ArtworkZoomViewController: UIViewController,
             if wasDismissingChildModal {
                 self?.syncUgoiraPlaybackState()
                 self?.recheckComicTranslationGuideAfterModalDismissal()
+                #if targetEnvironment(macCatalyst)
+                self?.becomeFirstResponder()
+                #endif
             }
         }
     }
@@ -919,6 +952,9 @@ final class ArtworkZoomViewController: UIViewController,
                 )
             )
         }
+        #if targetEnvironment(macCatalyst)
+        appendMacKeyCommands(into: &commands)
+        #endif
         return commands
     }
 
@@ -1033,6 +1069,9 @@ final class ArtworkZoomViewController: UIViewController,
         let heartLongPress = UILongPressGestureRecognizer(target: self, action: #selector(handleBookmarkLongPress(_:)))
         heartLongPress.minimumPressDuration = 0.4
         bookmarkButton.addGestureRecognizer(heartLongPress)
+        #if targetEnvironment(macCatalyst)
+        configureMacBookmarkContextMenu()
+        #endif
         // 用户决策：开启图片翻译功能后，在大图浏览底部工具栏的收藏（爱心）与分享按钮之间展示无对话气泡的纯净「文A」图标入口。
         // 保留单入口直达底栏（不重复堆回右上角菜单）：4 按钮总宽仅 228pt（4×46 + 3×8 + 20），在 375pt 小屏也留有充足余量，且加载菊花/高亮/引导防误触均由 `updateTranslateButtonAppearance()` 统一同步。
         configureActionButton(translateButton, symbol: "translate", label: l10n("ocr_translate_image", fallback: "翻译图片文字"), action: #selector(handleTranslateButtonTap))
@@ -1065,6 +1104,7 @@ final class ArtworkZoomViewController: UIViewController,
         config.baseForegroundColor = .white
         config.contentInsets = .zero
         button.configuration = config
+        button.applyLiquidGlassButtonStyle()
         button.translatesAutoresizingMaskIntoConstraints = false
         button.accessibilityLabel = label
         if let action {
@@ -1184,11 +1224,15 @@ final class ArtworkZoomViewController: UIViewController,
         playCfg.baseForegroundColor = .white
         playCfg.contentInsets = .zero
         ugoiraPlayPauseButton.configuration = playCfg
+        ugoiraPlayPauseButton.applyLiquidGlassButtonStyle()
         ugoiraPlayPauseButton.translatesAutoresizingMaskIntoConstraints = false
         ugoiraPlayPauseButton.accessibilityLabel = l10n("play_pause", fallback: "播放或暂停")
         ugoiraPlayPauseButton.addTarget(self, action: #selector(handleUgoiraTogglePlay), for: .touchUpInside)
 
         ugoiraSlider.translatesAutoresizingMaskIntoConstraints = false
+        #if targetEnvironment(macCatalyst)
+        ugoiraSlider.preferredBehavioralStyle = .pad
+        #endif
         ugoiraSlider.minimumValue = 0
         ugoiraSlider.maximumValue = 1
         ugoiraSlider.value = 0
@@ -1421,7 +1465,7 @@ final class ArtworkZoomViewController: UIViewController,
         fetchAndConfigureUgoiraFrames()
     }
 
-    @objc private func handleUgoiraTogglePlay() {
+    @objc func handleUgoiraTogglePlay() {
         if ugoiraLoadFailed {
             PixAPHaptics.selection()
             fetchAndConfigureUgoiraFrames()
@@ -1499,9 +1543,12 @@ final class ArtworkZoomViewController: UIViewController,
         shareButton.menu = UIMenu(title: "", children: [shareAction, copyAction])
     }
 
-    private func updatePageIndicator() {
+    func updatePageIndicator() {
         pagePill.isHidden = pages.count <= 1
         pageLabel.text = "\(currentIndex + 1) / \(max(1, pages.count))"
+        #if targetEnvironment(macCatalyst)
+        updateMacPageArrowVisibility()
+        #endif
     }
 
     private func updateHDAppearance() {
@@ -1545,6 +1592,9 @@ final class ArtworkZoomViewController: UIViewController,
 
     private func toggleChrome() {
         guard !isBlockingInteractionForComicTranslationGuide else { return }
+        #if targetEnvironment(macCatalyst)
+        becomeFirstResponder()
+        #endif
         chromeVisible.toggle()
         if !chromeVisible {
             dismissMangaTip(animated: true)
@@ -1557,6 +1607,10 @@ final class ArtworkZoomViewController: UIViewController,
         UIView.animate(withDuration: 0.22, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
             self.topBar.alpha = self.chromeVisible ? 1 : 0
             self.bottomBar.alpha = self.chromeVisible ? 1 : 0
+            #if targetEnvironment(macCatalyst)
+            self.macDesktopState.leftPageButton.alpha = self.chromeVisible ? 1 : 0
+            self.macDesktopState.rightPageButton.alpha = self.chromeVisible ? 1 : 0
+            #endif
             if self.isUgoira {
                 self.ugoiraBar.alpha = self.chromeVisible ? 1 : 0
             }
@@ -1566,7 +1620,7 @@ final class ArtworkZoomViewController: UIViewController,
 
     // MARK: - Actions
 
-    @objc private func handleClose() {
+    @objc func handleClose() {
         guard !isBlockingInteractionForComicTranslationGuide else { return }
         dismiss(animated: true)
     }
@@ -1998,7 +2052,7 @@ final class ArtworkZoomViewController: UIViewController,
         }
     }
 
-    private func handleDidMoveToPage(pageChanged: Bool) {
+    func handleDidMoveToPage(pageChanged: Bool) {
         guard pageChanged else { return }
         if isAutoTranslateSessionActive && isAutoTranslateOnSwipeEnabled {
             cancelPrefetchAndOutOfWindowTasks(keepCurrentPage: true)
@@ -2006,6 +2060,9 @@ final class ArtworkZoomViewController: UIViewController,
         } else {
             clearOCROverlay(endAutoSession: true)
         }
+        #if targetEnvironment(macCatalyst)
+        syncMacZoomControlFromCurrentPage()
+        #endif
         onCurrentPageChanged?(currentIndex)
     }
 
@@ -2058,13 +2115,13 @@ final class ArtworkZoomViewController: UIViewController,
         updateBookmarkAppearance()
     }
 
-    @objc private func handleSave() {
+    @objc func handleSave() {
         guard !isBlockingInteractionForComicTranslationGuide else { return }
         PixAPHaptics.impact(.medium)
         callbacks.onSavePage(currentIndex)
     }
 
-    @objc private func handleBookmark() {
+    @objc func handleBookmark() {
         guard !isBlockingInteractionForComicTranslationGuide else { return }
         isBookmarked = callbacks.onToggleBookmark()
         PixAPHaptics.notification(.success)
@@ -2079,8 +2136,12 @@ final class ArtworkZoomViewController: UIViewController,
     }
 
     @objc private func handleBookmarkLongPress(_ gesture: UILongPressGestureRecognizer) {
-        guard gesture.state == .began,
-              !isBlockingInteractionForComicTranslationGuide,
+        guard gesture.state == .began else { return }
+        performPrivateBookmark()
+    }
+
+    func performPrivateBookmark() {
+        guard !isBlockingInteractionForComicTranslationGuide,
               let onPrivateBookmark = callbacks.onPrivateBookmark else { return }
         isBookmarked = true
         updateBookmarkAppearance()
@@ -2175,7 +2236,7 @@ final class ArtworkZoomViewController: UIViewController,
         }
     }
 
-    @objc private func handleLeftArrowKey() {
+    @objc func handleLeftArrowKey() {
         guard !isBlockingInteractionForComicTranslationGuide else { return }
         let targetIndex = isMangaRTL ? (currentIndex + 1) : (currentIndex - 1)
         guard let targetVC = makePageController(at: targetIndex) else { return }
@@ -2186,9 +2247,13 @@ final class ArtworkZoomViewController: UIViewController,
         syncPageScrollEnabledForCurrentZoom()
         updatePageIndicator()
         handleDidMoveToPage(pageChanged: true)
+        #if targetEnvironment(macCatalyst)
+        syncMacZoomControlFromCurrentPage()
+        becomeFirstResponder()
+        #endif
     }
 
-    @objc private func handleRightArrowKey() {
+    @objc func handleRightArrowKey() {
         guard !isBlockingInteractionForComicTranslationGuide else { return }
         let targetIndex = isMangaRTL ? (currentIndex - 1) : (currentIndex + 1)
         guard let targetVC = makePageController(at: targetIndex) else { return }
@@ -2199,11 +2264,15 @@ final class ArtworkZoomViewController: UIViewController,
         syncPageScrollEnabledForCurrentZoom()
         updatePageIndicator()
         handleDidMoveToPage(pageChanged: true)
+        #if targetEnvironment(macCatalyst)
+        syncMacZoomControlFromCurrentPage()
+        becomeFirstResponder()
+        #endif
     }
 
     // MARK: - UIPageViewControllerDataSource & Delegate
 
-    private func makePageController(at index: Int) -> ZoomableImagePageController? {
+    func makePageController(at index: Int) -> ZoomableImagePageController? {
         guard pages.indices.contains(index) else { return nil }
         let initialFrame: UIImage? = (isUgoira && index == 0)
             ? (ugoiraPlayer?.currentFrameImage ?? initialUgoiraImage ?? initialUgoiraImages.first)
@@ -2243,6 +2312,11 @@ final class ArtworkZoomViewController: UIViewController,
         vc.onHorizontalBoundaryStateChanged = { [weak self] in
             self?.syncPageScrollEnabledForCurrentZoom()
         }
+        #if targetEnvironment(macCatalyst)
+        vc.onZoomScaleChanged = { [weak self] scale, maxScale in
+            self?.syncMacZoomControl(scale: scale, maxScale: maxScale)
+        }
+        #endif
         vc.onOCROverlayLayoutDidUpdate = { [weak self] in
             self?.syncComicTranslationGuideLayout()
             self?.recheckComicTranslationGuideAfterImageLoad()
@@ -2295,6 +2369,10 @@ final class ArtworkZoomViewController: UIViewController,
         currentIndex = current.pageIndex
         handleDidMoveToPage(pageChanged: pageChanged)
         updatePageIndicator()
+        #if targetEnvironment(macCatalyst)
+        syncMacZoomControlFromCurrentPage()
+        becomeFirstResponder()
+        #endif
         recheckComicTranslationGuideAfterGestureEnded()
     }
 }
@@ -2885,7 +2963,7 @@ final class ComicTypesetBubbleView: UIView {
 
 // MARK: - Single Zoomable Page
 
-private final class ZoomableImageScrollView: UIScrollView {
+final class ZoomableImageScrollView: UIScrollView {
     private static let boundaryTolerance: CGFloat = 8.0
 
     var shouldYieldEdgePan: (() -> Bool)?
@@ -3000,16 +3078,21 @@ final class ZoomableImagePageController: UIViewController,
     var hasVisualLeftSiblingPage: (() -> Bool)?
     var hasVisualRightSiblingPage: (() -> Bool)?
     var onHorizontalBoundaryStateChanged: (() -> Void)?
+    var onZoomScaleChanged: ((CGFloat, CGFloat) -> Void)?
     var onOCROverlayLayoutDidUpdate: (() -> Void)?
     var onInteractiveGestureEnded: (() -> Void)?
 
-    private let scrollView = ZoomableImageScrollView()
-    private let imageView = UIImageView()
+    let scrollView = ZoomableImageScrollView()
+    let imageView = UIImageView()
     private let ocrOverlayContainer = OCRPassthroughContainerView()
     private var typesetBubbleViews: [ComicTypesetBubbleView] = []
     private var singleTapGesture: UITapGestureRecognizer?
     private var doubleTapGesture: UITapGestureRecognizer?
-    private var isInteractionLockedForGuide = false
+    #if targetEnvironment(macCatalyst)
+    var macDragPanGesture: UIPanGestureRecognizer?
+    var macDragInitialOffset: CGPoint = .zero
+    #endif
+    var isInteractionLockedForGuide = false
     // 用户决策：大图查看器加载进度条显示真实字节下载进度（并在获取到 Content-Length 后呈现精确百分比）。
     private let progressContainer = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let progressStack = UIStackView()
@@ -3026,9 +3109,9 @@ final class ZoomableImagePageController: UIViewController,
     private var hasTargetImage = false
     private var hasFullResolutionImage = false
     private var hasUgoiraFrame = false
-    private var baseFittedSize: CGSize = .zero
+    var baseFittedSize: CGSize = .zero
     private var lastLayoutBoundsSize: CGSize = .zero
-    private var needsLayoutToFitOnZoomReset = false
+    var needsLayoutToFitOnZoomReset = false
     private var lastReportedCanTurnPage: Bool?
 
     var isZoomedIn: Bool { scrollView.zoomScale > 1.05 }
@@ -3107,6 +3190,9 @@ final class ZoomableImagePageController: UIViewController,
         scrollView.showsHorizontalScrollIndicator = false
         scrollView.contentInsetAdjustmentBehavior = .never
         scrollView.panGestureRecognizer.isEnabled = false
+        #if targetEnvironment(macCatalyst)
+        installMacDragPanGesture()
+        #endif
         view.addSubview(scrollView)
 
         imageView.contentMode = .scaleAspectFit
@@ -3190,6 +3276,9 @@ final class ZoomableImagePageController: UIViewController,
             scrollView.pinchGestureRecognizer?.isEnabled = false
             doubleTap.isEnabled = false
             singleTap.isEnabled = false
+            #if targetEnvironment(macCatalyst)
+            macDragPanGesture?.isEnabled = false
+            #endif
         }
 
         if let initialFrame = initialUgoiraFrame {
@@ -3397,6 +3486,9 @@ final class ZoomableImagePageController: UIViewController,
         scrollView.pinchGestureRecognizer?.isEnabled = !locked
         doubleTapGesture?.isEnabled = !locked
         singleTapGesture?.isEnabled = !locked
+        #if targetEnvironment(macCatalyst)
+        macDragPanGesture?.isEnabled = !locked
+        #endif
         if locked {
             scrollView.panGestureRecognizer.isEnabled = false
             if scrollView.isDecelerating {
@@ -3676,9 +3768,13 @@ final class ZoomableImagePageController: UIViewController,
     // 用户决策：大图未放大时保证渲染分辨率至少不低于屏幕分辨率；放大后按需整图加载完整原分辨率，避免拖动时出现瓦片由模糊变清晰。
     private func unzoomedDisplayMaxPixelDimension() -> CGFloat {
         let scale = max(traitCollection.displayScale, 2.0)
+        #if targetEnvironment(macCatalyst)
+        let bounds = macResolvedUnzoomedBounds()
+        #else
         let bounds = view.bounds.width > 20
             ? view.bounds.size
             : (view.window?.bounds.size ?? view.window?.windowScene?.screen.bounds.size ?? CGSize(width: 430, height: 932))
+        #endif
         let screenLongPx = max(bounds.width, bounds.height) * scale
         let screenShortPx = min(bounds.width, bounds.height) * scale
         let baseMaxPx = min(3072, max(2048, ceil(screenLongPx * 1.15)))
@@ -3722,7 +3818,7 @@ final class ZoomableImagePageController: UIViewController,
         return decodedLongPx < (bucketCeiling - 16) || decodedLongPx > (bucketCeiling + 16)
     }
 
-    private func upgradeToFullResolutionIfNeeded() {
+    func upgradeToFullResolutionIfNeeded() {
         NativeArtworkImageLoader.shared.cancel(downgradeToken)
         downgradeToken = nil
         guard !isUgoiraMode, !hasUgoiraFrame, hasTargetImage, !hasFullResolutionImage, fullResToken == nil else {
@@ -3968,7 +4064,7 @@ final class ZoomableImagePageController: UIViewController,
         syncZoomAndPagingState()
     }
 
-    private func syncZoomAndPagingState() {
+    func syncZoomAndPagingState() {
         guard isViewLoaded else { return }
         // Disable the inner scroll view's pan recognizer completely at 1.0x so `UIPageViewController`
         // receives every unzoomed flick with zero delay and full native velocity.
@@ -3981,9 +4077,10 @@ final class ZoomableImagePageController: UIViewController,
             lastReportedCanTurnPage = canTurn
             onHorizontalBoundaryStateChanged?()
         }
+        onZoomScaleChanged?(scrollView.zoomScale, scrollView.maximumZoomScale)
     }
 
-    private var currentCoverScale: CGFloat {
+    var currentCoverScale: CGFloat {
         let boundsSize = scrollView.bounds.size
         guard boundsSize.width > 0, boundsSize.height > 0 else { return 1.0 }
         let fitted = (baseFittedSize.width > 0 && baseFittedSize.height > 0)
@@ -3993,7 +4090,7 @@ final class ZoomableImagePageController: UIViewController,
         return max(boundsSize.width / fitted.width, boundsSize.height / fitted.height)
     }
 
-    private func centerImage() {
+    func centerImage() {
         let boundsSize = scrollView.bounds.size
         var frameToCenter = imageView.frame
         frameToCenter.origin.x = frameToCenter.width < boundsSize.width
@@ -4003,7 +4100,7 @@ final class ZoomableImagePageController: UIViewController,
         imageView.frame = frameToCenter
     }
 
-    private func applyPendingLayoutToFitOnZoomReset() {
+    func applyPendingLayoutToFitOnZoomReset() {
         needsLayoutToFitOnZoomReset = false
         if abs(scrollView.zoomScale - scrollView.minimumZoomScale) > 0.0001 {
             scrollView.zoomScale = scrollView.minimumZoomScale

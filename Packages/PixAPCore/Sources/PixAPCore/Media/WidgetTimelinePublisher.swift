@@ -47,6 +47,7 @@ public actor WidgetTimelinePublisher {
         self.lastAppliedHideAI = settings.banAIIllust || settings.aiFilterRule != .show
         self.lastAppliedWidgetType = settings.widgetIllustType
         self.lastPurgedForPolicy = nil
+        #if !targetEnvironment(macCatalyst)
         self.settingsObserver = NotificationCenter.default.addObserver(
             forName: .pixapSettingsDidChange,
             object: settings,
@@ -59,6 +60,7 @@ public actor WidgetTimelinePublisher {
                 _ = await self.reconcileWithCurrentSettings()
             }
         }
+        #endif
     }
 
     deinit {
@@ -112,6 +114,9 @@ public actor WidgetTimelinePublisher {
         illusts: [PixivIllust],
         expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil
     ) async {
+        #if targetEnvironment(macCatalyst)
+        return
+        #endif
         guard !settings.isDemoMode, isScopeStillValid(expectedScope) else { return }
         if pendingFilterPurge {
             guard await reconcileWithCurrentSettings() else { return }
@@ -352,6 +357,9 @@ public actor WidgetTimelinePublisher {
     /// purging stale items immediately whenever NSFW, spoiler, or AI filtering tightens.
     @discardableResult
     public func reconcileWithCurrentSettings() async -> Bool {
+        #if targetEnvironment(macCatalyst)
+        return true
+        #endif
         guard !settings.isDemoMode else { return true }
         let newPolicy = settings.widgetNsfwPolicy
         let newHideSpoiler = settings.spoilerFilterRule != .show
@@ -394,6 +402,9 @@ public actor WidgetTimelinePublisher {
     /// Purges cached widget artworks immediately when the user tightens `widgetNsfwPolicy`
     /// so disallowed NSFW items vanish from the Home Screen without waiting for the next feed load.
     public func handleNsfwPolicyChanged(from oldPolicy: WidgetNsfwPolicy, to newPolicy: WidgetNsfwPolicy) async {
+        #if targetEnvironment(macCatalyst)
+        return
+        #endif
         guard !settings.isDemoMode else { return }
         if Self.isPolicyTightened(from: oldPolicy, to: newPolicy) {
             if lastAppliedWidgetPolicy == newPolicy && lastPurgedForPolicy == newPolicy {
@@ -411,6 +422,9 @@ public actor WidgetTimelinePublisher {
     /// Invalidates in-flight widget publishes and purges all cached widget feeds (called on cache clear).
     @discardableResult
     public func purgeAll() async -> Bool {
+        #if targetEnvironment(macCatalyst)
+        return true
+        #endif
         publishEpoch &+= 1
         fullPurgeEpoch &+= 1
         let targetEpoch = publishEpoch
@@ -441,6 +455,9 @@ public actor WidgetTimelinePublisher {
     public func handleAccountDidChange(
         newScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil
     ) async -> Bool {
+        #if targetEnvironment(macCatalyst)
+        return true
+        #endif
         guard !settings.isDemoMode else { return true }
         let resolvedScope = newScope ?? auth?.activeScopeSnapshot
         if let prev = lastConfirmedAccountScope,
@@ -485,10 +502,12 @@ public actor WidgetTimelinePublisher {
     }
 
     private func reloadWidgetTimelines(selectedSourceType: String) {
+        #if !targetEnvironment(macCatalyst)
         guard !settings.isDemoMode else { return }
         settings.appGroupDefaults?.set(selectedSourceType, forKey: "widget_illust_type")
         #if canImport(WidgetKit)
         WidgetCenter.shared.reloadTimelines(ofKind: "Tinker")
+        #endif
         #endif
     }
 

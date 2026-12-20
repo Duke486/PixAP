@@ -38,10 +38,14 @@ struct SpotlightCategoryStyle {
         isCollection: Bool = false,
         hasInterviewQA: Bool = false
     ) -> SpotlightCategoryStyle {
-        resolve(
+        let mergedTitle = [item.title, item.pureTitle]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        return resolve(
             category: item.category,
             subcategoryLabel: item.subcategoryLabel,
-            title: item.title,
+            title: mergedTitle,
             isCollection: isCollection,
             hasInterviewQA: hasInterviewQA
         )
@@ -115,20 +119,23 @@ struct SpotlightCategoryStyle {
             )
         }
 
-        // 4) Collection / 特辑合集
+        // 4) Collection / 合集
+        // Note: Pixiv API publishes roundup/collection articles under `subcategory_label = "插画"`,
+        // so once classified as `.collection`, always surface the concise "合集" badge instead of `labelOr(...)`.
         if isCollection
-            || combined.contains("合集") || combined.contains("汇总") || combined.contains("彙總")
-            || combined.contains("まとめ") || combined.contains("collection") || combined.contains("roundup")
-            || titleRaw.contains("特辑合集") {
+            || PixivisionClient.isCollectionSpotlightTitle(titleRaw)
+            || combined.contains("合集") || combined.contains("合辑") || combined.contains("合輯")
+            || combined.contains("汇总") || combined.contains("彙總")
+            || combined.contains("まとめ") || combined.contains("모음")
+            || combined.contains("collection") || combined.contains("roundup") {
             let violet = UIColor { traits in
                 traits.userInterfaceStyle == .dark
                     ? UIColor(red: 0.64, green: 0.49, blue: 1.0, alpha: 1.0)
                     : UIColor(red: 0.44, green: 0.24, blue: 0.88, alpha: 1.0)
             }
-            let lbl = labelOr("特辑合集")
             return SpotlightCategoryStyle(
                 kind: .collection,
-                displayLabel: lbl,
+                displayLabel: "合集",
                 brandPillText: "PIXIVISION · 合集",
                 accentColor: violet,
                 symbolName: "square.stack.fill"

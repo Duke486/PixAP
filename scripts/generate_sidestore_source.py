@@ -127,6 +127,51 @@ def _normalize_lang_heading(raw: str):
     return None
 
 
+_MACOS_SUBSECTION_RE = re.compile(
+    r"^(?:macos|mac\s+os|mac\b)(?:\s|[（(：:\-—]|$)",
+    re.IGNORECASE,
+)
+
+
+def _strip_macos_notice_subsections(text: str) -> str:
+    """Remove macOS-only notice subsections (e.g. `### macOS (Limited Support)`) from iOS/iPadOS store release notes."""
+    if not text:
+        return ""
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    kept: list[str] = []
+    fence_char = None
+    skip_heading_level = None
+
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("```") or stripped.startswith("~~~"):
+            ch = stripped[0]
+            fence_char = None if fence_char == ch else (ch if fence_char is None else fence_char)
+            if skip_heading_level is None:
+                kept.append(line)
+            continue
+
+        if fence_char is None:
+            heading_match = re.match(r"^(#{1,6})\s+(.+)$", stripped)
+            if heading_match:
+                level = len(heading_match.group(1))
+                title = heading_match.group(2).strip()
+                if skip_heading_level is not None and level <= skip_heading_level:
+                    skip_heading_level = None
+                if skip_heading_level is None and _MACOS_SUBSECTION_RE.match(title):
+                    skip_heading_level = level
+                    continue
+
+        if skip_heading_level is None:
+            kept.append(line)
+
+    while kept and not kept[0].strip():
+        kept.pop(0)
+    while kept and (not kept[-1].strip() or re.fullmatch(r"[-*_ ]{3,}", kept[-1].strip())):
+        kept.pop()
+    return "\n".join(kept).strip()
+
+
 def _extract_store_release_notes(body: str) -> str:
     """Return the English section when a release body uses multi-language headings; otherwise keep body as-is."""
     if not body:
@@ -166,8 +211,8 @@ def _extract_store_release_notes(body: str) -> str:
             cleaned[lang] = text
 
     if len(cleaned) >= 2 and "en-US" in cleaned:
-        return cleaned["en-US"]
-    return body.strip()
+        return _strip_macos_notice_subsections(cleaned["en-US"])
+    return _strip_macos_notice_subsections(body.strip())
 
 
 def _build_version_entry(release: dict, ipa_path: Path) -> tuple[str, dict]:

@@ -347,11 +347,11 @@ struct NovelPageCurlView<PageContent: View>: UIViewControllerRepresentable {
     var rightTapRatio: CGFloat = 0.76
     let onCommitPageIndex: (Int) -> Void
     let onCenterTap: () -> Void
-    var onBoundaryTurn: ((Int) -> Void)? = nil
+    var onBoundaryTurn: ((Int) -> Void)? = nil; var onMacScrollPageTurn: ((Int) -> Void)? = nil
     var slotContentHash: ((Int) -> Int)? = nil
     let pageBuilder: (Int) -> PageContent
 
-    private var totalSlotCount: Int {
+    var totalSlotCount: Int {
         let pages = max(1, totalPages)
         if isTwoColumn {
             return max(2, ((pages + 1) / 2) * 2)
@@ -414,7 +414,7 @@ struct NovelPageCurlView<PageContent: View>: UIViewControllerRepresentable {
         coord.lastContentVersion = contentVersion
         coord.lastTotalSlotCount = totalSlotCount
         coord.lastTheme = theme
-        coord.lastTurnToken = turnRequest.token
+        coord.lastTurnToken = turnRequest.token; coord.macConfigureAfterInitialSet(pageVC: pageVC, start: start)
         return pageVC
     }
 
@@ -461,7 +461,7 @@ struct NovelPageCurlView<PageContent: View>: UIViewControllerRepresentable {
         } else if globalContentChanged {
             coord.clearStaleTransitionFlagIfNeeded(on: pageVC)
             // 用户决策：后台预译仅影响屏幕外后续书页时，严禁销毁重建当前可见页控制器造成闪烁；仅刷新 dataSource 邻居缓存。
-            if !coord.isTransitionInFlight,
+            if coord.macSkipUnchangedGlobalContentUpdate(on: pageVC, expectedStart: expectedStart) { } else if !coord.isTransitionInFlight,
                pageVC.transitionCoordinator == nil,
                slotContentHash != nil,
                coord.visibleControllersMatchLatest(on: pageVC, expectedStart: expectedStart) {
@@ -516,7 +516,7 @@ struct NovelPageCurlView<PageContent: View>: UIViewControllerRepresentable {
             self.lastTheme = parent.theme
         }
 
-        private func resolvedSlotHash(for slotIndex: Int) -> Int {
+        func resolvedSlotHash(for slotIndex: Int) -> Int {
             parent.slotContentHash?(slotIndex) ?? parent.contentVersion
         }
 
@@ -553,7 +553,7 @@ struct NovelPageCurlView<PageContent: View>: UIViewControllerRepresentable {
             // Clearing & re-assigning dataSource invalidates UIPageViewController's cached neighbor pages
             // without destroying or flashing the currently visible spread controllers.
             pageVC.dataSource = nil
-            pageVC.dataSource = self
+            pageVC.dataSource = self; macRecordNeighborHashes(around: currentAlignedStartSlot())
         }
 
         private func alignedStartSlot(for rawSlot: Int) -> Int {
@@ -692,7 +692,7 @@ struct NovelPageCurlView<PageContent: View>: UIViewControllerRepresentable {
             needsDeferredSync = false
             needsDataSourceRefresh = false
             deferredStartSlotOverride = nil
-            pageVC.setViewControllers(vcs, direction: .forward, animated: false)
+            pageVC.setViewControllers(vcs, direction: .forward, animated: false); macRecordNeighborHashes(around: alignedStart)
         }
 
         // 用户决策：后台译文/内容刷新在 3D 仿真翻页动画期间触发延后同步时，不得吞掉已完成的翻页并弹回旧页；
@@ -766,7 +766,7 @@ struct NovelPageCurlView<PageContent: View>: UIViewControllerRepresentable {
                 lastSyncedStartSlot = aligned
                 lastContentVersion = parent.contentVersion
                 lastTotalSlotCount = parent.totalSlotCount
-                lastTheme = parent.theme
+                lastTheme = parent.theme; macRecordNeighborHashes(around: aligned)
                 let committed = min(aligned, max(0, parent.totalPages - 1))
                 parent.onCommitPageIndex(committed)
             }

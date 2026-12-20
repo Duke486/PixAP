@@ -681,6 +681,8 @@ final class PixAPAPITests: XCTestCase {
         }
         let samples: [(label: String, url: String, expectEditorial: Bool)] = [
             ("插画", "https://www.pixivision.net/zh/a/11863", false),
+            ("插画含注册推广", "https://www.pixivision.net/zh/a/12197", false),
+            ("插画含末尾相关卡", "https://www.pixivision.net/zh/a/12342", false),
             ("漫画", "https://www.pixivision.net/zh/a/11634", true),
             ("小说", "https://www.pixivision.net/zh/a/539", true),
             ("画法教程", "https://www.pixivision.net/zh/a/9567", false),
@@ -691,6 +693,7 @@ final class PixAPAPITests: XCTestCase {
             ("专栏", "https://www.pixivision.net/zh/a/12231", true),
             ("趣闻", "https://www.pixivision.net/zh/a/12259", true),
             ("合集", "https://www.pixivision.net/zh/a/12288", false),
+            ("合集含双推广", "https://www.pixivision.net/zh/a/12253", false),
         ]
         let defaults = UserDefaults(suiteName: "test.live.pixivision.\(UUID().uuidString)")!
         defaults.set(false, forKey: AppSettingsStore.demoEnabledKey)
@@ -715,11 +718,157 @@ final class PixAPAPITests: XCTestCase {
             }
             if item.expectEditorial {
                 XCTAssertFalse(detail.interviewBlocks.isEmpty, "Expected blocks for \(item.label)")
-            } else if item.label == "合集" {
+            } else if item.label.hasPrefix("合集") {
                 XCTAssertFalse(detail.collectionArticles.isEmpty, "Expected collection cards for \(item.label)")
             } else {
                 XCTAssertFalse(detail.works.isEmpty, "Expected works for \(item.label)")
             }
+        }
+    }
+
+    func testPixivisionPromoFooterFilteringAndTwoColumnLayout() {
+        let signupHref = "https://accounts.pixiv.net/signup?prompt=select_account&amp;source=pixivision&amp;return_to=https%3A%2F%2Fwww.pixiv.net%2F%3Futm_campaign=article_parts__signup%26utm_medium={article_id}%26utm_source=pixivision"
+        let workSnippet = """
+        <div class="article-item _feature-article-body__pixiv_illust">
+          <div class="am__work">
+            <div class="am__work__info">
+              <a href="https://www.pixiv.net/users/4321" class="am__work__user-icon-container"><img src="https://i.pximg.net/user-profile/img/4321_170.jpg" class="am__work__uesr-icon"></a>
+              <h3 class="am__work__title"><a href="https://www.pixiv.net/artworks/98765">Fox Ears</a></h3>
+              <p class="am__work__user-name">by <a href="https://www.pixiv.net/users/4321">Artist X</a></p>
+            </div>
+            <div class="am__work__main">
+              <a href="https://www.pixiv.net/artworks/98765"><img src="https://i.pximg.net/c/768x1200_80/img-master/img/98765_p0_master1200.jpg" class="am__work__illust"></a>
+            </div>
+          </div>
+        </div>
+        """
+
+        // 1) Pure illustration spotlight with trailing Pixiv signup promo in all 5 locales (+ unseen rewording) MUST stay 2-column gallery (`isInterview == false`)
+        let signupCases: [(lang: String, heading: String, body: String, button: String)] = [
+            ("zh", "快来注册pixiv，欣赏更多精彩作品吧！", "pixiv上已有一亿多件的魅力无穷的作品。<br />注册免费。", "立刻注册pixiv"),
+            ("zh-tw", "快註冊pixiv帳號，來欣賞更多精彩插畫吧！", "pixiv上已經發布了超過一億件的魅力插畫作品。<br />註冊帳號完全免費。", "馬上註冊pixiv帳號"),
+            ("en", "Sign up for pixiv today!", "pixiv is an online community with over 100 million user-submitted illustrations. Registering with pixiv is free.", "Sign up for a pixiv account here"),
+            ("ja", "pixivに登録してもっとイラストを見よう！", "魅力的なイラストが1億作品以上も投稿されているpixiv。<br />登録は無料です。", "登録はこちら"),
+            ("ko", "pixiv 계정을 만들고 더 많은 일러스트를 감상하세요!", "1억 개 이상의 매력적인 작품이 있는 pixiv에 가입하면...<br />가입은 무료입니다.", "계정 만들기"),
+            ("future", "Unseen Future Signup Headline!", "Future reworded signup blurb text.", "Join Now"),
+        ]
+        for c in signupCases {
+            let html = """
+            <html><body><article class="am__article-body-container">
+            <header class="am__header"><span class="_category-label large spotlight">插画</span><h1 class="am__title">Fox Ears</h1></header>
+            <div class="am__body"><div class="_feature-article-body">
+              <div class="article-item _feature-article-body__paragraph"><div class="fab__paragraph"><p>Lead intro.</p></div></div>
+              \(workSnippet)
+              <div class="article-item _feature-article-body__heading"><h3>\(c.heading)</h3></div>
+              <div class="article-item _feature-article-body__image"><div class="fab__paragraph"><a href="\(signupHref)" target="_blank"><div class="fab__image-block__image center"><img src="https://i.pximg.net/imgaz/upload/20250131/798978602.png" alt=""></div></a></div></div>
+              <div class="article-item _feature-article-body__paragraph"><div class="fab__paragraph"><p>\(c.body)</p></div></div>
+              <div class="article-item _feature-article-body__button"><a href="\(signupHref)" class="fab__button"><svg><path d="M0 0"/></svg><span>\(c.button)</span></a></div>
+            </div></div></article></body></html>
+            """
+            let detail = PixivisionClient.parseHTML(html, url: "https://www.pixivision.net/zh/a/12197", nsfwMode: "mask")
+            XCTAssertFalse(detail.isInterview, "Locale '\(c.lang)' signup promo must NOT force single-column editorial mode")
+            XCTAssertEqual(detail.works.count, 1, "Locale '\(c.lang)' must preserve works")
+            XCTAssertTrue(detail.interviewBlocks.isEmpty, "Locale '\(c.lang)' must have zero editorial blocks")
+        }
+
+        // 2) Collection roundup with BOTH "前往 pixiv" + "快来注册 pixiv" footers (e.g. /zh/a/12253) MUST stay 2-column collection grid (`isInterview == false`)
+        let collectionWithBothPromos = """
+        <html><body><article class="am__article-body-container">
+        <header class="am__header"><span class="_category-label large spotlight">插画</span><h1 class="am__title">冬日插画特辑合集</h1></header>
+        <div class="am__body"><div class="_feature-article-body">
+          <div class="article-item _feature-article-body__paragraph"><div class="fab__paragraph"><p>冬日特辑导语。</p></div></div>
+          <div class="article-item _feature-article-body__heading"><h3>冬日时尚与配饰</h3></div>
+          <div class="article-item _feature-article-body__article_card">
+            <article class="_article-card spotlight">
+              <div class="arc__thumbnail-container"><a href="https://www.pixivision.net/zh/a/11331"><div class="_thumbnail" style="background-image: url(https://i.pximg.net/imgaz/t.jpg)"></div></a></div>
+              <h2 class="arc__title"><a href="https://www.pixivision.net/zh/a/11331">为辉煌时刻锦上添花 - 振袖插画特辑 -</a></h2>
+            </article>
+          </div>
+          <div class="article-item _feature-article-body__paragraph"><div class="fab__paragraph"><p>除了这些，<a href="https://www.pixiv.net/">pixiv</a>上还有更多有趣的标签与惊喜等待你去发掘！想看更多作品的话，别忘了亲自上pixiv挖宝哦！</p></div></div>
+          <div class="article-item _feature-article-body__button"><a href="https://www.pixiv.net/" class="fab__button"><svg><path d="M0 0"/></svg><span>前往pixiv</span></a></div>
+          <div class="article-item _feature-article-body__heading"><h3>快来注册 pixiv，欣赏更多精彩作品吧！</h3></div>
+          <div class="article-item _feature-article-body__image"><div class="fab__paragraph"><a href="\(signupHref)"><div class="fab__image-block__image center"><img src="https://i.pximg.net/imgaz/upload/20250131/798978602.png" alt=""></div></a></div></div>
+          <div class="article-item _feature-article-body__paragraph"><div class="fab__paragraph"><p>pixiv上已有一亿多件的魅力无穷的作品。<br />注册免费。</p></div></div>
+          <div class="article-item _feature-article-body__button"><a href="\(signupHref)" class="fab__button"><span>立刻注册 pixiv</span></a></div>
+        </div></div></article></body></html>
+        """
+        let roundup = PixivisionClient.parseHTML(collectionWithBothPromos, url: "https://www.pixivision.net/zh/a/12253", nsfwMode: "mask")
+        XCTAssertFalse(roundup.isInterview, "Collection roundup with Pixiv promo footers must stay 2-column collection grid")
+        XCTAssertEqual(roundup.collectionArticles.count, 1)
+        XCTAssertEqual(roundup.collectionArticles[0].id, 11331)
+        XCTAssertEqual(roundup.collectionArticles[0].sectionHeading, "冬日时尚与配饰")
+
+        // 3) Pure illustration spotlight with trailing related article_card (e.g. /zh/a/12342) MUST stay 2-column gallery with trailing related card
+        let illustWithTrailingCard = """
+        <html><body><article class="am__article-body-container">
+        <header class="am__header"><span class="_category-label large spotlight">插画</span><h1 class="am__title">Fanart Feature</h1></header>
+        <div class="am__body"><div class="_feature-article-body">
+          <div class="article-item _feature-article-body__paragraph"><div class="fab__paragraph"><p>Intro text.</p></div></div>
+          \(workSnippet)
+          <div class="article-item _feature-article-body__article_card">
+            <article class="_article-card spotlight">
+              <div class="arc__thumbnail-container"><a href="https://www.pixivision.net/zh/a/11800"><div class="_thumbnail" style="background-image: url(https://i.pximg.net/imgaz/rel.jpg)"></div></a></div>
+              <h2 class="arc__title"><a href="https://www.pixivision.net/zh/a/11800">Related Fanart Feature</a></h2>
+            </article>
+          </div>
+        </div></div></article></body></html>
+        """
+        let withTrailing = PixivisionClient.parseHTML(illustWithTrailingCard, url: "https://www.pixivision.net/zh/a/12342", nsfwMode: "mask")
+        XCTAssertFalse(withTrailing.isInterview, "Pure illustration spotlight with trailing related card must stay 2-column gallery")
+        XCTAssertEqual(withTrailing.works.count, 1)
+        XCTAssertEqual(withTrailing.collectionArticles.count, 1)
+        XCTAssertEqual(withTrailing.collectionArticles[0].id, 11800)
+
+        // 4) Captioned manga spotlight with trailing cards MUST stay editorial so synopsis caption is never dropped
+        let captionedMangaHtml = """
+        <html><body><article class="am__article-body-container">
+        <header class="am__header"><span class="_category-label large spotlight">漫画</span><h1 class="am__title">Translated Manga</h1></header>
+        <div class="am__body"><div class="_feature-article-body">
+          <div class="article-item _feature-article-body__paragraph"><div class="fab__paragraph"><p>Intro.</p></div></div>
+          <div class="article-item _feature-article-body__pixiv_illust">
+            <div class="am__work">
+              <h3 class="am__work__title"><a href="https://www.pixiv.net/artworks/98765">Manga Title</a></h3>
+              <p class="am__work__user-name">by <a href="https://www.pixiv.net/users/4321">Author</a></p>
+              <div class="am__work__main"><a href="https://www.pixiv.net/artworks/98765"><img src="https://i.pximg.net/img-master/img/98765_p0.jpg" class="am__work__illust"></a></div>
+              <div class="illust__description">Detailed manga synopsis.<p></p></div>
+            </div>
+          </div>
+          <div class="article-item _feature-article-body__article_card">
+            <article class="_article-card spotlight"><h2 class="arc__title"><a href="https://www.pixivision.net/zh/a/11563">Prev Manga</a></h2></article>
+          </div>
+        </div></div></article></body></html>
+        """
+        let captionedManga = PixivisionClient.parseHTML(captionedMangaHtml, url: "https://www.pixivision.net/zh/a/11634", nsfwMode: "mask")
+        XCTAssertTrue(captionedManga.isInterview, "Captioned manga spotlight must keep editorial mode so synopsis renders")
+        XCTAssertEqual(captionedManga.interviewBlocks.first?.caption, "Detailed manga synopsis.")
+
+        // 5) Collection / roundup title recognition across all 5 locales without false positives
+        let collectionTitles = [
+            "尽情享受寒冷的季节♡ -冬日风情插画特辑【大合集】 -",
+            "抢先感受节日的欢乐氛围♡ -「圣诞主题」插画特辑【大合辑】 -",
+            "盡情享受寒冷的季節♡ - 冬日風情插畫特輯【大合輯】 -",
+            "迎冬之时不容错过的特辑♡ -2026年11月pixivision热门特辑 -",
+            "邊準備迎接冬天邊享受精彩特輯♡ -2026年11月pixivision熱門特輯 -",
+            "Winter Illustration Feature Roundup - Winter Wonderland",
+            "[Featured Articles] Christmas Illustration Feature Roundup - Merry & Bright",
+            "pixivision's Most Popular Articles of November 2026 - Winter is Here ♡",
+            "寒い季節を楽しみたい♡「冬を感じる」テーマのイラスト特集【まとめ】",
+            "冬支度と一緒に楽しむ♡ 2026年11月・pixivision人気記事",
+            "추운 계절도 즐겁게♡ ‘겨울을 느낄 수 있는’ 일러스트 특집【모음】",
+            "겨울맞이와 함께 즐겨요♡ 2026년 11월 pixivision 인기 기사",
+        ]
+        for t in collectionTitles {
+            XCTAssertTrue(PixivisionClient.isCollectionSpotlightTitle(t), "Expected collection match for: \(t)")
+        }
+        let nonCollectionTitles = [
+            "为辉煌时刻锦上添花 - 振袖插画特辑 -",
+            "精选汉化版漫画作品特辑 [11] - 温暖日常短篇 -",
+            "まとめ髪を描いたイラスト特集",
+            "Spring Fashion Collection - Character Outfit Illustrations",
+            "【pixiv百科全书浏览排行榜】2026年11月",
+        ]
+        for t in nonCollectionTitles {
+            XCTAssertFalse(PixivisionClient.isCollectionSpotlightTitle(t), "Unexpected collection match for: \(t)")
         }
     }
 

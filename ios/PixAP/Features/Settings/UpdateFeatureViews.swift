@@ -278,7 +278,8 @@ final class UpdateManager: ObservableObject {
         let outcome = try await UpdateClient.checkWithOutcome(
             currentVersion: version,
             allowAnonymousCounting: allowCounting,
-            pendingPeriod: pending?.periods ?? []
+            pendingPeriod: pending?.periods ?? [],
+            platform: .current
         )
         if outcome.countedViaAnonymousEndpoint,
            let pending,
@@ -514,7 +515,8 @@ final class UpdateManager: ObservableObject {
                 let outcome = try await UpdateClient.checkWithOutcome(
                     currentVersion: version,
                     allowAnonymousCounting: allowAnonymous,
-                    pendingPeriod: []
+                    pendingPeriod: [],
+                    platform: .current
                 )
                 guard self.activeCheckGeneration == generation, !Task.isCancelled else { return }
                 self.applyFetchedRelease(outcome.info)
@@ -767,6 +769,7 @@ struct UpdateDetailSheetView: View {
     let onIgnoreVersion: () -> Void
     let onUpdateInSideloadApp: (SideloadUpdaterApp) -> Void
     let onDownload: () -> Void
+    var onDownloadMacPackage: ((String) -> Void)? = nil
     let onCopySourceURL: () -> Void
     let onClose: () -> Void
     var preferredColorScheme: ColorScheme? = nil
@@ -805,6 +808,9 @@ struct UpdateDetailSheetView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     heroHeader
+                    #if targetEnvironment(macCatalyst)
+                    MacUpdateLimitedSupportBanner(l10n: l10n)
+                    #endif
                     notesCard
                     if !recentHistoryEntries.isEmpty {
                         RecentReleasesDividerSection(
@@ -900,7 +906,23 @@ struct UpdateDetailSheetView: View {
 
     // 用户决策：检测到 SideStore / AltStore / Feather 时主按钮优先提供「在 XX 中更新」并在下方附轻巧「前往下载」文字链接；
     // 未检测到时保留「前往下载」主按钮并在下方补充「复制源地址」。
+    @ViewBuilder
     private var bottomActionBar: some View {
+        #if targetEnvironment(macCatalyst)
+        MacUpdateBottomActionBar(
+            info: effectiveInfo,
+            l10n: l10n,
+            onIgnoreVersion: onIgnoreVersion,
+            onDownloadMacPackage: { url in
+                if let handler = onDownloadMacPackage {
+                    handler(url)
+                } else {
+                    onDownload()
+                }
+            },
+            onOpenReleasePage: onDownload
+        )
+        #else
         VStack(spacing: 0) {
             Divider().opacity(0.35)
             VStack(spacing: 10) {
@@ -1001,6 +1023,7 @@ struct UpdateDetailSheetView: View {
             .padding(.bottom, 10)
         }
         .background(.ultraThinMaterial)
+        #endif
     }
 }
 

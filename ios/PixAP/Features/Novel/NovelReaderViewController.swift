@@ -3,7 +3,7 @@ import PixAPCore
 import SwiftUI
 import UIKit
 
-private func novelReaderL10n(_ key: String, fallback: String) -> String {
+func novelReaderL10n(_ key: String, fallback: String) -> String {
     PixAPL10n.text(key, language: PixAPRuntime.shared.settings.language, fallback: fallback)
 }
 
@@ -926,12 +926,13 @@ final class NovelReaderViewModel: ObservableObject {
         let needsInitialLayout = isPagedMode && isReadingModeActive && renderedPages.isEmpty && !allBlocks.isEmpty
         guard sizeChanged || insetsChanged || needsInitialLayout else { return }
 
+        let debounceNs = macViewportDebounceNs(hasExistingPagedOutput: isPagedMode && isReadingModeActive && !renderedPages.isEmpty)
         viewportCoalesceTask?.cancel()
         viewportCoalesceTask = Task { @MainActor [weak self] in
             if needsInitialLayout {
                 await Task.yield()
             } else {
-                try? await Task.sleep(nanoseconds: 32_000_000)
+                try? await Task.sleep(nanoseconds: debounceNs)
             }
             guard !Task.isCancelled, let self else { return }
             self.viewportCoalesceTask = nil
@@ -1329,7 +1330,7 @@ final class NovelReaderViewModel: ObservableObject {
         allowScrollModeReschedule: Bool = false
     ) {
         guard !allBlocks.isEmpty else {
-            cancelBackgroundPagination()
+            cancelBackgroundPagination(); macSetCommittedPaginatedMetrics(nil)
             renderedPages = []
             currentPageIndex = 0
             lastPaginationSignature = nil
@@ -1505,7 +1506,7 @@ final class NovelReaderViewModel: ObservableObject {
                     alignedCurrentBeforeRebuild: alignedCurrentBeforeRebuild,
                     nextPaginatedTitle: prefixCount > 0 ? self.paginatedTranslatedTitle : nextPaginatedTranslatedTitle,
                     nextPaginatedChapters: nextPaginatedTranslatedChapters,
-                    preferredAnchorBlockID: preferredAnchorBlockID
+                    preferredAnchorBlockID: preferredAnchorBlockID, committedMetrics: metrics
                 )
             }
             return
@@ -1524,7 +1525,7 @@ final class NovelReaderViewModel: ObservableObject {
             alignedCurrentBeforeRebuild: alignedCurrentBeforeRebuild,
             nextPaginatedTitle: prefixCount > 0 ? paginatedTranslatedTitle : nextPaginatedTranslatedTitle,
             nextPaginatedChapters: nextPaginatedTranslatedChapters,
-            preferredAnchorBlockID: preferredAnchorBlockID
+            preferredAnchorBlockID: preferredAnchorBlockID, committedMetrics: metrics
         )
     }
 
@@ -1538,7 +1539,7 @@ final class NovelReaderViewModel: ObservableObject {
         alignedCurrentBeforeRebuild: Int,
         nextPaginatedTitle: String?,
         nextPaginatedChapters: [Int: String],
-        preferredAnchorBlockID: Int? = nil
+        preferredAnchorBlockID: Int? = nil, committedMetrics: PagedLayoutMetrics? = nil
     ) {
         let anchorBlockID: Int?
         let anchorRelativeOffset: Double
@@ -1565,7 +1566,7 @@ final class NovelReaderViewModel: ObservableObject {
 
         lastPaginationSignature = signature
         paginatedTranslatedTitle = nextPaginatedTitle
-        paginatedTranslatedChapters = nextPaginatedChapters
+        paginatedTranslatedChapters = nextPaginatedChapters; macSetCommittedPaginatedMetrics(committedMetrics)
         renderedPages = pages
         let nextTotalPages = max(1, pages.count)
         if totalPagesBox.totalPages != nextTotalPages {
@@ -2326,7 +2327,7 @@ final class NovelReaderViewModel: ObservableObject {
                 lastPagedUsableHeight = metrics.usableHeight
                 lastPaginationSignature = makeCurrentPaginationSignature()
                 paginatedTranslatedTitle = precomputed.paginatedTranslatedTitle
-                paginatedTranslatedChapters = precomputed.paginatedTranslatedChapters
+                paginatedTranslatedChapters = precomputed.paginatedTranslatedChapters; macSetCommittedPaginatedMetrics(metrics)
                 renderedPages = precomputed.pages
                 let nextTotalPages = max(1, precomputed.pages.count)
                 if totalPagesBox.totalPages != nextTotalPages {
@@ -2338,7 +2339,7 @@ final class NovelReaderViewModel: ObservableObject {
             }
         } else {
             // Defer CoreText pagination in Scroll mode and on the Novel Detail landing surface.
-            self.renderedPages = []
+            self.macSetCommittedPaginatedMetrics(nil); self.renderedPages = []
             if self.totalPagesBox.totalPages != 1 {
                 self.totalPagesBox.totalPages = 1
             }
@@ -4549,7 +4550,7 @@ final class NovelReaderViewModel: ObservableObject {
 // MARK: - Novel Reader UIViewController (Hosts SwiftUI + TextKit 2 + Mac Keyboard Shortcuts)
 
 @MainActor
-private final class NovelReadingEdgeExitState: ObservableObject {
+final class NovelReadingEdgeExitState: ObservableObject {
     @Published var isDragging = false
     @Published var offsetX: CGFloat = 0
     @Published var containerWidth: CGFloat = 393
@@ -4560,12 +4561,12 @@ private final class NovelReadingEdgeExitState: ObservableObject {
 final class NovelReaderViewController: UIViewController,
     UIGestureRecognizerDelegate,
     PixAPEdgeSwipeBackControlling {
-    private let viewModel: NovelReaderViewModel
+    let viewModel: NovelReaderViewModel
     private let startWithSettingsSheet: Bool
     private let startWithChromeHidden: Bool
     private var hostingController: UIHostingController<NovelReaderRootView>?
     private var commentsTransition: PadBottomGlassSheetTransition?
-    private let readingEdgeExitState = NovelReadingEdgeExitState()
+    let readingEdgeExitState = NovelReadingEdgeExitState()
     private var readingExitEdgePan: UIScreenEdgePanGestureRecognizer?
     private var readingExitSettleTask: Task<Void, Never>?
     // 用户决策：阅读器状态栏时钟与电量监听统一绑定 VC 生命周期并由 NovelStatusClockLease.deinit 兜底关闭，消除后台离屏页多余定时唤醒与电池监听泄漏。
@@ -4835,6 +4836,9 @@ final class NovelReaderViewController: UIViewController,
     // MARK: - Mac Catalyst & Hardware Keyboard Shortcuts
 
     override var keyCommands: [UIKeyCommand]? {
+        #if targetEnvironment(macCatalyst)
+        return buildMacKeyCommands()
+        #else
         [
             UIKeyCommand(title: novelReaderL10n("novel_shortcut_close_reader", fallback: "关闭阅读器"), action: #selector(handleClose), input: UIKeyCommand.inputEscape, modifierFlags: []),
             UIKeyCommand(title: novelReaderL10n("novel_shortcut_prev_page_or_episode", fallback: "上一页 / 上一话"), action: #selector(handlePreviousKey), input: UIKeyCommand.inputLeftArrow, modifierFlags: []),
@@ -4844,9 +4848,10 @@ final class NovelReaderViewController: UIViewController,
             UIKeyCommand(title: novelReaderL10n("novel_shortcut_increase_font", fallback: "增大字号"), action: #selector(handleIncreaseFontKey), input: "+", modifierFlags: .command),
             UIKeyCommand(title: novelReaderL10n("novel_shortcut_decrease_font", fallback: "减小字号"), action: #selector(handleDecreaseFontKey), input: "-", modifierFlags: .command),
         ]
+        #endif
     }
 
-    @objc private func handleClose() {
+    @objc func handleClose() {
         statusClockLease.setActive(false)
         viewModel.saveLocalReadingProgress()
         viewModel.cancelEpisodeTasks()
@@ -4858,7 +4863,7 @@ final class NovelReaderViewController: UIViewController,
         }
     }
 
-    @objc private func handlePreviousKey() {
+    @objc func handlePreviousKey() {
         if viewModel.isReadingModeActive && viewModel.isPagedMode {
             if viewModel.canGoToPreviousPage {
                 viewModel.requestAnimatedPageTurn(direction: -1)
@@ -4869,12 +4874,12 @@ final class NovelReaderViewController: UIViewController,
                 return
             }
         }
-        if let prev = viewModel.webData?.seriesNavigation?.prevNovel, prev.viewable {
+        if !macSkipsSeriesSwitchOnArrowKey, let prev = viewModel.webData?.seriesNavigation?.prevNovel, prev.viewable {
             switchToNovel(prev.id)
         }
     }
 
-    @objc private func handleNextKey() {
+    @objc func handleNextKey() {
         if viewModel.isReadingModeActive && viewModel.isPagedMode {
             if viewModel.canGoToNextPage {
                 viewModel.requestAnimatedPageTurn(direction: 1)
@@ -4885,24 +4890,24 @@ final class NovelReaderViewController: UIViewController,
                 return
             }
         }
-        if let next = viewModel.webData?.seriesNavigation?.nextNovel, next.viewable {
+        if !macSkipsSeriesSwitchOnArrowKey, let next = viewModel.webData?.seriesNavigation?.nextNovel, next.viewable {
             switchToNovel(next.id)
         }
     }
 
-    @objc private func handleBookmarkKey() {
+    @objc func handleBookmarkKey() {
         Task { await viewModel.toggleBookmark() }
     }
 
-    @objc private func handleSavePositionKey() {
+    @objc func handleSavePositionKey() {
         Task { await viewModel.toggleCloudMarker() }
     }
 
-    @objc private func handleIncreaseFontKey() {
+    @objc func handleIncreaseFontKey() {
         viewModel.adjustFontSize(delta: 2)
     }
 
-    @objc private func handleDecreaseFontKey() {
+    @objc func handleDecreaseFontKey() {
         viewModel.adjustFontSize(delta: -2)
     }
 
@@ -5468,7 +5473,7 @@ private struct NovelReaderRootView: View {
                 .presentationSizing(.form)
                 .presentationDetents([.height(UIDevice.current.isPadOrMac ? 565 : 590), .large])
                 .presentationBackgroundInteraction(.disabled)
-                .presentationDragIndicator(.visible)
+                .presentationDragIndicator(.visible).macSheetSize(width: 520, height: 600)
                 .onAppear {
                     screenBrightness = readCurrentScreenBrightness()
                     fontManager.refreshInstalledChoices()
@@ -5484,7 +5489,7 @@ private struct NovelReaderRootView: View {
             tocSheet
                 .presentationSizing(.form)
                 .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
+                .presentationDragIndicator(.visible).macSheetSize(width: 560, height: 660)
         }
         .sheet(isPresented: $showSearchSheet) {
             NovelInTextSearchSheet(
@@ -5503,7 +5508,7 @@ private struct NovelReaderRootView: View {
                 }
             )
             .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
+            .presentationDragIndicator(.visible).macFormSheetSize(width: 560, height: 640)
         }
         .alert(
             novelReaderL10n("novel_open_external_link_title", fallback: "打开外部链接"),
@@ -6001,7 +6006,7 @@ private struct NovelReaderRootView: View {
             if viewModel.isPagedMode {
                 GeometryReader { fullGeo in
                     let size = fullGeo.size
-                    let isTwoColSpread = viewModel.isTwoColumnSpreadActive(for: size)
+                    let isTwoColSpread = viewModel.macResolvedIsTwoColumnSpread(for: size)
                     if size.width.isFinite && size.height.isFinite && size.width > 1 && size.height > 1 {
                         pagedReadingSurface(size: size, isTwoColumn: isTwoColSpread)
                             .onAppear {
@@ -6269,7 +6274,7 @@ private struct NovelReaderRootView: View {
     @ViewBuilder
     private func pagedReadingSurface(size: CGSize, isTwoColumn: Bool) -> some View {
         let theme = viewModel.readerTheme
-        let metrics = viewModel.pagedLayoutMetrics(for: size)
+        let metrics = viewModel.macResolvedPagedLayoutMetrics(for: size)
         let pageWidth = max(size.width, 1)
         let step = isTwoColumn ? 2 : 1
         let prevIndex = max(0, viewModel.currentPageIndex - step)
@@ -6384,8 +6389,7 @@ private struct NovelReaderRootView: View {
                 hasher.combine(chromeHiddenSnapshot)
                 hasher.combine(vm.showImmersiveStatusBar)
                 hasher.combine(vm.retranslatingBlockIDs.sorted())
-                hasher.combine(Int(size.width.rounded()))
-                hasher.combine(Int(size.height.rounded()))
+                vm.macCombineLayoutSize(into: &hasher, size: size, metrics: metrics)
                 hasher.combine(Int(metrics.safeTopInset.rounded()))
                 hasher.combine(Int(metrics.safeBottomInset.rounded()))
                 hasher.combine(vm.showTranslation)
@@ -6403,8 +6407,7 @@ private struct NovelReaderRootView: View {
                 hasher.combine(isDark)
                 hasher.combine(chromeHiddenSnapshot)
                 hasher.combine(showStatusBarSnapshot)
-                hasher.combine(Int(size.width.rounded()))
-                hasher.combine(Int(size.height.rounded()))
+                vm.macCombineLayoutSize(into: &hasher, size: size, metrics: metrics)
                 hasher.combine(Int(metrics.safeTopInset.rounded()))
                 hasher.combine(Int(metrics.safeBottomInset.rounded()))
                 hasher.combine(Int(metrics.usableWidth.rounded()))
@@ -6500,7 +6503,7 @@ private struct NovelReaderRootView: View {
                     makeSlotSnapshotView(slotIndex, true)
                 }
             )
-            .id(isTwoColumn)
+            .onMacScrollPageTurn { vm.macHandleScrollPageTurn($0) }.id(isTwoColumn)
             .frame(width: size.width, height: size.height)
             .ignoresSafeArea()
         } else {
@@ -6542,7 +6545,7 @@ private struct NovelReaderRootView: View {
                     viewModel.triggerSeamlessEpisodeSwitch(direction: dir)
                 }
             )
-            .frame(width: size.width, height: size.height)
+            .onMacScrollPageTurnIfNeeded { vm.macHandleScrollPageTurn($0) }.frame(width: size.width, height: size.height)
             .ignoresSafeArea()
         }
     }
@@ -7087,12 +7090,9 @@ private struct NovelReaderRootView: View {
                                         .padding(.vertical, 3)
                                     }
                                     .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                        Button(role: .destructive) {
-                                            viewModel.deleteLocalBookmark(bm)
-                                        } label: {
-                                            Label(novelReaderL10n("delete", fallback: "删除"), systemImage: "trash")
-                                        }
+                                        Button(role: .destructive) { viewModel.deleteLocalBookmark(bm) } label: { Label(novelReaderL10n("delete", fallback: "删除"), systemImage: "trash") }
                                     }
+                                    .macNovelDeleteContextMenu { viewModel.deleteLocalBookmark(bm) }
                                 }
                             }
                         } header: {
@@ -7605,7 +7605,7 @@ struct NovelProseBlockRow: View, Equatable {
                                 .foregroundStyle(color)
                                 .lineSpacing(extraLineSpacing)
                                 .multilineTextAlignment(.leading)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .frame(maxWidth: .infinity, alignment: .leading).macTextSelectionEnabled()
                                 .contentShape(Rectangle())
                                 .modifier(paragraphActionMenu(for: line, isTranslated: isTranslatedBlock))
                         } else {
@@ -7614,7 +7614,7 @@ struct NovelProseBlockRow: View, Equatable {
                                 .foregroundStyle(color)
                                 .lineSpacing(extraLineSpacing)
                                 .multilineTextAlignment(.leading)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .frame(maxWidth: .infinity, alignment: .leading).macTextSelectionEnabled()
                         }
                     }
                 }
@@ -7624,7 +7624,7 @@ struct NovelProseBlockRow: View, Equatable {
                     .foregroundStyle(color)
                     .lineSpacing(extraLineSpacing)
                     .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading).macTextSelectionEnabled()
                     .contentShape(Rectangle())
                     .modifier(paragraphActionMenu(for: formatted, isTranslated: isTranslatedBlock))
             } else {
@@ -7633,7 +7633,7 @@ struct NovelProseBlockRow: View, Equatable {
                     .foregroundStyle(color)
                     .lineSpacing(extraLineSpacing)
                     .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading).macTextSelectionEnabled()
             }
         }
     }

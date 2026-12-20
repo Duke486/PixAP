@@ -36,7 +36,12 @@ final class NativeCoreService: Sendable {
             resolvedSize = bounds.size
         }
         let isLandscape = resolvedSize.width > resolvedSize.height
-        let cols = s.effectiveColumns(isLandscape: isLandscape, containerWidth: Double(resolvedSize.width))
+        let treatAsPad = UIDevice.current.isPadOrMac(for: resolvedSize)
+        let cols = s.effectiveColumns(
+            isLandscape: isLandscape,
+            containerWidth: Double(resolvedSize.width),
+            preferPadDefaults: treatAsPad
+        )
         return FeedDisplayConfig(
             columns: cols,
             pureImageMode: s.isTopMode,

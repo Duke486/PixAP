@@ -97,6 +97,10 @@ final class LiquidGlassSegmentedControl: UIControl {
     private var _selectedIndex: Int = UISegmentedControl.noSegment
     private let glassContainer: UIVisualEffectView
     private let trackGlassView: UIVisualEffectView
+    #if targetEnvironment(macCatalyst)
+    private let macHoverPillView = UIView()
+    private var macHoveredIndex: Int?
+    #endif
     private let restingThumbView = UIView()
     private let activeGlassLens: UIVisualEffectView
     private var titleLabels: [UILabel] = []
@@ -124,6 +128,11 @@ final class LiquidGlassSegmentedControl: UIControl {
 
         super.init(frame: .zero)
         buildHierarchy()
+        #if targetEnvironment(macCatalyst)
+        addInteraction(UIPointerInteraction(delegate: self))
+        let hover = UIHoverGestureRecognizer(target: self, action: #selector(handleMacHover(_:)))
+        addGestureRecognizer(hover)
+        #endif
         if !items.isEmpty {
             configure(titles: items, selectedIndex: 0)
         }
@@ -352,6 +361,14 @@ final class LiquidGlassSegmentedControl: UIControl {
         trackGlassView.clipsToBounds = false
         glassContainer.contentView.addSubview(trackGlassView)
 
+        #if targetEnvironment(macCatalyst)
+        macHoverPillView.layer.cornerCurve = .continuous
+        macHoverPillView.isUserInteractionEnabled = false
+        macHoverPillView.alpha = 0
+        macHoverPillView.backgroundColor = UIColor.label.withAlphaComponent(0.08)
+        trackGlassView.contentView.addSubview(macHoverPillView)
+        #endif
+
         restingThumbView.layer.cornerCurve = .continuous
         restingThumbView.isUserInteractionEnabled = false
         restingThumbView.layer.shadowColor = UIColor.black.cgColor
@@ -378,6 +395,10 @@ final class LiquidGlassSegmentedControl: UIControl {
 
     private func rebuildLabels() {
         cachedNaturalWidths = nil
+        #if targetEnvironment(macCatalyst)
+        macHoveredIndex = nil
+        macHoverPillView.alpha = 0
+        #endif
         titleLabels.forEach { $0.removeFromSuperview() }
         titleLabels = titles.map { text in
             let label = UILabel()
@@ -460,6 +481,15 @@ final class LiquidGlassSegmentedControl: UIControl {
         if !isFingerDown && !isInteractiveSwipeActive && (boundsChanged || restingThumbView.isHidden || restingThumbView.layer.animationKeys() == nil) {
             applyThumbGeometry(forIndex: _selectedIndex)
         }
+        #if targetEnvironment(macCatalyst)
+        if let hovered = macHoveredIndex, segmentFrames.indices.contains(hovered), hovered != _selectedIndex, !isFingerDown {
+            let rect = segmentFrames[hovered]
+            macHoverPillView.frame = rect
+            macHoverPillView.layer.cornerRadius = rect.height * 0.5
+        } else {
+            macHoverPillView.alpha = 0
+        }
+        #endif
         if UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning {
             syncAccessibilityElements()
         }
@@ -514,6 +544,11 @@ final class LiquidGlassSegmentedControl: UIControl {
             self.updateLabelStyles()
             self.applyThumbGeometry(forIndex: self._selectedIndex)
             self.restingThumbView.alpha = self.isFingerDown ? 0 : 1
+            #if targetEnvironment(macCatalyst)
+            if self.macHoveredIndex == self._selectedIndex || self.isFingerDown {
+                self.macHoverPillView.alpha = 0
+            }
+            #endif
         }
         if animated && !UIAccessibility.isReduceMotionEnabled {
             UIView.animate(springDuration: 0.30, bounce: 0.14, animations: changes)
@@ -595,6 +630,9 @@ final class LiquidGlassSegmentedControl: UIControl {
 
         isFingerDown = true
         trackedIndex = idx
+        #if targetEnvironment(macCatalyst)
+        updateMacHoverIndex(nil)
+        #endif
 
         updateLensGeometry(centerX: segmentFrames[idx].midX, referenceIndex: idx)
         activeGlassLens.isHidden = false
@@ -663,6 +701,12 @@ final class LiquidGlassSegmentedControl: UIControl {
     }
 
     override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
+        #if targetEnvironment(macCatalyst)
+        if let touch, !bounds.insetBy(dx: -16, dy: -20).contains(touch.location(in: self)) {
+            finishTracking(commit: false)
+            return
+        }
+        #endif
         finishTracking(commit: true)
     }
 
@@ -715,3 +759,84 @@ final class LiquidGlassSegmentedControl: UIControl {
         }
     }
 }
+
+#if targetEnvironment(macCatalyst)
+private extension LiquidGlassSegmentedControl {
+    @objc func handleMacHover(_ recognizer: UIHoverGestureRecognizer) {
+        switch recognizer.state {
+        case .began, .changed:
+            guard isEnabled, !isFingerDown, !isInteractiveSwipeActive else {
+                updateMacHoverIndex(nil)
+                return
+            }
+            let pt = recognizer.location(in: self)
+            if let idx = segmentFrames.firstIndex(where: { $0.contains(pt) }), idx != _selectedIndex {
+                updateMacHoverIndex(idx)
+            } else {
+                updateMacHoverIndex(nil)
+            }
+        default:
+            updateMacHoverIndex(nil)
+        }
+    }
+
+    func updateMacHoverIndex(_ newIndex: Int?) {
+        guard newIndex != macHoveredIndex else { return }
+        macHoveredIndex = newIndex
+        let apply = {
+            if let idx = newIndex,
+               self.segmentFrames.indices.contains(idx),
+               idx != self._selectedIndex,
+               !self.isFingerDown {
+                let rect = self.segmentFrames[idx]
+                self.macHoverPillView.frame = rect
+                self.macHoverPillView.layer.cornerRadius = rect.height * 0.5
+                self.macHoverPillView.alpha = 1
+            } else {
+                self.macHoverPillView.alpha = 0
+            }
+        }
+        if UIAccessibility.isReduceMotionEnabled {
+            apply()
+        } else {
+            UIView.animate(
+                withDuration: 0.14,
+                delay: 0,
+                options: [.beginFromCurrentState, .allowUserInteraction],
+                animations: apply
+            )
+        }
+    }
+}
+
+extension LiquidGlassSegmentedControl: UIPointerInteractionDelegate {
+    func pointerInteraction(_ interaction: UIPointerInteraction, regionFor request: UIPointerRegionRequest, defaultRegion: UIPointerRegion) -> UIPointerRegion? {
+        for (idx, frame) in segmentFrames.enumerated() where frame.contains(request.location) {
+            return UIPointerRegion(rect: frame, identifier: idx as NSNumber)
+        }
+        return nil
+    }
+
+    func pointerInteraction(_ interaction: UIPointerInteraction, styleFor region: UIPointerRegion) -> UIPointerStyle? {
+        guard let idx = (region.identifier as? NSNumber)?.intValue,
+              segmentFrames.indices.contains(idx) else {
+            return nil
+        }
+        let params = UIPreviewParameters()
+        params.backgroundColor = .clear
+        let targetView: UIView
+        let shapeRect: CGRect
+        if titleLabels.indices.contains(idx), titleLabels[idx].window != nil {
+            targetView = titleLabels[idx]
+            shapeRect = convert(segmentFrames[idx], to: targetView.superview ?? self)
+        } else {
+            guard window != nil else { return nil }
+            targetView = self
+            shapeRect = segmentFrames[idx]
+        }
+        let preview = UITargetedPreview(view: targetView, parameters: params)
+        let shape = UIPointerShape.roundedRect(shapeRect, radius: shapeRect.height * 0.5)
+        return UIPointerStyle(effect: .hover(preview), shape: shape)
+    }
+}
+#endif

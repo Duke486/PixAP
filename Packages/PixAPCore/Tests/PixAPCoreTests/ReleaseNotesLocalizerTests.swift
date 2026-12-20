@@ -698,4 +698,132 @@ final class ReleaseNotesLocalizerTests: XCTestCase {
         XCTAssertEqual(entries[0].resolvedReleaseNotes(for: .zhCN), "- 真实回退日志")
         XCTAssertEqual(MockDegradedRecentProtocol.requestedURLs.count, 2)
     }
+
+    func testPlatformReleaseNotesJSONOverridesAndOldClientCompatibility() throws {
+        let jsonStr = """
+        {
+          "zh-CN": "共享简中日志",
+          "en-US": "Shared English notes",
+          "ja": "共有日本語ノート",
+          "platforms": {
+            "ios": {
+              "zh-CN": "移动端专属简中日志"
+            },
+            "macos": {
+              "zh-CN": "Mac 专属简中日志",
+              "en-US": "Mac-specific English notes"
+            }
+          }
+        }
+        """
+        let data = Data(jsonStr.utf8)
+
+        // Old <= v2.4.3 client path (`parseLocalizedJSONDictionary`) safely ignores non-String "platforms" object.
+        let rootObj = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let oldClientMap = ReleaseNotesLocalizer.parseLocalizedJSONDictionary(rootObj)
+        XCTAssertEqual(oldClientMap["zh-CN"], "共享简中日志")
+        XCTAssertEqual(oldClientMap["en-US"], "Shared English notes")
+        XCTAssertEqual(oldClientMap["ja"], "共有日本語ノート")
+
+        // New client partial override merges cleanly over shared notes for `.ios`.
+        let iosParsed = UpdateClient.parsePlatformReleaseNotesJSON(data, for: .ios)
+        XCTAssertTrue(iosParsed.hasPlatformSpecific)
+        XCTAssertEqual(iosParsed.notes["zh-CN"], "移动端专属简中日志")
+        XCTAssertEqual(iosParsed.notes["en-US"], "Shared English notes")
+        XCTAssertEqual(iosParsed.notes["ja"], "共有日本語ノート")
+
+        // New client partial override merges cleanly over shared notes for `.macos`.
+        let macParsed = ReleaseNotesLocalizer.parsePlatformReleaseNotesJSON(data, for: .macos)
+        XCTAssertTrue(macParsed.hasPlatformSpecific)
+        XCTAssertEqual(macParsed.notes["zh-CN"], "Mac 专属简中日志")
+        XCTAssertEqual(macParsed.notes["en-US"], "Mac-specific English notes")
+        XCTAssertEqual(macParsed.notes["ja"], "共有日本語ノート")
+
+        // Unified `release-notes.json` without `"platforms"` remains default (`hasPlatformSpecific == false`).
+        let sharedOnly = Data(#"{"zh-CN":"统一简中","en-US":"Unified EN"}"#.utf8)
+        let unifiedParsed = ReleaseNotesLocalizer.parsePlatformReleaseNotesJSON(sharedOnly, for: .ios)
+        XCTAssertFalse(unifiedParsed.hasPlatformSpecific)
+        XCTAssertEqual(unifiedParsed.notes["zh-CN"], "统一简中")
+        XCTAssertEqual(unifiedParsed.notes["en-US"], "Unified EN")
+    }
+
+    func testDedicatedPlatformReleaseNotesAssetEnrichmentWithoutExtra404Probes() async throws {
+        final class MockDedicatedNotesProtocol: URLProtocol {
+            nonisolated(unsafe) static var requestedURLs: [String] = []
+            override class func canInit(with request: URLRequest) -> Bool { true }
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+            override func startLoading() {
+                let url = request.url!
+                Self.requestedURLs.append(url.absoluteString)
+                func respond(_ status: Int, _ body: String) {
+                    let resp = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+                    client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+                    client?.urlProtocol(self, didLoad: Data(body.utf8))
+                    client?.urlProtocolDidFinishLoading(self)
+                }
+
+                if url.absoluteString == "https://github.com/Duke486/PixAP/releases/download/v2.8.0/release-notes.json" {
+                    respond(200, #"{"zh-CN":"统一简中","en-US":"Shared EN","ja":"共通日本語"}"#)
+                    return
+                }
+                if url.absoluteString == "https://github.com/Duke486/PixAP/releases/download/v2.8.0/release-notes-macos.json" {
+                    respond(200, #"{"zh-CN":"Mac 独立附件简中"}"#)
+                    return
+                }
+                respond(404, "{}")
+            }
+
+            override func stopLoading() {}
+        }
+
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [MockDedicatedNotesProtocol.self]
+        let session = URLSession(configuration: cfg)
+
+        let githubPayload = """
+        {
+          "tag_name": "v2.8.0",
+          "html_url": "https://github.com/Duke486/PixAP/releases/tag/v2.8.0",
+          "body": "Fallback body",
+          "assets": [
+            {"name": "PixAP-iOS.ipa", "browser_download_url": "https://github.com/Duke486/PixAP/releases/download/v2.8.0/PixAP-iOS.ipa"},
+            {"name": "PixAP-macOS.dmg", "browser_download_url": "https://github.com/Duke486/PixAP/releases/download/v2.8.0/PixAP-macOS.dmg"},
+            {"name": "release-notes.json", "browser_download_url": "https://github.com/Duke486/PixAP/releases/download/v2.8.0/release-notes.json"},
+            {"name": "release-notes-macos.json", "browser_download_url": "https://github.com/Duke486/PixAP/releases/download/v2.8.0/release-notes-macos.json"}
+          ]
+        }
+        """
+        let payloadData = Data(githubPayload.utf8)
+
+        // macOS fetches shared + dedicated `release-notes-macos.json` and merges dedicated on top.
+        MockDedicatedNotesProtocol.requestedURLs = []
+        let macBase = try UpdateClient.parseReleasePayload(payloadData, currentVersion: "2.7.0", platform: .macos)
+        let macEnriched = await ReleaseNotesLocalizer.enrichFromGitHubPayload(
+            macBase,
+            payloadData: payloadData,
+            platform: .macos,
+            session: session
+        )
+        XCTAssertTrue(macEnriched.hasPlatformSpecificNotes)
+        XCTAssertEqual(macEnriched.resolvedReleaseNotes(for: .zhCN), "Mac 独立附件简中")
+        XCTAssertEqual(macEnriched.resolvedReleaseNotes(for: .enUS), "Shared EN")
+        XCTAssertEqual(macEnriched.resolvedReleaseNotes(for: .ja), "共通日本語")
+        XCTAssertEqual(MockDedicatedNotesProtocol.requestedURLs.count, 2)
+
+        // iOS does NOT probe any non-existent `release-notes-ios.json` (zero extra 404 requests).
+        MockDedicatedNotesProtocol.requestedURLs = []
+        let iosBase = try UpdateClient.parseReleasePayload(payloadData, currentVersion: "2.7.0", platform: .ios)
+        let iosEnriched = await ReleaseNotesLocalizer.enrichFromGitHubPayload(
+            iosBase,
+            payloadData: payloadData,
+            platform: .ios,
+            session: session
+        )
+        XCTAssertFalse(iosEnriched.hasPlatformSpecificNotes)
+        XCTAssertEqual(iosEnriched.resolvedReleaseNotes(for: .zhCN), "统一简中")
+        XCTAssertEqual(MockDedicatedNotesProtocol.requestedURLs, [
+            "https://github.com/Duke486/PixAP/releases/download/v2.8.0/release-notes.json",
+        ])
+    }
 }

@@ -143,8 +143,25 @@ struct PixAPMorePortalEntryCard: View {
 
     var body: some View {
         let isDark = colorScheme == .dark
-        let cardShape = RoundedRectangle(cornerRadius: 22, style: .continuous)
-        let emblemShape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        #if targetEnvironment(macCatalyst)
+        let cardCorner: CGFloat = 14
+        let emblemCorner: CGFloat = 9
+        let emblemSize: CGFloat = 34
+        let iconSize: CGFloat = 15.5
+        let titleSize: CGFloat = 14.5
+        let hPad: CGFloat = 13
+        let vPad: CGFloat = 11
+        #else
+        let cardCorner: CGFloat = 22
+        let emblemCorner: CGFloat = 12
+        let emblemSize: CGFloat = 40
+        let iconSize: CGFloat = 18
+        let titleSize: CGFloat = 17
+        let hPad: CGFloat = 15
+        let vPad: CGFloat = 13
+        #endif
+        let cardShape = RoundedRectangle(cornerRadius: cardCorner, style: .continuous)
+        let emblemShape = RoundedRectangle(cornerRadius: emblemCorner, style: .continuous)
         Button(action: action) {
             ZStack(alignment: .topLeading) {
                 cardShape.fill(Color.pixapCardBackground)
@@ -166,10 +183,10 @@ struct PixAPMorePortalEntryCard: View {
                             emblemShape.fill(isDark ? Color.white.opacity(0.075) : Color.white.opacity(0.84))
                             emblemShape.fill(tint.opacity(isDark ? 0.14 : 0.09))
                             Image(systemName: symbol)
-                                .font(.system(size: 18, weight: .semibold))
+                                .font(.system(size: iconSize, weight: .semibold))
                                 .foregroundStyle(tint)
                         }
-                        .frame(width: 40, height: 40)
+                        .frame(width: emblemSize, height: emblemSize)
                         .overlay(
                             emblemShape.strokeBorder(
                                 isDark ? Color.white.opacity(0.12) : Color.white.opacity(0.92),
@@ -189,13 +206,13 @@ struct PixAPMorePortalEntryCard: View {
                     Spacer(minLength: 8)
 
                     Text(title)
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.system(size: titleSize, weight: .semibold))
                         .tracking(-0.2)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                 }
-                .padding(.horizontal, 15)
-                .padding(.vertical, 13)
+                .padding(.horizontal, hPad)
+                .padding(.vertical, vPad)
             }
             .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .leading)
             .overlay(
@@ -211,7 +228,9 @@ struct PixAPMorePortalEntryCard: View {
                     lineWidth: 0.75
                 )
             )
+            #if !targetEnvironment(macCatalyst)
             .shadow(color: Color.black.opacity(isDark ? 0.24 : 0.045), radius: isDark ? 10 : 8, x: 0, y: 3)
+            #endif
             .contentShape(cardShape)
         }
         .buttonStyle(PixAPCardPressButtonStyle())

@@ -200,6 +200,27 @@ final class NativeMangaFeedViewController: UIViewController,
         }
     }
 
+    #if targetEnvironment(macCatalyst)
+    override var canBecomeFirstResponder: Bool { true }
+
+    override var keyCommands: [UIKeyCommand]? {
+        [
+            UIKeyCommand(
+                input: UIKeyCommand.inputEscape,
+                modifierFlags: [],
+                action: #selector(handleClose)
+            )
+        ]
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if view.window != nil {
+            becomeFirstResponder()
+        }
+    }
+    #endif
+
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         artworkPrefetcher?.cancelAll()
@@ -869,3 +890,17 @@ final class NativeMangaFeedViewController: UIViewController,
         fetch(reset: false)
     }
 }
+
+#if targetEnvironment(macCatalyst)
+extension NativeMangaFeedViewController: MacRefreshable {
+    @discardableResult
+    func performMacRefresh() -> Bool {
+        guard isViewLoaded else { return false }
+        if !refreshControl.isRefreshing {
+            refreshControl.beginRefreshing()
+        }
+        handleRefresh()
+        return true
+    }
+}
+#endif

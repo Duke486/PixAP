@@ -19,19 +19,24 @@ export function extractDownloadSummaryFromGitHubReleases(list, isPrereleaseTag) 
     if (!tag || data.prerelease || data.draft || isPrereleaseTag(tag)) continue;
     const assets = Array.isArray(data.assets) ? data.assets : [];
     let ipa = 0;
+    let dmg = 0;
     let total = 0;
     for (const a of assets) {
       if (!a || typeof a.name !== "string") continue;
       const count = Number(a.download_count) || 0;
+      const lower = a.name.trim().toLowerCase();
       total += count;
-      if (a.name.trim().toLowerCase().endsWith(".ipa")) {
+      if (lower.endsWith(".ipa")) {
         ipa += count;
+      } else if (lower.endsWith(".dmg")) {
+        dmg += count;
       }
     }
     releases.push({
       tag_name: tag,
       published_at: data.published_at || data.created_at || null,
       ipa,
+      dmg,
       total,
     });
   }
@@ -41,10 +46,12 @@ export function extractDownloadSummaryFromGitHubReleases(list, isPrereleaseTag) 
 
 function finalizeDownloadSummary(releases, source) {
   let totalIpa = 0;
+  let totalDmg = 0;
   let totalAll = 0;
   for (const r of releases) {
-    totalIpa += r.ipa || 0;
-    totalAll += r.total || 0;
+    totalIpa += Number(r.ipa) || 0;
+    totalDmg += Number(r.dmg) || 0;
+    totalAll += Number(r.total) || 0;
   }
   return {
     source,
@@ -52,6 +59,7 @@ function finalizeDownloadSummary(releases, source) {
     release_count: releases.length,
     totals: {
       ipa: totalIpa,
+      dmg: totalDmg,
       all: totalAll,
     },
     releases,
@@ -104,12 +112,16 @@ export async function persistDownloadSummary(db, summary, dayKey, options = {}) 
                 tag_name: r.tag_name,
                 published_at: r.published_at || old?.published_at || null,
                 ipa: Math.max(Number(r.ipa) || 0, Number(old?.ipa) || 0),
+                dmg: Math.max(Number(r.dmg) || 0, Number(old?.dmg) || 0),
                 total: Math.max(Number(r.total) || 0, Number(old?.total) || 0),
               });
             }
             for (const r of prev.releases) {
               if (r && typeof r.tag_name === "string" && !mergedByTag.has(r.tag_name)) {
-                mergedByTag.set(r.tag_name, r);
+                mergedByTag.set(r.tag_name, {
+                  ...r,
+                  dmg: Number(r.dmg) || 0,
+                });
               }
             }
             const indexed = Array.from(mergedByTag.values()).map((r, idx) => ({
@@ -140,7 +152,7 @@ export async function persistDownloadSummary(db, summary, dayKey, options = {}) 
     const nowSec = Math.floor(Date.now() / 1000);
     const persistedFetchedAt = updateFetchedAt ? Math.max(nowSec, existingFetchedAt) : existingFetchedAt;
     const payload = JSON.stringify(mergedSummary);
-    const etag = `"dl-v${nextRev}-${mergedSummary.release_count}-${mergedSummary.totals.ipa}"`;
+    const etag = `"dl-v${nextRev}-${mergedSummary.release_count}-${mergedSummary.totals.ipa}-${mergedSummary.totals.dmg}"`;
 
     try {
       let writeResult;
@@ -232,6 +244,7 @@ async function fetchDownloadSummaryWithFallback(env, repo, isPrereleaseTag, fall
         if (!tag || r.prerelease || r.draft || isPrereleaseTag(tag)) continue;
         const assets = Array.isArray(r.assets) ? r.assets : [];
         let ipa = 0;
+        let dmg = 0;
         let total = 0;
         for (const a of assets) {
           const urlStr = String(a?.downloadUrl || "");
@@ -239,11 +252,13 @@ async function fetchDownloadSummaryWithFallback(env, repo, isPrereleaseTag, fall
           const count = Number(a?.downloadCount) || 0;
           total += count;
           if (name.endsWith(".ipa")) ipa += count;
+          else if (name.endsWith(".dmg")) dmg += count;
         }
         releases.push({
           tag_name: tag,
           published_at: r.publishedAt || r.createdAt || null,
           ipa,
+          dmg,
           total,
         });
       }
@@ -290,6 +305,7 @@ async function fetchDownloadSummaryWithFallback(env, repo, isPrereleaseTag, fall
             tag_name: item.tag_name,
             published_at: item.published_at || null,
             ipa: ipa ?? 0,
+            dmg: 0,
             total: total ?? ipa ?? 0,
           };
         })

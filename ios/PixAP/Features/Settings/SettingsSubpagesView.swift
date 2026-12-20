@@ -10,6 +10,26 @@ struct SettingsRowLabel: View {
     var symbol: String? = nil
 
     var body: some View {
+        #if targetEnvironment(macCatalyst)
+        HStack(spacing: 11) {
+            if let symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 22, height: 22, alignment: .center)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 14.5))
+                if let detail, !detail.isEmpty {
+                    Text(detail)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(.vertical, 2)
+        #else
         HStack {
             if let symbol {
                 Image(systemName: symbol)
@@ -25,6 +45,7 @@ struct SettingsRowLabel: View {
                 }
             }
         }
+        #endif
     }
 }
 
@@ -38,6 +59,8 @@ struct SettingsPageStyleModifier: ViewModifier {
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
             .background(Color.pixapGroupedBackground.ignoresSafeArea())
+            .macSettingsPolish()
+            .macSettingsDetailContainer()
             .accessibilityIdentifier("settings-page-\(pageKey)")
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
@@ -65,7 +88,8 @@ struct QualitySettingsView: View {
     @State private var showAppLockUnavailableAlert = false
     @State private var isAuthenticatingAppLockChange = false
 
-    private var isPhone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
+    // 用户决策：iPhone Duo 全屏内屏直接按 iPad 处理，偏好设置同步展示 iPad 的竖屏布局与横/竖屏双列数配置。
+    private var isPhone: Bool { !(model.wide || UIDevice.current.isPadOrMac) }
     private let widgetTypes = ["recom", "rank", "follow_illust"]
 
     var body: some View {
@@ -89,10 +113,13 @@ struct QualitySettingsView: View {
                 Section(header: Text(model.l10n("browsing_gestures", fallback: "手势与交互"))) {
                     // 用户决策：移除冗余的「长按保存时确认」与「详情页保存无需确认」开关，保存直接执行，多图全部保存与导出 PDF 统一收口至详情页右上角三点菜单。
                     // 用户决策：左右滑动切换作品与允许从右侧滑动返回通过边缘热区与中间安全区共存，互不冲突。
+                    #if !targetEnvironment(macCatalyst)
                     settingsToggle(id: "swipe_change_artwork", title: model.l10n("swipe_to_switch_artworks"), keyPath: \.swipeChangeArtwork)
                     settingsToggle(id: "artwork_right_edge_back", title: model.l10n("artwork_right_edge_back"), keyPath: \.artworkRightEdgeBack)
+                    #endif
                     // 用户决策：默认关闭「漫画向右翻页」开关，文案极简无副标题。
                     settingsToggle(id: "manga_zoom_rtl", title: model.l10n("manga_zoom_rtl", fallback: "漫画向右翻页"), keyPath: \.mangaZoomRTL)
+                    #if !targetEnvironment(macCatalyst)
                     // 用户决策：新增单个「长按作品直接下载」开关（默认关闭）；开启后卡片下载全部图片、详情图与大图查看器下载当前单张图，并使原长按菜单失效。
                     Toggle(isOn: Binding(get: { s.longPressDirectDownload }, set: {
                         model.triggerHaptic()
@@ -111,6 +138,7 @@ struct QualitySettingsView: View {
                         if enabled { PixAPHaptics.impact(.light) }
                         model.bumpRevision()
                     }
+                    #endif
                 }
 
                 downloadAndSaveSection(s: s)
@@ -146,7 +174,11 @@ struct QualitySettingsView: View {
             .alert(model.l10n("app_lock_title", fallback: "应用锁"), isPresented: $showAppLockUnavailableAlert) {
                 Button(model.l10n("ok", fallback: "好"), role: .cancel) {}
             } message: {
+                #if targetEnvironment(macCatalyst)
+                Text(model.l10n("app_lock_unavailable_mac", fallback: "请先在系统设置中启用触控 ID 或登录密码"))
+                #else
                 Text(model.l10n("app_lock_unavailable", fallback: "请先在系统设置中启用设备密码或面容 ID"))
+                #endif
             }
             .settingsSubpageStyle(title: model.l10n("quality_setting"), pageKey: "quality", preferredColorScheme: model.preferredColorScheme)
             #if targetEnvironment(simulator) || DEBUG
@@ -171,22 +203,15 @@ struct QualitySettingsView: View {
         Section(header: Text(model.l10n("general", fallback: "通用"))) {
             // 用户决策：网络设置不再单独起二级页，直接在「偏好设置 → 通用」通过下拉菜单在「普通模式（推荐）」与「兼容模式（实验性功能）」之间切换；
             // 选中兼容模式时同区展开图片站点下拉选择（仅内置官方默认与用户自定义域名，不预设第三方镜像域名）。
-            Picker(selection: Binding(get: { s.networkMode }, set: { model.triggerHaptic(); model.setNetworkMode($0) })) {
-                VStack {
-                    Text(model.l10n("network_mode_standard", fallback: "普通模式"))
-                    Text(model.l10n("network_mode_standard_subtitle", fallback: "推荐"))
-                }
-                .tag(NetworkMode.standard)
-
-                VStack {
-                    Text(model.l10n("network_mode_ech", fallback: "兼容模式"))
-                    Text(model.l10n("network_mode_ech_subtitle", fallback: "实验性功能"))
-                }
-                .tag(NetworkMode.ech)
-            } label: {
-                SettingsRowLabel(title: model.l10n("network"), symbol: "network")
-            }
-            .pickerStyle(.menu)
+            MacCleanMenuPickerRow(
+                title: model.l10n("network"),
+                symbol: "network",
+                detailedOptions: [
+                    (NetworkMode.standard, model.l10n("network_mode_standard", fallback: "普通模式"), model.l10n("network_mode_standard_subtitle", fallback: "推荐")),
+                    (NetworkMode.ech, model.l10n("network_mode_ech", fallback: "兼容模式"), model.l10n("network_mode_ech_subtitle", fallback: "实验性功能")),
+                ],
+                selection: Binding(get: { s.networkMode }, set: { model.triggerHaptic(); model.setNetworkMode($0) })
+            )
             .settingsRowBackground()
             .accessibilityIdentifier("settings-quality-network")
 
@@ -203,32 +228,28 @@ struct QualitySettingsView: View {
             .settingsRowBackground()
             .accessibilityIdentifier("settings-quality-theme")
 
-            Picker(selection: Binding(get: { s.languageNum }, set: { model.setLanguage($0) })) {
-                ForEach(Array(AppLanguage.allCases.enumerated()), id: \.offset) { idx, lang in
-                    Text(lang.displayName).tag(idx)
-                }
-            } label: {
-                SettingsRowLabel(title: model.l10n("select_language"), symbol: "translate")
-            }
-            .pickerStyle(.menu)
+            MacCleanMenuPickerRow(
+                title: model.l10n("select_language"),
+                symbol: "translate",
+                options: Array(AppLanguage.allCases.enumerated()).map { ($0.offset, $0.element.displayName) },
+                selection: Binding(get: { s.languageNum }, set: { model.setLanguage($0) })
+            )
             .settingsRowBackground()
             .accessibilityIdentifier("settings-quality-language")
 
             welcomePageMenuRow(s: s)
 
             // 用户决策：偏好设置允许设置检查更新频率（每次启动 / 六小时 / 一天 / 一周 / 永不），默认六小时。
-            Picker(selection: Binding(get: { s.updateCheckFrequency }, set: {
-                model.triggerHaptic()
-                UpdateManager.shared.handlePreferenceFrequencyChange(to: $0)
-                model.bumpRevision()
-            })) {
-                ForEach(UpdateCheckFrequency.allCases, id: \.self) { freq in
-                    Text(model.updateFrequencyTitle(freq)).tag(freq)
-                }
-            } label: {
-                SettingsRowLabel(title: model.l10n("update_check_frequency", fallback: "检查更新"), symbol: "arrow.down.circle")
-            }
-            .pickerStyle(.menu)
+            MacCleanMenuPickerRow(
+                title: model.l10n("update_check_frequency", fallback: "检查更新"),
+                symbol: "arrow.down.circle",
+                options: UpdateCheckFrequency.allCases.map { ($0, model.updateFrequencyTitle($0)) },
+                selection: Binding(get: { s.updateCheckFrequency }, set: {
+                    model.triggerHaptic()
+                    UpdateManager.shared.handlePreferenceFrequencyChange(to: $0)
+                    model.bumpRevision()
+                })
+            )
             .settingsRowBackground()
             .accessibilityIdentifier("settings-quality-update_frequency")
         }
@@ -385,6 +406,7 @@ struct QualitySettingsView: View {
     @ViewBuilder
     private func layoutSection(s: AppSettingsStore, adaptiveColumnTitle: String) -> some View {
         Section(header: Text(model.l10n("layout_mode", fallback: "显示与布局"))) {
+            #if !targetEnvironment(macCatalyst)
             if isPhone {
                 // 用户决策：iPhone 竖屏始终单栏，通过「允许横屏浏览」开关控制横屏（开启后允许横屏且横屏双栏）。
                 settingsToggle(id: "allow_phone_landscape", title: model.l10n("allow_landscape_browsing"), get: { s.allowPhoneLandscape }) { enabled in
@@ -421,31 +443,48 @@ struct QualitySettingsView: View {
                 title: model.l10n("detail_artwork_avoid_status_bar", fallback: "图片避让状态栏"),
                 keyPath: \.detailArtworkAvoidStatusBar
             )
+            #endif
 
-            // 用户决策：自适应列宽滑块直接内联在「布局」分组对应列数选择器下方；iPhone 显示「作品列数」，iPad/Mac 分别显示「竖屏列数」与「横屏列数」。
-            columnCountControls(
-                pickerId: "cross_portrait",
-                sliderId: "portraitWidth",
-                title: isPhone
-                    ? model.l10n("artwork_column_count", fallback: "作品列数")
-                    : model.l10n("portrait_column_count", fallback: "竖屏列数"),
-                adaptiveTitle: adaptiveColumnTitle,
-                adaptKeyPath: \.crossAdapt,
-                countKeyPath: \.crossCount,
-                widthKeyPath: \.crossAdaptWidth
-            )
+            // 用户决策：移除全平台自适应列宽滑块与预览条；Mac 单一「作品列数」（2~6 + 自适应，默认自适应）；
+            // iPad 分别显示「竖屏列数」（2~4 + 自适应）与「横屏列数」（2~6 + 自适应）；手机仅显示数字列数（2~4，无法选择自适应）。
+            #if targetEnvironment(macCatalyst)
+            macColumnCountPicker(s: s, adaptiveTitle: adaptiveColumnTitle)
+            #else
+            if isPhone {
+                columnCountPicker(
+                    pickerId: "cross_portrait",
+                    title: model.l10n("artwork_column_count", fallback: "作品列数"),
+                    maxColumns: 4,
+                    allowAdaptive: false,
+                    adaptiveTitle: adaptiveColumnTitle,
+                    adaptKeyPath: \.crossAdapt,
+                    currentCount: s.resolvedCrossCount(preferPadDefaults: false),
+                    countKeyPath: \.crossCount
+                )
+            } else {
+                columnCountPicker(
+                    pickerId: "cross_portrait",
+                    title: model.l10n("portrait_column_count", fallback: "竖屏列数"),
+                    maxColumns: AppSettingsStore.padPortraitMaxArtworkColumns,
+                    allowAdaptive: true,
+                    adaptiveTitle: adaptiveColumnTitle,
+                    adaptKeyPath: \.crossAdapt,
+                    currentCount: s.resolvedCrossCount(preferPadDefaults: true),
+                    countKeyPath: \.crossCount
+                )
 
-            if !isPhone {
-                columnCountControls(
+                columnCountPicker(
                     pickerId: "cross_landscape",
-                    sliderId: "landscapeWidth",
                     title: model.l10n("landscape_column_count", fallback: "横屏列数"),
+                    maxColumns: AppSettingsStore.padLandscapeMaxArtworkColumns,
+                    allowAdaptive: true,
                     adaptiveTitle: adaptiveColumnTitle,
                     adaptKeyPath: \.hCrossAdapt,
-                    countKeyPath: \.hCrossCount,
-                    widthKeyPath: \.hCrossAdaptWidth
+                    currentCount: s.resolvedHCrossCount(preferPadDefaults: true),
+                    countKeyPath: \.hCrossCount
                 )
             }
+            #endif
 
             settingsToggle(id: "feed_ai_badge", title: model.l10n("show_feed_ai_badge"), keyPath: \.feedAIBadge)
             // 用户决策：内容过滤与屏蔽统一收口于「更多 → 设置」，不在偏好设置重复放置。
@@ -482,43 +521,68 @@ struct QualitySettingsView: View {
         }
     }
 
+    #if targetEnvironment(macCatalyst)
     @ViewBuilder
-    private func columnCountControls(
-        pickerId: String,
-        sliderId: String,
-        title: String,
-        adaptiveTitle: String,
-        adaptKeyPath: ReferenceWritableKeyPath<AppSettingsStore, Bool>,
-        countKeyPath: ReferenceWritableKeyPath<AppSettingsStore, Int>,
-        widthKeyPath: ReferenceWritableKeyPath<AppSettingsStore, Int>
-    ) -> some View {
-        let s = model.settings
+    private func macColumnCountPicker(s: AppSettingsStore, adaptiveTitle: String) -> some View {
+        let numbers = Array(2...AppSettingsStore.macMaxArtworkColumns)
+        let options = numbers.map(String.init) + [adaptiveTitle]
+        let adaptiveIndex = numbers.count
+        let currentNumber = min(max(2, s.resolvedHCrossCount(preferPadDefaults: true)), AppSettingsStore.macMaxArtworkColumns)
         qualityPicker(
-            id: pickerId,
-            title: title,
-            options: ["2", "3", "4", adaptiveTitle],
+            id: "cross_landscape",
+            title: model.l10n("artwork_column_count", fallback: "作品列数"),
+            options: options,
             selection: Binding(
-                get: { s[keyPath: adaptKeyPath] ? 3 : min(max(0, s[keyPath: countKeyPath] - 2), 2) },
+                get: { s.hCrossAdapt ? adaptiveIndex : (currentNumber - 2) },
                 set: { idx in
-                    s[keyPath: adaptKeyPath] = (idx == 3)
-                    if idx != 3 { s[keyPath: countKeyPath] = idx + 2 }
+                    let isAdaptive = (idx == adaptiveIndex)
+                    s.crossAdapt = isAdaptive
+                    s.hCrossAdapt = isAdaptive
+                    if !isAdaptive {
+                        let count = idx + 2
+                        s.crossCount = count
+                        s.hCrossCount = count
+                    }
                     model.bumpRevision()
                 }
             )
         )
+    }
+    #endif
 
-        if s[keyPath: adaptKeyPath] {
-            ColumnWidthSliderRow(
-                title: model.l10n("grid_column_width"),
-                columnCountLabel: model.l10n("crosscount"),
-                value: s[keyPath: widthKeyPath]
-            ) { newWidth in
-                s[keyPath: widthKeyPath] = newWidth
-                model.bumpRevision()
-            }
-            .settingsRowBackground()
-            .accessibilityIdentifier("settings-quality-\(sliderId)")
-        }
+    @ViewBuilder
+    private func columnCountPicker(
+        pickerId: String,
+        title: String,
+        maxColumns: Int,
+        allowAdaptive: Bool,
+        adaptiveTitle: String,
+        adaptKeyPath: ReferenceWritableKeyPath<AppSettingsStore, Bool>,
+        currentCount: Int,
+        countKeyPath: ReferenceWritableKeyPath<AppSettingsStore, Int>
+    ) -> some View {
+        let s = model.settings
+        let numbers = Array(2...max(2, maxColumns))
+        let options = allowAdaptive ? (numbers.map(String.init) + [adaptiveTitle]) : numbers.map(String.init)
+        let adaptiveIndex = numbers.count
+        let clampedCurrent = min(max(2, currentCount), max(2, maxColumns))
+        qualityPicker(
+            id: pickerId,
+            title: title,
+            options: options,
+            selection: Binding(
+                get: { (allowAdaptive && s[keyPath: adaptKeyPath]) ? adaptiveIndex : (clampedCurrent - 2) },
+                set: { idx in
+                    if allowAdaptive && idx == adaptiveIndex {
+                        s[keyPath: adaptKeyPath] = true
+                    } else {
+                        s[keyPath: adaptKeyPath] = false
+                        s[keyPath: countKeyPath] = idx + 2
+                    }
+                    model.bumpRevision()
+                }
+            )
+        )
     }
 
     @ViewBuilder
@@ -529,18 +593,19 @@ struct QualitySettingsView: View {
                 .disabled(isAuthenticatingAppLockChange)
 
             if s.appLockEnabled {
-                Picker(selection: Binding(get: { s.appLockTimeoutSeconds }, set: {
-                    model.triggerHaptic()
-                    s.appLockTimeoutSeconds = $0
-                    model.bumpRevision()
-                })) {
-                    Text(model.l10n("app_lock_timeout_immediate", fallback: "立即")).tag(0)
-                    Text(model.l10n("app_lock_timeout_1m", fallback: "1 分钟")).tag(60)
-                    Text(model.l10n("app_lock_timeout_5m", fallback: "5 分钟")).tag(300)
-                } label: {
-                    SettingsRowLabel(title: model.l10n("app_lock_timeout_title", fallback: "自动锁定时间"))
-                }
-                .pickerStyle(.menu)
+                MacCleanMenuPickerRow(
+                    title: model.l10n("app_lock_timeout_title", fallback: "自动锁定时间"),
+                    options: [
+                        (0, model.l10n("app_lock_timeout_immediate", fallback: "立即")),
+                        (60, model.l10n("app_lock_timeout_1m", fallback: "1 分钟")),
+                        (300, model.l10n("app_lock_timeout_5m", fallback: "5 分钟")),
+                    ],
+                    selection: Binding(get: { s.appLockTimeoutSeconds }, set: {
+                        model.triggerHaptic()
+                        s.appLockTimeoutSeconds = $0
+                        model.bumpRevision()
+                    })
+                )
                 .settingsRowBackground()
                 .accessibilityIdentifier("settings-quality-app_lock_timeout")
             }
@@ -549,7 +614,9 @@ struct QualitySettingsView: View {
             settingsToggle(id: "history_stats_lock", title: model.l10n("history_stats_lock_title", fallback: "历史与统计锁"), get: { s.historyStatsLockEnabled }, set: handleHistoryStatsLockToggle)
                 .disabled(isAuthenticatingAppLockChange)
 
+            #if !targetEnvironment(macCatalyst)
             settingsToggle(id: "nsfw_mask", title: model.l10n("recent_screen_mask"), keyPath: \.nsfwAppSwitcherMask)
+            #endif
         }
     }
 
@@ -557,9 +624,11 @@ struct QualitySettingsView: View {
     private func otherSection(s: AppSettingsStore) -> some View {
         Section(header: Text(model.l10n("other", fallback: "其他"))) {
             if PixAPPlatformCapabilities.supportsAppGroupWidgets {
+                // 用户决策：偏好设置 → 小组件推荐内容增加小字提示：iOS 开启「需要 Face ID」会禁用小组件。
                 qualityPicker(
                     id: "widget_type",
                     title: model.l10n("appwidget_recommend_type"),
+                    detail: model.l10n("appwidget_face_id_note", fallback: "iOS开启'需要Face ID'会禁用小组件"),
                     options: [model.l10n("recommend"), model.l10n("rank"), model.l10n("news")],
                     selection: Binding(get: { widgetTypes.firstIndex(of: s.widgetIllustType) ?? 0 }, set: { idx in
                         if widgetTypes.indices.contains(idx) { model.setWidgetRecommendType(widgetTypes[idx]) }
@@ -736,15 +805,14 @@ struct QualitySettingsView: View {
         )
     }
 
-    private func qualityPicker(id: String, title: String, symbol: String? = nil, options: [String], selection: Binding<Int>) -> some View {
-        Picker(selection: selection) {
-            ForEach(Array(options.enumerated()), id: \.offset) { idx, option in
-                Text(option).tag(idx)
-            }
-        } label: {
-            SettingsRowLabel(title: title, symbol: symbol)
-        }
-        .pickerStyle(.menu)
+    private func qualityPicker(id: String, title: String, detail: String? = nil, symbol: String? = nil, options: [String], selection: Binding<Int>) -> some View {
+        MacCleanMenuPickerRow(
+            title: title,
+            detail: detail,
+            symbol: symbol,
+            options: Array(options.enumerated()).map { ($0.offset, $0.element) },
+            selection: selection
+        )
         .settingsRowBackground()
         .accessibilityIdentifier("settings-quality-\(id)")
     }
@@ -795,42 +863,6 @@ struct QualitySettingsView: View {
         }
         .settingsRowBackground()
         .accessibilityIdentifier("settings-quality-\(id)")
-    }
-}
-
-private struct ColumnWidthSliderRow: View {
-    private static let minWidth: Double = 100
-    private static let maxWidth: Double = 420
-
-    let title: String
-    let columnCountLabel: String
-    let value: Int
-    let submit: (Int) -> Void
-
-    @State private var draft: Double?
-
-    private func clamped(_ raw: Double) -> Double { min(max(raw, Self.minWidth), Self.maxWidth) }
-
-    var body: some View {
-        let current = clamped(draft ?? Double(value))
-        VStack(alignment: .leading) {
-            Text(title)
-            Slider(value: Binding(get: { current }, set: { draft = clamped($0) }), in: Self.minWidth...Self.maxWidth, step: 1) { editing in
-                if !editing, let draft {
-                    submit(Int(clamped(draft).rounded()))
-                    self.draft = nil
-                }
-            }
-            .accessibilityLabel(title)
-            GeometryReader { geometry in
-                let count = max(1, Int(geometry.size.width / max(1, current)))
-                VStack(alignment: .leading) {
-                    Text("\(Int(current.rounded())) pt · \(columnCountLabel) \(count)").font(.caption)
-                    HStack { ForEach(0..<count, id: \.self) { _ in Rectangle().fill(.quaternary) } }
-                }
-            }
-            .frame(height: 52)
-        }
     }
 }
 

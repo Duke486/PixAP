@@ -44,7 +44,7 @@ final class UserProfileViewController: UIViewController,
     }
 
     private let userId: Int
-    private let waterfallLayout = WaterfallLayout()
+    let waterfallLayout = WaterfallLayout()
     private var artworkPrefetcher: ArtworkFeedPrefetcher?
     private lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: waterfallLayout)
     private let refreshControl = UIRefreshControl()
@@ -115,13 +115,13 @@ final class UserProfileViewController: UIViewController,
     private var bookmarkTagsRestrictLoaded: String?
 
     // Novels state & pagination
-    private var novelsItems: [PixivNovel] = []
+    var novelsItems: [PixivNovel] = []
     private var novelsNextUrl: String?
     private var isLoadingMoreNovels = false
     private var novelsLoaded = false
     private var novelsGeneration = 0
 
-    private var config: FeedDisplayConfig
+    var config: FeedDisplayConfig
     private weak var activePager: ArtworkPagerViewController?
     private var directDownloadLongPressHandler: ArtworkCardDirectDownloadLongPressHandler?
     private var subTabSwipeCoordinator: SubTabHorizontalSwipeCoordinator?
@@ -315,7 +315,7 @@ final class UserProfileViewController: UIViewController,
                 translatedBio = nil
             }
             if category.requiresLayoutRefresh && !category.requiresFeedRefetch {
-                config = NativeCoreService.shared.currentDisplayConfig()
+                config = macResolvedCurrentDisplayConfig()
                 waterfallLayout.defaultColumns = max(1, config.columns)
                 waterfallLayout.invalidateLayout()
                 collectionView.reloadData()
@@ -1093,7 +1093,7 @@ final class UserProfileViewController: UIViewController,
                 showingOriginal: self.showingOriginalBio,
                 animated: false
             )
-            self.waterfallLayout.defaultColumns = max(1, decoded.config.columns)
+            self.macApplyLoadedProfileDisplayConfig(decodedConfig: decoded.config)
             self.waterfallLayout.invalidateLayout()
             self.collectionView.reloadData()
             self.triggerBioTranslationIfNeeded()
@@ -1484,6 +1484,7 @@ final class UserProfileViewController: UIViewController,
         activeDetailSheet = sheetVC
         let nav = UINavigationController(rootViewController: sheetVC)
         nav.modalPresentationStyle = .pageSheet
+        nav.applyMacPreferredSheetSize(width: 520, height: 600)
         if let sheet = nav.sheetPresentationController {
             sheet.detents = [.medium(), .large()]
             sheet.prefersGrabberVisible = true
@@ -1507,7 +1508,7 @@ final class UserProfileViewController: UIViewController,
         fetchProfile()
     }
 
-    @objc private func handleBack() {
+    @objc func handleBack() {
         if let nav = navigationController, nav.viewControllers.first !== self {
             nav.popViewController(animated: true)
         } else {
@@ -1652,9 +1653,7 @@ final class UserProfileViewController: UIViewController,
         guard let url = URL(string: normalized), let scheme = url.scheme?.lowercased() else { return }
         if scheme == "http" || scheme == "https" {
             PixAPHaptics.impact(.light)
-            let safari = SFSafariViewController(url: url)
-            safari.modalPresentationStyle = .pageSheet
-            (presenter ?? self).present(safari, animated: true)
+            PixAPPlatformCapabilities.openWebURL(url, from: presenter ?? self, modalPresentationStyle: .pageSheet)
         } else if scheme == "mailto" {
             PixAPHaptics.impact(.light)
             UIApplication.shared.open(url)
@@ -1701,7 +1700,7 @@ final class UserProfileViewController: UIViewController,
         }
     }
 
-    private func openNovel(_ novel: PixivNovel) {
+    func openNovel(_ novel: PixivNovel) {
         let reader = NovelReaderViewController(novelId: novel.id, preloadedNovel: novel)
         if let nav = navigationController {
             nav.pushViewController(reader, animated: true)
@@ -1853,9 +1852,11 @@ final class UserProfileViewController: UIViewController,
         contextMenuConfigurationForItemAt indexPath: IndexPath,
         point: CGPoint
     ) -> UIContextMenuConfiguration? {
-        guard Section(rawValue: indexPath.section) == .content,
-              primaryTab != PrimaryTab.novels.rawValue else {
+        guard Section(rawValue: indexPath.section) == .content else {
             return nil
+        }
+        if primaryTab == PrimaryTab.novels.rawValue {
+            return macNovelContextMenuConfiguration(at: indexPath)
         }
         let items = activeArtworks
         guard items.indices.contains(indexPath.item) else { return nil }

@@ -91,6 +91,27 @@ final class UserFollowingListViewController: UIViewController,
         }
     }
 
+    #if targetEnvironment(macCatalyst)
+    override var canBecomeFirstResponder: Bool { true }
+
+    override var keyCommands: [UIKeyCommand]? {
+        [
+            UIKeyCommand(
+                input: UIKeyCommand.inputEscape,
+                modifierFlags: [],
+                action: #selector(handleBack)
+            )
+        ]
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if view.window != nil {
+            becomeFirstResponder()
+        }
+    }
+    #endif
+
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
         applyLayoutMetrics()
@@ -399,6 +420,34 @@ final class UserFollowingListViewController: UIViewController,
             fetch(reset: false)
         }
     }
+
+    #if targetEnvironment(macCatalyst)
+    func collectionView(
+        _ collectionView: UICollectionView,
+        contextMenuConfigurationForItemAt indexPath: IndexPath,
+        point: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        guard users.indices.contains(indexPath.item) else { return nil }
+        let artist = users[indexPath.item]
+        let lang = PixAPRuntime.shared.settings.language
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+            let openProfile = UIAction(
+                title: PixAPL10n.text("mac_view_artist_profile", language: lang, fallback: "查看画师主页"),
+                image: UIImage(systemName: "person.crop.circle")
+            ) { [weak self] _ in
+                self?.openArtistProfile(artist)
+            }
+            let copyLink = UIAction(
+                title: PixAPL10n.text("mac_copy_artist_link", language: lang, fallback: "复制画师链接"),
+                image: UIImage(systemName: "link")
+            ) { _ in
+                UIPasteboard.general.string = "https://www.pixiv.net/users/\(artist.id)"
+                NativeHUD.showSuccess(PixAPL10n.text("copied", language: lang, fallback: "已复制"))
+            }
+            return UIMenu(title: "", children: [openProfile, copyLink])
+        }
+    }
+    #endif
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         let scrolled = scrollView.contentOffset.y + scrollView.adjustedContentInset.top

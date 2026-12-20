@@ -9,6 +9,7 @@ public struct ReleaseHistoryEntry: Codable, Equatable, Sendable, Identifiable {
     public let releaseNotes: String
     public let localizedReleaseNotes: [String: String]
     public let publishedAt: Date?
+    public let hasPlatformSpecificNotes: Bool
 
     public var id: String { tagName }
 
@@ -18,7 +19,8 @@ public struct ReleaseHistoryEntry: Codable, Equatable, Sendable, Identifiable {
         htmlURL: String,
         releaseNotes: String,
         localizedReleaseNotes: [String: String] = [:],
-        publishedAt: Date? = nil
+        publishedAt: Date? = nil,
+        hasPlatformSpecificNotes: Bool = false
     ) {
         self.tagName = tagName
         self.version = version
@@ -26,10 +28,11 @@ public struct ReleaseHistoryEntry: Codable, Equatable, Sendable, Identifiable {
         self.releaseNotes = releaseNotes
         self.localizedReleaseNotes = localizedReleaseNotes
         self.publishedAt = publishedAt
+        self.hasPlatformSpecificNotes = hasPlatformSpecificNotes
     }
 
     private enum CodingKeys: String, CodingKey {
-        case tagName, version, htmlURL, releaseNotes, localizedReleaseNotes, publishedAt
+        case tagName, version, htmlURL, releaseNotes, localizedReleaseNotes, publishedAt, hasPlatformSpecificNotes
     }
 
     public init(from decoder: Decoder) throws {
@@ -40,6 +43,7 @@ public struct ReleaseHistoryEntry: Codable, Equatable, Sendable, Identifiable {
         releaseNotes = try c.decode(String.self, forKey: .releaseNotes)
         localizedReleaseNotes = try c.decodeIfPresent([String: String].self, forKey: .localizedReleaseNotes) ?? [:]
         publishedAt = try c.decodeIfPresent(Date.self, forKey: .publishedAt)
+        hasPlatformSpecificNotes = try c.decodeIfPresent(Bool.self, forKey: .hasPlatformSpecificNotes) ?? false
     }
 
     public var hasUsableReleaseNotes: Bool {
@@ -49,16 +53,20 @@ public struct ReleaseHistoryEntry: Codable, Equatable, Sendable, Identifiable {
         return localizedReleaseNotes.values.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 
-    public func resolvedReleaseNotes(for language: AppLanguage) -> String {
+    public func resolvedReleaseNotes(for language: AppLanguage, platform: UpdatePlatform = .current) -> String {
         ReleaseNotesLocalizer.resolve(
             language: language,
             localizedNotes: localizedReleaseNotes,
-            fallbackBody: releaseNotes
+            fallbackBody: releaseNotes,
+            includeMacNotices: platform.includeMacReleaseNotices
         )
     }
 
-    func mergingLocalizedReleaseNotes(_ extra: [String: String]) -> ReleaseHistoryEntry {
-        guard !extra.isEmpty else { return self }
+    func mergingLocalizedReleaseNotes(
+        _ extra: [String: String],
+        hasPlatformSpecificNotes extraHasPlatformSpecific: Bool = false
+    ) -> ReleaseHistoryEntry {
+        guard !extra.isEmpty || (extraHasPlatformSpecific && !hasPlatformSpecificNotes) else { return self }
         var merged = localizedReleaseNotes
         for (k, v) in extra where !v.isEmpty {
             merged[k] = v
@@ -69,7 +77,8 @@ public struct ReleaseHistoryEntry: Codable, Equatable, Sendable, Identifiable {
             htmlURL: htmlURL,
             releaseNotes: releaseNotes,
             localizedReleaseNotes: merged,
-            publishedAt: publishedAt
+            publishedAt: publishedAt,
+            hasPlatformSpecificNotes: hasPlatformSpecificNotes || extraHasPlatformSpecific
         )
     }
 }
@@ -84,7 +93,8 @@ public extension ReleaseUpdateInfo {
             htmlURL: htmlURL,
             releaseNotes: releaseNotes,
             localizedReleaseNotes: localizedReleaseNotes,
-            publishedAt: publishedAt
+            publishedAt: publishedAt,
+            hasPlatformSpecificNotes: hasPlatformSpecificNotes
         )
     }
 
@@ -108,6 +118,7 @@ public extension ReleaseUpdateInfo {
             ? entry.releaseNotes
             : releaseNotes
         let mergedDate = publishedAt ?? entry.publishedAt
+        let mergedPlatformNotes = hasPlatformSpecificNotes || entry.hasPlatformSpecificNotes
         let updatedRecent = recentReleases.map { item in
             item.tagName == tagName
                 ? ReleaseHistoryEntry(
@@ -118,7 +129,8 @@ public extension ReleaseUpdateInfo {
                     localizedReleaseNotes: item.localizedReleaseNotes.merging(mergedLocalized) { current, incoming in
                         current.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? incoming : current
                     },
-                    publishedAt: item.publishedAt ?? mergedDate
+                    publishedAt: item.publishedAt ?? mergedDate,
+                    hasPlatformSpecificNotes: item.hasPlatformSpecificNotes || mergedPlatformNotes
                 )
                 : item
         }
@@ -130,7 +142,13 @@ public extension ReleaseUpdateInfo {
             localizedReleaseNotes: mergedLocalized,
             recentReleases: updatedRecent,
             publishedAt: mergedDate,
-            hasUpdate: hasUpdate
+            hasUpdate: hasUpdate,
+            macDownloadURL: macDownloadURL,
+            macAssetName: macAssetName,
+            iosDownloadURL: iosDownloadURL,
+            iosAssetName: iosAssetName,
+            resolvedPlatform: resolvedPlatform,
+            hasPlatformSpecificNotes: mergedPlatformNotes
         )
     }
 
@@ -139,7 +157,8 @@ public extension ReleaseUpdateInfo {
         ReleaseNotesLocalizer.resolve(
             language: language,
             localizedNotes: localizedReleaseNotes,
-            fallbackBody: releaseNotes
+            fallbackBody: releaseNotes,
+            includeMacNotices: resolvedPlatform.includeMacReleaseNotices
         )
     }
 
@@ -150,14 +169,20 @@ public extension ReleaseUpdateInfo {
         return Array(filtered.prefix(max(0, limit)))
     }
 
-    internal func mergingLocalizedReleaseNotes(_ extra: [String: String]) -> ReleaseUpdateInfo {
-        guard !extra.isEmpty else { return self }
+    internal func mergingLocalizedReleaseNotes(
+        _ extra: [String: String],
+        hasPlatformSpecificNotes extraHasPlatformSpecific: Bool = false
+    ) -> ReleaseUpdateInfo {
+        guard !extra.isEmpty || (extraHasPlatformSpecific && !hasPlatformSpecificNotes) else { return self }
         var merged = localizedReleaseNotes
         for (k, v) in extra where !v.isEmpty {
             merged[k] = v
         }
+        let mergedPlatformNotes = hasPlatformSpecificNotes || extraHasPlatformSpecific
         let updatedRecent = recentReleases.map { entry in
-            entry.tagName == tagName ? entry.mergingLocalizedReleaseNotes(extra) : entry
+            entry.tagName == tagName
+                ? entry.mergingLocalizedReleaseNotes(extra, hasPlatformSpecificNotes: mergedPlatformNotes)
+                : entry
         }
         return ReleaseUpdateInfo(
             tagName: tagName,
@@ -167,7 +192,13 @@ public extension ReleaseUpdateInfo {
             localizedReleaseNotes: merged,
             recentReleases: updatedRecent,
             publishedAt: publishedAt,
-            hasUpdate: hasUpdate
+            hasUpdate: hasUpdate,
+            macDownloadURL: macDownloadURL,
+            macAssetName: macAssetName,
+            iosDownloadURL: iosDownloadURL,
+            iosAssetName: iosAssetName,
+            resolvedPlatform: resolvedPlatform,
+            hasPlatformSpecificNotes: mergedPlatformNotes
         )
     }
 }
@@ -237,21 +268,10 @@ public enum ReleaseNotesLocalizer {
         }
     }
 
-    /// Parses a `release-notes.json` payload (top-level map, or nested under `localized_bodies` / `notes`).
-    public static func parseLocalizedJSON(_ data: Data) -> [String: String] {
-        guard !data.isEmpty, data.count <= maxAssetBytes,
-              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return [:]
-        }
-        if let nested = root["localized_bodies"] as? [String: Any] {
-            let parsed = parseLocalizedJSONDictionary(nested)
-            if !parsed.isEmpty { return parsed }
-        }
-        if let nested = root["notes"] as? [String: Any] {
-            let parsed = parseLocalizedJSONDictionary(nested)
-            if !parsed.isEmpty { return parsed }
-        }
-        return parseLocalizedJSONDictionary(root)
+    /// Parses a `release-notes.json` payload (top-level map, nested `localized_bodies`/`notes`,
+    /// or with optional per-platform overrides under `"platforms"`).
+    public static func parseLocalizedJSON(_ data: Data, platform: UpdatePlatform = .current) -> [String: String] {
+        parsePlatformReleaseNotesJSON(data, for: platform).notes
     }
 
     public static func parseLocalizedJSONDictionary(_ raw: [String: Any]) -> [String: String] {
@@ -333,25 +353,27 @@ public enum ReleaseNotesLocalizer {
     public static func resolve(
         language: AppLanguage,
         localizedNotes: [String: String],
-        fallbackBody: String
+        fallbackBody: String,
+        includeMacNotices: Bool = defaultIncludeMacNotices
     ) -> String {
         var combined = extractLocalizedSections(fromMarkdown: fallbackBody)
         for (key, value) in normalizeLocalizedMap(localizedNotes) {
             combined[key] = value
         }
 
+        let resolved: String
         if !combined.isEmpty {
-            for key in fallbackKeys(for: language) {
-                if let hit = combined[key], !hit.isEmpty {
-                    return hit
-                }
+            if let hit = fallbackKeys(for: language).compactMap({ combined[$0] }).first(where: { !$0.isEmpty }) {
+                resolved = hit
+            } else if let anyMatched = combined.values.first(where: { !$0.isEmpty }) {
+                resolved = anyMatched
+            } else {
+                resolved = fallbackBody.trimmingCharacters(in: .whitespacesAndNewlines)
             }
-            if let anyMatched = combined.values.first(where: { !$0.isEmpty }) {
-                return anyMatched
-            }
+        } else {
+            resolved = fallbackBody.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-
-        return fallbackBody.trimmingCharacters(in: .whitespacesAndNewlines)
+        return stripMacLimitedSupportNotices(from: resolved, includeMacNotices: includeMacNotices)
     }
 
     /// Strictly validates a GitHub Release download URL pointing to `https://github.com/Duke486/PixAP/releases/download/...`.
@@ -384,17 +406,37 @@ public enum ReleaseNotesLocalizer {
         return url
     }
 
-    public static func releaseNotesAssetURL(fromGitHubReleaseJSON json: [String: Any]) -> URL? {
-        guard let assets = json["assets"] as? [[String: Any]] else { return nil }
+    public static func releaseNotesAssetURLs(
+        fromGitHubReleaseJSON json: [String: Any],
+        platform: UpdatePlatform = .current
+    ) -> (shared: URL?, dedicated: URL?) {
+        guard let assets = json["assets"] as? [[String: Any]] else { return (nil, nil) }
+        var sharedURL: URL?
+        var bestDedicated: (priority: Int, url: URL)?
+        let dedicatedNames = platform.dedicatedNotesAssetNames
         for asset in assets {
-            guard let name = asset["name"] as? String,
-                  name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == assetFileName,
+            guard let rawName = asset["name"] as? String,
                   let url = sanitizeAssetDownloadURL(asset["browser_download_url"] as? String) else {
                 continue
             }
-            return url
+            let lower = rawName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if lower == assetFileName, sharedURL == nil {
+                sharedURL = url
+            } else if let idx = dedicatedNames.firstIndex(of: lower) {
+                if bestDedicated == nil || idx < bestDedicated!.priority {
+                    bestDedicated = (idx, url)
+                }
+            }
         }
-        return nil
+        return (sharedURL, bestDedicated?.url)
+    }
+
+    public static func releaseNotesAssetURL(
+        fromGitHubReleaseJSON json: [String: Any],
+        platform: UpdatePlatform = .current
+    ) -> URL? {
+        let urls = releaseNotesAssetURLs(fromGitHubReleaseJSON: json, platform: platform)
+        return urls.dedicated ?? urls.shared
     }
 
     public static func defaultAssetURL(forTag tag: String) -> URL? {
@@ -406,9 +448,18 @@ public enum ReleaseNotesLocalizer {
 
     public static func fetchLocalizedNotes(
         from url: URL,
+        platform: UpdatePlatform = .current,
         session: URLSession = .shared
     ) async -> [String: String] {
-        guard sanitizeAssetDownloadURL(url.absoluteString) != nil else { return [:] }
+        await fetchLocalizedNotesWithMeta(from: url, platform: platform, session: session).notes
+    }
+
+    private static func fetchLocalizedNotesWithMeta(
+        from url: URL,
+        platform: UpdatePlatform,
+        session: URLSession
+    ) async -> (notes: [String: String], hasPlatformSpecific: Bool) {
+        guard sanitizeAssetDownloadURL(url.absoluteString) != nil else { return ([:], false) }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
         req.httpShouldHandleCookies = false
         req.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -418,31 +469,47 @@ public enum ReleaseNotesLocalizer {
             guard let http = response as? HTTPURLResponse,
                   (200..<300).contains(http.statusCode),
                   data.count <= maxAssetBytes else {
-                return [:]
+                return ([:], false)
             }
-            return parseLocalizedJSON(data)
+            return parsePlatformReleaseNotesJSON(data, for: platform)
         } catch {
-            return [:]
+            return ([:], false)
         }
     }
 
     static func enrichFromGitHubPayload(
         _ info: ReleaseUpdateInfo,
         payloadData: Data,
+        platform: UpdatePlatform = .current,
         session: URLSession
     ) async -> ReleaseUpdateInfo {
         guard info.localizedReleaseNotes.isEmpty,
               (info.hasUpdate || !info.hasUsableReleaseNotes),
-              let json = try? JSONSerialization.jsonObject(with: payloadData) as? [String: Any],
-              let assetURL = releaseNotesAssetURL(fromGitHubReleaseJSON: json) else {
+              let json = try? JSONSerialization.jsonObject(with: payloadData) as? [String: Any] else {
             return info
         }
-        let fetched = await fetchLocalizedNotes(from: assetURL, session: session)
-        return info.mergingLocalizedReleaseNotes(fetched)
+        let urls = releaseNotesAssetURLs(fromGitHubReleaseJSON: json, platform: platform)
+        guard urls.shared != nil || urls.dedicated != nil else { return info }
+        var merged: [String: String] = [:]
+        var hasPlatformSpecific = info.hasPlatformSpecificNotes
+        if let sharedURL = urls.shared {
+            let result = await fetchLocalizedNotesWithMeta(from: sharedURL, platform: platform, session: session)
+            merged.merge(result.notes) { _, incoming in incoming }
+            if result.hasPlatformSpecific { hasPlatformSpecific = true }
+        }
+        if let dedicatedURL = urls.dedicated {
+            let result = await fetchLocalizedNotesWithMeta(from: dedicatedURL, platform: platform, session: session)
+            if !result.notes.isEmpty {
+                merged.merge(result.notes) { _, incoming in incoming }
+                hasPlatformSpecific = true
+            }
+        }
+        return info.mergingLocalizedReleaseNotes(merged, hasPlatformSpecificNotes: hasPlatformSpecific)
     }
 
     static func enrichFromDefaultAsset(
         _ info: ReleaseUpdateInfo,
+        platform: UpdatePlatform = .current,
         session: URLSession
     ) async -> ReleaseUpdateInfo {
         guard info.localizedReleaseNotes.isEmpty,
@@ -450,11 +517,15 @@ public enum ReleaseNotesLocalizer {
               let assetURL = defaultAssetURL(forTag: info.tagName) else {
             return info
         }
-        let fetched = await fetchLocalizedNotes(from: assetURL, session: session)
-        return info.mergingLocalizedReleaseNotes(fetched)
+        let result = await fetchLocalizedNotesWithMeta(from: assetURL, platform: platform, session: session)
+        return info.mergingLocalizedReleaseNotes(result.notes, hasPlatformSpecificNotes: result.hasPlatformSpecific)
     }
 
-    static func parseRecentReleasesArray(_ rawList: Any?, limit: Int = 6) -> [ReleaseHistoryEntry] {
+    static func parseRecentReleasesArray(
+        _ rawList: Any?,
+        limit: Int = 6,
+        platform: UpdatePlatform = .current
+    ) -> [ReleaseHistoryEntry] {
         guard let list = rawList as? [[String: Any]] else { return [] }
         var entries: [ReleaseHistoryEntry] = []
         var seenTags = Set<String>()
@@ -465,13 +536,15 @@ public enum ReleaseNotesLocalizer {
             if (item["draft"] as? Bool) == true || (item["prerelease"] as? Bool) == true || UpdateClient.isPrereleaseTag(tag) {
                 continue
             }
+            guard UpdateClient.isReleaseJSONEligible(item, for: platform) else { continue }
             guard seenTags.insert(tag).inserted else { continue }
             let htmlURL = UpdateClient.sanitizeReleaseURL(item["html_url"] as? String)
             let body = (item["body"] as? String) ?? ""
             let localized = (item["localized_bodies"] as? [String: Any]).map(parseLocalizedJSONDictionary) ?? [:]
             let publishedRaw = (item["published_at"] as? String) ?? (item["created_at"] as? String)
             let publishedAt = publishedRaw.flatMap(UpdateClient.parseISO8601Date(_:))
-            let cleanVersion = tag.hasPrefix("v") || tag.hasPrefix("V") ? String(tag.dropFirst()) : tag
+            let cleanVersion = UpdateClient.stripLeadingV(tag)
+            let hasPlatformNotes = (item["has_platform_notes"] as? Bool) ?? false
             entries.append(
                 ReleaseHistoryEntry(
                     tagName: tag,
@@ -479,7 +552,8 @@ public enum ReleaseNotesLocalizer {
                     htmlURL: htmlURL,
                     releaseNotes: body,
                     localizedReleaseNotes: localized,
-                    publishedAt: publishedAt
+                    publishedAt: publishedAt,
+                    hasPlatformSpecificNotes: hasPlatformNotes
                 )
             )
             if entries.count >= max(1, limit) { break }
@@ -487,12 +561,16 @@ public enum ReleaseNotesLocalizer {
         return entries
     }
 
-    public static func parseGitHubReleasesList(_ data: Data, limit: Int = 6) throws -> [ReleaseHistoryEntry] {
+    public static func parseGitHubReleasesList(
+        _ data: Data,
+        limit: Int = 6,
+        platform: UpdatePlatform = .current
+    ) throws -> [ReleaseHistoryEntry] {
         let obj = try JSONSerialization.jsonObject(with: data)
         guard let array = obj as? [[String: Any]] else {
             throw PixAPTransportError.malformedHTTPResponse("Invalid GitHub releases list payload")
         }
-        return parseRecentReleasesArray(array, limit: limit)
+        return parseRecentReleasesArray(array, limit: limit, platform: platform)
     }
 
     /// Fetches up to `limit` recent stable releases (with localized release notes) for the
@@ -501,6 +579,7 @@ public enum ReleaseNotesLocalizer {
         allowAnonymousEndpoint: Bool = true,
         anonymousEndpointOverride: URL? = nil,
         limit: Int = defaultRecentLimit,
+        platform: UpdatePlatform = .current,
         session: URLSession = .shared
     ) async throws -> [ReleaseHistoryEntry] {
         let targetCount = max(1, limit)
@@ -513,13 +592,17 @@ public enum ReleaseNotesLocalizer {
                 let (data, response) = try await session.data(for: req)
                 if let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                    let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                    let recent = parseRecentReleasesArray(json["recent_releases"], limit: targetCount)
+                    let platformRecent: [ReleaseHistoryEntry] = UpdateClient.extractPlatformPayload(from: json, for: platform)
+                        .map { parseRecentReleasesArray($0["recent_releases"], limit: targetCount, platform: platform) } ?? []
+                    let recent = !platformRecent.isEmpty
+                        ? platformRecent
+                        : parseRecentReleasesArray(json["recent_releases"], limit: targetCount, platform: platform)
                     if !recent.isEmpty {
                         if recent.first?.hasUsableReleaseNotes == true {
                             return recent
                         }
                         degradedAnonymousFallback = recent
-                    } else if let single = try? UpdateClient.parseReleasePayload(data, currentVersion: "0.0.0") {
+                    } else if let single = try? UpdateClient.parseReleasePayload(data, currentVersion: "0.0.0", platform: platform) {
                         let entry = single.asHistoryEntry
                         if entry.hasUsableReleaseNotes {
                             return [entry]
@@ -533,7 +616,7 @@ public enum ReleaseNotesLocalizer {
             }
         }
 
-        // Fallback 1: GitHub Releases List API (enriches any release that carries `release-notes.json`).
+        // Fallback 1: GitHub Releases List API (enriches any release that carries `release-notes.json` or dedicated platform notes).
         do {
             var req = URLRequest(url: releasesListAPI, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
             req.httpShouldHandleCookies = false
@@ -544,16 +627,18 @@ public enum ReleaseNotesLocalizer {
                 throw PixAPTransportError.malformedHTTPResponse("Invalid GitHub releases list HTTP status")
             }
             let rawArray = (try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]) ?? []
-            let entries = try parseGitHubReleasesList(data, limit: targetCount)
+            let entries = try parseGitHubReleasesList(data, limit: targetCount, platform: platform)
             if !entries.isEmpty {
-                var assetURLByTag: [String: URL] = [:]
+                var assetURLsByTag: [String: (shared: URL?, dedicated: URL?)] = [:]
                 for item in rawArray {
-                    if let rawTag = item["tag_name"] as? String,
-                       let url = releaseNotesAssetURL(fromGitHubReleaseJSON: item) {
-                        assetURLByTag[rawTag.trimmingCharacters(in: .whitespacesAndNewlines)] = url
+                    if let rawTag = item["tag_name"] as? String {
+                        let urls = releaseNotesAssetURLs(fromGitHubReleaseJSON: item, platform: platform)
+                        if urls.shared != nil || urls.dedicated != nil {
+                            assetURLsByTag[rawTag.trimmingCharacters(in: .whitespacesAndNewlines)] = urls
+                        }
                     }
                 }
-                return await enrichHistoryEntries(entries, assetURLByTag: assetURLByTag, probeDefaultAsset: false, session: session)
+                return await enrichHistoryEntries(entries, assetURLsByTag: assetURLsByTag, probeDefaultAsset: false, platform: platform, session: session)
             }
         } catch {
             if error is CancellationError || (error as? URLError)?.code == .cancelled { throw error }
@@ -570,10 +655,10 @@ public enum ReleaseNotesLocalizer {
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                 throw PixAPTransportError.malformedHTTPResponse("Invalid GitHub Atom feed HTTP status")
             }
-            let info = try UpdateClient.parseAtomFeed(data, currentVersion: "0.0.0")
+            let info = try UpdateClient.parseAtomFeed(data, currentVersion: "0.0.0", platform: platform)
             let entries = Array(info.recentReleases.prefix(targetCount))
             if !entries.isEmpty {
-                return await enrichHistoryEntries(entries, assetURLByTag: [:], probeDefaultAsset: true, session: session)
+                return await enrichHistoryEntries(entries, assetURLsByTag: [:], probeDefaultAsset: true, platform: platform, session: session)
             }
             return [info.asHistoryEntry]
         } catch {
@@ -581,8 +666,9 @@ public enum ReleaseNotesLocalizer {
             if !degradedAnonymousFallback.isEmpty {
                 return await enrichHistoryEntries(
                     degradedAnonymousFallback,
-                    assetURLByTag: [:],
+                    assetURLsByTag: [:],
                     probeDefaultAsset: true,
+                    platform: platform,
                     session: session
                 )
             }
@@ -592,19 +678,33 @@ public enum ReleaseNotesLocalizer {
 
     private static func enrichHistoryEntries(
         _ entries: [ReleaseHistoryEntry],
-        assetURLByTag: [String: URL],
+        assetURLsByTag: [String: (shared: URL?, dedicated: URL?)],
         probeDefaultAsset: Bool,
+        platform: UpdatePlatform,
         session: URLSession
     ) async -> [ReleaseHistoryEntry] {
         await withTaskGroup(of: (Int, ReleaseHistoryEntry).self) { group in
             for (idx, entry) in entries.enumerated() {
                 group.addTask {
                     guard entry.localizedReleaseNotes.isEmpty else { return (idx, entry) }
-                    let url = assetURLByTag[entry.tagName]
-                        ?? (probeDefaultAsset ? defaultAssetURL(forTag: entry.tagName) : nil)
-                    guard let url else { return (idx, entry) }
-                    let fetched = await fetchLocalizedNotes(from: url, session: session)
-                    return (idx, entry.mergingLocalizedReleaseNotes(fetched))
+                    let urls = assetURLsByTag[entry.tagName]
+                        ?? (probeDefaultAsset ? (defaultAssetURL(forTag: entry.tagName), nil) : (nil, nil))
+                    guard urls.shared != nil || urls.dedicated != nil else { return (idx, entry) }
+                    var merged: [String: String] = [:]
+                    var hasPlatformSpecific = entry.hasPlatformSpecificNotes
+                    if let sharedURL = urls.shared {
+                        let result = await fetchLocalizedNotesWithMeta(from: sharedURL, platform: platform, session: session)
+                        merged.merge(result.notes) { _, incoming in incoming }
+                        if result.hasPlatformSpecific { hasPlatformSpecific = true }
+                    }
+                    if let dedicatedURL = urls.dedicated {
+                        let result = await fetchLocalizedNotesWithMeta(from: dedicatedURL, platform: platform, session: session)
+                        if !result.notes.isEmpty {
+                            merged.merge(result.notes) { _, incoming in incoming }
+                            hasPlatformSpecific = true
+                        }
+                    }
+                    return (idx, entry.mergingLocalizedReleaseNotes(merged, hasPlatformSpecificNotes: hasPlatformSpecific))
                 }
             }
             var ordered = entries

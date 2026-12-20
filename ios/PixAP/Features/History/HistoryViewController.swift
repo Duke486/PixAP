@@ -366,6 +366,7 @@ final class HistoryViewController: UIViewController,
         icon.translatesAutoresizingMaskIntoConstraints = false
 
         searchField.translatesAutoresizingMaskIntoConstraints = false
+        searchField.borderStyle = .none; searchField.disableMacFocusRing()
         searchField.placeholder = l10n("history_search_placeholder", fallback: "搜索标题、画师或作品")
         searchField.font = .preferredFont(forTextStyle: .body)
         searchField.returnKeyType = .search

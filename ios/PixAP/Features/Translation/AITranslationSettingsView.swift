@@ -234,6 +234,7 @@ struct AITranslationSettingsView: View {
                                     l10n("translation_api_key_placeholder", fallback: "输入 API 密钥"),
                                     text: $apiKeyInput
                                 )
+                                    .macCleanTextField()
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
                                     .font(.callout.monospaced())
@@ -245,6 +246,7 @@ struct AITranslationSettingsView: View {
                                     l10n("translation_api_key_placeholder", fallback: "输入 API 密钥"),
                                     text: $apiKeyInput
                                 )
+                                    .macCleanTextField()
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
                                     .font(.callout.monospaced())
@@ -289,6 +291,7 @@ struct AITranslationSettingsView: View {
                             }
                         }
                     }
+                    .macPlainButtonIfNeeded()
                     .disabled(isTesting || isTestingVision || !hasCustomAI)
                     .listRowBackground(Color.pixapCardBackground)
 
@@ -312,6 +315,7 @@ struct AITranslationSettingsView: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             TextField(TranslationConfigSnapshot.defaultBaseURL, text: $settings.baseURL)
+                                .macCleanTextField()
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                                 .keyboardType(.URL)
@@ -324,6 +328,7 @@ struct AITranslationSettingsView: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             TextField(TranslationConfigSnapshot.defaultModel, text: $settings.model)
+                                .macCleanTextField()
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                                 .font(.callout.monospaced())
@@ -343,6 +348,7 @@ struct AITranslationSettingsView: View {
                         Button(l10n("translation_reset_defaults", fallback: "恢复默认")) {
                             settings.resetAdvancedDefaults()
                         }
+                        .macPlainButtonIfNeeded()
                         .foregroundStyle(.secondary)
                     }
                     .listRowBackground(Color.pixapCardBackground)
@@ -462,17 +468,36 @@ struct AITranslationSettingsView: View {
                                                 .accessibilityHidden(true)
                                         }
                                         Spacer(minLength: 8)
-                                        Picker("", selection: $settings.imagePrefetchPages) {
-                                            Text(l10n("translation_image_prefetch_none", fallback: "无")).tag(0)
+                                        #if targetEnvironment(macCatalyst)
+                                        Menu {
+                                            Button { settings.imagePrefetchPages = 0 } label: {
+                                                settings.imagePrefetchPages == 0
+                                                    ? AnyView(Label(l10n("translation_image_prefetch_none", fallback: "无"), systemImage: "checkmark"))
+                                                    : AnyView(Text(l10n("translation_image_prefetch_none", fallback: "无")))
+                                            }
                                             ForEach(1...TranslationSettingsStore.maxImagePrefetchPages, id: \.self) { count in
-                                                Text("\(count)").tag(count)
+                                                Button { settings.imagePrefetchPages = count } label: {
+                                                    settings.imagePrefetchPages == count
+                                                        ? AnyView(Label("\(count)", systemImage: "checkmark"))
+                                                        : AnyView(Text("\(count)"))
+                                                }
+                                            }
+                                        } label: {
+                                            HStack(spacing: 4) {
+                                                Text(settings.imagePrefetchPages == 0 ? l10n("translation_image_prefetch_none", fallback: "无") : "\(settings.imagePrefetchPages)").foregroundStyle(.secondary)
+                                                Image(systemName: "chevron.up.chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary)
                                             }
                                         }
-                                        .pickerStyle(.menu)
-                                        .labelsHidden()
-                                        .tint(.secondary)
-                                        .fixedSize(horizontal: true, vertical: false)
+                                        .macCleanMenuButton()
                                         .accessibilityIdentifier("ai-translation-image-prefetch-picker")
+                                        #else
+                                        Picker("", selection: $settings.imagePrefetchPages) {
+                                            Text(l10n("translation_image_prefetch_none", fallback: "无")).tag(0)
+                                            ForEach(1...TranslationSettingsStore.maxImagePrefetchPages, id: \.self) { count in Text("\(count)").tag(count) }
+                                        }
+                                        .pickerStyle(.menu).labelsHidden().tint(.secondary).fixedSize(horizontal: true, vertical: false)
+                                        .accessibilityIdentifier("ai-translation-image-prefetch-picker")
+                                        #endif
                                     }
                                     .disabled(!settings.autoTranslateImagesOnSwipe)
                                     .opacity(settings.autoTranslateImagesOnSwipe ? 1.0 : 0.45)
@@ -500,18 +525,18 @@ struct AITranslationSettingsView: View {
 
                         // 用户决策：「小说上下文缓存」仅控制小说上下文增强写入的专属记忆（NovelMemoryStore），未开启「小说上下文增强」时保持展示但置灰禁用。
                         let daysFormat = l10n("translation_retention_days_format", fallback: "%d 天")
-                        Picker(selection: $settings.novelMemoryRetentionDays) {
-                            Text(String(format: daysFormat, 7)).tag(7)
-                            Text(String(format: daysFormat, 14)).tag(14)
-                            Text(String(format: daysFormat, 30)).tag(30)
-                            Text(String(format: daysFormat, 90)).tag(90)
-                            Text(l10n("translation_retention_forever", fallback: "永久")).tag(0)
-                        } label: {
-                            Label(
-                                l10n("translation_memory_retention", fallback: "小说上下文缓存"),
-                                systemImage: "clock.arrow.circlepath"
-                            )
-                        }
+                        MacCleanMenuPickerRow(
+                            title: l10n("translation_memory_retention", fallback: "小说上下文缓存"),
+                            symbol: "clock.arrow.circlepath",
+                            options: [
+                                (7, String(format: daysFormat, 7)),
+                                (14, String(format: daysFormat, 14)),
+                                (30, String(format: daysFormat, 30)),
+                                (90, String(format: daysFormat, 90)),
+                                (0, l10n("translation_retention_forever", fallback: "永久")),
+                            ],
+                            selection: $settings.novelMemoryRetentionDays
+                        )
                         .disabled(!settings.novelAdvancedTranslationEnabled)
                         .opacity(settings.novelAdvancedTranslationEnabled ? 1.0 : 0.45)
                         .listRowBackground(Color.pixapCardBackground)
@@ -566,7 +591,7 @@ struct AITranslationSettingsView: View {
                                 systemImage: "arrow.counterclockwise"
                             )
                         }
-                        .foregroundStyle(.secondary)
+                        .macPlainButtonIfNeeded().foregroundStyle(.secondary)
                         .listRowBackground(Color.pixapCardBackground)
                     }
                 }
@@ -586,13 +611,14 @@ struct AITranslationSettingsView: View {
                     } label: {
                         Label(l10n("translation_clear_cache", fallback: "清空翻译缓存"), systemImage: "trash")
                     }
-                    .listRowBackground(Color.pixapCardBackground)
+                    .macPlainButtonIfNeeded().listRowBackground(Color.pixapCardBackground)
                 }
             }
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(Color.pixapGroupedBackground.ignoresSafeArea())
+        .macSettingsPolish().macSettingsDetailContainer()
         .navigationTitle(l10n("translation_title", fallback: "翻译"))
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("settings-page-translation")

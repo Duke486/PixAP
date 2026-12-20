@@ -42,7 +42,7 @@ final class ArtworkCommentsSheetController: UIViewController,
     private let replyLabel = UILabel()
     private let clearReplyButton = UIButton(type: .system)
     private let stampButton = UIButton(type: .system)
-    private let inputTextView = UITextView()
+    let inputTextView = UITextView()
     private let placeholderLabel = UILabel()
     private let sendButton = UIButton(type: .system)
     private var inputBarHeightConstraint: NSLayoutConstraint?
@@ -131,7 +131,7 @@ final class ArtworkCommentsSheetController: UIViewController,
         fatalError("init(coder:) has not been implemented")
     }
 
-    private func l10n(_ key: String, fallback: String) -> String {
+    func l10n(_ key: String, fallback: String) -> String {
         PixAPL10n.text(key, language: PixAPRuntime.shared.settings.language, fallback: fallback)
     }
 
@@ -379,7 +379,7 @@ final class ArtworkCommentsSheetController: UIViewController,
         stampButton.addTarget(self, action: #selector(handleToggleStampTray), for: .touchUpInside)
 
         inputTextView.translatesAutoresizingMaskIntoConstraints = false
-        inputTextView.backgroundColor = .clear
+        inputTextView.backgroundColor = .clear; inputTextView.disableMacFocusRing()
         inputTextView.font = .preferredFont(forTextStyle: .body)
         inputTextView.adjustsFontForContentSizeCategory = true
         inputTextView.textColor = .label
@@ -847,7 +847,7 @@ final class ArtworkCommentsSheetController: UIViewController,
 
     // MARK: - User Actions
 
-    @objc private func handleClose() {
+    @objc func handleClose() {
         dismiss(animated: true)
     }
 
@@ -886,7 +886,7 @@ final class ArtworkCommentsSheetController: UIViewController,
         updateBottomTableInset()
     }
 
-    @objc private func handleSend() {
+    @objc func handleSend() {
         guard !isSendingComment else { return }
         let trimmed = inputTextView.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !trimmed.isEmpty else { return }

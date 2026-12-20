@@ -426,14 +426,12 @@ struct ShieldSettingsView: View {
         symbol: String,
         selection: Binding<ContentFilterRule>
     ) -> some View {
-        Picker(selection: selection) {
-            ForEach(Self.orderedFilterRules, id: \.self) { rule in
-                Text(filterRuleLabel(rule)).tag(rule)
-            }
-        } label: {
-            SettingsRowLabel(title: title, symbol: symbol)
-        }
-        .pickerStyle(.menu)
+        MacCleanMenuPickerRow(
+            title: title,
+            symbol: symbol,
+            options: Self.orderedFilterRules.map { ($0, filterRuleLabel($0)) },
+            selection: selection
+        )
         .settingsRowBackground()
         .accessibilityIdentifier("settings-shield-filter-\(id)")
     }

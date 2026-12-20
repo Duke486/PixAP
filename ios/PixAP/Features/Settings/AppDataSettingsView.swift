@@ -116,7 +116,10 @@ struct AppDataSettingsView: View {
 
             Section {
                 // 用户决策：图片磁盘缓存上限支持在「应用数据」按 256 MB / 512 MB / 1 GB / 2 GB 档位配置，调整后立即按新上限修剪并刷新显示缓存体积。
-                Picker(
+                MacCleanMenuPickerRow(
+                    title: model.l10n("image_cache_limit_title", fallback: "图片缓存上限"),
+                    symbol: "internaldrive",
+                    options: AppSettingsStore.imageCacheLimitPresetsMB.map { ($0, Self.cacheLimitLabel(mb: $0)) },
                     selection: Binding(
                         get: { Self.resolvedCacheLimitPreset(for: PixAPRuntime.shared.settings.imageCacheLimitMB) },
                         set: { newLimitMB in
@@ -129,17 +132,7 @@ struct AppDataSettingsView: View {
                             }
                         }
                     )
-                ) {
-                    ForEach(AppSettingsStore.imageCacheLimitPresetsMB, id: \.self) { mb in
-                        Text(Self.cacheLimitLabel(mb: mb)).tag(mb)
-                    }
-                } label: {
-                    SettingsRowLabel(
-                        title: model.l10n("image_cache_limit_title", fallback: "图片缓存上限"),
-                        symbol: "internaldrive"
-                    )
-                }
-                .pickerStyle(.menu)
+                )
                 .settingsRowBackground()
                 .accessibilityIdentifier("settings-data-cache-limit")
 
@@ -162,6 +155,7 @@ struct AppDataSettingsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                 }
+                .macPlainButtonIfNeeded()
                 .settingsRowBackground()
                 .accessibilityIdentifier("settings-data-clear")
             }
@@ -182,6 +176,8 @@ struct AppDataSettingsView: View {
                 pendingFullExportOptions = options
                 showFullExportSheet = false
             }
+            .macSettingsPolish()
+            .macSheetSize(width: 480, height: 420)
             .preferredColorScheme(model.preferredColorScheme)
             .presentationDetents([.medium])
             .presentationDragIndicator(.visible)

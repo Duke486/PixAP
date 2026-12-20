@@ -40,7 +40,7 @@ final class RankingViewController: UIViewController,
 
     private let headerBar = RankingHeaderBar()
     private let waterfallLayout = WaterfallLayout()
-    private let refreshControl = UIRefreshControl()
+    let refreshControl = UIRefreshControl()
     private lazy var collectionView = UICollectionView(
         frame: .zero,
         collectionViewLayout: waterfallLayout
@@ -53,7 +53,7 @@ final class RankingViewController: UIViewController,
     private let guestSubtitleLabel = UILabel()
     private let guestLoginButton = UIButton(type: .system)
 
-    private var loggedIn = true
+    var loggedIn = true
     private var items: [ArtworkCardItem] = []
     private var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
     private var allModeKeys: [String] = []
@@ -89,7 +89,7 @@ final class RankingViewController: UIViewController,
 
     private func applyRailLayoutInsets() {
         guard isViewLoaded else { return }
-        let pad = UIDevice.current.isPadOrMac
+        let pad = UIDevice.current.isPadOrMac(for: view.bounds.size)
         let side: CGFloat = pad ? 16 : 12
         let spacing: CGFloat = pad ? 14 : 10
         let safe = view.safeAreaInsets
@@ -817,7 +817,7 @@ final class RankingViewController: UIViewController,
         presentWhenMenuCleared(picker)
     }
 
-    @objc private func handleRefresh() {
+    @objc func handleRefresh() {
         loadMoreArmed = true; modeCache.clear(); fetchRanking(reset: true)
     }
 

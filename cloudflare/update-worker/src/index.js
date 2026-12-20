@@ -15,13 +15,14 @@ import {
 
 const GITHUB_REPO = "Duke486/PixAP";
 const GITHUB_API_LATEST = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
-const GITHUB_API_RELEASES = `https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=15`;
+const GITHUB_API_RELEASES = `https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=20`;
 const GITHUB_ATOM_URL = `https://github.com/${GITHUB_REPO}/releases.atom`;
 const GITHUB_WEB_LATEST = `https://github.com/${GITHUB_REPO}/releases/latest`;
 const RELEASE_NOTES_ASSET_NAME = "release-notes.json";
 const MAX_LOCALIZED_NOTES_BYTES = 128 * 1024;
-const MAX_RECENT_RELEASES = 6; // Latest + up to 5 prior stable releases
-const CACHE_KEY = "latest_release_v3";
+const MAX_RECENT_RELEASES = 6; // Latest + up to 5 prior stable releases per platform
+const MAX_FETCHED_STABLE_RELEASES = 20;
+const CACHE_KEY = "latest_release_v4";
 const CACHE_TTL_SECONDS = 300; // Refresh cached release metadata at most once every 5 minutes
 const DEGRADED_CACHE_TTL_SECONDS = 30; // Short TTL when upstream degraded to tag-only payload without notes
 const UPSTREAM_TIMEOUT_MS = 4000;
@@ -231,15 +232,31 @@ async function incrementDebugCount(db) {
 
 // MARK: - Cached GitHub Release Mirror
 
+function hasLocalizedTextMap(loc) {
+  if (!loc || typeof loc !== "object" || Array.isArray(loc)) return false;
+  for (const value of Object.values(loc)) {
+    if (typeof value === "string" && value.trim().length > 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function hasUsableReleaseNotes(releaseObj) {
   if (!releaseObj || typeof releaseObj !== "object") return false;
   if (typeof releaseObj.body === "string" && releaseObj.body.trim().length > 0) {
     return true;
   }
-  const loc = releaseObj.localized_bodies;
-  if (loc && typeof loc === "object" && !Array.isArray(loc)) {
-    for (const value of Object.values(loc)) {
-      if (typeof value === "string" && value.trim().length > 0) {
+  if (hasLocalizedTextMap(releaseObj.localized_bodies)) {
+    return true;
+  }
+  if (releaseObj.platforms && typeof releaseObj.platforms === "object") {
+    for (const p of [releaseObj.platforms.ios, releaseObj.platforms.macos]) {
+      if (!p || typeof p !== "object") continue;
+      if (typeof p.body === "string" && p.body.trim().length > 0) {
+        return true;
+      }
+      if (hasLocalizedTextMap(p.localized_bodies)) {
         return true;
       }
     }
@@ -252,10 +269,12 @@ function inspectPayloadMeta(payloadStr) {
     const obj = JSON.parse(payloadStr);
     return {
       tagName: typeof obj?.tag_name === "string" ? obj.tag_name.trim() : "",
+      iosTagName: typeof obj?.platforms?.ios?.tag_name === "string" ? obj.platforms.ios.tag_name.trim() : "",
+      macTagName: typeof obj?.platforms?.macos?.tag_name === "string" ? obj.platforms.macos.tag_name.trim() : "",
       hasNotes: hasUsableReleaseNotes(obj),
     };
   } catch {
-    return { tagName: "", hasNotes: false };
+    return { tagName: "", iosTagName: "", macTagName: "", hasNotes: false };
   }
 }
 
@@ -379,6 +398,386 @@ async function refreshReleaseCacheSingleFlight(env) {
   return promise;
 }
 
+function parseSemverTuple(raw) {
+  if (typeof raw !== "string") return null;
+  const parsed = parsePlatformTag(raw);
+  const core = (parsed.version || "").split("+")[0].split("-")[0].trim();
+  if (!core) return null;
+  const rawParts = core.split(".");
+  if (rawParts.length === 0 || rawParts.length > 4) return null;
+  if (!rawParts.every((p) => /^\d+$/.test(p))) return null;
+  return [
+    Number(rawParts[0] || 0),
+    Number(rawParts[1] || 0),
+    Number(rawParts[2] || 0),
+    Number(rawParts[3] || 0),
+  ];
+}
+
+function compareSemverDesc(aVersion, bVersion) {
+  const aTuple = parseSemverTuple(aVersion);
+  const bTuple = parseSemverTuple(bVersion);
+  if (aTuple && !bTuple) return -1;
+  if (!aTuple && bTuple) return 1;
+  if (aTuple && bTuple) {
+    for (let i = 0; i < 4; i++) {
+      if (aTuple[i] !== bTuple[i]) {
+        return bTuple[i] - aTuple[i];
+      }
+    }
+  }
+  return 0;
+}
+
+function compareReleaseCandidatesDesc(a, b) {
+  const semverCmp = compareSemverDesc(a?.version || a?.tag_name || "", b?.version || b?.tag_name || "");
+  if (semverCmp !== 0) return semverCmp;
+
+  const timeA = a?.published_at ? Date.parse(a.published_at) : NaN;
+  const timeB = b?.published_at ? Date.parse(b.published_at) : NaN;
+  const validA = Number.isFinite(timeA);
+  const validB = Number.isFinite(timeB);
+  if (validA && validB && timeA !== timeB) return timeB - timeA;
+  if (validA && !validB) return -1;
+  if (!validA && validB) return 1;
+
+  const strA = typeof a?.published_at === "string" ? a.published_at : "";
+  const strB = typeof b?.published_at === "string" ? b.published_at : "";
+  if (strA !== strB) return strB.localeCompare(strA);
+  return 0;
+}
+
+function selectPlatformStreams(releases) {
+  // Strictly exclude macOS-tagged releases and Mac-only asset releases; never cross-leak Mac releases into iOS.
+  const iosCandidates = releases
+    .filter((r) => {
+      const tagPlatform = r.tag_platform ?? parsePlatformTag(r.tag_name).tagPlatform;
+      if (tagPlatform === "macos") return false;
+      if (r.has_assets_list && r.mac_download_url && !r.ios_download_url) return false;
+      return true;
+    })
+    .sort(compareReleaseCandidatesDesc)
+    .slice(0, MAX_RECENT_RELEASES);
+
+  // Strictly exclude iOS-tagged releases; prefer releases with a macOS package, falling back only to non-iOS releases.
+  const macNonIOS = releases.filter((r) => {
+    const tagPlatform = r.tag_platform ?? parsePlatformTag(r.tag_name).tagPlatform;
+    return tagPlatform !== "ios";
+  });
+  const macWithPackage = macNonIOS.filter((r) => Boolean(r.mac_download_url));
+  const macPool = macWithPackage.length > 0 ? macWithPackage : macNonIOS;
+  const macCandidates = [...macPool]
+    .sort(compareReleaseCandidatesDesc)
+    .slice(0, MAX_RECENT_RELEASES);
+
+  return { iosCandidates, macCandidates };
+}
+
+function cloneEntry(entry) {
+  if (!entry || typeof entry !== "object") return null;
+  const cloned = { ...entry };
+  if (entry.localized_bodies && typeof entry.localized_bodies === "object" && !Array.isArray(entry.localized_bodies)) {
+    cloned.localized_bodies = { ...entry.localized_bodies };
+  }
+  return cloned;
+}
+
+function clonePlatformStream(stream) {
+  if (!stream || typeof stream !== "object") return null;
+  const cloned = cloneEntry(stream);
+  if (Array.isArray(stream.recent_releases)) {
+    cloned.recent_releases = stream.recent_releases.map((item) => cloneEntry(item)).filter(Boolean);
+  }
+  return cloned;
+}
+
+function mergeEntryNotes(freshEntry, prevEntry) {
+  const merged = cloneEntry(freshEntry);
+  if (!merged || !prevEntry || typeof prevEntry !== "object") return merged;
+
+  const freshBody = typeof merged.body === "string" ? merged.body : "";
+  const prevBody = typeof prevEntry.body === "string" ? prevEntry.body : "";
+  if (!freshBody.trim() && prevBody.trim()) {
+    merged.body = prevBody;
+  }
+
+  const hadFreshLocalized = hasLocalizedTextMap(merged.localized_bodies);
+  const mergedLocalized = mergeLanguageMaps(prevEntry.localized_bodies, merged.localized_bodies);
+  if (mergedLocalized && Object.keys(mergedLocalized).length > 0) {
+    merged.localized_bodies = mergedLocalized;
+  } else {
+    delete merged.localized_bodies;
+  }
+
+  if (!merged.has_platform_notes && !hadFreshLocalized && prevEntry.has_platform_notes && hasLocalizedTextMap(prevEntry.localized_bodies)) {
+    merged.has_platform_notes = true;
+  }
+  return merged;
+}
+
+function buildLegacyIOSFallbackStream(prevPayload) {
+  if (!prevPayload || typeof prevPayload !== "object") return null;
+  if (typeof prevPayload.tag_name !== "string" || !prevPayload.tag_name.trim()) return null;
+  return {
+    tag_name: prevPayload.tag_name.trim(),
+    body: typeof prevPayload.body === "string" ? prevPayload.body : "",
+    localized_bodies: prevPayload.localized_bodies || null,
+    recent_releases: Array.isArray(prevPayload.recent_releases) ? prevPayload.recent_releases : [],
+  };
+}
+
+function mergePlatformStreamNotes(freshStream, prevStream) {
+  if (!freshStream || !prevStream || typeof prevStream !== "object") return freshStream;
+  const prevByTag = new Map();
+  const registerPrev = (item) => {
+    if (!item || typeof item !== "object" || typeof item.tag_name !== "string") return;
+    const tag = item.tag_name.trim();
+    if (!tag) return;
+    const existing = prevByTag.get(tag);
+    prevByTag.set(tag, existing ? mergeEntryNotes(item, existing) : cloneEntry(item));
+  };
+  if (Array.isArray(prevStream.recent_releases)) {
+    for (const item of prevStream.recent_releases) {
+      registerPrev(item);
+    }
+  }
+  registerPrev(prevStream);
+
+  const mergedStream = clonePlatformStream(freshStream);
+  if (Array.isArray(mergedStream.recent_releases)) {
+    mergedStream.recent_releases = mergedStream.recent_releases.map((entry) => {
+      const prevMatch = prevByTag.get(entry.tag_name);
+      return prevMatch ? mergeEntryNotes(entry, prevMatch) : entry;
+    });
+  }
+
+  const latestRecent = Array.isArray(mergedStream.recent_releases) ? mergedStream.recent_releases[0] : null;
+  if (latestRecent && latestRecent.tag_name === mergedStream.tag_name) {
+    mergedStream.body = latestRecent.body;
+    mergedStream.has_platform_notes = Boolean(latestRecent.has_platform_notes);
+    if (latestRecent.localized_bodies && Object.keys(latestRecent.localized_bodies).length > 0) {
+      mergedStream.localized_bodies = { ...latestRecent.localized_bodies };
+    } else {
+      delete mergedStream.localized_bodies;
+    }
+  } else {
+    const prevTop = prevByTag.get(mergedStream.tag_name);
+    if (prevTop) {
+      const mergedTop = mergeEntryNotes(mergedStream, prevTop);
+      mergedStream.body = mergedTop.body;
+      mergedStream.has_platform_notes = Boolean(mergedTop.has_platform_notes);
+      if (mergedTop.localized_bodies && Object.keys(mergedTop.localized_bodies).length > 0) {
+        mergedStream.localized_bodies = mergedTop.localized_bodies;
+      } else {
+        delete mergedStream.localized_bodies;
+      }
+    }
+  }
+  return mergedStream;
+}
+
+function buildPlatformEntry(rel, platform, notesBundle) {
+  const parsed = parsePlatformTag(rel.tag_name);
+  const platformNotes = platform === "macos" ? notesBundle?.macos : notesBundle?.ios;
+  const localizedBodies = platformNotes?.localizedBodies || notesBundle?.shared || null;
+  const downloadUrl = platform === "macos" ? rel.mac_download_url || null : rel.ios_download_url || null;
+  const assetName = platform === "macos" ? rel.mac_asset_name || null : rel.ios_asset_name || null;
+
+  const entry = {
+    tag_name: rel.tag_name,
+    version: parsed.version || rel.tag_name,
+    html_url: rel.html_url || GITHUB_WEB_LATEST,
+    published_at: rel.published_at || null,
+    download_url: downloadUrl,
+    asset_name: assetName,
+    body: rel.body || "",
+    has_platform_notes: Boolean(platformNotes?.hasPlatformNotes),
+  };
+  if (localizedBodies && Object.keys(localizedBodies).length > 0) {
+    entry.localized_bodies = localizedBodies;
+  }
+  return entry;
+}
+
+function buildPlatformStream(candidates, platform, notesByTag) {
+  if (!candidates.length) return null;
+  const recent = candidates.map((rel) =>
+    buildPlatformEntry(rel, platform, notesByTag.get(rel.tag_name))
+  );
+  const latest = recent[0];
+  const stream = {
+    tag_name: latest.tag_name,
+    version: latest.version,
+    html_url: latest.html_url,
+    published_at: latest.published_at,
+    download_url: latest.download_url,
+    asset_name: latest.asset_name,
+    body: latest.body,
+    has_platform_notes: latest.has_platform_notes,
+    recent_releases: recent,
+  };
+  if (latest.localized_bodies) {
+    stream.localized_bodies = latest.localized_bodies;
+  }
+  return stream;
+}
+
+function buildLegacyRecentRelease(iosEntry) {
+  // Always emit canonical normalized SemVer tag (e.g. "v2.4.5" for "ios-v2.4.5") for <= v2.4.3 iOS clients,
+  // while html_url and download_url continue pointing to the exact GitHub release.
+  const parsed = parsePlatformTag(iosEntry.tag_name);
+  const canonicalTag = parsed.normalizedTag || iosEntry.tag_name;
+  const item = {
+    tag_name: canonicalTag,
+    html_url: iosEntry.html_url || GITHUB_WEB_LATEST,
+    body: iosEntry.body || "",
+    published_at: iosEntry.published_at || null,
+  };
+  if (iosEntry.localized_bodies && Object.keys(iosEntry.localized_bodies).length > 0) {
+    item.localized_bodies = { ...iosEntry.localized_bodies };
+  }
+  return item;
+}
+
+function buildReleasePayload(releases, notesByTag, previousPayload = null) {
+  const { iosCandidates, macCandidates } = selectPlatformStreams(releases);
+
+  let iosStream = buildPlatformStream(iosCandidates, "ios", notesByTag);
+  let macStream = buildPlatformStream(macCandidates, "macos", notesByTag);
+
+  // Preserve previous cached platform block if a platform had 0 candidates in this refresh; never cross-leak platforms.
+  const prevIOSStream =
+    previousPayload?.platforms?.ios && typeof previousPayload.platforms.ios.tag_name === "string"
+      ? previousPayload.platforms.ios
+      : null;
+  const prevMacStream =
+    previousPayload?.platforms?.macos && typeof previousPayload.platforms.macos.tag_name === "string"
+      ? previousPayload.platforms.macos
+      : null;
+
+  if (iosStream) {
+    iosStream = mergePlatformStreamNotes(iosStream, prevIOSStream || buildLegacyIOSFallbackStream(previousPayload));
+  } else if (prevIOSStream) {
+    iosStream = clonePlatformStream(prevIOSStream);
+  }
+
+  if (macStream) {
+    macStream = mergePlatformStreamNotes(macStream, prevMacStream);
+  } else if (prevMacStream) {
+    macStream = clonePlatformStream(prevMacStream);
+  }
+
+  if (!iosStream && !macStream) return null;
+
+  const payloadObj = {
+    schema_version: 2,
+  };
+
+  if (iosStream) {
+    const iosRecent =
+      Array.isArray(iosStream.recent_releases) && iosStream.recent_releases.length > 0
+        ? iosStream.recent_releases
+        : [iosStream];
+    const legacyRecentReleases = iosRecent.map((entry) => buildLegacyRecentRelease(entry));
+    const legacyLatest = legacyRecentReleases[0];
+
+    // Legacy top-level fields always reflect the iOS/iPadOS stable stream with normalized SemVer tags for <= v2.4.3 clients.
+    payloadObj.tag_name = legacyLatest.tag_name;
+    payloadObj.html_url = legacyLatest.html_url;
+    payloadObj.body = legacyLatest.body;
+    payloadObj.published_at = legacyLatest.published_at;
+    if (legacyLatest.localized_bodies) {
+      payloadObj.localized_bodies = legacyLatest.localized_bodies;
+    }
+    if (iosStream.download_url) {
+      payloadObj.ios_download_url = iosStream.download_url;
+      if (iosStream.asset_name) {
+        payloadObj.ios_asset_name = iosStream.asset_name;
+      }
+    }
+    if (macStream?.download_url && macStream.tag_name === iosStream.tag_name) {
+      payloadObj.mac_download_url = macStream.download_url;
+      if (macStream.asset_name) {
+        payloadObj.mac_asset_name = macStream.asset_name;
+      }
+    }
+    payloadObj.recent_releases = legacyRecentReleases;
+  } else {
+    if (macStream?.download_url) {
+      payloadObj.mac_download_url = macStream.download_url;
+      if (macStream.asset_name) {
+        payloadObj.mac_asset_name = macStream.asset_name;
+      }
+    }
+    payloadObj.recent_releases = [];
+  }
+
+  const platforms = {};
+  if (iosStream) {
+    platforms.ios = iosStream;
+  }
+  if (macStream) {
+    platforms.macos = macStream;
+  }
+  payloadObj.platforms = platforms;
+  return payloadObj;
+}
+
+async function readExistingCachedPayload(env) {
+  if (memoryReleaseCache && memoryReleaseCache.payload && memoryReleaseCache.hasNotes) {
+    try {
+      const parsed = JSON.parse(memoryReleaseCache.payload);
+      if (parsed && typeof parsed === "object") {
+        return {
+          obj: parsed,
+          payload: memoryReleaseCache.payload,
+          etag: memoryReleaseCache.etag,
+          hasNotes: true,
+        };
+      }
+    } catch {}
+  }
+
+  if (env?.DB) {
+    try {
+      const existingRow = await env.DB.prepare(
+        "SELECT payload, etag FROM release_cache WHERE cache_key = ?1"
+      )
+        .bind(CACHE_KEY)
+        .first();
+      if (existingRow && existingRow.payload) {
+        const parsed = JSON.parse(existingRow.payload);
+        if (parsed && typeof parsed === "object") {
+          return {
+            obj: parsed,
+            payload: existingRow.payload,
+            etag: existingRow.etag,
+            hasNotes: hasUsableReleaseNotes(parsed),
+          };
+        }
+      }
+    } catch (err) {
+      console.error("D1 release_cache guard read failed:", err);
+    }
+  }
+
+  if (memoryReleaseCache && memoryReleaseCache.payload) {
+    try {
+      const parsed = JSON.parse(memoryReleaseCache.payload);
+      if (parsed && typeof parsed === "object") {
+        return {
+          obj: parsed,
+          payload: memoryReleaseCache.payload,
+          etag: memoryReleaseCache.etag,
+          hasNotes: Boolean(memoryReleaseCache.hasNotes),
+        };
+      }
+    } catch {}
+  }
+
+  return null;
+}
+
 async function refreshReleaseCache(env) {
   let releases =
     (await fetchRecentFromGitHubAPI(env)) ||
@@ -391,82 +790,66 @@ async function refreshReleaseCache(env) {
 
   if (!releases.length || !releases[0].tag_name) return null;
 
-  const enrichedReleases = await Promise.all(
-    releases.slice(0, MAX_RECENT_RELEASES).map(async (rel) => {
-      const localizedBodies = await fetchLocalizedReleaseNotes(rel);
-      const item = {
-        tag_name: rel.tag_name,
-        html_url: rel.html_url || GITHUB_WEB_LATEST,
-        body: rel.body || "",
-        published_at: rel.published_at || null,
-      };
-      if (localizedBodies && Object.keys(localizedBodies).length > 0) {
-        item.localized_bodies = localizedBodies;
-      }
-      return item;
-    })
-  );
+  const { iosCandidates, macCandidates } = selectPlatformStreams(releases);
 
-  const latest = enrichedReleases[0];
-  const payloadObj = {
-    tag_name: latest.tag_name,
-    html_url: latest.html_url,
-    body: latest.body,
-    published_at: latest.published_at,
-  };
-  if (latest.localized_bodies) {
-    payloadObj.localized_bodies = latest.localized_bodies;
+  // Deduplicate by tag_name so shared releases only fetch release-notes assets once.
+  const uniqueToEnrich = new Map();
+  for (const rel of [...iosCandidates, ...macCandidates]) {
+    if (rel && rel.tag_name && !uniqueToEnrich.has(rel.tag_name)) {
+      uniqueToEnrich.set(rel.tag_name, rel);
+    }
   }
-  payloadObj.recent_releases = enrichedReleases;
+
+  const [existingCache, notesByTag] = await Promise.all([
+    readExistingCachedPayload(env),
+    (async () => {
+      const map = new Map();
+      await Promise.all(
+        Array.from(uniqueToEnrich.entries()).map(async ([tag, rel]) => {
+          const bundle = await fetchReleaseNotesBundle(rel);
+          map.set(tag, bundle);
+        })
+      );
+      return map;
+    })(),
+  ]);
+
+  const payloadObj = buildReleasePayload(releases, notesByTag, existingCache?.obj || null);
+  if (!payloadObj) return null;
+
+  const latestTag = typeof payloadObj.tag_name === "string" ? payloadObj.tag_name : "";
+  const iosLatestTag = payloadObj.platforms?.ios?.tag_name || "";
+  const macLatestTag = payloadObj.platforms?.macos?.tag_name || "";
+  const etagTag = latestTag || macLatestTag || "latest";
 
   const hasNotes = hasUsableReleaseNotes(payloadObj);
   const nowSec = Math.floor(Date.now() / 1000);
 
-  // Never downgrade an existing complete cache entry for the same release tag to an empty-notes degraded payload.
-  if (!hasNotes) {
-    const backoffFetchedAt = Math.max(0, nowSec - CACHE_TTL_SECONDS + DEGRADED_CACHE_TTL_SECONDS);
-    if (memoryReleaseCache && memoryReleaseCache.hasNotes) {
-      const prevMeta = inspectPayloadMeta(memoryReleaseCache.payload);
-      if (prevMeta.tagName === latest.tag_name) {
-        memoryReleaseCache.fetchedAt = Math.max(memoryReleaseCache.fetchedAt, backoffFetchedAt);
-        return {
-          payload: memoryReleaseCache.payload,
-          etag: memoryReleaseCache.etag,
-          hasNotes: true,
-        };
-      }
-    }
-    if (env.DB) {
-      try {
-        const existingRow = await env.DB.prepare(
-          "SELECT payload, etag FROM release_cache WHERE cache_key = ?1"
-        )
-          .bind(CACHE_KEY)
-          .first();
-        if (existingRow && existingRow.payload) {
-          const prevMeta = inspectPayloadMeta(existingRow.payload);
-          if (prevMeta.tagName === latest.tag_name && prevMeta.hasNotes) {
-            memoryReleaseCache = {
-              payload: existingRow.payload,
-              etag: existingRow.etag,
-              fetchedAt: backoffFetchedAt,
-              hasNotes: true,
-            };
-            return {
-              payload: existingRow.payload,
-              etag: existingRow.etag,
-              hasNotes: true,
-            };
-          }
-        }
-      } catch (err) {
-        console.error("D1 release_cache guard read failed:", err);
-      }
+  // Never downgrade an existing complete cache entry for the same release tags to an empty-notes degraded payload.
+  if (!hasNotes && existingCache && existingCache.hasNotes) {
+    const prevMeta = inspectPayloadMeta(existingCache.payload);
+    if (
+      prevMeta.tagName === latestTag &&
+      prevMeta.iosTagName === iosLatestTag &&
+      prevMeta.macTagName === macLatestTag
+    ) {
+      const backoffFetchedAt = Math.max(0, nowSec - CACHE_TTL_SECONDS + DEGRADED_CACHE_TTL_SECONDS);
+      memoryReleaseCache = {
+        payload: existingCache.payload,
+        etag: existingCache.etag,
+        fetchedAt: Math.max(memoryReleaseCache?.fetchedAt || 0, backoffFetchedAt),
+        hasNotes: true,
+      };
+      return {
+        payload: existingCache.payload,
+        etag: existingCache.etag,
+        hasNotes: true,
+      };
     }
   }
 
   const payload = JSON.stringify(payloadObj);
-  const etag = await computePayloadETag(latest.tag_name, payload);
+  const etag = await computePayloadETag(etagTag, payload);
 
   memoryReleaseCache = { payload, etag, fetchedAt: nowSec, hasNotes };
 
@@ -503,10 +886,31 @@ async function computePayloadETag(tagName, payload) {
   }
 }
 
+function parsePlatformTag(rawTag) {
+  if (typeof rawTag !== "string") {
+    return { tagPlatform: null, normalizedTag: "", version: "" };
+  }
+  const trimmed = rawTag.trim();
+  if (!trimmed) {
+    return { tagPlatform: null, normalizedTag: "", version: "" };
+  }
+  const match = trimmed.match(/^(ios|mobile|macos|mac)-(v?\d.*)$/i);
+  let tagPlatform = null;
+  let rest = trimmed;
+  if (match) {
+    const prefix = match[1].toLowerCase();
+    tagPlatform = prefix === "ios" || prefix === "mobile" ? "ios" : "macos";
+    rest = match[2];
+  }
+  const version = rest.replace(/^v/i, "");
+  const normalizedTag = /^\d/.test(version) ? `v${version}` : rest;
+  return { tagPlatform, normalizedTag, version };
+}
+
 function isPrereleaseTag(tag) {
   if (!tag || typeof tag !== "string") return false;
-  const trimmed = tag.trim().replace(/^v/i, "");
-  const withoutBuild = trimmed.split("+")[0];
+  const { version } = parsePlatformTag(tag);
+  const withoutBuild = version.split("+")[0];
   if (withoutBuild.includes("-")) {
     const suffix = withoutBuild.slice(withoutBuild.indexOf("-") + 1).trim();
     if (suffix.length > 0) return true;
@@ -544,15 +948,26 @@ async function fetchRecentFromGitHubAPI(env) {
       if (!data || typeof data.tag_name !== "string") continue;
       const tag = data.tag_name.trim();
       if (!tag || data.prerelease || data.draft || isPrereleaseTag(tag)) continue;
+      const parsedTag = parsePlatformTag(tag);
+      const iosAsset = findIOSPackageAsset(data.assets);
+      const macAsset = findMacPackageAsset(data.assets);
       stable.push({
         tag_name: tag,
+        tag_platform: parsedTag.tagPlatform,
+        version: parsedTag.version,
         html_url: data.html_url || GITHUB_WEB_LATEST,
         body: typeof data.body === "string" ? data.body : "",
         published_at: data.published_at || data.created_at || null,
         has_assets_list: Array.isArray(data.assets),
         localized_notes_url: findLocalizedNotesAssetURL(data.assets),
+        ios_notes_url: findPlatformNotesAssetURL(data.assets, "ios"),
+        mac_notes_url: findPlatformNotesAssetURL(data.assets, "macos"),
+        ios_download_url: iosAsset ? iosAsset.url : null,
+        ios_asset_name: iosAsset ? iosAsset.name : null,
+        mac_download_url: macAsset ? macAsset.url : null,
+        mac_asset_name: macAsset ? macAsset.name : null,
       });
-      if (stable.length >= MAX_RECENT_RELEASES) break;
+      if (stable.length >= MAX_FETCHED_STABLE_RELEASES) break;
     }
     return stable.length > 0 ? stable : null;
   } catch {
@@ -577,14 +992,25 @@ async function fetchFromGitHubAPI(env) {
     const data = await resp.json();
     const tag = typeof data?.tag_name === "string" ? data.tag_name.trim() : "";
     if (!tag || data.prerelease || data.draft || isPrereleaseTag(tag)) return null;
+    const parsedTag = parsePlatformTag(tag);
     const localizedNotesUrl = findLocalizedNotesAssetURL(data.assets);
+    const iosAsset = findIOSPackageAsset(data.assets);
+    const macAsset = findMacPackageAsset(data.assets);
     return {
       tag_name: tag,
+      tag_platform: parsedTag.tagPlatform,
+      version: parsedTag.version,
       html_url: data.html_url || GITHUB_WEB_LATEST,
       body: typeof data.body === "string" ? data.body : "",
       published_at: data.published_at || data.created_at || null,
       has_assets_list: Array.isArray(data.assets),
       localized_notes_url: localizedNotesUrl,
+      ios_notes_url: findPlatformNotesAssetURL(data.assets, "ios"),
+      mac_notes_url: findPlatformNotesAssetURL(data.assets, "macos"),
+      ios_download_url: iosAsset ? iosAsset.url : null,
+      ios_asset_name: iosAsset ? iosAsset.name : null,
+      mac_download_url: macAsset ? macAsset.url : null,
+      mac_asset_name: macAsset ? macAsset.name : null,
     };
   } catch {
     return null;
@@ -619,6 +1045,80 @@ function findLocalizedNotesAssetURL(assets) {
     }
   }
   return null;
+}
+
+function findPlatformNotesAssetURL(assets, platform) {
+  if (!Array.isArray(assets)) return null;
+  const candidates =
+    platform === "ios"
+      ? ["release-notes-ios.json", "release-notes-mobile.json"]
+      : platform === "macos"
+        ? ["release-notes-macos.json", "release-notes-mac.json"]
+        : [];
+  if (!candidates.length) return null;
+  let best = null;
+  for (const asset of assets) {
+    if (!asset || typeof asset.name !== "string") continue;
+    const lower = asset.name.trim().toLowerCase();
+    const priority = candidates.indexOf(lower);
+    if (priority === -1) continue;
+    if (!isAllowedReleaseAssetURL(asset.browser_download_url)) continue;
+    if (!best || priority < best.priority) {
+      best = { priority, url: asset.browser_download_url.trim() };
+    }
+  }
+  return best ? best.url : null;
+}
+
+function findIOSPackageAsset(assets) {
+  if (!Array.isArray(assets)) return null;
+  let best = null;
+  for (const asset of assets) {
+    if (!asset || typeof asset.name !== "string") continue;
+    const name = asset.name.trim();
+    const lower = name.toLowerCase();
+    if (!lower.endsWith(".ipa")) continue;
+    if (!isAllowedReleaseAssetURL(asset.browser_download_url)) continue;
+    const priority = lower === "pixap-ios.ipa" ? 0 : 1;
+    if (!best || priority < best.priority) {
+      best = { priority, url: asset.browser_download_url.trim(), name };
+    }
+  }
+  return best ? { url: best.url, name: best.name } : null;
+}
+
+function findMacPackageAsset(assets) {
+  if (!Array.isArray(assets)) return null;
+  let best = null;
+  for (const asset of assets) {
+    if (!asset || typeof asset.name !== "string") continue;
+    const name = asset.name.trim();
+    const lower = name.toLowerCase();
+    if (
+      !lower ||
+      lower.endsWith(".ipa") ||
+      lower.endsWith(".sha256") ||
+      lower.endsWith(".sha256sum") ||
+      lower.endsWith(".json") ||
+      lower.endsWith(".txt")
+    ) {
+      continue;
+    }
+    const mentionsMac = lower.includes("mac") || lower.includes("macos") || lower.includes("osx");
+    let priority = null;
+    if (lower.endsWith(".dmg")) {
+      priority = mentionsMac ? 0 : 1;
+    } else if (mentionsMac && lower.endsWith(".pkg")) {
+      priority = 2;
+    } else if (mentionsMac && lower.endsWith(".zip")) {
+      priority = 3;
+    }
+    if (priority === null || !isAllowedReleaseAssetURL(asset.browser_download_url)) continue;
+    if (!best || priority < best.priority) {
+      best = { priority, url: asset.browser_download_url.trim(), name };
+    }
+  }
+  return best ? { url: best.url, name: best.name } : null;
 }
 
 function normalizeLanguageKey(raw) {
@@ -669,10 +1169,12 @@ function normalizeLanguageKey(raw) {
   }
 }
 
-function parseLocalizedNotesJSON(rawObj) {
+function normalizeLanguageMap(rawObj) {
   if (!rawObj || typeof rawObj !== "object" || Array.isArray(rawObj)) return null;
   const source =
-    rawObj.localized_bodies && typeof rawObj.localized_bodies === "object" && !Array.isArray(rawObj.localized_bodies)
+    rawObj.localized_bodies &&
+    typeof rawObj.localized_bodies === "object" &&
+    !Array.isArray(rawObj.localized_bodies)
       ? rawObj.localized_bodies
       : rawObj.notes && typeof rawObj.notes === "object" && !Array.isArray(rawObj.notes)
         ? rawObj.notes
@@ -689,16 +1191,46 @@ function parseLocalizedNotesJSON(rawObj) {
   return Object.keys(normalized).length > 0 ? normalized : null;
 }
 
-async function fetchLocalizedReleaseNotes(releaseObj) {
-  // If GitHub API returned an explicit assets list without release-notes.json, skip extra 404 probe.
-  if (releaseObj.has_assets_list && !releaseObj.localized_notes_url) {
-    return null;
+function mergeLanguageMaps(...maps) {
+  const merged = {};
+  for (const m of maps) {
+    if (!m || typeof m !== "object") continue;
+    for (const [k, v] of Object.entries(m)) {
+      if (typeof v === "string" && v.trim()) {
+        merged[k] = v.trim();
+      }
+    }
   }
-  const candidateURL =
-    releaseObj.localized_notes_url ||
-    `https://github.com/${GITHUB_REPO}/releases/download/${encodeURIComponent(releaseObj.tag_name)}/${RELEASE_NOTES_ASSET_NAME}`;
-  if (!isAllowedReleaseAssetURL(candidateURL)) return null;
+  return Object.keys(merged).length > 0 ? merged : null;
+}
 
+function parseReleaseNotesDocument(rawObj) {
+  if (!rawObj || typeof rawObj !== "object" || Array.isArray(rawObj)) return null;
+  const shared = normalizeLanguageMap(rawObj);
+  const platforms = {};
+  if (rawObj.platforms && typeof rawObj.platforms === "object" && !Array.isArray(rawObj.platforms)) {
+    const rawPlatforms = rawObj.platforms;
+    const iosMap = mergeLanguageMaps(
+      normalizeLanguageMap(rawPlatforms.mobile),
+      normalizeLanguageMap(rawPlatforms.ios)
+    );
+    if (iosMap) {
+      platforms.ios = iosMap;
+    }
+    const macMap = mergeLanguageMaps(
+      normalizeLanguageMap(rawPlatforms.mac),
+      normalizeLanguageMap(rawPlatforms.macos)
+    );
+    if (macMap) {
+      platforms.macos = macMap;
+    }
+  }
+  if (!shared && !platforms.ios && !platforms.macos) return null;
+  return { shared, platforms };
+}
+
+async function fetchReleaseNotesJSONAsset(candidateURL) {
+  if (!candidateURL || !isAllowedReleaseAssetURL(candidateURL)) return null;
   try {
     const resp = await fetch(candidateURL, {
       headers: {
@@ -713,11 +1245,52 @@ async function fetchLocalizedReleaseNotes(releaseObj) {
     if (contentLength > MAX_LOCALIZED_NOTES_BYTES) return null;
     const text = await resp.text();
     if (!text || text.length > MAX_LOCALIZED_NOTES_BYTES) return null;
-    const parsed = JSON.parse(text);
-    return parseLocalizedNotesJSON(parsed);
+    return JSON.parse(text);
   } catch {
     return null;
   }
+}
+
+async function fetchReleaseNotesBundle(releaseObj) {
+  // If GitHub API returned an explicit assets list without release-notes.json, skip extra 404 probe.
+  const sharedCandidateURL =
+    releaseObj.has_assets_list && !releaseObj.localized_notes_url
+      ? null
+      : releaseObj.localized_notes_url ||
+        `https://github.com/${GITHUB_REPO}/releases/download/${encodeURIComponent(releaseObj.tag_name)}/${RELEASE_NOTES_ASSET_NAME}`;
+
+  // Only fetch per-platform notes files when explicitly listed in GitHub assets (zero extra 404 probes).
+  const iosNotesURL = releaseObj.ios_notes_url || null;
+  const macNotesURL = releaseObj.mac_notes_url || null;
+
+  const [rawShared, rawIOS, rawMac] = await Promise.all([
+    fetchReleaseNotesJSONAsset(sharedCandidateURL),
+    fetchReleaseNotesJSONAsset(iosNotesURL),
+    fetchReleaseNotesJSONAsset(macNotesURL),
+  ]);
+
+  const sharedDoc = rawShared ? parseReleaseNotesDocument(rawShared) : null;
+  const shared = sharedDoc?.shared || null;
+  const iosFromShared = sharedDoc?.platforms?.ios || null;
+  const macFromShared = sharedDoc?.platforms?.macos || null;
+
+  const iosAssetDoc = rawIOS ? parseReleaseNotesDocument(rawIOS) : null;
+  const iosAssetMap = mergeLanguageMaps(iosAssetDoc?.shared, iosAssetDoc?.platforms?.ios);
+
+  const macAssetDoc = rawMac ? parseReleaseNotesDocument(rawMac) : null;
+  const macAssetMap = mergeLanguageMaps(macAssetDoc?.shared, macAssetDoc?.platforms?.macos);
+
+  return {
+    shared,
+    ios: {
+      localizedBodies: mergeLanguageMaps(shared, iosFromShared, iosAssetMap),
+      hasPlatformNotes: Boolean(iosFromShared || iosAssetMap),
+    },
+    macos: {
+      localizedBodies: mergeLanguageMaps(shared, macFromShared, macAssetMap),
+      hasPlatformNotes: Boolean(macFromShared || macAssetMap),
+    },
+  };
 }
 
 async function fetchRecentFromGitHubAtom() {
@@ -751,13 +1324,17 @@ async function fetchRecentFromGitHubAtom() {
       const rawHtml = contentMatch ? decodeXMLEntities(contentMatch[1]) : "";
       const plainBody = htmlToMarkdownLite(rawHtml);
 
+      const parsedTag = parsePlatformTag(tag);
       stable.push({
         tag_name: tag,
+        tag_platform: parsedTag.tagPlatform,
+        version: parsedTag.version,
         html_url: href.startsWith("http") ? href : `https://github.com${href}`,
         body: plainBody,
         published_at: updatedMatch ? updatedMatch[1].trim() : null,
+        has_assets_list: false,
       });
-      if (stable.length >= MAX_RECENT_RELEASES) break;
+      if (stable.length >= MAX_FETCHED_STABLE_RELEASES) break;
     }
     return stable.length > 0 ? stable : null;
   } catch {
@@ -784,11 +1361,15 @@ async function fetchFromGitHubWebJSON() {
       typeof data.update_url === "string" && data.update_url.startsWith("/")
         ? `https://github.com${data.update_url}`
         : `https://github.com/${GITHUB_REPO}/releases/tag/${encodeURIComponent(tag)}`;
+    const parsedTag = parsePlatformTag(tag);
     return {
       tag_name: tag,
+      tag_platform: parsedTag.tagPlatform,
+      version: parsedTag.version,
       html_url: htmlUrl,
       body: "",
       published_at: null,
+      has_assets_list: false,
     };
   } catch {
     return null;

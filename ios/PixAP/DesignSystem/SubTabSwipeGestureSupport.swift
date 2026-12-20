@@ -160,6 +160,9 @@ final class SubTabHorizontalSwipeCoordinator: NSObject, UIGestureRecognizerDeleg
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        #if targetEnvironment(macCatalyst)
+        return false
+        #else
         guard isEnabled(),
               let pan = gestureRecognizer as? UIPanGestureRecognizer,
               let hostView else {
@@ -177,6 +180,7 @@ final class SubTabHorizontalSwipeCoordinator: NSObject, UIGestureRecognizerDeleg
         let dominantX = absDx >= 6 ? translation.x : velocity.x
         let delta = dominantX < 0 ? 1 : -1
         return canStep(delta)
+        #endif
     }
 
     func gestureRecognizer(

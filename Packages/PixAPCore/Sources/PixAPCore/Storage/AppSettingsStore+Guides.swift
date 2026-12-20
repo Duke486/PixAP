@@ -158,27 +158,21 @@ extension AppSettingsStore {
 
     private static func readKeychainSauceNaoKey() -> SauceNaoVaultReadOutcome {
         #if canImport(Security)
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: sauceNaoKeychainService,
-            kSecAttrAccount as String: sauceNaoKeychainAccount,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
-        if status == errSecItemNotFound {
+        switch PixAPKeychainSupport.readDataOutcome(
+            service: sauceNaoKeychainService,
+            account: sauceNaoKeychainAccount
+        ) {
+        case .notFound:
             return .notFound
+        case .failure(let status):
+            return .failure(OSStatus(status))
+        case .data(let data):
+            guard let key = String(data: data, encoding: .utf8) else {
+                return .failure(errSecDecode)
+            }
+            let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? .notFound : .value(trimmed)
         }
-        guard status == errSecSuccess else {
-            return .failure(status)
-        }
-        guard let data = item as? Data,
-              let key = String(data: data, encoding: .utf8) else {
-            return .failure(errSecDecode)
-        }
-        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? .notFound : .value(trimmed)
         #else
         return .notFound
         #endif
@@ -186,32 +180,17 @@ extension AppSettingsStore {
 
     private static func writeKeychainSauceNaoKey(_ trimmed: String) -> Bool {
         #if canImport(Security)
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: sauceNaoKeychainService,
-            kSecAttrAccount as String: sauceNaoKeychainAccount,
-        ]
         if trimmed.isEmpty {
-            let status = SecItemDelete(query as CFDictionary)
-            return status == errSecSuccess || status == errSecItemNotFound
+            return PixAPKeychainSupport.deleteData(
+                service: sauceNaoKeychainService,
+                account: sauceNaoKeychainAccount
+            )
         }
-        let data = Data(trimmed.utf8)
-        let updateAttrs: [String: Any] = [
-            kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-        ]
-        let updateStatus = SecItemUpdate(query as CFDictionary, updateAttrs as CFDictionary)
-        if updateStatus == errSecSuccess { return true }
-        guard updateStatus == errSecItemNotFound else { return false }
-        var addAttrs = query
-        addAttrs[kSecValueData as String] = data
-        addAttrs[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        let addStatus = SecItemAdd(addAttrs as CFDictionary, nil)
-        if addStatus == errSecSuccess { return true }
-        if addStatus == errSecDuplicateItem {
-            return SecItemUpdate(query as CFDictionary, updateAttrs as CFDictionary) == errSecSuccess
-        }
-        return false
+        return PixAPKeychainSupport.writeData(
+            Data(trimmed.utf8),
+            service: sauceNaoKeychainService,
+            account: sauceNaoKeychainAccount
+        )
         #else
         return false
         #endif
@@ -224,6 +203,79 @@ extension AppSettingsStore {
             guard newValue != didShowComicTranslationPeekGuide else { return }
             defaults.set(newValue, forKey: k("did_show_comic_translation_peek_guide"))
         }
+    }
+
+    // 用户决策：移除全平台画流列宽滑块与预览条；Mac 默认自适应（内置 250pt 卡片参考宽，可选 2~6 或自适应，上限 6 列）；
+    // iPad 自适应内置 220pt 卡片参考宽（竖屏上限 4 列，横屏上限 6 列）；手机禁用自适应（仅可选数字 2~4 列）。
+    public static var defaultCrossAdaptForPlatform: Bool {
+        #if targetEnvironment(macCatalyst)
+        return true
+        #else
+        return false
+        #endif
+    }
+
+    public static var defaultAdaptWidthForPlatform: Int {
+        #if targetEnvironment(macCatalyst)
+        return Int(macAdaptiveColumnWidth)
+        #else
+        return Int(padAdaptiveColumnWidth)
+        #endif
+    }
+
+    public static let macAdaptiveColumnWidth: Double = 250
+    public static let padAdaptiveColumnWidth: Double = 220
+    public static let macMaxArtworkColumns = 6
+    public static let padPortraitMaxArtworkColumns = 4
+    public static let padLandscapeMaxArtworkColumns = 6
+
+    public static func resolveEffectiveColumnsForPlatform(
+        isPad: Bool,
+        isLandscape: Bool,
+        containerWidth: Double,
+        adapt: Bool,
+        fixedCount: Int
+    ) -> Int {
+        #if targetEnvironment(macCatalyst)
+        return resolveEffectiveColumns(
+            isMac: true,
+            isPad: true,
+            isLandscape: isLandscape,
+            containerWidth: containerWidth,
+            adapt: adapt,
+            fixedCount: fixedCount
+        )
+        #else
+        return resolveEffectiveColumns(
+            isMac: false,
+            isPad: isPad,
+            isLandscape: isLandscape,
+            containerWidth: containerWidth,
+            adapt: adapt,
+            fixedCount: fixedCount
+        )
+        #endif
+    }
+
+    public static func resolveEffectiveColumns(
+        isMac: Bool,
+        isPad: Bool,
+        isLandscape: Bool,
+        containerWidth: Double,
+        adapt: Bool,
+        fixedCount: Int
+    ) -> Int {
+        if !isMac && !isPad {
+            // 手机禁用自适应，仅按数字列数渲染。
+            return min(4, max(2, fixedCount))
+        }
+        let maxCols = isMac ? macMaxArtworkColumns : (isLandscape ? padLandscapeMaxArtworkColumns : padPortraitMaxArtworkColumns)
+        if adapt {
+            let presetWidth = isMac ? macAdaptiveColumnWidth : padAdaptiveColumnWidth
+            let raw = Int(floor(containerWidth / max(50, presetWidth)))
+            return min(maxCols, max(2, raw))
+        }
+        return min(maxCols, max(2, fixedCount))
     }
 
     /// 用户决策：内容分级与过滤中「桌面小组件」上方提供「过滤历史记录」开关（默认关闭），开启后对历史记录卡片应用上述内容过滤规则。
@@ -250,11 +302,23 @@ extension AppSettingsStore {
     /// 用户决策：偏好设置新增单个「长按作品直接下载」开关（默认关闭）；开启后作品卡片长按下载全部图片，
     /// 作品详情页作品图与大图查看器长按下载当前单张图片，同时停用原有长按菜单。
     public var longPressDirectDownload: Bool {
-        get { defaults.bool(forKey: k("long_press_direct_download")) }
+        get {
+            #if targetEnvironment(macCatalyst)
+            // Mac 端偏好设置已隐藏触控长按直接下载开关，避免导入 iOS 备份时永久禁用全端鼠标右键菜单。
+            return false
+            #else
+            return defaults.bool(forKey: k("long_press_direct_download"))
+            #endif
+        }
         set {
+            #if targetEnvironment(macCatalyst)
+            guard newValue != defaults.bool(forKey: k("long_press_direct_download")) else { return }
+            defaults.set(newValue, forKey: k("long_press_direct_download"))
+            #else
             guard newValue != longPressDirectDownload else { return }
             defaults.set(newValue, forKey: k("long_press_direct_download"))
             notifyChange(.other)
+            #endif
         }
     }
 

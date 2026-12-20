@@ -119,6 +119,7 @@ struct NovelInTextSearchSheet: View {
                 .foregroundStyle(.secondary)
 
             TextField(novelAuxL10n("novel_search_placeholder", fallback: "搜索正文关键词…"), text: $query)
+                .macCleanTextField()
                 .font(.system(size: 15))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()

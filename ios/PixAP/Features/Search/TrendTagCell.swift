@@ -11,6 +11,9 @@ final class TrendTagCell: UICollectionViewCell {
     private let textStack = UIStackView()
     private let tagLabel = UILabel()
     private let translatedLabel = UILabel()
+    #if targetEnvironment(macCatalyst)
+    private let macHoverOverlay = UIView()
+    #endif
 
     private static let scrimImage: UIImage = {
         let size = CGSize(width: 16, height: 240)
@@ -70,6 +73,9 @@ final class TrendTagCell: UICollectionViewCell {
         tagLabel.text = nil
         translatedLabel.text = nil
         translatedLabel.isHidden = false
+        #if targetEnvironment(macCatalyst)
+        macHoverOverlay.alpha = 0
+        #endif
     }
 
     func cancelTranslation() {
@@ -196,6 +202,14 @@ final class TrendTagCell: UICollectionViewCell {
         }
     }
 
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let targetCornerRadius: CGFloat = UIDevice.current.isPadOrMac ? 18 : 14
+        if contentView.layer.cornerRadius != targetCornerRadius {
+            contentView.layer.cornerRadius = targetCornerRadius
+        }
+    }
+
     private func buildView() {
         contentView.backgroundColor = .pixapCardBackground
         contentView.layer.cornerRadius = UIDevice.current.isPadOrMac ? 18 : 14
@@ -252,5 +266,44 @@ final class TrendTagCell: UICollectionViewCell {
             textStack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -12),
             textStack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -10),
         ])
+
+        #if targetEnvironment(macCatalyst)
+        macHoverOverlay.backgroundColor = UIColor.white.withAlphaComponent(0.10)
+        macHoverOverlay.alpha = 0
+        macHoverOverlay.isUserInteractionEnabled = false
+        macHoverOverlay.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(macHoverOverlay)
+        NSLayoutConstraint.activate([
+            macHoverOverlay.topAnchor.constraint(equalTo: contentView.topAnchor),
+            macHoverOverlay.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            macHoverOverlay.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            macHoverOverlay.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+        ])
+        contentView.addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(handleMacHover(_:))))
+        contentView.addInteraction(UIPointerInteraction(delegate: self))
+        #endif
+    }
+
+    #if targetEnvironment(macCatalyst)
+    @objc private func handleMacHover(_ gesture: UIHoverGestureRecognizer) {
+        let active = (gesture.state == .began || gesture.state == .changed)
+        UIView.animate(withDuration: 0.14, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+            self.macHoverOverlay.alpha = active ? 1 : 0
+        }
+    }
+    #endif
+}
+
+#if targetEnvironment(macCatalyst)
+extension TrendTagCell: UIPointerInteractionDelegate {
+    func pointerInteraction(_ interaction: UIPointerInteraction, styleFor region: UIPointerRegion) -> UIPointerStyle? {
+        let params = UIPreviewParameters()
+        params.visiblePath = UIBezierPath(
+            roundedRect: contentView.bounds,
+            cornerRadius: contentView.layer.cornerRadius
+        )
+        let preview = UITargetedPreview(view: contentView, parameters: params)
+        return UIPointerStyle(effect: .hover(preview, preferredTintMode: .none, prefersShadow: true, prefersScaledContent: false))
     }
 }
+#endif

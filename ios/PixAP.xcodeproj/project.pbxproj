@@ -213,6 +213,18 @@
 		B10B00032700000300000001 /* AppDataSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10B00012700000300000001 /* AppDataSettingsView.swift */; };
 		B10B00022700000400000001 /* AboutAndCreditsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10B00012700000400000001 /* AboutAndCreditsView.swift */; };
 		B10B00032700000400000001 /* AboutAndCreditsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10B00012700000400000001 /* AboutAndCreditsView.swift */; };
+		B11000022700000100000001 /* MacPlatformSupportViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11000012700000100000001 /* MacPlatformSupportViews.swift */; };
+		B11000032700000100000001 /* MacPlatformSupportViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11000012700000100000001 /* MacPlatformSupportViews.swift */; };
+		B11000022700000200000001 /* MacCatalystUIPolish.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11000012700000200000001 /* MacCatalystUIPolish.swift */; };
+		B11000032700000200000001 /* MacCatalystUIPolish.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11000012700000200000001 /* MacCatalystUIPolish.swift */; };
+		B11000022700000300000001 /* ArtworkZoomViewController+MacDesktop.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11000012700000300000001 /* ArtworkZoomViewController+MacDesktop.swift */; };
+		B11000032700000300000001 /* ArtworkZoomViewController+MacDesktop.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11000012700000300000001 /* ArtworkZoomViewController+MacDesktop.swift */; };
+		B11000022700000400000001 /* MacCatalystFeatureExtensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11000012700000400000001 /* MacCatalystFeatureExtensions.swift */; };
+		B11000032700000400000001 /* MacCatalystFeatureExtensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11000012700000400000001 /* MacCatalystFeatureExtensions.swift */; };
+		B11000022700000500000001 /* NovelMacPageTurnSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11000012700000500000001 /* NovelMacPageTurnSupport.swift */; };
+		B11000032700000500000001 /* NovelMacPageTurnSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11000012700000500000001 /* NovelMacPageTurnSupport.swift */; };
+		B11000022700000600000001 /* MacSearchAndProfileExtensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11000012700000600000001 /* MacSearchAndProfileExtensions.swift */; };
+		B11000032700000600000001 /* MacSearchAndProfileExtensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11000012700000600000001 /* MacSearchAndProfileExtensions.swift */; };
 		B10B00022700000500000001 /* OpenSourceLicensesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10B00012700000500000001 /* OpenSourceLicensesView.swift */; };
 		B10B00032700000500000001 /* OpenSourceLicensesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10B00012700000500000001 /* OpenSourceLicensesView.swift */; };
 		B10B00022700000600000001 /* ProfileHeaderCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10B00012700000600000001 /* ProfileHeaderCell.swift */; };
@@ -233,6 +245,8 @@
 		B10B00032700000D00000001 /* NativeNovelSearchResultCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10B00012700000D00000001 /* NativeNovelSearchResultCell.swift */; };
 		B10B00022700000E00000001 /* TrendTagCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10B00012700000E00000001 /* TrendTagCell.swift */; };
 		B10B00032700000E00000001 /* TrendTagCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10B00012700000E00000001 /* TrendTagCell.swift */; };
+		B10B00022700002F00000001 /* SearchViewController+LayoutMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10B00012700002F00000001 /* SearchViewController+LayoutMode.swift */; };
+		B10B00032700002F00000001 /* SearchViewController+LayoutMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10B00012700002F00000001 /* SearchViewController+LayoutMode.swift */; };
 		B10B00022700000F00000001 /* ArtworkCommentCells.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10B00012700000F00000001 /* ArtworkCommentCells.swift */; };
 		B10B00032700000F00000001 /* ArtworkCommentCells.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10B00012700000F00000001 /* ArtworkCommentCells.swift */; };
 		B10B00022700001000000001 /* PadBottomGlassSheetTransition.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10B00012700001000000001 /* PadBottomGlassSheetTransition.swift */; };
@@ -387,6 +401,12 @@
 		B10B00012700000200000001 /* ShieldSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ShieldSettingsView.swift; path = Features/Settings/ShieldSettingsView.swift; sourceTree = "<group>"; };
 		B10B00012700000300000001 /* AppDataSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDataSettingsView.swift; path = Features/Settings/AppDataSettingsView.swift; sourceTree = "<group>"; };
 		B10B00012700000400000001 /* AboutAndCreditsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AboutAndCreditsView.swift; path = Features/Settings/AboutAndCreditsView.swift; sourceTree = "<group>"; };
+		B11000012700000100000001 /* MacPlatformSupportViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MacPlatformSupportViews.swift; path = Features/Settings/MacPlatformSupportViews.swift; sourceTree = "<group>"; };
+		B11000012700000200000001 /* MacCatalystUIPolish.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MacCatalystUIPolish.swift; path = Core/MacCatalystUIPolish.swift; sourceTree = "<group>"; };
+		B11000012700000300000001 /* ArtworkZoomViewController+MacDesktop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ArtworkZoomViewController+MacDesktop.swift"; path = "Features/PhotoViewer/ArtworkZoomViewController+MacDesktop.swift"; sourceTree = "<group>"; };
+		B11000012700000400000001 /* MacCatalystFeatureExtensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MacCatalystFeatureExtensions.swift; path = Core/MacCatalystFeatureExtensions.swift; sourceTree = "<group>"; };
+		B11000012700000500000001 /* NovelMacPageTurnSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NovelMacPageTurnSupport.swift; path = Features/Novel/NovelMacPageTurnSupport.swift; sourceTree = "<group>"; };
+		B11000012700000600000001 /* MacSearchAndProfileExtensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MacSearchAndProfileExtensions.swift; path = Features/Search/MacSearchAndProfileExtensions.swift; sourceTree = "<group>"; };
 		B10B00012700000500000001 /* OpenSourceLicensesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OpenSourceLicensesView.swift; path = Features/Settings/OpenSourceLicensesView.swift; sourceTree = "<group>"; };
 		B10B00012700000600000001 /* ProfileHeaderCell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ProfileHeaderCell.swift; path = Features/UserProfile/ProfileHeaderCell.swift; sourceTree = "<group>"; };
 		B10B00012700000700000001 /* ProfileDetailSheetViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ProfileDetailSheetViewController.swift; path = Features/UserProfile/ProfileDetailSheetViewController.swift; sourceTree = "<group>"; };
@@ -397,6 +417,7 @@
 		B10B00012700000C00000001 /* SearchFilterSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SearchFilterSheets.swift; path = Features/Search/SearchFilterSheets.swift; sourceTree = "<group>"; };
 		B10B00012700000D00000001 /* NativeNovelSearchResultCell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NativeNovelSearchResultCell.swift; path = Features/Search/NativeNovelSearchResultCell.swift; sourceTree = "<group>"; };
 		B10B00012700000E00000001 /* TrendTagCell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TrendTagCell.swift; path = Features/Search/TrendTagCell.swift; sourceTree = "<group>"; };
+		B10B00012700002F00000001 /* SearchViewController+LayoutMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SearchViewController+LayoutMode.swift"; path = "Features/Search/SearchViewController+LayoutMode.swift"; sourceTree = "<group>"; };
 		B10B00012700000F00000001 /* ArtworkCommentCells.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ArtworkCommentCells.swift; path = Features/Comments/ArtworkCommentCells.swift; sourceTree = "<group>"; };
 		B10B00012700001000000001 /* PadBottomGlassSheetTransition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PadBottomGlassSheetTransition.swift; path = DesignSystem/PadBottomGlassSheetTransition.swift; sourceTree = "<group>"; };
 		B10B00012700001100000001 /* ArtworkDetailViewController+SpotlightGuide.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ArtworkDetailViewController+SpotlightGuide.swift"; path = "Features/ArtworkDetail/ArtworkDetailViewController+SpotlightGuide.swift"; sourceTree = "<group>"; };
@@ -515,6 +536,7 @@
 				A40100012700000200000001 /* ArtworkDetailViewController.swift */,
 				A40100012700000300000001 /* ArtworkPagerViewController.swift */,
 				A40100012700000400000001 /* ArtworkZoomViewController.swift */,
+				B11000012700000300000001 /* ArtworkZoomViewController+MacDesktop.swift */,
 				A40100012700000500000001 /* ArtworkCommentsSheetController.swift */,
 				A50100012700000100000001 /* UserProfileViewController.swift */,
 				A50100012700000200000001 /* QuickViewViewController.swift */,
@@ -571,6 +593,11 @@
 				B10B00012700000200000001 /* ShieldSettingsView.swift */,
 				B10B00012700000300000001 /* AppDataSettingsView.swift */,
 				B10B00012700000400000001 /* AboutAndCreditsView.swift */,
+				B11000012700000100000001 /* MacPlatformSupportViews.swift */,
+				B11000012700000200000001 /* MacCatalystUIPolish.swift */,
+				B11000012700000400000001 /* MacCatalystFeatureExtensions.swift */,
+				B11000012700000500000001 /* NovelMacPageTurnSupport.swift */,
+				B11000012700000600000001 /* MacSearchAndProfileExtensions.swift */,
 				B10B00012700000500000001 /* OpenSourceLicensesView.swift */,
 				B10B00012700000600000001 /* ProfileHeaderCell.swift */,
 				B10B00012700000700000001 /* ProfileDetailSheetViewController.swift */,
@@ -581,6 +608,7 @@
 				B10B00012700000C00000001 /* SearchFilterSheets.swift */,
 				B10B00012700000D00000001 /* NativeNovelSearchResultCell.swift */,
 				B10B00012700000E00000001 /* TrendTagCell.swift */,
+				B10B00012700002F00000001 /* SearchViewController+LayoutMode.swift */,
 				B10B00012700000F00000001 /* ArtworkCommentCells.swift */,
 				B10B00012700001000000001 /* PadBottomGlassSheetTransition.swift */,
 				B10B00012700001100000001 /* ArtworkDetailViewController+SpotlightGuide.swift */,
@@ -859,6 +887,12 @@
 				B10B00022700000200000001 /* ShieldSettingsView.swift in Sources */,
 				B10B00022700000300000001 /* AppDataSettingsView.swift in Sources */,
 				B10B00022700000400000001 /* AboutAndCreditsView.swift in Sources */,
+				B11000022700000100000001 /* MacPlatformSupportViews.swift in Sources */,
+				B11000022700000200000001 /* MacCatalystUIPolish.swift in Sources */,
+				B11000022700000300000001 /* ArtworkZoomViewController+MacDesktop.swift in Sources */,
+				B11000022700000400000001 /* MacCatalystFeatureExtensions.swift in Sources */,
+				B11000022700000500000001 /* NovelMacPageTurnSupport.swift in Sources */,
+				B11000022700000600000001 /* MacSearchAndProfileExtensions.swift in Sources */,
 				B10B00022700000500000001 /* OpenSourceLicensesView.swift in Sources */,
 				B10B00022700000600000001 /* ProfileHeaderCell.swift in Sources */,
 				B10B00022700000700000001 /* ProfileDetailSheetViewController.swift in Sources */,
@@ -869,6 +903,7 @@
 				B10B00022700000C00000001 /* SearchFilterSheets.swift in Sources */,
 				B10B00022700000D00000001 /* NativeNovelSearchResultCell.swift in Sources */,
 				B10B00022700000E00000001 /* TrendTagCell.swift in Sources */,
+				B10B00022700002F00000001 /* SearchViewController+LayoutMode.swift in Sources */,
 				B10B00022700000F00000001 /* ArtworkCommentCells.swift in Sources */,
 				B10B00022700001000000001 /* PadBottomGlassSheetTransition.swift in Sources */,
 				B10B00022700001100000001 /* ArtworkDetailViewController+SpotlightGuide.swift in Sources */,
@@ -986,6 +1021,12 @@
 				B10B00032700000200000001 /* ShieldSettingsView.swift in Sources */,
 				B10B00032700000300000001 /* AppDataSettingsView.swift in Sources */,
 				B10B00032700000400000001 /* AboutAndCreditsView.swift in Sources */,
+				B11000032700000100000001 /* MacPlatformSupportViews.swift in Sources */,
+				B11000032700000200000001 /* MacCatalystUIPolish.swift in Sources */,
+				B11000032700000300000001 /* ArtworkZoomViewController+MacDesktop.swift in Sources */,
+				B11000032700000400000001 /* MacCatalystFeatureExtensions.swift in Sources */,
+				B11000032700000500000001 /* NovelMacPageTurnSupport.swift in Sources */,
+				B11000032700000600000001 /* MacSearchAndProfileExtensions.swift in Sources */,
 				B10B00032700000500000001 /* OpenSourceLicensesView.swift in Sources */,
 				B10B00032700000600000001 /* ProfileHeaderCell.swift in Sources */,
 				B10B00032700000700000001 /* ProfileDetailSheetViewController.swift in Sources */,
@@ -996,6 +1037,7 @@
 				B10B00032700000C00000001 /* SearchFilterSheets.swift in Sources */,
 				B10B00032700000D00000001 /* NativeNovelSearchResultCell.swift in Sources */,
 				B10B00032700000E00000001 /* TrendTagCell.swift in Sources */,
+				B10B00032700002F00000001 /* SearchViewController+LayoutMode.swift in Sources */,
 				B10B00032700000F00000001 /* ArtworkCommentCells.swift in Sources */,
 				B10B00032700001000000001 /* PadBottomGlassSheetTransition.swift in Sources */,
 				B10B00032700001100000001 /* ArtworkDetailViewController+SpotlightGuide.swift in Sources */,
@@ -1088,7 +1130,7 @@
 				CODE_SIGN_ENTITLEMENTS = PixAP/PixAP.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 575;
+				CURRENT_PROJECT_VERSION = 576;
 				DEVELOPMENT_TEAM = Q37223SYZ7;
 				ENABLE_BITCODE = NO;
 				INFOPLIST_FILE = PixAP/Info.plist;
@@ -1097,7 +1139,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.4.3;
+				MARKETING_VERSION = 2.4.4;
 				PRODUCT_BUNDLE_IDENTIFIER = com.duke486.pixez.ipad;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -1224,7 +1266,7 @@
 				CODE_SIGN_ENTITLEMENTS = PixAP/PixAP.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 575;
+				CURRENT_PROJECT_VERSION = 576;
 				DEVELOPMENT_TEAM = Q37223SYZ7;
 				ENABLE_BITCODE = NO;
 				INFOPLIST_FILE = PixAP/Info.plist;
@@ -1233,7 +1275,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.4.3;
+				MARKETING_VERSION = 2.4.4;
 				PRODUCT_BUNDLE_IDENTIFIER = com.duke486.pixez.ipad;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -1253,7 +1295,7 @@
 				CODE_SIGN_ENTITLEMENTS = PixAP/PixAP.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 575;
+				CURRENT_PROJECT_VERSION = 576;
 				DEVELOPMENT_TEAM = Q37223SYZ7;
 				ENABLE_BITCODE = NO;
 				INFOPLIST_FILE = PixAP/Info.plist;
@@ -1262,7 +1304,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.4.3;
+				MARKETING_VERSION = 2.4.4;
 				PRODUCT_BUNDLE_IDENTIFIER = com.duke486.pixez.ipad;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -1285,7 +1327,7 @@
 				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
 				CODE_SIGN_ENTITLEMENTS = TinkerExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 575;
+				CURRENT_PROJECT_VERSION = 576;
 				DEVELOPMENT_TEAM = Q37223SYZ7;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
@@ -1300,7 +1342,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 2.4.3;
+				MARKETING_VERSION = 2.4.4;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.duke486.pixez.ipad.TinkerWidget;
@@ -1328,7 +1370,7 @@
 				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
 				CODE_SIGN_ENTITLEMENTS = TinkerExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 575;
+				CURRENT_PROJECT_VERSION = 576;
 				DEVELOPMENT_TEAM = Q37223SYZ7;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
@@ -1343,7 +1385,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 2.4.3;
+				MARKETING_VERSION = 2.4.4;
 				MTL_FAST_MATH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.duke486.pixez.ipad.TinkerWidget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -1368,7 +1410,7 @@
 				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
 				CODE_SIGN_ENTITLEMENTS = TinkerExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 575;
+				CURRENT_PROJECT_VERSION = 576;
 				DEVELOPMENT_TEAM = Q37223SYZ7;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
@@ -1383,7 +1425,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 2.4.3;
+				MARKETING_VERSION = 2.4.4;
 				MTL_FAST_MATH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.duke486.pixez.ipad.TinkerWidget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -1404,7 +1446,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 575;
+				CURRENT_PROJECT_VERSION = 576;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				DEVELOPMENT_TEAM = Q37223SYZ7;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -1415,7 +1457,7 @@
 					"@executable_path/Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 2.4.3;
+				MARKETING_VERSION = 2.4.4;
 				PRODUCT_BUNDLE_IDENTIFIER = com.duke486.pixez.mac;
 				PRODUCT_MODULE_NAME = PixAPMac;
 				PRODUCT_NAME = PixAP;
@@ -1442,7 +1484,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 575;
+				CURRENT_PROJECT_VERSION = 576;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				DEVELOPMENT_TEAM = Q37223SYZ7;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -1453,7 +1495,7 @@
 					"@executable_path/Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 2.4.3;
+				MARKETING_VERSION = 2.4.4;
 				PRODUCT_BUNDLE_IDENTIFIER = com.duke486.pixez.mac;
 				PRODUCT_MODULE_NAME = PixAPMac;
 				PRODUCT_NAME = PixAP;
@@ -1478,7 +1520,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 575;
+				CURRENT_PROJECT_VERSION = 576;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				DEVELOPMENT_TEAM = Q37223SYZ7;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -1489,7 +1531,7 @@
 					"@executable_path/Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 2.4.3;
+				MARKETING_VERSION = 2.4.4;
 				PRODUCT_BUNDLE_IDENTIFIER = com.duke486.pixez.mac;
 				PRODUCT_MODULE_NAME = PixAPMac;
 				PRODUCT_NAME = PixAP;

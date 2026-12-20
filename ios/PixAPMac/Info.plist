@@ -44,7 +44,7 @@
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.graphics-design</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Use Face ID to unlock PixAP, browsing history, and local statistics.</string>
+	<string>Use Touch ID or your Mac password to unlock PixAP, browsing history, and local statistics.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Allow PixAP to save artworks and posters to your Photos library.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

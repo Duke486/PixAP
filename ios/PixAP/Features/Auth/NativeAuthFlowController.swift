@@ -747,10 +747,10 @@ struct OOBEStatsPrivacyTipView: View {
                 detail: l10n("oobe_stats_tip_local_detail", "所有浏览轨迹与时长仅存于本机，绝不上传至任何服务器。")
             )
             tipRow(
-                symbol: "faceid",
+                symbol: PixAPPlatformCapabilities.oobeBiometricSymbol,
                 tint: .green,
-                title: l10n("oobe_stats_tip_faceid_title", "面容 ID 保护"),
-                detail: l10n("oobe_stats_tip_faceid_detail", "每次进入「统计」页均需生物识别或设备密码验证。")
+                title: l10n(PixAPPlatformCapabilities.oobeBiometricTitleKey, PixAPPlatformCapabilities.oobeBiometricTitleFallback),
+                detail: l10n(PixAPPlatformCapabilities.oobeBiometricDetailKey, PixAPPlatformCapabilities.oobeBiometricDetailFallback)
             )
             tipRow(
                 symbol: "checkmark.seal.fill",
@@ -868,6 +868,7 @@ final class NativeLoginModel: NSObject, ObservableObject, ASWebAuthenticationPre
     }
 
     private func launchSystemAuthSession(url: URL, hasExistingAccount: Bool) {
+        guard macHasActivePresentationWindow() else { return }
         let session = ASWebAuthenticationSession(url: url, callbackURLScheme: "pixiv") { [weak self] callbackURL, error in
             guard let self else { return }
             Task { @MainActor in
@@ -902,7 +903,7 @@ final class NativeLoginModel: NSObject, ObservableObject, ASWebAuthenticationPre
             }
         )
         let nav = UINavigationController(rootViewController: webVC)
-        nav.modalPresentationStyle = .pageSheet
+        nav.modalPresentationStyle = .pageSheet; nav.applyMacPreferredSheetSize(width: 620, height: 740)
         presenter.present(nav, animated: true)
     }
 
@@ -972,6 +973,7 @@ final class NativeLoginModel: NSObject, ObservableObject, ASWebAuthenticationPre
     }
 
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        if let macAnchor = macPresentationAnchor(for: session) { return macAnchor }
         if let window = presenterProvider?()?.view.window {
             return window
         }
@@ -1085,7 +1087,7 @@ struct NativeLoginView: View {
                             Button(model.l10n("login_register_account", fallback: "注册账号")) {
                                 model.startOAuth(create: true, preferSystemSession: false)
                             }
-                            .font(.footnote)
+                            .font(.footnote).macPlainButtonIfNeeded()
                             Text("|")
                                 .font(.footnote)
                                 .foregroundStyle(.tertiary)
@@ -1098,7 +1100,7 @@ struct NativeLoginView: View {
                                     PixAPExternalLinkIcon(size: 11.5, lineWidth: 1.25)
                                 }
                             }
-                            .font(.footnote)
+                            .font(.footnote).macPlainButtonIfNeeded()
                         }
                         .padding(.horizontal, 20)
                         .padding(.bottom, 20)
@@ -1113,12 +1115,10 @@ struct NativeLoginView: View {
                     Button(model.l10n("close", fallback: "关闭")) { model.dismiss() }
                 }
             }
-            .sheet(isPresented: $model.showTokenSheet, onDismiss: {
-                model.handleTokenSheetDismissed()
-            }) {
+            .sheet(isPresented: $model.showTokenSheet, onDismiss: { model.handleTokenSheetDismissed() }) {
                 NativeTokenSheetView(model: model)
-                    .presentationDetents([.medium])
-                    .presentationDragIndicator(.visible)
+                    .macSettingsPolish().macSheetSize(width: 480, height: 340)
+                    .presentationDetents([.medium]).presentationDragIndicator(.visible)
             }
         }
         .onAppear {
@@ -1170,7 +1170,7 @@ private struct NativeTokenSheetView: View {
                                 )
                             }
                         }
-                        .textInputAutocapitalization(.never)
+                        .macCleanTextField().textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .textContentType(.password)
                         .font(.system(.body, design: .monospaced))
@@ -1241,7 +1241,7 @@ final class NativeWebViewController: UIViewController, WKNavigationDelegate, WKU
     private let onAuthCallback: ((String) -> Void)?
     private let onOpenSystemSession: ((URL) -> Void)?
 
-    private var webView: WKWebView!
+    var webView: WKWebView!
     private let progressView = UIProgressView(progressViewStyle: .bar)
     private let errorStateView = NativeErrorStateView()
     private var progressObservation: NSKeyValueObservation?
@@ -1377,11 +1377,11 @@ final class NativeWebViewController: UIViewController, WKNavigationDelegate, WKU
         externalOpenBarButtonItem?.accessibilityLabel = PixAPL10n.text("webview_open_external", language: lang, fallback: "在外部打开")
     }
 
-    @objc private func handleClose() {
+    @objc func handleClose() {
         dismiss(animated: true)
     }
 
-    @objc private func handleReload() {
+    @objc func handleReload() {
         errorStateView.hide()
         if webView.url != nil {
             webView.reload()

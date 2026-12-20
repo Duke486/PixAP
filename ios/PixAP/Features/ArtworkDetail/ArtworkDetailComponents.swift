@@ -720,7 +720,7 @@ enum BookmarkTagEditorController {
         let host = UIHostingController(rootView: sheetView)
         hostRef = host
         host.view.backgroundColor = .pixapGroupedBackground
-        host.modalPresentationStyle = .pageSheet
+        host.modalPresentationStyle = .pageSheet; host.applyMacPreferredSheetSize(width: 500, height: 560)
         if let sheet = host.sheetPresentationController {
             sheet.detents = [.medium(), .large()]
             sheet.prefersGrabberVisible = true
@@ -837,7 +837,7 @@ private struct BookmarkTagEditorSheet: View {
                                 l10n("bookmark_tag_placeholder", fallback: "输入自定义标签…"),
                                 text: $newTagText
                             )
-                            .textFieldStyle(.plain)
+                            .macCleanTextField()
                             .submitLabel(.done)
                             .onSubmit { addCustomTag() }
                             .padding(.horizontal, 14)

@@ -131,12 +131,6 @@ public struct PixivisionArticleDetail: Codable, Equatable, Sendable {
 public enum PixivisionClient {
     private static let desktopUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15"
 
-    private static let promoFilterKeywords = [
-        "立刻注册pixiv", "立即注册pixiv", "pixiv上已有一亿多件", "馬上註冊pixiv",
-        "pixivに無料登録", "Sign up for pixiv", "pixivに登録", "無料で登録",
-        "免費註冊pixiv", "무료로 pixiv",
-    ]
-
     public static func fetchArticle(
         urlString: String,
         settings: AppSettingsStore,
@@ -376,28 +370,9 @@ public enum PixivisionClient {
         // 6) Extract standalone works list (always accurate, NEVER uses author avatar as work image)
         let works = parseAllWorks(in: articleEl, featureBody: featureBody)
 
-        // 7) Determine the best native layout mode:
-        //    - Pure artwork gallery: body only has `pixiv_illust` blocks (and optional captions already attached)
-        //      -> Use the crisp 2-column iPad / 1-column iPhone masonry artwork waterfall.
-        //    - Pure collection roundup: body only has `heading`/`subheading` + `article_card` (no works, no prose)
-        //      -> Use the dedicated section-heading + 2-column collection card grid.
-        //    - Rich editorial / mixed article (interviews, columns, news rankings, manga with related cards, etc.):
-        //      -> Render all blocks in exact DOM order!
-        let editorialBlockTypes: Set<String> = [
-            "profile", "question", "answer", "quote", "callout", "credit",
-            "image", "movie", "button", "paragraph",
-        ]
-        let hasRichEditorialBlocks = parsedBlocks.contains { editorialBlockTypes.contains($0.type) }
-        let hasWorksInBlocks = parsedBlocks.contains { $0.type == "pixiv_illust" }
-        let hasCardsInBlocks = parsedBlocks.contains { $0.type == "article_card" }
-        let hasHeadingsInBlocks = parsedBlocks.contains { $0.type == "heading" || $0.type == "subheading" }
-
-        let shouldUseEditorialFlow = !parsedBlocks.isEmpty && (
-            hasRichEditorialBlocks
-            || (hasWorksInBlocks && (hasCardsInBlocks || hasHeadingsInBlocks))
-        )
-
-        if shouldUseEditorialFlow {
+        // 7) Determine the best native layout mode via `PixivisionPromoFilter.swift`
+        switch classifyArticleLayout(parsedBlocks: parsedBlocks, works: works, buildCollectionEntries: buildCollectionEntries) {
+        case .editorial:
             return PixivisionArticleDetail(
                 title: title,
                 publishDate: publishDate,
@@ -413,11 +388,7 @@ public enum PixivisionClient {
                 works: works,
                 collectionArticles: []
             )
-        }
-
-        // Pure collection roundup (e.g. monthly spotlight roundup `/zh/a/12288`)
-        if works.isEmpty && hasCardsInBlocks {
-            let collection = buildCollectionEntries(from: parsedBlocks)
+        case .collection(let collection):
             return PixivisionArticleDetail(
                 title: title,
                 publishDate: publishDate,
@@ -433,28 +404,26 @@ public enum PixivisionClient {
                 works: [],
                 collectionArticles: collection
             )
+        case .worksGallery(let trailingRelatedCards):
+            let fallbackCollection = (works.isEmpty && trailingRelatedCards.isEmpty)
+                ? parseFallbackCollectionEntries(in: articleEl, currentArticleId: currentArticleId)
+                : []
+            return PixivisionArticleDetail(
+                title: title,
+                publishDate: publishDate,
+                category: category,
+                coverPath: nil,
+                coverUrl: coverUrl,
+                description: description,
+                tags: tags,
+                loadFailed: false,
+                nsfwMode: nsfwMode,
+                isInterview: false,
+                interviewBlocks: [],
+                works: works,
+                collectionArticles: trailingRelatedCards.isEmpty ? fallbackCollection : trailingRelatedCards
+            )
         }
-
-        // Fallback collection scan if `_feature-article-body` wasn't present on an old roundup page
-        let fallbackCollection = (works.isEmpty && !hasCardsInBlocks)
-            ? parseFallbackCollectionEntries(in: articleEl, currentArticleId: currentArticleId)
-            : []
-
-        return PixivisionArticleDetail(
-            title: title,
-            publishDate: publishDate,
-            category: category,
-            coverPath: nil,
-            coverUrl: coverUrl,
-            description: description,
-            tags: tags,
-            loadFailed: false,
-            nsfwMode: nsfwMode,
-            isInterview: false,
-            interviewBlocks: [],
-            works: works,
-            collectionArticles: fallbackCollection
-        )
     }
 
     // MARK: - DOM-Based Editorial Block Parser
@@ -501,8 +470,12 @@ public enum PixivisionClient {
         var primarySpeakerName: String?
         var primarySpeakerAvatar: String?
 
-        for child in featureBody.elementChildren {
+        let elementChildren = featureBody.elementChildren
+        let signupPromoIndices = detectSignupPromoClusterIndices(in: elementChildren, skippedIntroIDs: skippedIntroIDs)
+
+        for (childIndex, child) in elementChildren.enumerated() {
             if skippedIntroIDs.contains(ObjectIdentifier(child)) { continue }
+            if signupPromoIndices.contains(childIndex) { continue }
             let cls = child.classAttribute
 
             if cls.contains("article_thumbnail")
@@ -670,6 +643,11 @@ public enum PixivisionClient {
                     let resolved = resolvePixivisionURL(href)
                     let label = btn?.normalizedText ?? ""
                     let cleanLabel = label.isEmpty ? (URL(string: resolved)?.host ?? "查看详情") : label
+                    if isSignupPromoURL(resolved)
+                        || isBarePixivHomepageURL(resolved)
+                        || isPromoText(cleanLabel) {
+                        continue
+                    }
                     blocks.append(PixivisionInterviewBlock(
                         type: "button",
                         text: cleanLabel,
@@ -702,6 +680,11 @@ public enum PixivisionClient {
                 let links = extractLinks(from: child)
                 let paras = extractCleanParagraphs(from: child)
                 if links.count == 1 && (paras.isEmpty || paras.joined().count <= links[0].label.count + 8) {
+                    if isSignupPromoURL(links[0].url)
+                        || isBarePixivHomepageURL(links[0].url)
+                        || isPromoText(links[0].label) {
+                        continue
+                    }
                     blocks.append(PixivisionInterviewBlock(
                         type: "button",
                         text: links[0].label,
@@ -763,8 +746,15 @@ public enum PixivisionClient {
             // 12) Editorial Image (`.fab__image-block__image img` / `_feature-article-body__image`)
             // Checked BEFORE standalone caption so image blocks carrying an inline `.fab__caption` are never swallowed.
             if cls.contains("__image") || child.firstByClass("fab__image-block__image") != nil {
+                if containsSignupPromoAnchor(in: child) {
+                    continue
+                }
                 let img = child.firstByClass("fab__image-block__image")?.firstByTag("img") ?? child.firstByTag("img")
                 if let src = img.flatMap(imageSource) {
+                    let resolvedSrc = resolvePixivisionURL(src)
+                    if isPromoBannerImageURL(resolvedSrc) {
+                        continue
+                    }
                     let inlineCap: String? = {
                         guard let capNode = child.firstByClass("fab__caption") else { return nil }
                         let t = extractCleanParagraphs(from: capNode).joined(separator: "\n")
@@ -773,7 +763,7 @@ public enum PixivisionClient {
                     blocks.append(PixivisionInterviewBlock(
                         type: "image",
                         caption: inlineCap,
-                        imageUrl: resolvePixivisionURL(src)
+                        imageUrl: resolvedSrc
                     ))
                 }
                 continue
@@ -1112,7 +1102,7 @@ public enum PixivisionClient {
         }?.attr("content")?.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private static func imageSource(from img: HTMLNode) -> String? {
+    static func imageSource(from img: HTMLNode) -> String? {
         let candidates = [img.attr("src"), img.attr("data-src"), img.attr("data-original")]
         for c in candidates {
             if let s = c?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty, !s.hasPrefix("data:") {
@@ -1120,38 +1110,6 @@ public enum PixivisionClient {
             }
         }
         return nil
-    }
-
-    private static func extractCleanParagraphs(from node: HTMLNode) -> [String] {
-        let inner: HTMLNode
-        if node.hasClass("_medium-editor-text") || node.hasClass("fab__paragraph") || node.hasClass("answer-text") || node.hasClass("fab__quote__body") {
-            inner = node
-        } else {
-            inner = node.firstByClass("answer-text")
-                ?? node.firstByClass("fab__quote__body")
-                ?? node.firstByClass("fab__paragraph")
-                ?? node.firstByClass("_medium-editor-text")
-                ?? node
-        }
-
-        let blockTags: Set<String> = ["p", "div", "blockquote", "li"]
-        let blockChildren = inner.elementChildren.filter { blockTags.contains($0.tag) }
-        var out: [String] = []
-        if !blockChildren.isEmpty {
-            for block in blockChildren {
-                // Skip decorative quote images or empty spacer `<p><br /></p>`
-                let text = block.multilineText
-                if !text.isEmpty && !isPromoText(text) {
-                    out.append(text)
-                }
-            }
-        } else {
-            let raw = inner.multilineText
-            if !raw.isEmpty && !isPromoText(raw) {
-                out.append(raw)
-            }
-        }
-        return out
     }
 
     private static func extractLinks(from node: HTMLNode) -> [PixivisionInterviewLink] {
@@ -1203,7 +1161,7 @@ public enum PixivisionClient {
         )
     }
 
-    private static func resolvePixivisionURL(_ raw: String) -> String {
+    static func resolvePixivisionURL(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return "" }
         if trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://") { return trimmed }
@@ -1234,10 +1192,6 @@ public enum PixivisionClient {
             return v
         }
         return nil
-    }
-
-    private static func isPromoText(_ text: String) -> Bool {
-        promoFilterKeywords.contains { text.contains($0) }
     }
 
     private static func emptyFailed(nsfwMode: String) -> PixivisionArticleDetail {

@@ -54,10 +54,13 @@ struct HistoryNovelListView: View {
                         }
                         .listRowBackground(Color.pixapCardBackground)
                         .swipeActions {
-                            Button(l10n("delete", fallback: "删除"), role: .destructive) {
-                                onDeleteNovel(rec.novelId)
-                            }
+                            Button(l10n("delete", fallback: "删除"), role: .destructive) { onDeleteNovel(rec.novelId) }
                         }
+                        #if targetEnvironment(macCatalyst)
+                        .contextMenu {
+                            Button(role: .destructive) { onDeleteNovel(rec.novelId) } label: { Label(l10n("delete", fallback: "删除"), systemImage: "trash") }
+                        }
+                        #endif
                     }
                 }
                 .listStyle(.insetGrouped)

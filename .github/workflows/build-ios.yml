@@ -1,16 +1,27 @@
-name: Build iOS IPA
+name: Build Apple Releases (iOS & macOS)
 
 on:
   push:
     tags:
       - 'v*'
+      - 'ios-v*'
+      - 'mac-v*'
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Optional release tag (e.g. v2.3.6) to attach PixAP-iOS.ipa to a Draft Release; leave empty to only build and upload artifacts'
+        description: 'Optional release tag (e.g. v2.4.4, ios-v2.4.5, mac-v2.4.5) to attach assets to a Draft Release; leave empty to only build and upload artifacts'
         required: false
         default: ''
         type: string
+      target_platform:
+        description: 'Platform(s) to build when triggering manually (all / ios / macos)'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - ios
+          - macos
 
 permissions:
   contents: write
@@ -22,11 +33,111 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build-ipa:
+  audit-and-test:
+    name: Audit & Unit Tests
     runs-on: xcode-27
+    outputs:
+      target_tag: ${{ steps.plan.outputs.target_tag }}
+      build_ios: ${{ steps.plan.outputs.build_ios }}
+      build_mac: ${{ steps.plan.outputs.build_mac }}
+      expected_version: ${{ steps.plan.outputs.expected_version }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Resolve release target and platform matrix
+        id: plan
+        env:
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          INPUT_TARGET_PLATFORM: ${{ inputs.target_platform }}
+        run: |
+          set -euo pipefail
+
+          TARGET_TAG=""
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
+            TARGET_TAG="$GITHUB_REF_NAME"
+          elif [[ -n "${INPUT_RELEASE_TAG:-}" ]]; then
+            TARGET_TAG=$(printf '%s' "$INPUT_RELEASE_TAG" | sed -E 's/^[[:space:]]+|[[:space:]]+$//g')
+          fi
+
+          TAG_LOWER=$(printf '%s' "$TARGET_TAG" | tr '[:upper:]' '[:lower:]')
+          TAG_SCOPE="all"
+          if [[ "$TAG_LOWER" == ios-* || "$TAG_LOWER" == mobile-* ]]; then
+            TAG_SCOPE="ios"
+          elif [[ "$TAG_LOWER" == mac-* || "$TAG_LOWER" == macos-* ]]; then
+            TAG_SCOPE="macos"
+          fi
+
+          BUILD_IOS="true"
+          BUILD_MAC="true"
+
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
+            if [[ "$TAG_SCOPE" == "ios" ]]; then
+              BUILD_IOS="true"
+              BUILD_MAC="false"
+            elif [[ "$TAG_SCOPE" == "macos" ]]; then
+              BUILD_IOS="false"
+              BUILD_MAC="true"
+            fi
+          else
+            PLATFORM="${INPUT_TARGET_PLATFORM:-all}"
+            if [[ "$TAG_SCOPE" == "ios" && "$PLATFORM" == "macos" ]]; then
+              echo "Conflicting inputs: release_tag '$TARGET_TAG' is scoped to iOS, but target_platform was set to 'macos'." >&2
+              exit 1
+            fi
+            if [[ "$TAG_SCOPE" == "macos" && "$PLATFORM" == "ios" ]]; then
+              echo "Conflicting inputs: release_tag '$TARGET_TAG' is scoped to macOS, but target_platform was set to 'ios'." >&2
+              exit 1
+            fi
+
+            if [[ "$TAG_SCOPE" == "ios" ]]; then
+              BUILD_IOS="true"
+              BUILD_MAC="false"
+            elif [[ "$TAG_SCOPE" == "macos" ]]; then
+              BUILD_IOS="false"
+              BUILD_MAC="true"
+            elif [[ "$PLATFORM" == "ios" ]]; then
+              BUILD_IOS="true"
+              BUILD_MAC="false"
+            elif [[ "$PLATFORM" == "macos" ]]; then
+              BUILD_IOS="false"
+              BUILD_MAC="true"
+            fi
+
+            if [[ -n "$TARGET_TAG" ]]; then
+              TAG_LS=$(git ls-remote --tags origin "refs/tags/$TARGET_TAG" "refs/tags/${TARGET_TAG}^{}")
+              if [[ -n "$TAG_LS" ]]; then
+                TAG_COMMIT_SHA=$(printf '%s\n' "$TAG_LS" | awk 'NR==1 { sha=$1 } $2 ~ /\^\{\}$/ { sha=$1 } END { print sha }')
+                if [[ -n "$TAG_COMMIT_SHA" && "$TAG_COMMIT_SHA" != "$GITHUB_SHA" ]]; then
+                  echo "Existing git tag '$TARGET_TAG' on origin points to commit $TAG_COMMIT_SHA, which does not match current commit $GITHUB_SHA. Refusing to build mismatched release artifacts." >&2
+                  exit 1
+                fi
+              fi
+            fi
+          fi
+
+          EXPECTED_VERSION=""
+          if [[ -n "$TARGET_TAG" ]]; then
+            EXPECTED_VERSION=$(printf '%s' "$TARGET_TAG" | sed -E 's/^([Ii][Oo][Ss]|[Mm][Oo][Bb][Ii][Ll][Ee]|[Mm][Aa][Cc][Oo][Ss]|[Mm][Aa][Cc])-([Vv]?[0-9])/\2/; s/^[Vv]([0-9])/\1/')
+          fi
+
+          {
+            echo "target_tag=$TARGET_TAG"
+            echo "build_ios=$BUILD_IOS"
+            echo "build_mac=$BUILD_MAC"
+            echo "expected_version=$EXPECTED_VERSION"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### Build Matrix Plan"
+            echo ""
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| Target Tag | \`${TARGET_TAG:-<none>}\` |"
+            echo "| Expected Version | \`${EXPECTED_VERSION:-<unconstrained>}\` |"
+            echo "| Build iOS IPA | \`$BUILD_IOS\` |"
+            echo "| Build macOS DMG | \`$BUILD_MAC\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Run Apple UI and architecture audit gate
         run: |
@@ -46,6 +157,29 @@ jobs:
         run: |
           set -euo pipefail
           swift test --package-path Packages/PixAPCore
+
+  build-ipa:
+    name: Build iOS IPA
+    needs: audit-and-test
+    if: needs.audit-and-test.outputs.build_ios == 'true'
+    runs-on: xcode-27
+    outputs:
+      short_version: ${{ steps.package.outputs.short_version }}
+      build_version: ${{ steps.package.outputs.build_version }}
+      min_os: ${{ steps.package.outputs.min_os }}
+      sha256: ${{ steps.package.outputs.sha256 }}
+      artifact_name: ${{ steps.package.outputs.artifact_name }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Select Xcode toolchain
+        run: |
+          set -euo pipefail
+          if [[ -d /Applications/Xcode_27.2.app/Contents/Developer ]]; then
+            sudo xcode-select -s /Applications/Xcode_27.2.app/Contents/Developer
+          fi
+          xcodebuild -version
 
       - name: Build unsigned iOS Release app
         run: |
@@ -67,7 +201,8 @@ jobs:
       - name: Package PixAP-iOS.ipa and verify metadata
         id: package
         env:
-          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          TARGET_TAG: ${{ needs.audit-and-test.outputs.target_tag }}
+          EXPECTED_VERSION: ${{ needs.audit-and-test.outputs.expected_version }}
         run: |
           set -euo pipefail
           APP_PATH="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/PixAP.app"
@@ -87,13 +222,6 @@ jobs:
           find "$STAGE_DIR/Payload/PixAP.app" \
             \( -name '_CodeSignature' -o -name 'embedded.mobileprovision' \) \
             -prune -exec rm -rf {} +
-
-          TARGET_TAG=""
-          if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
-            TARGET_TAG="$GITHUB_REF_NAME"
-          elif [[ -n "${INPUT_RELEASE_TAG:-}" ]]; then
-            TARGET_TAG="$INPUT_RELEASE_TAG"
-          fi
 
           PLIST="$STAGE_DIR/Payload/PixAP.app/Info.plist"
           BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$PLIST")
@@ -118,12 +246,9 @@ jobs:
             exit 1
           fi
 
-          if [[ -n "$TARGET_TAG" ]]; then
-            EXPECTED_VERSION="${TARGET_TAG#v}"
-            if [[ "$SHORT_VERSION" != "$EXPECTED_VERSION" ]]; then
-              echo "Tag version ($EXPECTED_VERSION) does not match Info.plist CFBundleShortVersionString ($SHORT_VERSION)" >&2
-              exit 1
-            fi
+          if [[ -n "$EXPECTED_VERSION" && "$SHORT_VERSION" != "$EXPECTED_VERSION" ]]; then
+            echo "Tag version ($EXPECTED_VERSION) does not match Info.plist CFBundleShortVersionString ($SHORT_VERSION)" >&2
+            exit 1
           fi
 
           (
@@ -138,15 +263,16 @@ jobs:
 
           SHA256=$(awk '{print $1}' "$OUT_DIR/PixAP-iOS.sha256")
           SIZE_BYTES=$(stat -f%z "$OUT_DIR/PixAP-iOS.ipa")
+          ARTIFACT_NAME="PixAP-iOS-${SHORT_VERSION}-${BUILD_VERSION}"
 
           {
             echo "ipa_path=$OUT_DIR/PixAP-iOS.ipa"
             echo "sha_path=$OUT_DIR/PixAP-iOS.sha256"
-            echo "target_tag=$TARGET_TAG"
             echo "short_version=$SHORT_VERSION"
             echo "build_version=$BUILD_VERSION"
             echo "min_os=$MIN_OS"
             echo "sha256=$SHA256"
+            echo "artifact_name=$ARTIFACT_NAME"
           } >> "$GITHUB_OUTPUT"
 
           {
@@ -172,32 +298,284 @@ jobs:
       - name: Upload IPA workflow artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: PixAP-iOS-${{ steps.package.outputs.short_version }}-${{ steps.package.outputs.build_version }}
+          name: ${{ steps.package.outputs.artifact_name }}
           path: |
             ${{ steps.package.outputs.ipa_path }}
             ${{ steps.package.outputs.sha_path }}
           retention-days: 30
 
-      - name: Upload assets to Draft Release
-        if: steps.package.outputs.target_tag != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TARGET_TAG: ${{ steps.package.outputs.target_tag }}
-          IPA_PATH: ${{ steps.package.outputs.ipa_path }}
-          SHA_PATH: ${{ steps.package.outputs.sha_path }}
+  build-mac:
+    name: Build macOS DMG (Beta)
+    needs: audit-and-test
+    if: needs.audit-and-test.outputs.build_mac == 'true'
+    runs-on: xcode-27
+    outputs:
+      short_version: ${{ steps.package_mac.outputs.short_version }}
+      build_version: ${{ steps.package_mac.outputs.build_version }}
+      sha256: ${{ steps.package_mac.outputs.sha256 }}
+      artifact_name: ${{ steps.package_mac.outputs.artifact_name }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Select Xcode toolchain
         run: |
           set -euo pipefail
-          if IS_DRAFT=$(gh release view "$TARGET_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft -q .isDraft 2>/dev/null); then
-            if [[ "$IS_DRAFT" != "true" ]]; then
-              echo "Refusing to overwrite assets on already published Release '$TARGET_TAG' (isDraft=$IS_DRAFT). Overwriting a published IPA would not re-trigger Publish SideStore source and would desynchronize sidestore.json." >&2
+          if [[ -d /Applications/Xcode_27.2.app/Contents/Developer ]]; then
+            sudo xcode-select -s /Applications/Xcode_27.2.app/Contents/Developer
+          fi
+          xcodebuild -version
+
+      - name: Build Mac Catalyst Release app
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project ios/PixAP.xcodeproj \
+            -scheme PixAPMac \
+            -configuration Release \
+            -destination 'generic/platform=macOS,variant=Mac Catalyst' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedDataMac" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            clean build
+
+      - name: Ad-hoc sign, package PixAP-macOS.dmg, and verify metadata
+        id: package_mac
+        env:
+          TARGET_TAG: ${{ needs.audit-and-test.outputs.target_tag }}
+          EXPECTED_VERSION: ${{ needs.audit-and-test.outputs.expected_version }}
+        run: |
+          set -euo pipefail
+          APP_PATH="$RUNNER_TEMP/DerivedDataMac/Build/Products/Release-maccatalyst/PixAP.app"
+          if [[ ! -d "$APP_PATH" ]]; then
+            echo "Built Mac app not found at $APP_PATH" >&2
+            exit 1
+          fi
+
+          STAGE_DIR="$RUNNER_TEMP/mac-stage"
+          OUT_DIR="$RUNNER_TEMP/dist-mac"
+          rm -rf "$STAGE_DIR" "$OUT_DIR"
+          mkdir -p "$STAGE_DIR" "$OUT_DIR"
+
+          cp -R "$APP_PATH" "$STAGE_DIR/PixAP.app"
+          find "$STAGE_DIR/PixAP.app" \
+            \( -name '_CodeSignature' -o -name 'embedded.provisionprofile' -o -name 'embedded.mobileprovision' \) \
+            -prune -exec rm -rf {} +
+
+          codesign --force --deep --sign - \
+            --entitlements ios/PixAPMac/PixAPMac.entitlements \
+            "$STAGE_DIR/PixAP.app"
+          codesign --verify --deep --strict "$STAGE_DIR/PixAP.app"
+
+          PLIST="$STAGE_DIR/PixAP.app/Contents/Info.plist"
+          BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$PLIST")
+          SHORT_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$PLIST")
+          BUILD_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$PLIST")
+
+          if [[ "$BUNDLE_ID" != "com.duke486.pixez.mac" ]]; then
+            echo "Unexpected Mac CFBundleIdentifier: $BUNDLE_ID" >&2
+            exit 1
+          fi
+
+          if [[ -n "$EXPECTED_VERSION" && "$SHORT_VERSION" != "$EXPECTED_VERSION" ]]; then
+            echo "Tag version ($EXPECTED_VERSION) does not match Mac Info.plist CFBundleShortVersionString ($SHORT_VERSION)" >&2
+            exit 1
+          fi
+
+          ln -s /Applications "$STAGE_DIR/Applications"
+          hdiutil create \
+            -volname "PixAP" \
+            -srcfolder "$STAGE_DIR" \
+            -ov \
+            -format UDZO \
+            "$OUT_DIR/PixAP-macOS.dmg"
+
+          (
+            cd "$OUT_DIR"
+            shasum -a 256 PixAP-macOS.dmg > PixAP-macOS.sha256
+          )
+
+          SHA256=$(awk '{print $1}' "$OUT_DIR/PixAP-macOS.sha256")
+          SIZE_BYTES=$(stat -f%z "$OUT_DIR/PixAP-macOS.dmg")
+          ARTIFACT_NAME="PixAP-macOS-${SHORT_VERSION}-${BUILD_VERSION}"
+
+          {
+            echo "dmg_path=$OUT_DIR/PixAP-macOS.dmg"
+            echo "sha_path=$OUT_DIR/PixAP-macOS.sha256"
+            echo "short_version=$SHORT_VERSION"
+            echo "build_version=$BUILD_VERSION"
+            echo "sha256=$SHA256"
+            echo "artifact_name=$ARTIFACT_NAME"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### PixAP macOS (Beta) Build Summary"
+            echo ""
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| Bundle ID | \`$BUNDLE_ID\` |"
+            echo "| Version | \`$SHORT_VERSION\` (\`$BUILD_VERSION\`) |"
+            echo "| Size | \`$SIZE_BYTES\` bytes |"
+            echo "| SHA-256 | \`$SHA256\` |"
+            if [[ -n "$TARGET_TAG" ]]; then
+              echo "| Target Release Tag | \`$TARGET_TAG\` (Draft Release) |"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Attest macOS build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ steps.package_mac.outputs.dmg_path }}
+
+      - name: Upload macOS DMG workflow artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.package_mac.outputs.artifact_name }}
+          path: |
+            ${{ steps.package_mac.outputs.dmg_path }}
+            ${{ steps.package_mac.outputs.sha_path }}
+          retention-days: 30
+
+  attach-draft-release:
+    name: Attach Assets to Draft Release
+    needs: [audit-and-test, build-ipa, build-mac]
+    if: >-
+      always() &&
+      needs.audit-and-test.result == 'success' &&
+      needs.audit-and-test.outputs.target_tag != '' &&
+      (needs.build-ipa.result == 'success' || needs.build-ipa.result == 'skipped') &&
+      (needs.build-mac.result == 'success' || needs.build-mac.result == 'skipped') &&
+      (needs.build-ipa.result == 'success' || needs.build-mac.result == 'success')
+    concurrency:
+      group: attach-draft-release-${{ needs.audit-and-test.outputs.target_tag }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify cross-platform version parity
+        if: needs.build-ipa.result == 'success' && needs.build-mac.result == 'success'
+        env:
+          IOS_SHORT_VERSION: ${{ needs.build-ipa.outputs.short_version }}
+          IOS_BUILD_VERSION: ${{ needs.build-ipa.outputs.build_version }}
+          MAC_SHORT_VERSION: ${{ needs.build-mac.outputs.short_version }}
+          MAC_BUILD_VERSION: ${{ needs.build-mac.outputs.build_version }}
+        run: |
+          set -euo pipefail
+          if [[ "$IOS_SHORT_VERSION" != "$MAC_SHORT_VERSION" || "$IOS_BUILD_VERSION" != "$MAC_BUILD_VERSION" ]]; then
+            echo "Version mismatch between iOS ($IOS_SHORT_VERSION / $IOS_BUILD_VERSION) and macOS ($MAC_SHORT_VERSION / $MAC_BUILD_VERSION) builds." >&2
+            exit 1
+          fi
+
+      - name: Download iOS IPA artifact
+        if: needs.build-ipa.result == 'success'
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: ${{ needs.build-ipa.outputs.artifact_name }}
+          path: ${{ runner.temp }}/release-assets/ios
+
+      - name: Download macOS DMG artifact
+        if: needs.build-mac.result == 'success'
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: ${{ needs.build-mac.outputs.artifact_name }}
+          path: ${{ runner.temp }}/release-assets/macos
+
+      - name: Create or update Draft Release with built assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_TAG: ${{ needs.audit-and-test.outputs.target_tag }}
+          EXPECTED_VERSION: ${{ needs.audit-and-test.outputs.expected_version }}
+          IOS_RESULT: ${{ needs.build-ipa.result }}
+          MAC_RESULT: ${{ needs.build-mac.result }}
+        run: |
+          set -euo pipefail
+          FILES=()
+          UPLOADED_NAMES=()
+
+          if [[ "$IOS_RESULT" == "success" ]]; then
+            FILES+=(
+              "$RUNNER_TEMP/release-assets/ios/PixAP-iOS.ipa"
+              "$RUNNER_TEMP/release-assets/ios/PixAP-iOS.sha256"
+            )
+            UPLOADED_NAMES+=("PixAP-iOS.ipa" "PixAP-iOS.sha256")
+          fi
+
+          if [[ "$MAC_RESULT" == "success" ]]; then
+            FILES+=(
+              "$RUNNER_TEMP/release-assets/macos/PixAP-macOS.dmg"
+              "$RUNNER_TEMP/release-assets/macos/PixAP-macOS.sha256"
+            )
+            UPLOADED_NAMES+=("PixAP-macOS.dmg" "PixAP-macOS.sha256")
+          fi
+
+          if [[ ${#FILES[@]} -eq 0 ]]; then
+            echo "No built assets found to attach." >&2
+            exit 1
+          fi
+
+          for f in "${FILES[@]}"; do
+            if [[ ! -f "$f" ]]; then
+              echo "Expected release asset not found: $f" >&2
               exit 1
             fi
-            gh release upload "$TARGET_TAG" "$IPA_PATH" "$SHA_PATH" \
+          done
+
+          TAG_LOWER=$(printf '%s' "$TARGET_TAG" | tr '[:upper:]' '[:lower:]')
+          DISPLAY_VER="${EXPECTED_VERSION:-${TARGET_TAG#v}}"
+          RELEASE_TITLE="PixAP ${DISPLAY_VER}"
+          if [[ "$TAG_LOWER" == ios-* || "$TAG_LOWER" == mobile-* ]]; then
+            RELEASE_TITLE="PixAP ${DISPLAY_VER} (iOS)"
+          elif [[ "$TAG_LOWER" == mac-* || "$TAG_LOWER" == macos-* ]]; then
+            RELEASE_TITLE="PixAP ${DISPLAY_VER} (macOS)"
+          fi
+
+          if [[ "${GITHUB_REF_TYPE:-}" != "tag" ]]; then
+            AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+            TAG_LS=$(git -c "http.https://github.com/.extraheader=$AUTH_HEADER" ls-remote --tags "https://github.com/${GITHUB_REPOSITORY}.git" "refs/tags/$TARGET_TAG" "refs/tags/${TARGET_TAG}^{}")
+            if [[ -n "$TAG_LS" ]]; then
+              TAG_COMMIT_SHA=$(printf '%s\n' "$TAG_LS" | awk 'NR==1 { sha=$1 } $2 ~ /\^\{\}$/ { sha=$1 } END { print sha }')
+              if [[ -n "$TAG_COMMIT_SHA" && "$TAG_COMMIT_SHA" != "$GITHUB_SHA" ]]; then
+                echo "Existing git tag '$TARGET_TAG' on origin points to commit $TAG_COMMIT_SHA, which does not match current build commit $GITHUB_SHA. Refusing to attach mismatched artifacts." >&2
+                exit 1
+              fi
+            fi
+          fi
+
+          if IS_DRAFT=$(gh release view "$TARGET_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft -q .isDraft 2>/dev/null); then
+            if [[ "$IS_DRAFT" != "true" ]]; then
+              echo "Refusing to overwrite assets on already published Release '$TARGET_TAG' (isDraft=$IS_DRAFT). Overwriting published assets would not re-trigger Publish SideStore source and would desynchronize sidestore.json." >&2
+              exit 1
+            fi
+            gh release upload "$TARGET_TAG" "${FILES[@]}" \
               --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$TARGET_TAG" "$IPA_PATH" "$SHA_PATH" \
+            gh release create "$TARGET_TAG" "${FILES[@]}" \
               --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
               --draft \
-              --title "PixAP ${TARGET_TAG#v}" \
+              --title "$RELEASE_TITLE" \
               --generate-notes
           fi
+
+          if [[ "$MAC_RESULT" == "success" ]]; then
+            # Append macOS limited-support notice to GitHub Release body (filtered out automatically by iOS/iPadOS in-app updater and SideStore source generator).
+            CURRENT_BODY=$(gh release view "$TARGET_TAG" --repo "$GITHUB_REPOSITORY" --json body -q .body)
+            if ! printf '%s' "$CURRENT_BODY" | grep -q 'macOS（有限支持）'; then
+              NOTES_FILE="$RUNNER_TEMP/release-body-with-mac.md"
+              printf '%s\n\n### macOS（有限支持）\n- `PixAP-macOS.dmg` 目前为测试阶段（有限支持），后续会持续完善桌面端体验，当前可能存在部分操作不完美的情况。\n- 首次打开未公证的本地/开源构建时，如系统拦截可在「系统设置 → 隐私与安全性」中选择仍要打开。\n\n### macOS (Limited Support)\n- `PixAP-macOS.dmg` is currently in beta with limited support and will be improved in future updates; some interactions may not be perfect yet.\n' "$CURRENT_BODY" > "$NOTES_FILE"
+              gh release edit "$TARGET_TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$NOTES_FILE"
+            fi
+          fi
+
+          {
+            echo "### Draft Release Attached"
+            echo ""
+            echo "- **Tag**: \`$TARGET_TAG\`"
+            echo "- **Uploaded assets**: ${UPLOADED_NAMES[*]}"
+            echo ""
+            echo "#### Before Publishing Checklist"
+            echo "- Upload 5-language \`release-notes.json\` (UTF-8, ≤ 128 KB) to this Draft Release before clicking **Publish release**."
+            echo "- Optional per-platform release notes overrides are supported via \`platforms.ios\` / \`platforms.macos\` inside \`release-notes.json\` or separate \`release-notes-ios.json\` / \`release-notes-mac.json\` attachments."
+          } >> "$GITHUB_STEP_SUMMARY"

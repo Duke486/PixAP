@@ -39,7 +39,7 @@ struct NativeJobsView: View {
         }
     }
 
-    private func l10n(_ key: String, fallback: String? = nil) -> String {
+    func l10n(_ key: String, fallback: String? = nil) -> String {
         PixAPL10n.text(key, language: language, fallback: fallback)
     }
 
@@ -159,21 +159,13 @@ struct NativeJobsView: View {
                         .listRowBackground(Color.pixapCardBackground)
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                             if job.id > 0 {
-                                Button(role: .destructive) {
-                                    delete(job)
-                                } label: {
-                                    Label(l10n("delete", fallback: "删除"), systemImage: "trash")
-                                }
+                                Button(role: .destructive) { delete(job) } label: { Label(l10n("delete", fallback: "删除"), systemImage: "trash") }
                             }
                             if job.status == DownloadTaskStatus.failed.rawValue {
-                                Button {
-                                    retry(job)
-                                } label: {
-                                    Label(l10n("retry", fallback: "重试"), systemImage: "arrow.clockwise")
-                                }
-                                .tint(.blue)
+                                Button { retry(job) } label: { Label(l10n("retry", fallback: "重试"), systemImage: "arrow.clockwise") }.tint(.blue)
                             }
                         }
+                        .macJobRowContextMenu(job: job, retryLabel: l10n("retry", fallback: "重试"), openFolderLabel: l10n("mac_open_save_folder_in_finder", fallback: "在访达中打开保存目录"), deleteLabel: l10n("delete", fallback: "删除"), onRetry: { retry(job) }, onDelete: { delete(job) })
                     }
                 }
             }
@@ -183,6 +175,7 @@ struct NativeJobsView: View {
         .contentMargins(.top, 6, for: .scrollContent)
         .scrollContentBackground(.hidden)
         .background(Color.pixapGroupedBackground.ignoresSafeArea())
+        .macSettingsPolish().macSettingsDetailContainer()
         // 用户决策：任务进度筛选胶囊置于顶部安全区插槽并收紧内容顶边距，消除 insetGrouped 顶部多余空隙。
         .safeAreaInset(edge: .top, spacing: 0) {
             LiquidGlassSegmentBar(
@@ -225,6 +218,7 @@ struct NativeJobsView: View {
                     } label: {
                         Label(l10n("jobs_clear_completed", fallback: "清除已完成记录"), systemImage: "checkmark.circle")
                     }
+                    macOpenSaveFolderToolbarButton()
                     Divider()
                     Button(role: .destructive) {
                         showClearAllConfirm = true
@@ -242,7 +236,7 @@ struct NativeJobsView: View {
                 clearJobs(onlyCompleted: false)
             }
         } message: {
-            Text(l10n("jobs_clear_all_message", fallback: "仅清除任务历史记录，不会删除已保存到相册的图片。"))
+            Text(macClearAllJobsMessageText)
         }
         .onAppear {
             let s = PixAPRuntime.shared.settings
@@ -254,6 +248,7 @@ struct NativeJobsView: View {
             language = s.language; themeMode = s.themeMode
             r18FilterRule = s.r18FilterRule; r18gFilterRule = s.r18gFilterRule
         }
+        .macOnRefreshDetailRequested { Task { await loadJobsAsync() } }
         .environment(\.locale, Locale(identifier: language.localeIdentifier))
         .refreshable {
             await loadJobsAsync()
@@ -750,7 +745,7 @@ struct NativeBoardView: View {
         }
     }
 
-    private func l10n(_ key: String, fallback: String? = nil) -> String {
+    func l10n(_ key: String, fallback: String? = nil) -> String {
         PixAPL10n.text(key, language: language, fallback: fallback)
     }
 
@@ -833,6 +828,7 @@ struct NativeBoardView: View {
             language = s.language; themeMode = s.themeMode
             r18FilterRule = s.r18FilterRule; r18gFilterRule = s.r18gFilterRule
         }
+        .macOnRefreshDetailRequested { Task { await load(refresh: true) } }
         .environment(\.locale, Locale(identifier: language.localeIdentifier))
     }
 

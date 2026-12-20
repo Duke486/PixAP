@@ -65,6 +65,7 @@ struct FavoriteTagsSettingsView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                 }
+                .macPlainButtonIfNeeded()
                 .settingsRowBackground()
                 .accessibilityIdentifier("settings-tags-add")
 
@@ -89,12 +90,13 @@ struct FavoriteTagsSettingsView: View {
                         }
                         .buttonStyle(.plain)
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                            Button(role: .destructive) {
-                                model.removeFavoriteTag(tag)
-                            } label: {
-                                Label(model.l10n("delete"), systemImage: "trash")
-                            }
+                            Button(role: .destructive) { model.removeFavoriteTag(tag) } label: { Label(model.l10n("delete"), systemImage: "trash") }
                         }
+                        #if targetEnvironment(macCatalyst)
+                        .contextMenu {
+                            Button(role: .destructive) { model.removeFavoriteTag(tag) } label: { Label(model.l10n("delete"), systemImage: "trash") }
+                        }
+                        #endif
                         .settingsRowBackground()
                         .accessibilityIdentifier("settings-tags-tag_\(tag)")
                     }
@@ -185,9 +187,14 @@ struct AboutSettingsView: View {
                         .accessibilityIdentifier("settings-about-brand-icon")
 
                     VStack(spacing: 8) {
-                        Text("PixAP")
-                            .font(.title2.weight(.bold))
-                            .foregroundStyle(.primary)
+                        HStack(spacing: 8) {
+                            Text("PixAP")
+                                .font(.title2.weight(.bold))
+                                .foregroundStyle(.primary)
+                            #if targetEnvironment(macCatalyst)
+                            MacBetaBadgeView(l10n: { key, fallback in model.l10n(key, fallback: fallback) })
+                            #endif
+                        }
 
                         // 用户决策：打开关于界面立即检查更新，在版本处显示「已是最新 / 有新版本」，有新版本点击直接打开更新详情弹窗。
                         versionStatusControl(status: status)
@@ -203,6 +210,10 @@ struct AboutSettingsView: View {
                 .settingsRowBackground()
                 .accessibilityIdentifier("settings-about-brand")
             }
+
+            #if targetEnvironment(macCatalyst)
+            MacBetaAboutNoticeSection(l10n: { key, fallback in model.l10n(key, fallback: fallback) })
+            #endif
 
             Section(header: Text(model.l10n("about_project_section", fallback: "项目与支持"))) {
                 // 用户决策：更多、偏好设置、关于等界面中，凡是会打开浏览器的行与按钮一律使用右上角开口外链矢量图标 PixAPExternalLinkIcon，而非 >。
@@ -344,6 +355,8 @@ struct AboutSettingsView: View {
                     showDebugMenu = false
                 }
             )
+            .macSettingsPolish()
+            .macSheetSize(width: 520, height: 600)
             .preferredColorScheme(model.preferredColorScheme)
             .presentationDetents([.fraction(0.72), .large])
             .presentationDragIndicator(.visible)
@@ -354,6 +367,7 @@ struct AboutSettingsView: View {
                 updateManager: updateManager,
                 onClose: { showChangelogSheet = false }
             )
+            .macSheetSize(width: 580, height: 660)
             .preferredColorScheme(model.preferredColorScheme)
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)

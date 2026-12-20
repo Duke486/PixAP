@@ -55,12 +55,17 @@ final class SettingsSystemPresenter: NSObject, UIDocumentPickerDelegate {
         onUpdate: @escaping () -> Void
     ) {
         guard let presenter = AppRootCoordinator.visibleViewController() else { return }
+        #if targetEnvironment(macCatalyst)
+        let sheetStyle: UIAlertController.Style = .alert
+        #else
+        let sheetStyle: UIAlertController.Style = .actionSheet
+        #endif
         let sheet = UIAlertController(
             title: PixAPL10n.text("save_destination", language: language),
             message: MacFinderSaveManager.shared.folderDisplayName.map {
                 PixAPL10n.format("current_finder_folder_format", language: language, $0)
             } ?? PixAPL10n.text("currently_saving_to_photos", language: language),
-            preferredStyle: .actionSheet
+            preferredStyle: sheetStyle
         )
         sheet.addAction(UIAlertAction(title: PixAPL10n.text("choose_finder_folder", language: language), style: .default) { _ in
             guard let host = AppRootCoordinator.visibleViewController() else { return }
@@ -74,6 +79,16 @@ final class SettingsSystemPresenter: NSObject, UIDocumentPickerDelegate {
             }
         })
         if MacFinderSaveManager.shared.hasConfiguredFolder {
+            #if targetEnvironment(macCatalyst)
+            sheet.addAction(
+                UIAlertAction(
+                    title: PixAPL10n.text("mac_open_save_folder", language: language, fallback: "在访达中打开"),
+                    style: .default
+                ) { _ in
+                    MacFinderSaveManager.shared.openBookmarkedFolderInFinder()
+                }
+            )
+            #endif
             sheet.addAction(UIAlertAction(title: PixAPL10n.text("use_photos_library", language: language), style: .destructive) { _ in
                 MacFinderSaveManager.shared.clearFolderBookmark()
                 NativeHUD.showSuccess(PixAPL10n.text("restored_photos_library", language: language))
@@ -96,7 +111,12 @@ final class SettingsSystemPresenter: NSObject, UIDocumentPickerDelegate {
             do {
                 let current = try await PixAPRuntime.shared.api.getUserAIShowSettings()
                 guard let presenter = AppRootCoordinator.visibleViewController() else { return }
-                let sheet = UIAlertController(title: title, message: nil, preferredStyle: .actionSheet)
+                #if targetEnvironment(macCatalyst)
+                let sheetStyle: UIAlertController.Style = .alert
+                #else
+                let sheetStyle: UIAlertController.Style = .actionSheet
+                #endif
+                let sheet = UIAlertController(title: title, message: nil, preferredStyle: sheetStyle)
                 let showOption = (current ? "✓ " : "") + showTitle
                 let hideOption = (!current ? "✓ " : "") + partiallyHiddenTitle
                 sheet.addAction(UIAlertAction(title: showOption, style: .default) { _ in
@@ -139,7 +159,12 @@ final class SettingsSystemPresenter: NSObject, UIDocumentPickerDelegate {
             do {
                 let current = try await PixAPRuntime.shared.api.getUserRestrictedModeSettings()
                 guard let presenter = AppRootCoordinator.visibleViewController() else { return }
-                let sheet = UIAlertController(title: title, message: nil, preferredStyle: .actionSheet)
+                #if targetEnvironment(macCatalyst)
+                let sheetStyle: UIAlertController.Style = .alert
+                #else
+                let sheetStyle: UIAlertController.Style = .actionSheet
+                #endif
+                let sheet = UIAlertController(title: title, message: nil, preferredStyle: sheetStyle)
                 let onOption = (current ? "✓ " : "") + enabledTitle
                 let offOption = (!current ? "✓ " : "") + disabledTitle
                 sheet.addAction(UIAlertAction(title: onOption, style: .default) { _ in
@@ -204,13 +229,7 @@ final class SettingsSystemPresenter: NSObject, UIDocumentPickerDelegate {
               let scheme = url.scheme?.lowercased() else { return }
         if scheme == "http" || scheme == "https" {
             guard let host = url.host, !host.isEmpty else { return }
-            if let presenter = AppRootCoordinator.visibleViewController(),
-               !(presenter is SFSafariViewController) {
-                let safari = SFSafariViewController(url: url)
-                presenter.present(safari, animated: true)
-            } else {
-                UIApplication.shared.open(url)
-            }
+            PixAPPlatformCapabilities.openWebURL(url, from: AppRootCoordinator.visibleViewController())
             return
         }
         // 用户决策：非 HTTP/HTTPS 外链仅白名单放行自签工具协议（sidestore / altstore / feather），拦截未知危险 Scheme。
@@ -244,12 +263,26 @@ final class SettingsSystemPresenter: NSObject, UIDocumentPickerDelegate {
                 try FileManager.default.createDirectory(at: exportDir, withIntermediateDirectories: true)
                 try data.write(to: fileURL, options: [.atomic, .completeFileProtection])
                 await MainActor.run {
+                    #if targetEnvironment(macCatalyst)
+                    let cleanup: () -> Void = {
+                        Task.detached(priority: .utility) {
+                            try? FileManager.default.removeItem(at: fileURL)
+                            try? FileManager.default.removeItem(at: exportDir)
+                        }
+                    }
+                    guard let presenter = AppRootCoordinator.visibleViewController() else {
+                        cleanup()
+                        return
+                    }
+                    MacFileExportCoordinator.shared.exportFile(at: fileURL, from: presenter, onComplete: cleanup)
+                    #else
                     self.shareActivityItems([fileURL]) {
                         Task.detached(priority: .utility) {
                             try? FileManager.default.removeItem(at: fileURL)
                             try? FileManager.default.removeItem(at: exportDir)
                         }
                     }
+                    #endif
                 }
             } catch {
                 try? FileManager.default.removeItem(at: fileURL)

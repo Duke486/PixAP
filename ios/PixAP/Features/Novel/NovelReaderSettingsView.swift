@@ -459,15 +459,11 @@ struct NovelReaderAppearanceControls: View {
                             onChanged(isPagedMode)
                         }
 
-                        toggleChip(
-                            title: novelSettingsL10n("novel_keep_screen_awake", fallback: "屏幕常亮"),
-                            icon: "sun.max.trianglebadge.exclamationmark",
-                            isOn: keepScreenAwake
-                        ) {
-                            keepScreenAwake.toggle()
-                            PixAPHaptics.selection()
-                            onChanged(false)
+                        #if !targetEnvironment(macCatalyst)
+                        toggleChip(title: novelSettingsL10n("novel_keep_screen_awake", fallback: "屏幕常亮"), icon: "sun.max.trianglebadge.exclamationmark", isOn: keepScreenAwake) {
+                            keepScreenAwake.toggle(); PixAPHaptics.selection(); onChanged(false)
                         }
+                        #endif
                     }
 
                     HStack(spacing: 8) {
@@ -1575,7 +1571,7 @@ struct NovelReaderSettingsView: View {
                 .frame(maxWidth: .infinity)
             }
         }
-        .background(Color.pixapGroupedBackground.ignoresSafeArea())
+        .background(Color.pixapGroupedBackground.ignoresSafeArea()).macSettingsPolish()
         .navigationTitle(model.l10n("novel_reading_settings", fallback: "小说阅读设置"))
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("settings-page-novel_reader")

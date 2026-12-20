@@ -89,8 +89,8 @@ final class HomeFeedViewController: UIViewController,
     private var directDownloadLongPressHandler: ArtworkCardDirectDownloadLongPressHandler?
     private var statusBarSoftEdge: StatusBarSoftEdgeHelper?
     private var bookmarkSync = FeedBookmarkSyncTracker()
-    private let refreshControl = UIRefreshControl()
-    private let loadingIndicator = TopDropLoadingIndicatorView()
+    let refreshControl = UIRefreshControl()
+    let loadingIndicator = TopDropLoadingIndicatorView()
     private let emptyLabel = UILabel()
     private let errorStateView = NativeErrorStateView()
     private weak var activePager: ArtworkPagerViewController?
@@ -121,7 +121,12 @@ final class HomeFeedViewController: UIViewController,
         }
     }
 
-    private var isPad: Bool { UIDevice.current.isPadOrMac }
+    private var isPad: Bool {
+        let size = (isViewLoaded && view.bounds.width > 1 && view.bounds.height > 1)
+            ? view.bounds.size
+            : (view.window?.bounds.size ?? .zero)
+        return UIDevice.current.isPadOrMac(for: size)
+    }
     private var liveContainerWidth: CGFloat {
         if isViewLoaded && view.bounds.width > 1 {
             return view.bounds.width
@@ -879,7 +884,7 @@ final class HomeFeedViewController: UIViewController,
         collectionView.setContentOffset(offset, animated: true)
     }
 
-    @objc private func handleRefresh() {
+    @objc func handleRefresh() {
         fetchFeed(reset: true)
     }
 
@@ -1056,6 +1061,7 @@ final class HomeFeedViewController: UIViewController,
                 title: headerTitle,
                 modeMenu: makeFeedModeMenu()
             )
+            cell.macSetOnRefresh { [weak self] in self?.macTriggerRefresh() }
             cell.onSelectUser = { [weak self] user in
                 guard let self else { return }
                 let profileVC = UserProfileViewController(
@@ -1688,6 +1694,14 @@ private final class SpotlightCardCell: UICollectionViewCell {
         }
     }
 
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let targetCornerRadius: CGFloat = UIDevice.current.isPadOrMac ? 18 : 16
+        if contentView.layer.cornerRadius != targetCornerRadius {
+            contentView.layer.cornerRadius = targetCornerRadius
+        }
+    }
+
     private func buildView() {
         contentView.backgroundColor = .pixapCardBackground
         contentView.clipsToBounds = true
@@ -1764,7 +1778,7 @@ private final class SpotlightCardCell: UICollectionViewCell {
 
 /// Compact row with the recommendation title on the leading edge and a
 /// horizontally scrolling list of circular author avatars.
-private final class RecommendedUserStripCell: UICollectionViewCell {
+final class RecommendedUserStripCell: UICollectionViewCell {
     static let reuseIdentifier = "RecommendedUserStripCell"
 
     private static func titleFont() -> UIFont {
@@ -1778,18 +1792,18 @@ private final class RecommendedUserStripCell: UICollectionViewCell {
 
     var onSelectUser: ((RecommendedUserItem) -> Void)?
 
-    private let titleButton = UIButton(type: .system)
-    private let scrollView = UIScrollView()
-    private let stackView = UIStackView()
+    let titleButton = UIButton(type: .system)
+    let scrollView = UIScrollView()
+    let stackView = UIStackView()
     private var users: [RecommendedUserItem] = []
     private var lastTitle: String?
     private var lastContentSizeCategory: UIContentSizeCategory?
     private var avatarTokens: [UUID] = []
     private var titleLeadingConstraint: NSLayoutConstraint?
-    private var titleTrailingConstraint: NSLayoutConstraint?
+    var titleTrailingConstraint: NSLayoutConstraint?
 
     func updateHorizontalMargins(leading: CGFloat, trailing: CGFloat) {
-        titleLeadingConstraint?.constant = leading
+        titleLeadingConstraint?.constant = leading; if macUpdateHorizontalMargins(trailing: trailing) { return }
         titleTrailingConstraint?.constant = -trailing
         let targetInset = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: trailing)
         if scrollView.contentInset != targetInset {
@@ -1813,7 +1827,7 @@ private final class RecommendedUserStripCell: UICollectionViewCell {
 
     override func prepareForReuse() {
         super.prepareForReuse()
-        onSelectUser = nil
+        onSelectUser = nil; macSetOnRefresh(nil)
         titleButton.menu = nil
         // Preserve `users` and avatar subviews across reloads so unchanged author
         // lists never tear down and flicker during pagination or metadata refreshes.
@@ -1847,7 +1861,7 @@ private final class RecommendedUserStripCell: UICollectionViewCell {
         }
         titleButton.menu = modeMenu
         titleButton.showsMenuAsPrimaryAction = true
-        scrollView.isHidden = users.isEmpty
+        scrollView.isHidden = users.isEmpty; macSyncRefreshAccessibilityLabel()
 
         let needsRebuild = (self.users != users) || (stackView.arrangedSubviews.count != users.count)
         guard needsRebuild else { return }
@@ -1883,8 +1897,9 @@ private final class RecommendedUserStripCell: UICollectionViewCell {
         contentView.addSubview(scrollView)
 
         let titleLead = titleButton.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12)
-        let titleTrail = titleButton.trailingAnchor.constraint(lessThanOrEqualTo: contentView.trailingAnchor, constant: -12)
         titleLeadingConstraint = titleLead
+        if macBuildRefreshButtonLayout(titleLead: titleLead) { return }
+        let titleTrail = titleButton.trailingAnchor.constraint(lessThanOrEqualTo: contentView.trailingAnchor, constant: -12)
         titleTrailingConstraint = titleTrail
 
         NSLayoutConstraint.activate([

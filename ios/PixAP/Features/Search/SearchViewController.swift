@@ -128,49 +128,64 @@ final class SearchViewController: UIViewController,
     private var refreshTimeout: DispatchWorkItem?
     private var endRefreshWorkItem: DispatchWorkItem?
     private var didApplyInitialOffset = false
-    private var isSearching = false
+    var isSearching = false
     private var pendingFocusOnAppear = false
     private(set) var hasContent = false
     var onContentReady: (() -> Void)?
 
     // MARK: - Views
 
-    private let waterfall = WaterfallLayout()
-    private lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: waterfall)
+    let waterfall = WaterfallLayout()
+    lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: waterfall)
     private let refreshControl = UIRefreshControl()
     private let errorStateView = NativeErrorStateView()
-    private lazy var tableView = UITableView(frame: .zero, style: isPad ? .plain : .insetGrouped)
+    var tableView: UITableView = UITableView(frame: .zero, style: .insetGrouped)
 
     // Unified Liquid Glass search bar (iPhone top-gliding capsule & iPad centered floating capsule)
-    private let phoneTitleLabel = UILabel()
-    private let searchRowContainer = UIView()
-    private let searchCapsule = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+    let phoneTitleLabel = UILabel()
+    let searchRowContainer = UIView()
+    let searchCapsule = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let searchField = PasteDetectingTextField()
     private let cameraButton = UIButton(type: .system)
-    private let phoneCancelButton = UIButton(type: .system)
+    let phoneCancelButton = UIButton(type: .system)
 
     // Constraints animated on scroll & search focus (iPhone)
-    private var phoneTitleTopConstraint: NSLayoutConstraint?
-    private var searchRowTopConstraint: NSLayoutConstraint?
-    private var phoneCancelWidthConstraint: NSLayoutConstraint?
-    private var phoneCancelLeadingConstraint: NSLayoutConstraint?
+    var phoneTitleTopConstraint: NSLayoutConstraint?
+    var searchRowTopConstraint: NSLayoutConstraint?
+    var phoneCancelWidthConstraint: NSLayoutConstraint?
+    var phoneCancelLeadingConstraint: NSLayoutConstraint?
 
     // iPad popover backdrop & dropdown card
-    private let padDismissBackdrop = UIControl()
-    private let padPopoverCard = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
-    private var padTableHeightConstraint: NSLayoutConstraint?
-    private var padPopoverVisible = false
+    let padDismissBackdrop = UIControl()
+    let padPopoverCard = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+    var padTableHeightConstraint: NSLayoutConstraint?
+    var padPopoverVisible = false
+
+    // Dynamic phone/pad chrome switching (supports iPhone Duo fold/unfold without view rebuild).
+    var appliedPadLayout = false
+    private var didBuildChrome = false
+    private var lastLayoutBoundsWidth: CGFloat = 0
+    var errorStateTopConstraint: NSLayoutConstraint?
+    var searchRowModeConstraints: [NSLayoutConstraint] = []
+    var modeLayoutConstraints: [NSLayoutConstraint] = []
+
+    private var resolvedPadLayout: Bool {
+        let size = (isViewLoaded && view.bounds.width > 1 && view.bounds.height > 1)
+            ? view.bounds.size
+            : (view.window?.bounds.size ?? .zero)
+        return UIDevice.current.isPadOrMac(for: size)
+    }
 
     private var isPad: Bool {
-        UIDevice.current.isPadOrMac
+        didBuildChrome ? appliedPadLayout : resolvedPadLayout
     }
 
     // iPhone scroll collapse geometry
-    private static let phoneTitleExpandedTop: CGFloat = 6
-    private static let phoneCapsuleExpandedTop: CGFloat = 50
+    static let phoneTitleExpandedTop: CGFloat = 6
+    static let phoneCapsuleExpandedTop: CGFloat = 50
     private static let phoneCapsuleCollapsedTop: CGFloat = 4
-    private static let phoneHeaderTotalHeight: CGFloat = 104
-    private static let padHeaderTotalHeight: CGFloat = 68
+    static let phoneHeaderTotalHeight: CGFloat = 104
+    static let padHeaderTotalHeight: CGFloat = 68
 
     /// iPad shell sets this so content clears the floating glass navigation rail.
     var railInset: CGFloat = 0 {
@@ -334,6 +349,15 @@ final class SearchViewController: UIViewController,
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        let desiredPad = resolvedPadLayout
+        if didBuildChrome && desiredPad != appliedPadLayout {
+            switchLayoutMode(to: desiredPad)
+        }
+        let width = view.bounds.width
+        if width > 1 && abs(width - lastLayoutBoundsWidth) > 0.5 {
+            lastLayoutBoundsWidth = width
+            waterfall.invalidateLayout()
+        }
         applyContentInsets()
         if !didApplyInitialOffset {
             let topInset = collectionView.contentInset.top
@@ -351,12 +375,13 @@ final class SearchViewController: UIViewController,
     // MARK: - Search Chrome Setup
 
     private func buildSearchChrome() {
-        if !isPad {
-            phoneTitleLabel.text = pageTitle
-            phoneTitleLabel.font = .systemFont(ofSize: 32, weight: .bold)
-            phoneTitleLabel.textColor = .label
-            phoneTitleLabel.translatesAutoresizingMaskIntoConstraints = false
-        }
+        appliedPadLayout = resolvedPadLayout
+        didBuildChrome = true
+
+        phoneTitleLabel.text = pageTitle
+        phoneTitleLabel.font = .systemFont(ofSize: 32, weight: .bold)
+        phoneTitleLabel.textColor = .label
+        phoneTitleLabel.translatesAutoresizingMaskIntoConstraints = false
 
         searchRowContainer.translatesAutoresizingMaskIntoConstraints = false
         searchRowContainer.backgroundColor = .clear
@@ -370,6 +395,8 @@ final class SearchViewController: UIViewController,
         icon.translatesAutoresizingMaskIntoConstraints = false
 
         searchField.translatesAutoresizingMaskIntoConstraints = false
+        searchField.borderStyle = .none
+        searchField.disableMacFocusRing()
         searchField.placeholder = placeholderText
         searchField.font = .preferredFont(forTextStyle: .body)
         searchField.returnKeyType = .search
@@ -406,66 +433,39 @@ final class SearchViewController: UIViewController,
 
         searchRowContainer.addSubview(searchCapsule)
 
-        if !isPad {
-            let lang = PixAPRuntime.shared.settings.language
-            var cancelCfg = UIButton.Configuration.glass()
-            cancelCfg.cornerStyle = .capsule
-            cancelCfg.title = PixAPL10n.text("cancel", language: lang, fallback: "取消")
-            cancelCfg.titleLineBreakMode = .byClipping
-            cancelCfg.baseForegroundColor = .label
-            cancelCfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
-            cancelCfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-                var out = incoming
-                out.font = .systemFont(ofSize: 15, weight: .medium)
-                return out
-            }
-            phoneCancelButton.configuration = cancelCfg
-            phoneCancelButton.translatesAutoresizingMaskIntoConstraints = false
-            phoneCancelButton.setContentHuggingPriority(.required, for: .horizontal)
-            phoneCancelButton.setContentCompressionResistancePriority(.required, for: .horizontal)
-            phoneCancelButton.alpha = 0
-            phoneCancelButton.isHidden = true
-            phoneCancelButton.addTarget(self, action: #selector(dismissSearch), for: .touchUpInside)
-            searchRowContainer.addSubview(phoneCancelButton)
-
-            let cancelWidth = phoneCancelButton.widthAnchor.constraint(equalToConstant: 0)
-            let cancelLead = phoneCancelButton.leadingAnchor.constraint(equalTo: searchCapsule.trailingAnchor, constant: 0)
-            phoneCancelWidthConstraint = cancelWidth
-            phoneCancelLeadingConstraint = cancelLead
-
-            NSLayoutConstraint.activate([
-                searchCapsule.leadingAnchor.constraint(equalTo: searchRowContainer.leadingAnchor),
-                searchCapsule.topAnchor.constraint(equalTo: searchRowContainer.topAnchor),
-                searchCapsule.bottomAnchor.constraint(equalTo: searchRowContainer.bottomAnchor),
-
-                cancelLead,
-                phoneCancelButton.trailingAnchor.constraint(equalTo: searchRowContainer.trailingAnchor),
-                phoneCancelButton.centerYAnchor.constraint(equalTo: searchRowContainer.centerYAnchor),
-                phoneCancelButton.heightAnchor.constraint(equalToConstant: 42),
-                cancelWidth,
-            ])
-        } else {
-            NSLayoutConstraint.activate([
-                searchCapsule.leadingAnchor.constraint(equalTo: searchRowContainer.leadingAnchor),
-                searchCapsule.trailingAnchor.constraint(equalTo: searchRowContainer.trailingAnchor),
-                searchCapsule.topAnchor.constraint(equalTo: searchRowContainer.topAnchor),
-                searchCapsule.bottomAnchor.constraint(equalTo: searchRowContainer.bottomAnchor),
-            ])
-
-            padDismissBackdrop.translatesAutoresizingMaskIntoConstraints = false
-            padDismissBackdrop.backgroundColor = UIColor.black.withAlphaComponent(0.10)
-            padDismissBackdrop.alpha = 0
-            padDismissBackdrop.isHidden = true
-            padDismissBackdrop.addTarget(self, action: #selector(dismissSearch), for: .touchUpInside)
-
-            padPopoverCard.translatesAutoresizingMaskIntoConstraints = false
-            padPopoverCard.cornerConfiguration = .corners(radius: 22)
-            padPopoverCard.contentView.clipsToBounds = true
-            padPopoverCard.contentView.layer.cornerRadius = 22
-            padPopoverCard.contentView.layer.cornerCurve = .continuous
-            padPopoverCard.alpha = 0
-            padPopoverCard.isHidden = true
+        let lang = PixAPRuntime.shared.settings.language
+        var cancelCfg = UIButton.Configuration.glass()
+        cancelCfg.cornerStyle = .capsule
+        cancelCfg.title = PixAPL10n.text("cancel", language: lang, fallback: "取消")
+        cancelCfg.titleLineBreakMode = .byClipping
+        cancelCfg.baseForegroundColor = .label
+        cancelCfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
+        cancelCfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 15, weight: .medium)
+            return out
         }
+        phoneCancelButton.configuration = cancelCfg
+        phoneCancelButton.translatesAutoresizingMaskIntoConstraints = false
+        phoneCancelButton.setContentHuggingPriority(.required, for: .horizontal)
+        phoneCancelButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        phoneCancelButton.alpha = 0
+        phoneCancelButton.isHidden = true
+        phoneCancelButton.addTarget(self, action: #selector(dismissSearch), for: .touchUpInside)
+
+        padDismissBackdrop.translatesAutoresizingMaskIntoConstraints = false
+        padDismissBackdrop.backgroundColor = UIColor.black.withAlphaComponent(0.10)
+        padDismissBackdrop.alpha = 0
+        padDismissBackdrop.isHidden = true
+        padDismissBackdrop.addTarget(self, action: #selector(dismissSearch), for: .touchUpInside)
+
+        padPopoverCard.translatesAutoresizingMaskIntoConstraints = false
+        padPopoverCard.cornerConfiguration = .corners(radius: 22)
+        padPopoverCard.contentView.clipsToBounds = true
+        padPopoverCard.contentView.layer.cornerRadius = 22
+        padPopoverCard.contentView.layer.cornerCurve = .continuous
+        padPopoverCard.alpha = 0
+        padPopoverCard.isHidden = true
     }
 
     private func configureCameraButton(_ button: UIButton) {
@@ -523,7 +523,7 @@ final class SearchViewController: UIViewController,
         filesTitle = PixAPL10n.text("files", language: lang, fallback: "文件")
     }
 
-    private func applyLocalizedChromeToViews() {
+    func applyLocalizedChromeToViews() {
         let lang = PixAPRuntime.shared.settings.language
         phoneTitleLabel.text = pageTitle
         searchField.placeholder = placeholderText
@@ -570,10 +570,6 @@ final class SearchViewController: UIViewController,
 
     private func buildViews() {
         waterfall.delegate = self
-        let spacing: CGFloat = isPad ? 12 : 8
-        waterfall.columnSpacing = spacing
-        waterfall.rowSpacing = spacing
-        waterfall.sectionInsets = UIEdgeInsets(top: 6, left: isPad ? 14 : 12, bottom: 20, right: isPad ? 14 : 12)
 
         collectionView.translatesAutoresizingMaskIntoConstraints = false
         collectionView.backgroundColor = .clear
@@ -593,105 +589,32 @@ final class SearchViewController: UIViewController,
         refreshControl.addTarget(self, action: #selector(handleRefresh), for: .valueChanged)
         collectionView.refreshControl = refreshControl
 
-        tableView.translatesAutoresizingMaskIntoConstraints = false
-        tableView.backgroundColor = isPad ? .clear : .pixapGroupedBackground
-        tableView.dataSource = self
-        tableView.delegate = self
-        tableView.rowHeight = isPad ? 46 : UITableView.automaticDimension
-        tableView.estimatedRowHeight = 46
-        tableView.sectionHeaderTopPadding = 0
-        tableView.keyboardDismissMode = .onDrag
-        tableView.contentInsetAdjustmentBehavior = .never
-
         view.addSubview(collectionView)
         view.addSubview(errorStateView)
         setContentScrollView(collectionView, for: .all)
 
         let safe = view.safeAreaLayoutGuide
+        let errTop = errorStateView.topAnchor.constraint(
+            equalTo: safe.topAnchor,
+            constant: isPad ? Self.padHeaderTotalHeight : Self.phoneHeaderTotalHeight
+        )
+        errorStateTopConstraint = errTop
         NSLayoutConstraint.activate([
-            errorStateView.topAnchor.constraint(equalTo: safe.topAnchor, constant: isPad ? Self.padHeaderTotalHeight : Self.phoneHeaderTotalHeight),
+            collectionView.topAnchor.constraint(equalTo: view.topAnchor),
+            collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            errTop,
             errorStateView.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
             errorStateView.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
             errorStateView.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
         ])
-        if isPad {
-            tableView.separatorInset = UIEdgeInsets(top: 0, left: 50, bottom: 0, right: 16)
-            padPopoverCard.contentView.addSubview(tableView)
-            view.addSubview(padDismissBackdrop)
-            view.addSubview(padPopoverCard)
-            view.addSubview(searchRowContainer)
 
-            let preferredWidth = searchRowContainer.widthAnchor.constraint(equalToConstant: 520)
-            preferredWidth.priority = .defaultHigh
-            let dynamicTableHeight = tableView.heightAnchor.constraint(equalToConstant: 0)
-            dynamicTableHeight.priority = .defaultHigh
-            padTableHeightConstraint = dynamicTableHeight
-
-            NSLayoutConstraint.activate([
-                collectionView.topAnchor.constraint(equalTo: view.topAnchor),
-                collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-                collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-                collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-
-                searchRowContainer.topAnchor.constraint(equalTo: safe.topAnchor, constant: 10),
-                searchRowContainer.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
-                searchRowContainer.heightAnchor.constraint(equalToConstant: 48),
-                preferredWidth,
-                searchRowContainer.widthAnchor.constraint(lessThanOrEqualTo: safe.widthAnchor, constant: -32),
-
-                padDismissBackdrop.topAnchor.constraint(equalTo: view.topAnchor),
-                padDismissBackdrop.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-                padDismissBackdrop.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-                padDismissBackdrop.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-
-                padPopoverCard.topAnchor.constraint(equalTo: searchRowContainer.bottomAnchor, constant: 10),
-                padPopoverCard.centerXAnchor.constraint(equalTo: searchRowContainer.centerXAnchor),
-                padPopoverCard.widthAnchor.constraint(equalTo: searchRowContainer.widthAnchor),
-                padPopoverCard.heightAnchor.constraint(lessThanOrEqualToConstant: 420),
-                padPopoverCard.bottomAnchor.constraint(lessThanOrEqualTo: view.keyboardLayoutGuide.topAnchor, constant: -16),
-
-                tableView.topAnchor.constraint(equalTo: padPopoverCard.contentView.topAnchor, constant: 6),
-                tableView.leadingAnchor.constraint(equalTo: padPopoverCard.contentView.leadingAnchor),
-                tableView.trailingAnchor.constraint(equalTo: padPopoverCard.contentView.trailingAnchor),
-                tableView.bottomAnchor.constraint(equalTo: padPopoverCard.contentView.bottomAnchor, constant: -6),
-                dynamicTableHeight,
-            ])
-        } else {
-            tableView.isHidden = true
-            tableView.alpha = 0
-            view.addSubview(tableView)
-            view.addSubview(phoneTitleLabel)
-            view.addSubview(searchRowContainer)
-
-            let titleTop = phoneTitleLabel.topAnchor.constraint(equalTo: safe.topAnchor, constant: Self.phoneTitleExpandedTop)
-            let rowTop = searchRowContainer.topAnchor.constraint(equalTo: safe.topAnchor, constant: Self.phoneCapsuleExpandedTop)
-            phoneTitleTopConstraint = titleTop
-            searchRowTopConstraint = rowTop
-
-            NSLayoutConstraint.activate([
-                collectionView.topAnchor.constraint(equalTo: view.topAnchor),
-                collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-                collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-                collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-
-                tableView.topAnchor.constraint(equalTo: view.topAnchor),
-                tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-                tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-                tableView.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
-
-                titleTop,
-                phoneTitleLabel.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
-                phoneTitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -16),
-
-                rowTop,
-                searchRowContainer.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 12),
-                searchRowContainer.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12),
-                searchRowContainer.heightAnchor.constraint(equalToConstant: 44),
-            ])
-        }
+        installModeHierarchy(isPad: appliedPadLayout)
     }
 
-    private func applyContentInsets() {
+    func applyContentInsets() {
         guard isViewLoaded else { return }
         let safe = view.safeAreaInsets
         let additional = additionalSafeAreaInsets
@@ -1061,7 +984,9 @@ final class SearchViewController: UIViewController,
         }
     }
 
-    private func setSearching(_ searching: Bool) {
+    func endSearchEditing() { searchField.resignFirstResponder() }
+
+    func setSearching(_ searching: Bool) {
         guard searching != isSearching else { return }
         isSearching = searching
         if !searching {

@@ -4,7 +4,7 @@ import SafariServices
 import UIKit
 import UniformTypeIdentifiers
 
-private func reverseSearchL10n(_ key: String, fallback: String) -> String {
+func reverseSearchL10n(_ key: String, fallback: String) -> String {
     PixAPL10n.text(key, language: PixAPRuntime.shared.settings.language, fallback: fallback)
 }
 
@@ -34,7 +34,7 @@ final class ReverseImageSearchViewController: UIViewController,
         case image(UIImage)
     }
 
-    private enum Phase: Equatable {
+    enum Phase: Equatable {
         case idle
         case preparingImage
         case searching
@@ -49,15 +49,15 @@ final class ReverseImageSearchViewController: UIViewController,
     private let initialSource: InitialSource
     private var didTriggerInitialPicker = false
 
-    private var selectedEngine: ReverseSearchEngine = .sauceNao
-    private var phase: Phase = .idle
+    var selectedEngine: ReverseSearchEngine = .sauceNao
+    var phase: Phase = .idle
     private var queryImage: UIImage?
     private var queryImagePath: String?
     private var ownedTemporaryImagePaths: Set<String> = []
     private var matches: [ReverseSearchEntry] = []
     private var cachedResultsByEngine: [ReverseSearchEngine: [ReverseSearchEntry]] = [:]
     private var requestGeneration = 0
-    private var imageSelectionGeneration = 0
+    var imageSelectionGeneration = 0
     private var searchTask: Task<Void, Never>?
 
     // 用户决策：以图搜图引擎切换器必须使用单层真液态玻璃 LiquidGlassSegmentedControl，严禁退回裸 UISegmentedControl 或双层玻璃包裹。
@@ -151,6 +151,9 @@ final class ReverseImageSearchViewController: UIViewController,
         buildEngineSegmentedControl()
         applyResponsiveLayout(force: true)
         renderState()
+        #if targetEnvironment(macCatalyst)
+        view.addInteraction(UIDropInteraction(delegate: self))
+        #endif
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
             self.updateDynamicBorders()
         }
@@ -294,7 +297,7 @@ final class ReverseImageSearchViewController: UIViewController,
                 style: .default
             ) { [weak self] _ in
                 guard let url = URL(string: "https://saucenao.com/user.php?page=search-api") else { return }
-                self?.present(SFSafariViewController(url: url), animated: true)
+                PixAPPlatformCapabilities.openWebURL(url, from: self)
             }
         )
         alert.addAction(
@@ -650,10 +653,7 @@ final class ReverseImageSearchViewController: UIViewController,
     private var statusDetail: String {
         switch phase {
         case .idle:
-            let hasCamera = UIImagePickerController.isSourceTypeAvailable(.camera)
-            return hasCamera
-                ? reverseSearchL10n("reverse_search_idle_detail_with_camera", fallback: "支持相册图片、拍照识图、本地文件或剪贴板截图")
-                : reverseSearchL10n("reverse_search_idle_detail_no_camera", fallback: "支持相册图片、本地文件或剪贴板截图")
+            return macIdleStatusDetail
         case .preparingImage:
             return reverseSearchL10n("reverse_search_preparing_detail", fallback: "正在解析所选图片，马上开始检索")
         case .searching:
@@ -679,7 +679,7 @@ final class ReverseImageSearchViewController: UIViewController,
         }
     }
 
-    private func renderState() {
+    func renderState() {
         padPreviewImageView.image = queryImage
         let isDecodingWithoutPreview = (phase == .preparingImage && queryImage == nil)
         padEmptyHintLabel.isHidden = (queryImage != nil) || isDecodingWithoutPreview
@@ -784,7 +784,7 @@ final class ReverseImageSearchViewController: UIViewController,
         picker.dismiss(animated: true)
     }
 
-    private func beginPreparingPickedImage() -> Int {
+    func beginPreparingPickedImage() -> Int {
         imageSelectionGeneration += 1
         searchTask?.cancel()
         searchTask = nil
@@ -896,7 +896,7 @@ final class ReverseImageSearchViewController: UIViewController,
 
     /// Normalizes EXIF orientation upright, scales down only when larger than 1280px,
     /// renders onto an opaque white background, and encodes crisp 0.88 JPEG for reverse search.
-    private func saveTemporaryImageAndSearch(_ image: UIImage, existingSelectionGeneration: Int? = nil) {
+    func saveTemporaryImageAndSearch(_ image: UIImage, existingSelectionGeneration: Int? = nil) {
         let selectionGen: Int
         if let existingSelectionGeneration {
             selectionGen = existingSelectionGeneration
@@ -1042,10 +1042,7 @@ final class ReverseImageSearchViewController: UIViewController,
         ) as! SauceStatusCell
         switch phase {
         case .idle:
-            let padIdleFmt = reverseSearchL10n(
-                "reverse_search_pad_idle_detail_format",
-                fallback: "在左侧或右上角选择相册、拍照、文件或剪贴板图片后，%@ 匹配结果将在此展示"
-            )
+            let padIdleText = macPadIdleStatusDetail
             cell.configure(
                 symbol: "camera.viewfinder",
                 tint: .tintColor,
@@ -1053,7 +1050,7 @@ final class ReverseImageSearchViewController: UIViewController,
                     ? reverseSearchL10n("reverse_search_waiting_image", fallback: "等待选择图片")
                     : statusHeadline,
                 subtitle: isTwoColumnMode
-                    ? String(format: padIdleFmt, selectedEngine.displayName)
+                    ? padIdleText
                     : statusDetail,
                 isSearching: false,
                 actionTitle: isTwoColumnMode ? nil : reverseSearchL10n("reverse_search_choose_image", fallback: "选择图片"),
@@ -1124,8 +1121,7 @@ final class ReverseImageSearchViewController: UIViewController,
 
         if let urlStr = entry.externalUrl, let url = URL(string: urlStr),
            let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
-            let safari = SFSafariViewController(url: url)
-            present(safari, animated: true)
+            PixAPPlatformCapabilities.openWebURL(url, from: self)
         }
     }
 

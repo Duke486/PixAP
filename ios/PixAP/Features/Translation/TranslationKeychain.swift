@@ -17,39 +17,16 @@ enum TranslationKeychain {
         if trimmed.isEmpty {
             return deleteAPIKey()
         }
-        let data = Data(trimmed.utf8)
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-        ]
-        let attributesToUpdate: [String: Any] = [
-            kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-        ]
         // 用户决策：API 密钥写入优先执行 SecItemUpdate 原子更新，仅在 errSecItemNotFound 时回退 SecItemAdd，避免先删后写失败造成旧密钥丢失。
-        let updateStatus = SecItemUpdate(query as CFDictionary, attributesToUpdate as CFDictionary)
-        if updateStatus == errSecSuccess {
+        let ok = PixAPKeychainSupport.writeData(
+            Data(trimmed.utf8),
+            service: service,
+            account: account
+        )
+        if ok {
             deleteFromService(legacyService)
-            return true
         }
-        guard updateStatus == errSecItemNotFound else {
-            return false
-        }
-        var attributes = query
-        attributes[kSecValueData as String] = data
-        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        let addStatus = SecItemAdd(attributes as CFDictionary, nil)
-        if addStatus == errSecSuccess {
-            deleteFromService(legacyService)
-            return true
-        }
-        if addStatus == errSecDuplicateItem {
-            let ok = SecItemUpdate(query as CFDictionary, attributesToUpdate as CFDictionary) == errSecSuccess
-            if ok { deleteFromService(legacyService) }
-            return ok
-        }
-        return false
+        return ok
     }
 
     enum ReadOutcome {
@@ -85,30 +62,20 @@ enum TranslationKeychain {
     }
 
     private static func readAPIKeyOutcome(fromService targetService: String) -> ReadOutcome {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: targetService,
-            kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
-        if status == errSecItemNotFound { return .notFound }
-        guard status == errSecSuccess else { return .failure(status) }
-        guard let data = item as? Data, let key = String(data: data, encoding: .utf8) else { return .notFound }
-        return .value(key)
+        switch PixAPKeychainSupport.readDataOutcome(service: targetService, account: account) {
+        case .notFound:
+            return .notFound
+        case .failure(let status):
+            return .failure(OSStatus(status))
+        case .data(let data):
+            guard let key = String(data: data, encoding: .utf8) else { return .notFound }
+            return .value(key)
+        }
     }
 
     @discardableResult
     private static func deleteFromService(_ targetService: String) -> Bool {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: targetService,
-            kSecAttrAccount as String: account,
-        ]
-        let status = SecItemDelete(query as CFDictionary)
-        return status == errSecSuccess || status == errSecItemNotFound
+        PixAPKeychainSupport.deleteData(service: targetService, account: account)
     }
 
     @discardableResult

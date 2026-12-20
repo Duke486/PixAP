@@ -1,0 +1,367 @@
+import CryptoKit
+import Foundation
+#if canImport(Security)
+import Security
+#endif
+
+/// Result of a generic-password Keychain lookup across iOS, iPadOS, and Mac Catalyst.
+public enum PixAPKeychainReadResult: Equatable, Sendable {
+    case data(Data)
+    case notFound
+    case failure(Int32)
+}
+
+/// Encrypted per-container sandbox fallback vault used ONLY on Mac Catalyst when the Apple
+/// Data Protection Keychain is unavailable (for example `errSecMissingEntitlement` / `-34018`
+/// in ad-hoc, Sign-to-Run-Locally, or unsigned CI builds without a provisioning profile).
+///
+/// iOS / iPadOS builds never use this fallback; signed Mac Catalyst builds with a valid
+/// provisioning profile continue using the system Apple Keychain and transparently migrate
+/// any legacy sandbox-vault entries back into Keychain on read.
+public final class MacCatalystSandboxVault: @unchecked Sendable {
+    public static let shared = MacCatalystSandboxVault()
+
+    private let lock = NSLock()
+    private let rootDirectoryURL: URL
+    private let bundleSalt: String
+    private var cachedMasterKey: SymmetricKey?
+
+    public init(
+        rootDirectoryURL: URL = MacCatalystSandboxVault.defaultRootDirectoryURL(),
+        bundleSalt: String = Bundle.main.bundleIdentifier ?? "com.duke486.pixez.mac"
+    ) {
+        self.rootDirectoryURL = rootDirectoryURL
+        self.bundleSalt = bundleSalt
+    }
+
+    public static func defaultRootDirectoryURL() -> URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return base
+            .appendingPathComponent("PixAP", isDirectory: true)
+            .appendingPathComponent("SandboxVault", isDirectory: true)
+    }
+
+    /// Returns true only for Keychain statuses indicating the host environment lacks Keychain
+    /// entitlement/availability (never for user cancellation or bad data).
+    public static func shouldUseFallback(forKeychainStatus status: Int32) -> Bool {
+        #if canImport(Security)
+        return status == Int32(errSecMissingEntitlement) // -34018
+            || status == Int32(errSecNotAvailable)        // -25291
+            || status == Int32(errSecNoSuchKeychain)      // -25294
+        #else
+        return false
+        #endif
+    }
+
+    public func readData(service: String, account: String) -> Data? {
+        guard !service.isEmpty, !account.isEmpty else { return nil }
+        return lock.withLock {
+            let fileURL = entryFileURL(service: service, account: account)
+            guard let sealed = try? Data(contentsOf: fileURL),
+                  let masterKey = loadMasterKeyLocked(createIfMissing: false) else {
+                return nil
+            }
+            let itemKey = deriveItemKey(masterKey: masterKey, service: service, account: account)
+            let aad = authenticatedData(service: service, account: account)
+            guard let box = try? AES.GCM.SealedBox(combined: sealed),
+                  let plaintext = try? AES.GCM.open(box, using: itemKey, authenticating: aad) else {
+                return nil
+            }
+            return plaintext
+        }
+    }
+
+    @discardableResult
+    public func writeData(_ data: Data, service: String, account: String) -> Bool {
+        guard !service.isEmpty, !account.isEmpty else { return false }
+        return lock.withLock {
+            guard ensureDirectoryLocked(rootDirectoryURL),
+                  let masterKey = loadMasterKeyLocked(createIfMissing: true) else {
+                return false
+            }
+            let serviceDir = serviceDirectoryURL(service: service)
+            guard ensureDirectoryLocked(serviceDir) else { return false }
+
+            let itemKey = deriveItemKey(masterKey: masterKey, service: service, account: account)
+            let aad = authenticatedData(service: service, account: account)
+            guard let sealed = try? AES.GCM.seal(data, using: itemKey, authenticating: aad),
+                  let combined = sealed.combined else {
+                return false
+            }
+
+            let fileURL = entryFileURL(service: service, account: account)
+            do {
+                try combined.write(to: fileURL, options: [.atomic])
+                protectFileLocked(fileURL)
+                return true
+            } catch {
+                return false
+            }
+        }
+    }
+
+    public func deleteData(service: String, account: String) {
+        guard !service.isEmpty, !account.isEmpty else { return }
+        lock.withLock {
+            let fileURL = entryFileURL(service: service, account: account)
+            try? FileManager.default.removeItem(at: fileURL)
+        }
+    }
+
+    public func deleteAllData(service: String) {
+        guard !service.isEmpty else { return }
+        lock.withLock {
+            let serviceDir = serviceDirectoryURL(service: service)
+            try? FileManager.default.removeItem(at: serviceDir)
+        }
+    }
+
+    // MARK: - Private Helpers
+
+    private var masterKeyFileURL: URL {
+        rootDirectoryURL.appendingPathComponent(".vault_key", isDirectory: false)
+    }
+
+    private func serviceDirectoryURL(service: String) -> URL {
+        rootDirectoryURL.appendingPathComponent(Self.sha256Hex("svc:\(service)"), isDirectory: true)
+    }
+
+    private func entryFileURL(service: String, account: String) -> URL {
+        serviceDirectoryURL(service: service)
+            .appendingPathComponent("\(Self.sha256Hex("acc:\(service)\0\(account)")).bin", isDirectory: false)
+    }
+
+    private func authenticatedData(service: String, account: String) -> Data {
+        Data("\(bundleSalt)|\(service)|\(account)".utf8)
+    }
+
+    private func deriveItemKey(masterKey: SymmetricKey, service: String, account: String) -> SymmetricKey {
+        HKDF<SHA256>.deriveKey(
+            inputKeyMaterial: masterKey,
+            salt: Data("\(bundleSalt)|\(service)".utf8),
+            info: Data(account.utf8),
+            outputByteCount: 32
+        )
+    }
+
+    private func loadMasterKeyLocked(createIfMissing: Bool) -> SymmetricKey? {
+        if let cachedMasterKey {
+            return cachedMasterKey
+        }
+        let url = masterKeyFileURL
+        if let existing = try? Data(contentsOf: url), existing.count == 32 {
+            let key = SymmetricKey(data: existing)
+            cachedMasterKey = key
+            return key
+        }
+        guard createIfMissing, ensureDirectoryLocked(rootDirectoryURL) else {
+            return nil
+        }
+        let generated = SymmetricKey(size: .bits256)
+        let rawBytes = generated.withUnsafeBytes { Data($0) }
+        do {
+            try rawBytes.write(to: url, options: [.atomic])
+            protectFileLocked(url)
+            cachedMasterKey = generated
+            return generated
+        } catch {
+            return nil
+        }
+    }
+
+    private func ensureDirectoryLocked(_ dir: URL) -> Bool {
+        do {
+            try FileManager.default.createDirectory(
+                at: dir,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+            var mutableURL = dir
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? mutableURL.setResourceValues(values)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private func protectFileLocked(_ fileURL: URL) {
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+        var mutableURL = fileURL
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? mutableURL.setResourceValues(values)
+    }
+
+    private static func sha256Hex(_ input: String) -> String {
+        let digest = SHA256.hash(data: Data(input.utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+/// Shared Keychain helper used by account credentials, AI translation API keys, and SauceNAO API keys.
+/// - On iOS / iPadOS: strictly accesses the system Apple Keychain with zero behavioral change.
+/// - On Mac Catalyst: tries system Apple Keychain first, and falls back transparently to
+///   `MacCatalystSandboxVault` only when Keychain lacks entitlements (e.g. `-34018` on local/CI builds).
+public enum PixAPKeychainSupport {
+    public static func readDataOutcome(
+        service: String,
+        account: String,
+        fallbackVault: MacCatalystSandboxVault = .shared
+    ) -> PixAPKeychainReadResult {
+        #if canImport(Security)
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecSuccess {
+            if let data = result as? Data {
+                return .data(data)
+            }
+            return .notFound
+        }
+        #if targetEnvironment(macCatalyst)
+        if status == errSecItemNotFound {
+            // Migrate any previous ad-hoc fallback entry back into Keychain if entitlements are now present.
+            if let fallbackData = fallbackVault.readData(service: service, account: account) {
+                if writeKeychainDirect(fallbackData, service: service, account: account) == errSecSuccess {
+                    fallbackVault.deleteData(service: service, account: account)
+                }
+                return .data(fallbackData)
+            }
+            return .notFound
+        }
+        if MacCatalystSandboxVault.shouldUseFallback(forKeychainStatus: Int32(status)) {
+            if let fallbackData = fallbackVault.readData(service: service, account: account) {
+                return .data(fallbackData)
+            }
+            return .notFound
+        }
+        #endif
+        if status == errSecItemNotFound {
+            return .notFound
+        }
+        return .failure(Int32(status))
+        #else
+        return .notFound
+        #endif
+    }
+
+    @discardableResult
+    public static func writeData(
+        _ data: Data,
+        service: String,
+        account: String,
+        fallbackVault: MacCatalystSandboxVault = .shared
+    ) -> Bool {
+        #if canImport(Security)
+        let status = writeKeychainDirect(data, service: service, account: account)
+        if status == errSecSuccess {
+            #if targetEnvironment(macCatalyst)
+            fallbackVault.deleteData(service: service, account: account)
+            #endif
+            return true
+        }
+        #if targetEnvironment(macCatalyst)
+        if MacCatalystSandboxVault.shouldUseFallback(forKeychainStatus: Int32(status)) {
+            return fallbackVault.writeData(data, service: service, account: account)
+        }
+        #endif
+        return false
+        #else
+        return false
+        #endif
+    }
+
+    @discardableResult
+    public static func deleteData(
+        service: String,
+        account: String,
+        fallbackVault: MacCatalystSandboxVault = .shared
+    ) -> Bool {
+        #if canImport(Security)
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+        ]
+        let status = SecItemDelete(query as CFDictionary)
+        #if targetEnvironment(macCatalyst)
+        fallbackVault.deleteData(service: service, account: account)
+        if MacCatalystSandboxVault.shouldUseFallback(forKeychainStatus: Int32(status)) {
+            return true
+        }
+        #endif
+        return status == errSecSuccess || status == errSecItemNotFound
+        #else
+        return false
+        #endif
+    }
+
+    public static func deleteAllData(
+        service: String,
+        fallbackVault: MacCatalystSandboxVault = .shared
+    ) {
+        #if canImport(Security)
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+        ]
+        SecItemDelete(query as CFDictionary)
+        #if targetEnvironment(macCatalyst)
+        fallbackVault.deleteAllData(service: service)
+        #endif
+        #endif
+    }
+
+    #if canImport(Security)
+    private static func writeKeychainDirect(_ data: Data, service: String, account: String) -> OSStatus {
+        let baseQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+        ]
+        let attributes: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        let updateStatus = SecItemUpdate(baseQuery as CFDictionary, attributes as CFDictionary)
+        if updateStatus == errSecSuccess {
+            return errSecSuccess
+        }
+        if updateStatus == errSecItemNotFound {
+            var addQuery = baseQuery
+            addQuery[kSecValueData as String] = data
+            addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
+            if addStatus == errSecSuccess {
+                return errSecSuccess
+            }
+            if addStatus == errSecDuplicateItem {
+                let retryUpdate = SecItemUpdate(baseQuery as CFDictionary, attributes as CFDictionary)
+                if retryUpdate == errSecSuccess {
+                    return errSecSuccess
+                }
+                SecItemDelete(baseQuery as CFDictionary)
+                return SecItemAdd(addQuery as CFDictionary, nil)
+            }
+            return addStatus
+        }
+        if updateStatus == errSecDuplicateItem {
+            SecItemDelete(baseQuery as CFDictionary)
+            var addQuery = baseQuery
+            addQuery[kSecValueData as String] = data
+            addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            return SecItemAdd(addQuery as CFDictionary, nil)
+        }
+        return updateStatus
+    }
+    #endif
+}

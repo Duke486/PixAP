@@ -102,10 +102,18 @@ final class MoreSettingsModel: ObservableObject {
     @Published var path: [String] = [] {
         didSet {
             guard path != oldValue else { return }
+            if let last = path.last, !last.isEmpty, selected != last { selected = last }
             onNavigationPathChanged?(path)
         }
     }
     var onNavigationPathChanged: (([String]) -> Void)?
+
+    func syncWideMode(_ nextWide: Bool) {
+        guard wide != nextWide else { return }
+        if nextWide, let last = path.last, !last.isEmpty { selected = last }
+        if !path.isEmpty { path = [] }
+        wide = nextWide
+    }
 
     // Strongly-typed reactive Settings state.
     @Published var account: AccountRecord?
@@ -941,9 +949,7 @@ final class MoreSettingsModel: ObservableObject {
 
     // 用户决策：点击更新详情页「在自签工具中更新」或「前往下载」均先关闭弹窗，待弹窗完全收起且宿主控制器无转场时再跳转目标链接/App，避免跳转随弹窗收起一并被关闭。
     func openUpdateDownload(_ info: ReleaseUpdateInfo) {
-        if UpdateManager.shared.beginDownload(for: info) == .openImmediately {
-            openExternalURLWhenReady(info.htmlURL)
-        }
+        if UpdateManager.shared.beginDownload(for: info) == .openImmediately { openExternalURLWhenReady(info.htmlURL) }
     }
 
     func openUpdateInSideloadApp(_ app: SideloadUpdaterApp) {
@@ -1122,16 +1128,19 @@ struct MoreRootView: View {
     @ObservedObject var model: MoreSettingsModel
     @ObservedObject private var translationSettings = TranslationSettingsStore.shared
     @ObservedObject private var updateManager = UpdateManager.shared
-    let pad: Bool
     @State private var accountDragOffset: CGFloat = 0
     @State private var pendingAccountSheetOutcome: (sheet: AccountsSheetModel, outcome: AccountSheetOutcome?)?
+
+    private var usesPadSheetStyle: Bool { model.wide || UIDevice.current.isPadOrMac }
 
     var body: some View {
         let _ = model.settingsRevision
         let preferredScheme = model.preferredColorScheme
+        let padSheet = usesPadSheetStyle
         ZStack(alignment: .bottom) {
-            navigation(wide: pad && model.wide)
-            if pad, let sheet = model.accountsSheet {
+            // 用户决策：iPad / Mac 宽屏与 iPhone Duo 展开内屏全屏态统一由壳层 `usesFloatingRail` 驱动双栏分屏。
+            navigation(wide: model.wide)
+            if padSheet, let sheet = model.accountsSheet {
                 Color.black.opacity(0.24)
                     .ignoresSafeArea()
                     .onTapGesture { dismissPadAccounts(sheet, outcome: nil) }
@@ -1166,7 +1175,7 @@ struct MoreRootView: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .ignoresSafeArea(edges: pad && model.accountsSheet != nil ? .bottom : [])
+        .ignoresSafeArea(edges: padSheet && model.accountsSheet != nil ? .bottom : [])
         .animation(.spring(duration: 0.32, bounce: 0.14), value: model.accountsSheet?.id)
         .onChange(of: translationSettings.isFeatureAvailable) { _, available in
             if !available {
@@ -1178,8 +1187,8 @@ struct MoreRootView: View {
         }
         .sheet(
             item: Binding(
-                get: { pad ? nil : model.accountsSheet },
-                set: { if !pad { model.accountsSheet = $0 } }
+                get: { padSheet ? nil : model.accountsSheet },
+                set: { if !padSheet { model.accountsSheet = $0 } }
             ),
             onDismiss: {
                 if let pending = pendingAccountSheetOutcome {
@@ -1195,17 +1204,14 @@ struct MoreRootView: View {
                 pendingAccountSheetOutcome = (sheet, outcome)
                 model.accountsSheet = nil
             }
+            .macSheetSize(width: 460, height: 500)
             .preferredColorScheme(preferredScheme)
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
         .sheet(
             item: $updateManager.detailSheetInfo,
-            onDismiss: {
-                if let urlString = updateManager.consumePendingDownloadURL() {
-                    model.openExternalURLWhenReady(urlString)
-                }
-            }
+            onDismiss: { if let urlString = updateManager.consumePendingDownloadURL() { model.openExternalURLWhenReady(urlString) } }
         ) { info in
             UpdateDetailSheetView(
                 info: info,
@@ -1217,10 +1223,12 @@ struct MoreRootView: View {
                 onIgnoreVersion: { updateManager.ignoreVersion(info) },
                 onUpdateInSideloadApp: { app in model.openUpdateInSideloadApp(app) },
                 onDownload: { model.openUpdateDownload(info) },
+                onDownloadMacPackage: { url in if UpdateManager.shared.beginExternalOpen(urlString: url) == .openImmediately { model.openExternalURLWhenReady(url) } },
                 onCopySourceURL: { updateManager.copySideStoreSourceURL() },
                 onClose: { updateManager.dismissDetails() },
                 preferredColorScheme: preferredScheme
             )
+            .macSheetSize(width: 580, height: 660)
             .preferredColorScheme(preferredScheme)
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
@@ -1249,15 +1257,13 @@ struct MoreRootView: View {
                 let availableWidth = max(0, geo.size.width - effectiveRailPadding)
                 let isLandscapeWide = geo.size.width > geo.size.height && geo.size.width >= 960
                 let isCompactSplit = availableWidth < 720
+                let fixedColumnWidth: CGFloat = PixAPPlatformCapabilities.isMacCatalyst ? (isCompactSplit ? 276 : 336) : (isLandscapeWide ? 416 : (isCompactSplit ? 280 : 352))
                 ZStack {
                     Color.pixapGroupedBackground.ignoresSafeArea()
-                    NavigationSplitView {
+                    // 用户决策：分栏「更多」栏宽固定不可拖动/折叠（横屏宽画布保持 416pt），防止误触拖拽分割线。
+                    NavigationSplitView(columnVisibility: .constant(.all)) {
                         MoreMenuListView(model: model, split: true)
-                            .navigationSplitViewColumnWidth(
-                                min: isLandscapeWide ? 364 : (isCompactSplit ? 256 : 308),
-                                ideal: isLandscapeWide ? 416 : (isCompactSplit ? 280 : 352),
-                                max: isLandscapeWide ? 468 : (isCompactSplit ? 312 : 404)
-                            )
+                            .navigationSplitViewColumnWidth(fixedColumnWidth)
                             .toolbar(removing: .sidebarToggle)
                     } detail: {
                         NavigationStack {
@@ -1266,6 +1272,7 @@ struct MoreRootView: View {
                         }
                         .id(model.selected ?? SettingsDestination.quality.rawValue)
                     }
+                    .navigationSplitViewStyle(.balanced)
                     .padding(.leading, effectiveRailPadding)
                 }
             }
@@ -1442,30 +1449,26 @@ struct MoreMenuListView: View {
                 }
 
                 if model.account != nil {
-                    Button(role: .destructive) {
-                        model.logout()
-                    } label: {
-                        HStack {
+                    Button(role: .destructive) { model.logout() } label: {
+                        HStack(spacing: PixAPPlatformCapabilities.isMacCatalyst ? 11 : 8) {
                             Image(systemName: "rectangle.portrait.and.arrow.right")
-                                .frame(width: 28)
-                            Text(model.l10n("logout"))
+                                .font(PixAPPlatformCapabilities.isMacCatalyst ? .system(size: 15, weight: .medium) : .body)
+                                .frame(width: PixAPPlatformCapabilities.isMacCatalyst ? 22 : 28)
+                            Text(model.l10n("logout")).font(PixAPPlatformCapabilities.isMacCatalyst ? .system(size: 14.5) : .body)
                             Spacer()
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
+                        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                     }
-                    .listRowBackground(Color.pixapCardBackground)
+                    .macPlainButtonIfNeeded().listRowBackground(Color.pixapCardBackground)
                     .accessibilityIdentifier("settings-more-logout")
                 }
             }
         }
-        .listStyle(.insetGrouped)
-        .listSectionSpacing(12)
-        .scrollContentBackground(.hidden)
-        .background(Color.pixapGroupedBackground.ignoresSafeArea())
+        .listStyle(.insetGrouped).listSectionSpacing(12).scrollContentBackground(.hidden)
+        .background(Color.pixapGroupedBackground.ignoresSafeArea()).macSettingsPolish().macMoreSidebarLayout()
         .accessibilityIdentifier("settings-page-more")
         .navigationTitle(model.l10n("more"))
-        .navigationBarTitleDisplayMode(.large)
+        .macInlineNavigationTitleIfNeeded()
         .toolbarColorScheme(model.preferredColorScheme, for: .navigationBar)
         .onAppear {
             model.ensureAvatarLoadedIfNeeded()
@@ -1478,10 +1481,8 @@ struct MoreMenuListView: View {
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "person.crop.circle.fill")
-                    .resizable()
-                    .scaledToFit()
-                    .foregroundStyle(Color.accentColor)
-                    .frame(width: 48, height: 48)
+                    .resizable().scaledToFit().foregroundStyle(Color.accentColor)
+                    .frame(width: PixAPPlatformCapabilities.isMacCatalyst ? 40 : 48, height: PixAPPlatformCapabilities.isMacCatalyst ? 40 : 48)
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(model.l10n("login"))
@@ -1513,7 +1514,7 @@ struct MoreMenuListView: View {
             model.openProfile()
         } label: {
             HStack(spacing: 12) {
-                AccountAvatarCircleView(path: model.avatar, size: 48)
+                AccountAvatarCircleView(path: model.avatar, size: PixAPPlatformCapabilities.isMacCatalyst ? 40 : 48)
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(account.name)
@@ -1599,7 +1600,7 @@ struct MoreMenuListView: View {
             title: title,
             symbol: symbol,
             tint: tint,
-            height: split ? 90 : 94,
+            height: PixAPPlatformCapabilities.isMacCatalyst ? 76 : (split ? 90 : 94),
             action: action
         )
     }
