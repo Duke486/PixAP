@@ -512,6 +512,12 @@ function mergeEntryNotes(freshEntry, prevEntry) {
   if (!merged.has_platform_notes && !hadFreshLocalized && prevEntry.has_platform_notes && hasLocalizedTextMap(prevEntry.localized_bodies)) {
     merged.has_platform_notes = true;
   }
+  if (!merged.download_url && prevEntry.download_url) {
+    merged.download_url = prevEntry.download_url;
+    if (!merged.asset_name && prevEntry.asset_name) {
+      merged.asset_name = prevEntry.asset_name;
+    }
+  }
   return merged;
 }
 
@@ -555,6 +561,10 @@ function mergePlatformStreamNotes(freshStream, prevStream) {
   if (latestRecent && latestRecent.tag_name === mergedStream.tag_name) {
     mergedStream.body = latestRecent.body;
     mergedStream.has_platform_notes = Boolean(latestRecent.has_platform_notes);
+    if (!mergedStream.download_url && latestRecent.download_url) {
+      mergedStream.download_url = latestRecent.download_url;
+      mergedStream.asset_name = latestRecent.asset_name || mergedStream.asset_name || null;
+    }
     if (latestRecent.localized_bodies && Object.keys(latestRecent.localized_bodies).length > 0) {
       mergedStream.localized_bodies = { ...latestRecent.localized_bodies };
     } else {
@@ -566,6 +576,10 @@ function mergePlatformStreamNotes(freshStream, prevStream) {
       const mergedTop = mergeEntryNotes(mergedStream, prevTop);
       mergedStream.body = mergedTop.body;
       mergedStream.has_platform_notes = Boolean(mergedTop.has_platform_notes);
+      if (!mergedStream.download_url && mergedTop.download_url) {
+        mergedStream.download_url = mergedTop.download_url;
+        mergedStream.asset_name = mergedTop.asset_name || mergedStream.asset_name || null;
+      }
       if (mergedTop.localized_bodies && Object.keys(mergedTop.localized_bodies).length > 0) {
         mergedStream.localized_bodies = mergedTop.localized_bodies;
       } else {
@@ -778,6 +792,59 @@ async function readExistingCachedPayload(env) {
   return null;
 }
 
+async function headAssetExists(url) {
+  if (!isAllowedReleaseAssetURL(url)) return false;
+  try {
+    const resp = await fetch(url, {
+      method: "HEAD",
+      redirect: "manual",
+      headers: { "User-Agent": "PixAP-Update-Mirror" },
+      signal: AbortSignal.timeout(3000),
+    });
+    return resp.status === 200 || (resp.status >= 300 && resp.status < 400);
+  } catch {
+    return false;
+  }
+}
+
+async function probeFallbackAssetsIfMissing(releases) {
+  const candidates = releases.filter((r) => r && r.tag_name && !r.has_assets_list).slice(0, 2);
+  if (!candidates.length) return;
+  await Promise.all(
+    candidates.map(async (rel) => {
+      const tagPlatform = rel.tag_platform ?? parsePlatformTag(rel.tag_name).tagPlatform;
+      const encodedTag = encodeURIComponent(rel.tag_name);
+      const base = `https://github.com/${GITHUB_REPO}/releases/download/${encodedTag}`;
+      const tasks = [];
+      if (!rel.ios_download_url && tagPlatform !== "macos") {
+        const ipaURL = `${base}/PixAP-iOS.ipa`;
+        tasks.push(
+          headAssetExists(ipaURL).then((ok) => {
+            if (ok) {
+              rel.ios_download_url = ipaURL;
+              rel.ios_asset_name = "PixAP-iOS.ipa";
+            }
+          })
+        );
+      }
+      if (!rel.mac_download_url && tagPlatform !== "ios") {
+        const dmgURL = `${base}/PixAP-macOS.dmg`;
+        tasks.push(
+          headAssetExists(dmgURL).then((ok) => {
+            if (ok) {
+              rel.mac_download_url = dmgURL;
+              rel.mac_asset_name = "PixAP-macOS.dmg";
+            }
+          })
+        );
+      }
+      if (tasks.length) {
+        await Promise.all(tasks);
+      }
+    })
+  );
+}
+
 async function refreshReleaseCache(env) {
   let releases =
     (await fetchRecentFromGitHubAPI(env)) ||
@@ -789,6 +856,8 @@ async function refreshReleaseCache(env) {
   }
 
   if (!releases.length || !releases[0].tag_name) return null;
+
+  await probeFallbackAssetsIfMissing(releases);
 
   const { iosCandidates, macCandidates } = selectPlatformStreams(releases);
 
