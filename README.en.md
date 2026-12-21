@@ -188,7 +188,7 @@ Built natively in Swift for Apple devices, PixAP focuses on making everyday brow
   <img src="docs/posters/v2-11-local-stats.jpg" alt="Local Browsing Statistics" width="100%" />
 </p>
 
-- Off by default; when enabled, everything stays strictly on your device and locks behind Face ID whenever data exists.
+- Off by default; when enabled, everything stays strictly on your device and can be protected with the History & Stats lock.
 - Explore weekly, monthly, and yearly trends, favorite tags, and top artists, and export shareable posters.
 
 ---
@@ -208,34 +208,32 @@ Built natively in Swift for Apple devices, PixAP focuses on making everyday brow
 
 | Device | Requirement | How to Install |
 | :--- | :--- | :--- |
-| **iPhone / iPad** | **iOS / iPadOS 26** or later | Download `PixAP-iOS.ipa` (unsigned) from [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest) and install with your signing tool |
-| **Mac** | **macOS 27** or later | Build the `PixAPMac` scheme in Xcode (or download a macOS build from Releases when available) |
-
-If you already use SideStore on iPhone or iPad, copy the [PixAP source URL](https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/sidestore/sidestore.json) into **Browse → Sources → +** to install PixAP and receive stable release updates.
+| **iPhone / iPad** | **iOS / iPadOS 26** or later | Download the unsigned `PixAP-iOS.ipa` from [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest) and install with your signing tool, or subscribe using the source URL above |
+| **Mac** | **macOS 26** or later | Download the beta `PixAP-macOS.dmg` from [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest) and drag PixAP into your Applications folder |
 
 <details>
 <summary><b>🛠️ For Developers: Build from Source (Xcode only)</b></summary>
 
 <br />
 
-Requires Xcode with the iOS 27 / macOS 27 SDK (no Flutter, Dart, or Rust needed):
+Requires Xcode with the iOS 26 / macOS 26 SDK or later, with no Flutter, Dart, or Rust needed:
 
 ```sh
 # 1. Run core unit tests
 swift test --package-path Packages/PixAPCore
 
 # 2. Build for iPhone / iPad
-xcodebuild -workspace ios/PixAP.xcworkspace -scheme PixAP \
+xcodebuild -project ios/PixAP.xcodeproj -scheme PixAP \
   -destination 'generic/platform=iOS' -configuration Release \
   CODE_SIGNING_ALLOWED=NO build
 
 # 3. Build for Mac (Mac Catalyst)
-xcodebuild -workspace ios/PixAP.xcworkspace -scheme PixAPMac \
+xcodebuild -project ios/PixAP.xcodeproj -scheme PixAPMac \
   -destination 'platform=macOS,variant=Mac Catalyst' -configuration Release \
   CODE_SIGNING_ALLOWED=NO build
 ```
 
-See [.github/workflows/build-ios.yml](.github/workflows/build-ios.yml) for the public GitHub Actions unsigned IPA build & provenance workflow (and [docs/build-workflows/build_ios.yml](docs/build-workflows/build_ios.yml) for local reference).
+See [.github/workflows/build-ios.yml](.github/workflows/build-ios.yml) for the public GitHub Actions unsigned IPA and macOS DMG build & provenance workflow, and [docs/build-workflows/build_ios.yml](docs/build-workflows/build_ios.yml) for local reference.
 
 </details>
 

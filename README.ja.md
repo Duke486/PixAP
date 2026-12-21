@@ -188,7 +188,7 @@ Swift でネイティブ実装された Apple 専用アプリ。毎日の作品�
   <img src="docs/posters/v2-11-local-stats.jpg" alt="ローカル閲覧統計" width="100%" />
 </p>
 
-- 既定オフ。オンにしても記録はすべて端末内だけにとどまり外部送信せず、Face ID ロックで保護されます。
+- 既定オフ。オンにしても記録はすべて端末内だけにとどまり外部送信せず、履歴・統計ロックでプライバシーを保護できます。
 - 週・月・年ごとの閲覧推移、よく見るタグや作家を振り返り、多配色の共有ポスターも作成できます。
 
 ---
@@ -208,34 +208,32 @@ Swift でネイティブ実装された Apple 専用アプリ。毎日の作品�
 
 | デバイス | 動作要件 | 導入方法 |
 | :--- | :--- | :--- |
-| **iPhone / iPad** | **iOS / iPadOS 26** 以降 | [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest) から未署名パッケージ `PixAP-iOS.ipa` をダウンロードし、署名ツールでインストール |
-| **Mac** | **macOS 27** 以降 | Xcode で `PixAPMac` スキームをビルド（または Releases の macOS 版を利用） |
-
-iPhone または iPad で SideStore をお使いの場合は、[PixAP のソース URL](https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/sidestore/sidestore.json) を **Browse → Sources → +** から追加すると、PixAP のインストールと安定版へのアップデートができます。
+| **iPhone / iPad** | **iOS / iPadOS 26** 以降 | [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest) から未署名パッケージ `PixAP-iOS.ipa` をダウンロードして署名ツールでインストール、または上記のソース URL から購読 |
+| **Mac** | **macOS 26** 以降 | [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest) からベータ版イメージ `PixAP-macOS.dmg` をダウンロードし、アプリケーションフォルダへドラッグして利用 |
 
 <details>
 <summary><b>🛠️ 開発者向け：ソースからビルド（Xcode のみ）</b></summary>
 
 <br />
 
-iOS 27 / macOS 27 SDK を含む Xcode のみでビルドできます（Flutter / Dart / Rust 不要）：
+iOS 26 / macOS 26 以降の SDK を含む Xcode のみでビルドでき、Flutter・Dart・Rust 環境は不要です：
 
 ```sh
 # 1. コアパッケージのテストを実行
 swift test --package-path Packages/PixAPCore
 
 # 2. iPhone / iPad 向けビルド
-xcodebuild -workspace ios/PixAP.xcworkspace -scheme PixAP \
+xcodebuild -project ios/PixAP.xcodeproj -scheme PixAP \
   -destination 'generic/platform=iOS' -configuration Release \
   CODE_SIGNING_ALLOWED=NO build
 
 # 3. Mac 向けビルド（Mac Catalyst）
-xcodebuild -workspace ios/PixAP.xcworkspace -scheme PixAPMac \
+xcodebuild -project ios/PixAP.xcodeproj -scheme PixAPMac \
   -destination 'platform=macOS,variant=Mac Catalyst' -configuration Release \
   CODE_SIGNING_ALLOWED=NO build
 ```
 
-未署名 IPA の公開ビルドと来歴証明ワークフローは [.github/workflows/build-ios.yml](.github/workflows/build-ios.yml) を、ローカル手順は [docs/build-workflows/build_ios.yml](docs/build-workflows/build_ios.yml) をご参照ください。
+未署名 IPA および macOS DMG の公開ビルドと来歴証明ワークフローは [.github/workflows/build-ios.yml](.github/workflows/build-ios.yml) を、ローカル手順は [docs/build-workflows/build_ios.yml](docs/build-workflows/build_ios.yml) をご参照ください。
 
 </details>
 

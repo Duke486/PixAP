@@ -188,7 +188,7 @@ Apple 기기를 위해 순수 Swift로 다듬은 앱입니다. 매일 작품을 
   <img src="docs/posters/v2-11-local-stats.jpg" alt="로컬 열람 통계" width="100%" />
 </p>
 
-- 기본값은 꺼져 있으며 켜도 모든 기록은 외부 전송 없이 기기에만 저장되고 Face ID로 보호됩니다.
+- 기본값은 꺼져 있으며 켜도 모든 기록은 외부 전송 없이 기기에만 저장되고, 기록 및 통계 잠금으로 보호할 수 있습니다.
 - 주·월·연별 열람 추이, 자주 보는 태그와 작가를 확인하고 다양한 테마의 공유 포스터를 만들 수 있습니다.
 
 ---
@@ -208,34 +208,32 @@ Apple 기기를 위해 순수 Swift로 다듬은 앱입니다. 매일 작품을 
 
 | 기기 | 요구 사양 | 설치 방법 |
 | :--- | :--- | :--- |
-| **iPhone / iPad** | **iOS / iPadOS 26** 이상 | [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest)에서 미서명 `PixAP-iOS.ipa`를 내려받아 개인 서명 도구로 설치 |
-| **Mac** | **macOS 27** 이상 | Xcode에서 `PixAPMac` 스킴을 직접 빌드하거나 Releases의 macOS 빌드를 이용 |
-
-iPhone 또는 iPad에서 SideStore를 사용 중이라면 [PixAP 소스 URL](https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/sidestore/sidestore.json)을 복사해 **Browse → Sources → +**에서 추가하세요. PixAP을 설치하고 안정 버전 업데이트를 받을 수 있습니다.
+| **iPhone / iPad** | **iOS / iPadOS 26** 이상 | [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest)에서 미서명 `PixAP-iOS.ipa`를 내려받아 개인 서명 도구로 설치하거나 위 소스 URL로 구독 |
+| **Mac** | **macOS 26** 이상 | [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest)에서 베타 이미지 `PixAP-macOS.dmg`를 내려받아 응용 프로그램 폴더로 끌어다 실행 |
 
 <details>
 <summary><b>🛠️ 개발자용: 소스에서 직접 빌드 (Xcode만 필요)</b></summary>
 
 <br />
 
-iOS 27 / macOS 27 SDK가 포함된 Xcode만 있으면 됩니다(Flutter / Dart / Rust 불필요):
+iOS 26 / macOS 26 이상 SDK가 포함된 Xcode만 있으면 되며, Flutter·Dart·Rust 환경은 필요하지 않습니다:
 
 ```sh
 # 1. 코어 단위 테스트 실행
 swift test --package-path Packages/PixAPCore
 
 # 2. iPhone / iPad 빌드
-xcodebuild -workspace ios/PixAP.xcworkspace -scheme PixAP \
+xcodebuild -project ios/PixAP.xcodeproj -scheme PixAP \
   -destination 'generic/platform=iOS' -configuration Release \
   CODE_SIGNING_ALLOWED=NO build
 
 # 3. Mac 빌드 (Mac Catalyst)
-xcodebuild -workspace ios/PixAP.xcworkspace -scheme PixAPMac \
+xcodebuild -project ios/PixAP.xcodeproj -scheme PixAPMac \
   -destination 'platform=macOS,variant=Mac Catalyst' -configuration Release \
   CODE_SIGNING_ALLOWED=NO build
 ```
 
-미서명 IPA 공개 빌드 및 출처 증명 워크플로는 [.github/workflows/build-ios.yml](.github/workflows/build-ios.yml)(로컬 참고용은 [docs/build-workflows/build_ios.yml](docs/build-workflows/build_ios.yml))을 참고하세요.
+미서명 IPA 및 macOS DMG 공개 빌드와 출처 증명 워크플로는 [.github/workflows/build-ios.yml](.github/workflows/build-ios.yml)을, 로컬 참고 스크립트는 [docs/build-workflows/build_ios.yml](docs/build-workflows/build_ios.yml)을 참고하세요.
 
 </details>
 

@@ -188,7 +188,7 @@ PixAP 完全使用 Swift 原生编写，专为 Apple 设备打磨，追求轻快
   <img src="docs/posters/v2-11-local-stats.jpg" alt="本地浏览统计" width="100%" />
 </p>
 
-- 默认关闭，开启后所有记录只留在你的设备里，不上传，有数据时自动加屏锁保护。
+- 默认关闭，开启后所有记录只留在你的设备里，不上传，并可配合历史与统计锁进行隐私保护。
 - 按周、月、年查看浏览趋势、最爱标签与常看画师，还能生成多款配色的分享海报。
 
 ---
@@ -208,34 +208,32 @@ PixAP 完全使用 Swift 原生编写，专为 Apple 设备打磨，追求轻快
 
 | 设备 | 系统要求 | 获取与安装 |
 | :--- | :--- | :--- |
-| **iPhone / iPad** | **iOS / iPadOS 26** 及以上 | 前往 [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest) 下载 `PixAP-iOS.ipa`（未签名安装包），使用自己的签名工具安装 |
-| **Mac** | **macOS 27** 及以上 | 在 Xcode 中直接编译运行 `PixAPMac` 目标（或下载 Releases 提供的安装包） |
-
-如果已在 iPhone 或 iPad 上安装 SideStore，请复制 [PixAP 源地址](https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/sidestore/sidestore.json)，在 SideStore 的 **浏览 → 源 → +** 中添加，即可安装 PixAP 并接收稳定版更新。
+| **iPhone / iPad** | **iOS / iPadOS 26** 及以上 | 前往 [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest) 下载未签名安装包 `PixAP-iOS.ipa` 并自行签名安装，或使用上方源地址订阅更新 |
+| **Mac** | **macOS 26** 及以上 | 前往 [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest) 下载测试版镜像 `PixAP-macOS.dmg`，拖入应用程序文件夹即可使用 |
 
 <details>
 <summary><b>🛠️ 开发者：从源码编译（仅需 Xcode）</b></summary>
 
 <br />
 
-确保已安装包含 iOS 27 / macOS 27 SDK 的 Xcode，无需配置 Flutter / Dart / Rust 环境：
+确保已安装包含 iOS 26 / macOS 26 及以上 SDK 的 Xcode，无需配置 Flutter / Dart / Rust 环境：
 
 ```sh
 # 1. 运行核心单元测试
 swift test --package-path Packages/PixAPCore
 
 # 2. 编译 iPhone / iPad 版本
-xcodebuild -workspace ios/PixAP.xcworkspace -scheme PixAP \
+xcodebuild -project ios/PixAP.xcodeproj -scheme PixAP \
   -destination 'generic/platform=iOS' -configuration Release \
   CODE_SIGNING_ALLOWED=NO build
 
 # 3. 编译 Mac 版本（Mac Catalyst）
-xcodebuild -workspace ios/PixAP.xcworkspace -scheme PixAPMac \
+xcodebuild -project ios/PixAP.xcodeproj -scheme PixAPMac \
   -destination 'platform=macOS,variant=Mac Catalyst' -configuration Release \
   CODE_SIGNING_ALLOWED=NO build
 ```
 
-未签名 IPA 公开编译与构建溯源流程见 [.github/workflows/build-ios.yml](.github/workflows/build-ios.yml)（本地参考脚本见 [docs/build-workflows/build_ios.yml](docs/build-workflows/build_ios.yml)）。
+未签名 IPA 与 macOS DMG 的公开编译与构建溯源流程见 [.github/workflows/build-ios.yml](.github/workflows/build-ios.yml)，本地参考脚本见 [docs/build-workflows/build_ios.yml](docs/build-workflows/build_ios.yml)。
 
 </details>
 
