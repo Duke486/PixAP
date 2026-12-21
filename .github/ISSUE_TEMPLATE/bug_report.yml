@@ -1,0 +1,51 @@
+name: 问题反馈 / Bug Report
+description: 反馈使用中遇到的异常或故障 / Report a bug or unexpected behavior
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        👋 感谢你使用 PixAP 并花时间反馈问题！你的每一次提交都在帮助 PixAP 变得更稳定、更好用。
+
+        Thank you for using PixAP and taking the time to report an issue! Every report helps make PixAP more reliable and smoother for everyone.
+
+  - type: dropdown
+    id: device
+    attributes:
+      label: 设备类型 / Device
+      options:
+        - iPhone
+        - iPad
+        - Mac (macOS)
+        - 多设备 / Multiple devices
+    validations:
+      required: true
+
+  - type: dropdown
+    id: latest_version
+    attributes:
+      label: 是否为最新版本 / Latest Version
+      description: 请确认是否已升级至最新版本 / Please confirm whether you are using the latest release.
+      options:
+        - 是，已更新至最新版本 / Yes, latest release
+        - 否，当前为旧版本 / No, older version
+        - 不确定 / Not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述与复现方式 / Description & Reproduction
+      description: 简述发生了什么以及如何触发。如有截图或录屏可直接粘贴，上传前请注意遮挡个人账号或不宜公开的画面。/ Describe what happened and how to reproduce it. Screenshots or recordings are welcome — please redact account info or unsuitable content before uploading.
+      placeholder: 例如：在某页面点击某按钮后出现闪退或显示异常… / e.g., Tapping X on Y screen causes...
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: acknowledgment
+    attributes:
+      label: 提交前确认 / Before Submitting
+      options:
+        - label: 开发者会认真对待每一个 issue，同时我理解这里不是许愿池。 / The developer takes every issue seriously, and I understand this is not a wishlist.
+          required: true

@@ -1,0 +1,51 @@
+name: 功能建议 / Feature Request
+description: 提出新功能或体验改进建议 / Suggest a new feature or UX improvement
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ✨ 感谢你使用 PixAP 并分享你的想法！欢迎随时畅所欲言，PixAP 里很多好用功能正是来自大家的灵感与建议。
+
+        Thank you for using PixAP and sharing your ideas! Many great features in PixAP start from community feedback—we'd love to hear your thoughts.
+
+  - type: dropdown
+    id: device
+    attributes:
+      label: 适用设备 / Device
+      options:
+        - 通用 / All devices
+        - iPhone
+        - iPad
+        - Mac (macOS)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: latest_version
+    attributes:
+      label: 是否为最新版本 / Latest Version
+      description: 该功能可能已在新版本中加入，建议先更新确认 / The feature may already be available in the latest release.
+      options:
+        - 是，已更新至最新版本 / Yes, latest release
+        - 否，当前为旧版本 / No, older version
+        - 不确定 / Not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 建议内容与使用场景 / Suggestion & Use Case
+      description: 说明希望增加或改进的功能，以及它想解决什么实际场景。/ Describe the feature or improvement and the use case it solves.
+      placeholder: 例如：希望在某场景下支持… / e.g., In scenario X, it would help to...
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: acknowledgment
+    attributes:
+      label: 提交前确认 / Before Submitting
+      options:
+        - label: 开发者会认真对待每一个 issue，同时我理解这里不是许愿池。 / The developer takes every issue seriously, and I understand this is not a wishlist.
+          required: true
