@@ -99,13 +99,14 @@ public enum PixAPL10n {
         return nil
     }
 
+    // 用户决策：3.0 底部 4+1 主导航为「首页 / 榜单 / 动态 / 我的」+ 尾部独立「搜索」。
     public static func tabLabels(language: AppLanguage) -> [String] {
         [
             text("home", language: language),
-            text("rank", language: language),
-            text("quick_view", language: language),
+            text("tab_ranking", language: language, fallback: "榜单"),
+            text("tab_feed", language: language, fallback: "动态"),
             text("search", language: language),
-            text("more", language: language),
+            text("tab_me", language: language, fallback: "我的"),
         ]
     }
 

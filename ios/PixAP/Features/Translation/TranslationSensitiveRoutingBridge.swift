@@ -86,7 +86,7 @@ extension OpenAICompatibleClient {
                 onDelta(local)
                 return .earlyReturn(content: local, usage: .zero, usedAppleOffline: true)
             }
-            throw TranslationClientError.invalidConfiguration("当前设置不允许远程 AI 翻译受限内容")
+            throw TranslationClientError.invalidConfiguration("当前设置不允许远程 AI 翻译特定内容")
         case .secondaryNotConfigured:
             if config.appleNativeFallbackEnabled && config.hasInstalledAppleOfflinePack,
                let local = await AppleNativeTranslationEngine.shared.translateText(excerpt, targetLanguage: config.targetLanguage) {
@@ -145,7 +145,7 @@ extension OpenAICompatibleClient {
         case .useSecondary(let secondary):
             return config.applying(provider: secondary)
         case .blockedByPolicy:
-            throw TranslationClientError.invalidConfiguration("当前设置不允许远程 AI 翻译受限内容")
+            throw TranslationClientError.invalidConfiguration("当前设置不允许远程 AI 翻译特定内容")
         case .secondaryNotConfigured:
             throw TranslationClientError.invalidConfiguration("未完整配置独立 AI 服务商")
         }

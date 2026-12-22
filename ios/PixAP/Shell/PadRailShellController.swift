@@ -26,8 +26,9 @@ private final class NativeLiquidGlassRailView: UIView {
         }
     }
 
-    private let symbols = ["house", "chart.bar", "heart", "magnifyingglass", "ellipsis"]
-    private let filledSymbols = ["house.fill", "chart.bar.fill", "heart.fill", "magnifyingglass", "ellipsis"]
+    // 用户决策：3.0 悬浮侧边栏与 iPhone 底部 4+1 主导航保持一致（首页 / 榜单 / 动态 / 搜索 / 我的）。
+    private let symbols = ["house", "chart.bar", "safari", "magnifyingglass", "person.crop.circle"]
+    private let filledSymbols = ["house.fill", "chart.bar.fill", "safari.fill", "magnifyingglass", "person.crop.circle.fill"]
 
     private static let railWidth: CGFloat = 58
     private static let itemHeight: CGFloat = 50

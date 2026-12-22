@@ -43,6 +43,18 @@ struct OpenSourceLicensesView: View {
                 urlString: "https://github.com/Notsfsssf/pixez-flutter/blob/master/LICENSE",
                 fullTextProvider: { OpenSourceLicenseCatalog.gplV3FullText() }
             ),
+            OpenSourceLicenseEntry(
+                id: "resource-han-rounded",
+                name: "Resource Han Rounded",
+                licenseName: "SIL OFL 1.1",
+                role: model.l10n(
+                    "about_licenses_font_role",
+                    fallback: "顶部分页圆体字轻量子集（Cyano Hao / 思源柔黑）"
+                ),
+                symbol: "textformat",
+                urlString: "https://github.com/CyanoHao/Resource-Han-Rounded",
+                fullTextProvider: { OpenSourceLicenseCatalog.resourceHanRoundedOFL11Text }
+            ),
         ]
     }
 

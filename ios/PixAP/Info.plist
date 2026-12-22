@@ -59,6 +59,10 @@
 	<string>Allow PixAP to save artworks and posters to your Photos library.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Allow PixAP to access your Photos library to save artworks, organize albums, and choose images for reverse image search.</string>
+	<key>UIAppFonts</key>
+	<array>
+		<string>PixAPRoundedTabs-Bold.ttf</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

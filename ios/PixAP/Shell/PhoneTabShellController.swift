@@ -73,7 +73,8 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
         mode = .tabBar
         tabBarMinimizeBehavior = .automatic
 
-        let symbols = ["house", "chart.bar", "heart", "magnifyingglass", "ellipsis"]
+        // 用户决策：3.0 底部 4+1 主导航图标与标签统一为「首页 / 榜单 / 动态 / 我的」+ 独立尾部「搜索」。
+        let symbols = ["house", "chart.bar", "safari", "magnifyingglass", "person.crop.circle"]
         let labels = PixAPL10n.tabLabels(language: PixAPRuntime.shared.settings.language)
 
         // Genuinely lazy viewControllerProvider per tab so cold launch constructs ONLY
