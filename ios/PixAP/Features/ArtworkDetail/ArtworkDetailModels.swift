@@ -10,6 +10,7 @@ struct ArtworkDetailPayload: Codable, Hashable, Sendable {
         let lowPreviewUrl: String?
         let previewPath: String?
         let previewUrl: String?
+        let canonicalPreviewUrl: String?
         let originalPath: String?
         let originalUrl: String?
         let width: Int
@@ -20,6 +21,7 @@ struct ArtworkDetailPayload: Codable, Hashable, Sendable {
             lowPreviewUrl: String? = nil,
             previewPath: String?,
             previewUrl: String?,
+            canonicalPreviewUrl: String? = nil,
             originalPath: String?,
             originalUrl: String?,
             width: Int,
@@ -29,6 +31,7 @@ struct ArtworkDetailPayload: Codable, Hashable, Sendable {
             self.lowPreviewUrl = lowPreviewUrl
             self.previewPath = previewPath
             self.previewUrl = previewUrl
+            self.canonicalPreviewUrl = canonicalPreviewUrl
             self.originalPath = originalPath
             self.originalUrl = originalUrl
             self.width = width

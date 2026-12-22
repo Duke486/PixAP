@@ -26,6 +26,8 @@ final class FeedArtistAvatarStripView: UIView, UICollectionViewDataSource, UICol
     private var items: [StripItem] = [.allFeed, .allFollowing]
     private var selectedArtistId: Int?
     private var language: AppLanguage = PixAPRuntime.shared.settings.language
+    private var activeCrossfadeSnapshot: UIView?
+    private var crossfadeGen: UInt64 = 0
 
     var onSelectAllFeed: (() -> Void)?
     var onSelectArtist: ((CachedFeedArtist) -> Void)?
@@ -79,20 +81,47 @@ final class FeedArtistAvatarStripView: UIView, UICollectionViewDataSource, UICol
         let selectionChanged = self.selectedArtistId != selectedArtistId
         let hadPopulatedItems = items.count > 2
         self.selectedArtistId = selectedArtistId
-        if listChanged || selectionChanged {
+        guard listChanged || selectionChanged else { return }
+
+        // 用户决策：动态页顶部画师头像条因切换作品类型或筛选器发生列表变化时，采用淡入淡出平滑过渡。
+        if animated && listChanged && hadPopulatedItems && window != nil && !UIAccessibility.isReduceMotionEnabled {
+            activeCrossfadeSnapshot?.layer.removeAllAnimations()
+            activeCrossfadeSnapshot?.removeFromSuperview()
+            activeCrossfadeSnapshot = nil
+            collectionView.layer.removeAllAnimations()
+            collectionView.alpha = 1
+            let snapshot = collectionView.snapshotView(afterScreenUpdates: false)
+
             items = nextItems
-            // 用户决策：动态页顶部画师头像条因切换作品类型或筛选器发生列表变化时，采用淡入淡出平滑过渡。
-            if animated && listChanged && hadPopulatedItems && window != nil && !UIAccessibility.isReduceMotionEnabled {
-                UIView.transition(
-                    with: collectionView,
-                    duration: 0.24,
-                    options: [.transitionCrossDissolve, .allowUserInteraction, .beginFromCurrentState]
+            collectionView.reloadData()
+            collectionView.layoutIfNeeded()
+
+            if let snapshot {
+                snapshot.frame = collectionView.frame
+                snapshot.isUserInteractionEnabled = false
+                addSubview(snapshot)
+                activeCrossfadeSnapshot = snapshot
+                crossfadeGen &+= 1
+                let gen = crossfadeGen
+                collectionView.alpha = 0
+                UIView.animate(
+                    withDuration: 0.28,
+                    delay: 0,
+                    options: [.curveEaseInOut, .allowUserInteraction, .beginFromCurrentState]
                 ) {
-                    self.collectionView.reloadData()
+                    snapshot.alpha = 0
+                    self.collectionView.alpha = 1
+                } completion: { [weak self] _ in
+                    snapshot.removeFromSuperview()
+                    if let self, self.crossfadeGen == gen {
+                        self.activeCrossfadeSnapshot = nil
+                        self.collectionView.alpha = 1
+                    }
                 }
-            } else {
-                collectionView.reloadData()
             }
+        } else {
+            items = nextItems
+            collectionView.reloadData()
         }
     }
 
@@ -179,6 +208,7 @@ final class FeedArtistAvatarStripView: UIView, UICollectionViewDataSource, UICol
 final class FeedArtistAvatarStripCollectionCell: UICollectionViewCell {
     static let reuseID = "FeedArtistAvatarStripCollectionCell"
     let stripView = FeedArtistAvatarStripView()
+    private weak var hostedExternalStrip: FeedArtistAvatarStripView?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -196,6 +226,23 @@ final class FeedArtistAvatarStripCollectionCell: UICollectionViewCell {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// Hosts a persistent controller-owned `FeedArtistAvatarStripView` so outer `reloadData()`
+    /// never destroys or cancels in-flight avatar cross-fade transitions.
+    func host(_ externalStrip: FeedArtistAvatarStripView) {
+        stripView.isHidden = true
+        guard hostedExternalStrip !== externalStrip || externalStrip.superview !== contentView else { return }
+        hostedExternalStrip = externalStrip
+        externalStrip.removeFromSuperview()
+        externalStrip.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(externalStrip)
+        NSLayoutConstraint.activate([
+            externalStrip.topAnchor.constraint(equalTo: contentView.topAnchor),
+            externalStrip.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            externalStrip.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            externalStrip.heightAnchor.constraint(equalToConstant: FeedArtistAvatarStripView.preferredHeight),
+        ])
+    }
 }
 
 private final class AvatarStripCell: UICollectionViewCell {

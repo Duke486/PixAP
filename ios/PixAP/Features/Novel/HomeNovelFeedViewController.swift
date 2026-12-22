@@ -43,8 +43,16 @@ final class HomeNovelFeedViewController: UIViewController {
     private var pendingRefetch = false
     private var hasLoadedContinueSession = false
     private var hasPendingContinueRefresh = false
+    private var isViewCurrentlyVisible = false
     private var pendingContinueReorderTask: Task<Void, Never>?
     private var lastScrollOffsetPastTop: CGFloat = 0
+
+    private var isCoveringModalPresented: Bool {
+        presentedViewController != nil
+            || navigationController?.presentedViewController != nil
+            || tabBarController?.presentedViewController != nil
+            || view.window?.rootViewController?.presentedViewController != nil
+    }
 
     var railInset: CGFloat = 0 {
         didSet {
@@ -93,6 +101,7 @@ final class HomeNovelFeedViewController: UIViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        isViewCurrentlyVisible = true
         if hasPendingContinueRefresh {
             scheduleDelayedContinueReadingReorder()
         }
@@ -100,10 +109,11 @@ final class HomeNovelFeedViewController: UIViewController {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        isViewCurrentlyVisible = false
         pendingContinueReorderTask?.cancel()
         pendingContinueReorderTask = nil
         // Avoid mutating `@Published` state during `.zoom` modal presentation (causes SwiftUI relayout frame drops).
-        if presentedViewController == nil && transitionCoordinator == nil {
+        if !isCoveringModalPresented && transitionCoordinator == nil {
             pauseBackgroundLoading()
         }
     }
@@ -205,7 +215,7 @@ final class HomeNovelFeedViewController: UIViewController {
     }
 
     private func applyInsets() {
-        guard isViewLoaded, transitionCoordinator == nil, presentedViewController == nil else { return }
+        guard isViewLoaded, transitionCoordinator == nil, !isCoveringModalPresented else { return }
         let safe = view.safeAreaInsets
         let additional = additionalSafeAreaInsets.left
         let systemLeft = max(0, safe.left - additional)
@@ -286,8 +296,9 @@ final class HomeNovelFeedViewController: UIViewController {
         pendingContinueReorderTask?.cancel()
         pendingContinueReorderTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 380_000_000)
-            guard !Task.isCancelled, let self, self.isViewLoaded, self.view.window != nil,
-                  self.presentedViewController == nil, self.transitionCoordinator == nil else { return }
+            guard !Task.isCancelled, let self, self.isViewLoaded, self.isViewCurrentlyVisible,
+                  self.view.window != nil, !self.isCoveringModalPresented,
+                  self.transitionCoordinator == nil else { return }
             self.hasPendingContinueRefresh = false
             self.reloadContinueReading(preserveSessionOrder: false, animated: true)
         }

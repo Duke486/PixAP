@@ -90,19 +90,13 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                         let existing = Set(self.artworks.map(\.id))
                         self.artworks.append(contentsOf: mapped.filter { !existing.contains($0.id) })
                     }
+                    var shouldCrossfadeAvatars = false
                     if artistFilter == nil {
                         self.illustArtists = PixAPRuntime.shared.feedArtistCacheStore.resolvedAvatars(
                             liveFeedArtists: liveArtists, scopeKey: scopeKey, media: .illustManga, limit: limit
                         )
-                        if let stripCell = self.illustCollectionView.cellForItem(
-                            at: IndexPath(item: 0, section: IllustSection.avatarStrip.rawValue)
-                        ) as? FeedArtistAvatarStripCollectionCell {
-                            stripCell.stripView.configure(
-                                artists: self.illustArtists,
-                                selectedArtistId: self.selectedIllustArtist?.userId,
-                                language: PixAPRuntime.shared.settings.language
-                            )
-                        }
+                        self.illustArtistsByFilter[filter] = self.illustArtists
+                        shouldCrossfadeAvatars = true
                         if reset && !self.artworks.isEmpty {
                             NativeFeedDiskCache.save(
                                 FeedDiskSnapshot(artworks: Array(self.artworks.prefix(40))),
@@ -112,6 +106,15 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                     }
                     self.waterfallLayout.invalidateLayout()
                     self.illustCollectionView.reloadData()
+                    self.illustCollectionView.layoutIfNeeded()
+                    if shouldCrossfadeAvatars {
+                        self.illustAvatarStrip.configure(
+                            artists: self.illustArtists,
+                            selectedArtistId: self.selectedIllustArtist?.userId,
+                            language: PixAPRuntime.shared.settings.language,
+                            animated: true
+                        )
+                    }
                     self.activePager?.updateItems(self.artworks)
                     self.updateEmptyState()
                 }
@@ -185,11 +188,13 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                         self.novelArtists = PixAPRuntime.shared.feedArtistCacheStore.resolvedAvatars(
                             liveFeedArtists: liveArtists, scopeKey: scopeKey, media: .novel, limit: limit
                         )
+                        self.novelArtistsByFilter[filter] = self.novelArtists
                     }
                     self.novelAvatarStrip.configure(
                         artists: self.novelArtists,
                         selectedArtistId: self.selectedNovelArtist?.userId,
-                        language: PixAPRuntime.shared.settings.language
+                        language: PixAPRuntime.shared.settings.language,
+                        animated: true
                     )
                     self.updateEmptyState()
                 }
@@ -407,21 +412,27 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
     func bindAvatarStripCallbacks(_ strip: FeedArtistAvatarStripView, media: FeedAvatarMediaKind) {
         strip.onSelectAllFeed = { [weak self] in
             guard let self else { return }
+            let lang = PixAPRuntime.shared.settings.language
             if media == .illustManga {
                 self.selectedIllustArtist = nil
+                self.illustAvatarStrip.configure(artists: self.illustArtists, selectedArtistId: nil, language: lang, animated: false)
                 self.fetchIllustFeed(reset: true)
             } else {
                 self.selectedNovelArtist = nil
+                self.novelAvatarStrip.configure(artists: self.novelArtists, selectedArtistId: nil, language: lang, animated: false)
                 self.fetchNovelFeed(reset: true)
             }
         }
         strip.onSelectArtist = { [weak self] artist in
             guard let self else { return }
+            let lang = PixAPRuntime.shared.settings.language
             if media == .illustManga {
                 self.selectedIllustArtist = artist
+                self.illustAvatarStrip.configure(artists: self.illustArtists, selectedArtistId: artist.userId, language: lang, animated: false)
                 self.fetchIllustFeed(reset: true)
             } else {
                 self.selectedNovelArtist = artist
+                self.novelAvatarStrip.configure(artists: self.novelArtists, selectedArtistId: artist.userId, language: lang, animated: false)
                 self.fetchNovelFeed(reset: true)
             }
         }
@@ -718,13 +729,8 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
             let cell = collectionView.dequeueReusableCell(
                 withReuseIdentifier: FeedArtistAvatarStripCollectionCell.reuseID, for: indexPath
             ) as! FeedArtistAvatarStripCollectionCell
-            cell.stripView.updateHorizontalInset(waterfallLayout.sectionInsets.left)
-            cell.stripView.configure(
-                artists: illustArtists,
-                selectedArtistId: selectedIllustArtist?.userId,
-                language: PixAPRuntime.shared.settings.language
-            )
-            bindAvatarStripCallbacks(cell.stripView, media: .illustManga)
+            cell.host(illustAvatarStrip)
+            illustAvatarStrip.updateHorizontalInset(waterfallLayout.sectionInsets.left)
             return cell
 
         case .artworks:

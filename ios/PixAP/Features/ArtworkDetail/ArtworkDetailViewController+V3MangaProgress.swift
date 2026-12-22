@@ -72,7 +72,22 @@ extension ArtworkDetailViewController {
 
         let rawPage = explicitPage ?? currentVisibleMediaPageIndex()
         let clampedPage = min(max(0, rawPage), totalPages - 1)
+        let coverCandidates: [String?] = [
+            detail.pages.first?.canonicalPreviewUrl,
+            detail.pages.first?.previewUrl,
+            detail.pages.first?.lowPreviewUrl,
+            detail.pages.first?.originalUrl,
+            initialCard.imageUrl,
+            initialCard.imagePath,
+            detail.pages.first?.previewPath,
+        ]
+        let canonicalCoverURL = coverCandidates.compactMap { $0 }.first { ref in
+            !ref.isEmpty && !ref.hasPrefix("/")
+        }
         if lastRecordedMangaProgressPage == clampedPage {
+            if let canonicalCoverURL {
+                rt.mangaContinueReadingStore.updateCoverURL(canonicalCoverURL, forIllustId: artworkID, liveScope: liveScope)
+            }
             return
         }
         lastRecordedMangaProgressPage = clampedPage
@@ -82,10 +97,7 @@ extension ArtworkDetailViewController {
         let isNsfw = detail.isNsfw || initialCard.effectiveIsR18 || isR18G
         let isSpoiler = initialCard.effectiveIsSpoiler || ArtworkCardItem.inferIsSpoiler(isSpoiler: false, tags: tagNames)
         let isAI = detail.isAI || initialCard.isAI
-        let coverURL = detail.pages.first?.previewUrl
-            ?? detail.pages.first?.previewPath
-            ?? initialCard.imageUrl
-            ?? initialCard.imagePath
+        let coverURL = canonicalCoverURL ?? coverCandidates.compactMap { $0 }.first(where: { !$0.isEmpty })
 
         let entry = MangaContinueReadingStore.Entry(
             illustId: artworkID,

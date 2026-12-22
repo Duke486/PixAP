@@ -222,6 +222,43 @@ public final class MangaContinueReadingStore: @unchecked Sendable {
         }
     }
 
+    /// Repairs a missing or stale local sandbox cover path with a canonical remote/demo URL
+    /// without altering `updatedAtMs` or disturbing card order.
+    public func updateCoverURL(
+        _ coverURL: String,
+        forIllustId illustId: Int,
+        liveScope: AuthSessionManager.ActiveAccountScopeSnapshot
+    ) {
+        let trimmed = coverURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard illustId > 0, !trimmed.isEmpty, !trimmed.hasPrefix("/"), liveScope.accountStoreReadable else { return }
+        let scopeKey = liveScope.scopeKey
+        lock.withLock {
+            var map = mapLocked(for: scopeKey)
+            guard let old = map[illustId], old.coverURL != trimmed else { return }
+            let repaired = Entry(
+                illustId: old.illustId,
+                seriesId: old.seriesId,
+                seriesTitle: old.seriesTitle,
+                title: old.title,
+                authorId: old.authorId,
+                authorName: old.authorName,
+                coverURL: trimmed,
+                pageIndex: old.pageIndex,
+                pageCount: old.pageCount,
+                isNsfw: old.isNsfw,
+                isR18G: old.isR18G,
+                isSpoiler: old.isSpoiler,
+                isAI: old.isAI,
+                tags: old.tags,
+                hasContentMetadata: old.hasContentMetadata,
+                updatedAtMs: old.updatedAtMs
+            )
+            map[illustId] = repaired
+            memoryByScope[scopeKey] = map
+            flushAsyncLocked(map: map, scopeKey: scopeKey)
+        }
+    }
+
     public func recentEntries(
         for scope: AuthSessionManager.ActiveAccountScopeSnapshot,
         limit: Int = 12

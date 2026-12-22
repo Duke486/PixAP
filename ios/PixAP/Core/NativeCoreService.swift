@@ -56,12 +56,9 @@ final class NativeCoreService: Sendable {
 
     func resolveLocalOrRemote(_ ref: String?, runtime rt: PixAPRuntime) -> (path: String?, url: String?) {
         guard let ref, !ref.isEmpty else { return (nil, nil) }
-        if DemoAssetBundle.extractIndex(from: ref) != nil || ref.hasPrefix("assets/") {
-            return (ref, nil)
-        }
-        if let cached = rt.imagePipeline.cachedFileURLIfPresent(for: ref) {
-            return (cached.path, nil)
-        }
+        if DemoAssetBundle.extractIndex(from: ref) != nil || ref.hasPrefix("assets/") { return (ref, nil) }
+        if ref.hasPrefix("/") { return FileManager.default.fileExists(atPath: ref) ? (ref, nil) : (nil, nil) }
+        if let cached = rt.imagePipeline.cachedFileURLIfPresent(for: ref) { return (cached.path, nil) }
         return (nil, ref)
     }
 
@@ -337,6 +334,7 @@ final class NativeCoreService: Sendable {
                 lowPreviewUrl: lowU,
                 previewPath: prevP,
                 previewUrl: prevU,
+                canonicalPreviewUrl: previewUrlStr,
                 originalPath: origP,
                 originalUrl: origU,
                 width: w,

@@ -2802,8 +2802,8 @@ final class PixAPStorageTests: XCTestCase {
         }
         XCTAssertEqual(PixAPL10n.text("min_bookmarks_filter_title", language: .zhCN), "最低收藏数（本地筛选）")
         XCTAssertEqual(PixAPL10n.text("min_bookmarks_filter_title", language: .zhTW), "最低收藏數（本機篩選）")
-        XCTAssertEqual(PixAPL10n.text("translation_endpoint_and_model", language: .zhCN), "服务与模型")
-        XCTAssertEqual(PixAPL10n.text("translation_endpoint_url", language: .zhCN), "服务地址")
+        XCTAssertEqual(PixAPL10n.text("translation_provider_endpoint_title", language: .zhCN), "API 服务商地址")
+        XCTAssertEqual(PixAPL10n.text("translation_fetch_models", language: .zhCN), "拉取")
 
         // 3) Missing-key fallback contract: ja / ko / enUS fall back to `.enUS` before `.zhCN`
         for language in AppLanguage.allCases {

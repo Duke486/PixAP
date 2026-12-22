@@ -86,6 +86,7 @@ final class UnifiedFeedViewController: UIViewController {
     private var lastScrollOffsetY: CGFloat = 0
 
     // Illust·Manga + Watchlist collection view
+    let illustAvatarStrip = FeedArtistAvatarStripView()
     let waterfallLayout = WaterfallLayout()
     lazy var illustCollectionView = UICollectionView(frame: .zero, collectionViewLayout: waterfallLayout)
     private var artworkPrefetcher: ArtworkFeedPrefetcher?
@@ -119,6 +120,8 @@ final class UnifiedFeedViewController: UIViewController {
     var selectedNovelArtist: CachedFeedArtist?
     var illustArtists: [CachedFeedArtist] = []
     var novelArtists: [CachedFeedArtist] = []
+    var illustArtistsByFilter: [RestrictFilter: [CachedFeedArtist]] = [:]
+    var novelArtistsByFilter: [RestrictFilter: [CachedFeedArtist]] = [:]
 
     enum WatchlistEpisodeLoadState {
         case idle
@@ -319,10 +322,20 @@ final class UnifiedFeedViewController: UIViewController {
         let store = PixAPRuntime.shared.feedArtistCacheStore
         illustArtists = store.resolvedAvatars(liveFeedArtists: [], scopeKey: scopeKey, media: .illustManga, limit: limit)
         novelArtists = store.resolvedAvatars(liveFeedArtists: [], scopeKey: scopeKey, media: .novel, limit: limit)
+        illustArtistsByFilter.removeAll()
+        novelArtistsByFilter.removeAll()
+        let lang = PixAPRuntime.shared.settings.language
+        illustAvatarStrip.configure(
+            artists: illustArtists,
+            selectedArtistId: selectedIllustArtist?.userId,
+            language: lang,
+            animated: false
+        )
         novelAvatarStrip.configure(
             artists: novelArtists,
             selectedArtistId: selectedNovelArtist?.userId,
-            language: PixAPRuntime.shared.settings.language
+            language: lang,
+            animated: false
         )
     }
 
@@ -336,6 +349,7 @@ final class UnifiedFeedViewController: UIViewController {
     // MARK: - Setup
 
     private func buildIllustCollectionView() {
+        bindAvatarStripCallbacks(illustAvatarStrip, media: .illustManga)
         waterfallLayout.delegate = self
         waterfallLayout.defaultColumns = max(1, config.columns)
         illustCollectionView.backgroundColor = .clear
@@ -662,6 +676,7 @@ final class UnifiedFeedViewController: UIViewController {
             waterfallLayout.sectionInsets = sec
             waterfallLayout.invalidateLayout()
         }
+        illustAvatarStrip.updateHorizontalInset(leadPad)
         novelAvatarStrip.updateHorizontalInset(leadPad)
     }
 
@@ -796,6 +811,15 @@ final class UnifiedFeedViewController: UIViewController {
             novelModel.novels = []
             novelModel.errorMessage = nil
             novelNextURL = nil
+            if let cached = novelArtistsByFilter[next] {
+                novelArtists = cached
+                novelAvatarStrip.configure(
+                    artists: novelArtists,
+                    selectedArtistId: nil,
+                    language: PixAPRuntime.shared.settings.language,
+                    animated: true
+                )
+            }
             fetchNovelFeed(reset: true)
         } else if selectedTab == .illustManga {
             guard next != illustFilter else { return }
@@ -805,6 +829,23 @@ final class UnifiedFeedViewController: UIViewController {
             artworkNextURL = nil
             restoreIllustDiskSnapshotIfAvailable()
             illustCollectionView.reloadData()
+            illustCollectionView.layoutIfNeeded()
+            if let cached = illustArtistsByFilter[next] {
+                illustArtists = cached
+                illustAvatarStrip.configure(
+                    artists: illustArtists,
+                    selectedArtistId: nil,
+                    language: PixAPRuntime.shared.settings.language,
+                    animated: true
+                )
+            } else {
+                illustAvatarStrip.configure(
+                    artists: illustArtists,
+                    selectedArtistId: nil,
+                    language: PixAPRuntime.shared.settings.language,
+                    animated: false
+                )
+            }
             fetchIllustFeed(reset: true)
         }
     }
