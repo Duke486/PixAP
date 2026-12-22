@@ -3,6 +3,7 @@ import Foundation
 // MARK: - AppSettingsStore 3.0 Extensions (Independent 3-Media Ranking, Bookmark Tag Filter, Sensitive AI Policy)
 
 public struct AppSettingsV3BackupFields: Codable, Equatable, Sendable {
+    public var illustRankingModeList: [String]?
     public var mangaRankingModeList: [String]?
     public var novelRankingModeList: [String]?
     public var bookmarkTagFilterEnabled: Bool?
@@ -15,6 +16,7 @@ public struct AppSettingsV3BackupFields: Codable, Equatable, Sendable {
     public var bookmarkTagIndexJSONBase64: String?
 
     public init(
+        illustRankingModeList: [String]? = nil,
         mangaRankingModeList: [String]? = nil,
         novelRankingModeList: [String]? = nil,
         bookmarkTagFilterEnabled: Bool? = nil,
@@ -26,6 +28,7 @@ public struct AppSettingsV3BackupFields: Codable, Equatable, Sendable {
         aiSecondaryModel: String? = nil,
         bookmarkTagIndexJSONBase64: String? = nil
     ) {
+        self.illustRankingModeList = illustRankingModeList
         self.mangaRankingModeList = mangaRankingModeList
         self.novelRankingModeList = novelRankingModeList
         self.bookmarkTagFilterEnabled = bookmarkTagFilterEnabled
@@ -84,8 +87,7 @@ extension AppSettingsStore {
 
     public var mangaRankingModeList: [String] {
         get {
-            let stored = defaults.stringArray(forKey: k("manga_mode_list")) ?? []
-            if !stored.isEmpty { return stored }
+            if let stored = defaults.stringArray(forKey: k("manga_mode_list")) { return stored }
             return isDemoMode ? Self.demoMangaRankingModeKeys : Self.allMangaRankingModeKeys
         }
         set {
@@ -97,8 +99,7 @@ extension AppSettingsStore {
 
     public var novelRankingModeList: [String] {
         get {
-            let stored = defaults.stringArray(forKey: k("novel_mode_list")) ?? []
-            if !stored.isEmpty { return stored }
+            if let stored = defaults.stringArray(forKey: k("novel_mode_list")) { return stored }
             return isDemoMode ? Self.demoNovelRankingModeKeys : Self.allNovelRankingModeKeys
         }
         set {
@@ -206,6 +207,7 @@ extension AppSettingsStore {
         // can never redirect a local Keychain API key to an untrusted host.
         let bmIdxB64 = try bookmarkTagIndexStore.map { try $0.exportJSON().base64EncodedString() }
         return AppSettingsV3BackupFields(
+            illustRankingModeList: illustRankingModeList,
             mangaRankingModeList: mangaRankingModeList,
             novelRankingModeList: novelRankingModeList,
             bookmarkTagFilterEnabled: bookmarkTagFilterEnabled,
@@ -224,8 +226,9 @@ extension AppSettingsStore {
         bookmarkTagIndexStore: LocalBookmarkTagIndexStore?
     ) throws {
         guard let v3 else { return }
-        if let mangaModes = v3.mangaRankingModeList, !mangaModes.isEmpty { mangaRankingModeList = mangaModes }
-        if let novelModes = v3.novelRankingModeList, !novelModes.isEmpty { novelRankingModeList = novelModes }
+        if let illustModes = v3.illustRankingModeList { illustRankingModeList = illustModes }
+        if let mangaModes = v3.mangaRankingModeList { mangaRankingModeList = mangaModes }
+        if let novelModes = v3.novelRankingModeList { novelRankingModeList = novelModes }
         if let bmTagFilter = v3.bookmarkTagFilterEnabled { bookmarkTagFilterEnabled = bmTagFilter }
         if let mangaContinue = v3.mangaContinueReadingEnabled { mangaContinueReadingEnabled = mangaContinue }
         if let macNewWin = v3.macOpenArtworkInNewWindow { macOpenArtworkInNewWindow = macNewWin }

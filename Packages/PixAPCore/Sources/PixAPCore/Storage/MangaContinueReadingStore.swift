@@ -12,10 +12,20 @@ public final class MangaContinueReadingStore: @unchecked Sendable {
         public let seriesId: Int?
         public let seriesTitle: String?
         public let title: String
+        public let authorId: Int
         public let authorName: String
         public let coverURL: String?
         public let pageIndex: Int
         public let pageCount: Int
+        public let isNsfw: Bool
+        public let isR18G: Bool
+        public let isSpoiler: Bool
+        public let isAI: Bool
+        public let tags: [String]
+        /// `true` when this entry carries authoritative content-filter metadata.
+        /// Legacy persisted records without this key decode as `false` so UI never renders
+        /// an unverified raw cover bypassing live content-filter rules.
+        public let hasContentMetadata: Bool
         public let updatedAtMs: Int64
 
         public var progress: Double {
@@ -23,26 +33,66 @@ public final class MangaContinueReadingStore: @unchecked Sendable {
             return min(max(Double(pageIndex + 1) / Double(pageCount), 0.0), 1.0)
         }
 
+        private enum CodingKeys: String, CodingKey {
+            case illustId, seriesId, seriesTitle, title, authorId, authorName, coverURL
+            case pageIndex, pageCount, isNsfw, isR18G, isSpoiler, isAI, tags
+            case hasContentMetadata, updatedAtMs
+        }
+
         public init(
             illustId: Int,
             seriesId: Int? = nil,
             seriesTitle: String? = nil,
             title: String,
+            authorId: Int = 0,
             authorName: String,
             coverURL: String? = nil,
             pageIndex: Int,
             pageCount: Int,
+            isNsfw: Bool = false,
+            isR18G: Bool = false,
+            isSpoiler: Bool = false,
+            isAI: Bool = false,
+            tags: [String] = [],
+            hasContentMetadata: Bool = true,
             updatedAtMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
         ) {
             self.illustId = illustId
             self.seriesId = seriesId
             self.seriesTitle = seriesTitle
             self.title = title
+            self.authorId = authorId
             self.authorName = authorName
             self.coverURL = coverURL
             self.pageIndex = max(0, pageIndex)
             self.pageCount = max(1, pageCount)
+            self.isNsfw = isNsfw
+            self.isR18G = isR18G
+            self.isSpoiler = isSpoiler
+            self.isAI = isAI
+            self.tags = tags
+            self.hasContentMetadata = hasContentMetadata
             self.updatedAtMs = updatedAtMs
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.illustId = try c.decode(Int.self, forKey: .illustId)
+            self.seriesId = try c.decodeIfPresent(Int.self, forKey: .seriesId)
+            self.seriesTitle = try c.decodeIfPresent(String.self, forKey: .seriesTitle)
+            self.title = try c.decode(String.self, forKey: .title)
+            self.authorId = try c.decodeIfPresent(Int.self, forKey: .authorId) ?? 0
+            self.authorName = try c.decode(String.self, forKey: .authorName)
+            self.coverURL = try c.decodeIfPresent(String.self, forKey: .coverURL)
+            self.pageIndex = max(0, try c.decode(Int.self, forKey: .pageIndex))
+            self.pageCount = max(1, try c.decode(Int.self, forKey: .pageCount))
+            self.isNsfw = try c.decodeIfPresent(Bool.self, forKey: .isNsfw) ?? false
+            self.isR18G = try c.decodeIfPresent(Bool.self, forKey: .isR18G) ?? false
+            self.isSpoiler = try c.decodeIfPresent(Bool.self, forKey: .isSpoiler) ?? false
+            self.isAI = try c.decodeIfPresent(Bool.self, forKey: .isAI) ?? false
+            self.tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
+            self.hasContentMetadata = try c.decodeIfPresent(Bool.self, forKey: .hasContentMetadata) ?? false
+            self.updatedAtMs = try c.decode(Int64.self, forKey: .updatedAtMs)
         }
     }
 

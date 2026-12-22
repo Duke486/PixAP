@@ -20,6 +20,7 @@ final class ArtworkPagerViewController: UIViewController,
     private var items: [ArtworkCardItem]
     private var currentIndex: Int
     private let nsfwMode: String
+    private var pendingInitialMangaPageIndex: Int
     private weak var zoomSource: ArtworkZoomSourceProviding?
 
     private let pageVC: UIPageViewController
@@ -135,11 +136,13 @@ final class ArtworkPagerViewController: UIViewController,
         items: [ArtworkCardItem],
         initialIndex: Int,
         nsfwMode: String,
-        zoomSource: ArtworkZoomSourceProviding?
+        zoomSource: ArtworkZoomSourceProviding?,
+        initialMangaPageIndex: Int = 0
     ) {
         self.items = items
         self.currentIndex = min(max(0, initialIndex), max(0, items.count - 1))
         self.nsfwMode = nsfwMode
+        self.pendingInitialMangaPageIndex = max(0, initialMangaPageIndex)
         self.zoomSource = zoomSource
         self.pageVC = UIPageViewController(
             transitionStyle: .scroll,
@@ -862,6 +865,10 @@ final class ArtworkPagerViewController: UIViewController,
         )
         detail.onMultiPageJumpGuideVisibilityChanged = { [weak self] _ in
             self?.syncPageScrollEnabled()
+        }
+        if index == currentIndex && pendingInitialMangaPageIndex > 0 {
+            detail.initialMangaPageIndex = pendingInitialMangaPageIndex
+            pendingInitialMangaPageIndex = 0
         }
         return detail
     }

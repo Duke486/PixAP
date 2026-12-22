@@ -101,3 +101,71 @@ public enum SecondaryTranslationKeychain {
         !loadAPIKey().isEmpty
     }
 }
+
+/// Mode-isolated in-memory + Keychain vault for the optional secondary AI provider API key.
+/// - Live mode lazily loads once from `SecondaryTranslationKeychain` (avoiding hot-path Keychain IPC)
+///   and writes through to Keychain on change.
+/// - DemoMode strictly reads/writes an isolated in-memory slot and NEVER touches or deletes the real Keychain.
+public final class SecondaryTranslationKeyVault: @unchecked Sendable {
+    public static let shared = SecondaryTranslationKeyVault()
+
+    private let lock = NSLock()
+    private let loadFromKeychain: () -> String
+    private let saveToKeychain: (String) -> Bool
+    private var liveLoaded = false
+    private var liveCachedKey = ""
+    private var demoCachedKey = ""
+
+    public init(
+        loadFromKeychain: @escaping () -> String = { SecondaryTranslationKeychain.loadAPIKey() },
+        saveToKeychain: @escaping (String) -> Bool = { SecondaryTranslationKeychain.save(apiKey: $0) }
+    ) {
+        self.loadFromKeychain = loadFromKeychain
+        self.saveToKeychain = saveToKeychain
+    }
+
+    public func load(isDemoMode: Bool) -> String {
+        lock.withLock {
+            if isDemoMode {
+                return demoCachedKey
+            }
+            if !liveLoaded {
+                liveCachedKey = loadFromKeychain()
+                liveLoaded = true
+            }
+            return liveCachedKey
+        }
+    }
+
+    @discardableResult
+    public func save(_ apiKey: String, isDemoMode: Bool) -> Bool {
+        let trimmed = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if isDemoMode {
+            lock.withLock {
+                demoCachedKey = trimmed
+            }
+            return true
+        }
+        let needsWrite: Bool = lock.withLock {
+            if liveLoaded && liveCachedKey == trimmed {
+                return false
+            }
+            return true
+        }
+        guard needsWrite else { return true }
+        let ok = saveToKeychain(trimmed)
+        if ok {
+            lock.withLock {
+                liveCachedKey = trimmed
+                liveLoaded = true
+            }
+        }
+        return ok
+    }
+
+    public func clearDemoKey() {
+        lock.withLock {
+            demoCachedKey = ""
+        }
+    }
+}

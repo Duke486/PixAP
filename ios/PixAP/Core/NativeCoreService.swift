@@ -352,7 +352,7 @@ final class NativeCoreService: Sendable {
                 ugoiraFrames = loadedFrames
             }
         }
-        silentlyIndexBookmarkedArtworkTags(workId: ill.id, tags: ill.tags, isBookmarked: ill.isBookmarked)
+        silentlyIndexBookmarkedArtworkTags(workId: ill.id, tags: ill.tags, isBookmarked: ill.isBookmarked, expectedScope: requestScope, runtime: rt)
         return ArtworkDetailPayload(
             id: ill.id,
             title: ill.title,
@@ -569,7 +569,7 @@ final class NativeCoreService: Sendable {
         let rt = self.runtime
         guard id > 0 else { return false }
         do {
-            try await rt.api.postUnlikeIllust(id: id, expectedScope: expectedScope); silentlyRemoveBookmarkIndex(workId: id)
+            try await rt.api.postUnlikeIllust(id: id, expectedScope: expectedScope); silentlyRemoveBookmarkIndex(workId: id, expectedScope: expectedScope, runtime: rt)
             return true
         } catch {
             return false
@@ -767,7 +767,7 @@ final class NativeCoreService: Sendable {
     @discardableResult
     func deleteHistoryItem(illustId: Int) -> Bool {
         do {
-            try runtime.historyStore.delete(illustId: illustId)
+            try runtime.historyStore.delete(illustId: illustId); removeMangaContinueReading(illustId: illustId)
             return true
         } catch {
             return false
@@ -775,7 +775,7 @@ final class NativeCoreService: Sendable {
     }
 
     func clearHistory() throws {
-        try runtime.historyStore.deleteAll()
+        try runtime.historyStore.deleteAll(); clearMangaContinueReading()
     }
 
     // MARK: - Reverse Image Search (SauceNAO / Ascii2D / Trace.moe)
@@ -891,7 +891,7 @@ final class NativeCoreService: Sendable {
         let effectiveScope = expectedScope ?? rt.auth.activeScopeSnapshot
         guard id > 0, rt.auth.activeScopeSnapshot.matchesActiveSession(effectiveScope), await rt.auth.isLoggedIn() else { return nil }
         do {
-            return try await rt.toggleBookmark(illustId: id, currentlyBookmarked: currentlyBookmarked, forcePrivate: forcePrivate, expectedScope: effectiveScope)
+            let confirmed = try await rt.toggleBookmark(illustId: id, currentlyBookmarked: currentlyBookmarked, forcePrivate: forcePrivate, expectedScope: effectiveScope); await silentlySyncBookmarkTagIndexAfterToggle(workId: id, bookmarked: confirmed, expectedScope: effectiveScope, runtime: rt); return confirmed
         } catch {
             return nil
         }

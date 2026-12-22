@@ -94,6 +94,19 @@ actor TranslationCacheStore {
             lock.unlock()
         }
 
+        func clearNegative() {
+            lock.lock()
+            var cursor = head
+            while let node = cursor {
+                cursor = node.next
+                if case .negative = node.value {
+                    removeNodeLocked(node)
+                    map.removeValue(forKey: node.key)
+                }
+            }
+            lock.unlock()
+        }
+
         var count: Int {
             lock.lock()
             defer { lock.unlock() }
@@ -458,6 +471,20 @@ actor TranslationCacheStore {
         openDatabaseIfNeeded()
         guard let db else { return }
         sqlite3_exec(db, "DELETE FROM translations; DELETE FROM negative_cache; PRAGMA incremental_vacuum(256);", nil, nil, nil)
+    }
+
+    /// Invalidates all negative refusal cache entries (both L1 and SQLite) when sensitive-content
+    /// routing policy or AI provider configuration changes, without discarding positive translations.
+    func clearNegativeEntries() {
+        if shouldBypassLiveDiskForDemoMode {
+            demoL1.clearNegative()
+            return
+        }
+        liveL1.clearNegative()
+        demoL1.clearNegative()
+        openDatabaseIfNeeded()
+        guard let db else { return }
+        sqlite3_exec(db, "DELETE FROM negative_cache;", nil, nil, nil)
     }
 
     /// Persists buffered LRU access timestamps (called when the app enters the background).

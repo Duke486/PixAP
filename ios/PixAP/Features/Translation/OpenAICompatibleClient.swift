@@ -26,6 +26,8 @@ struct TranslationUsageMetrics: Sendable {
 struct TranslationBatchResponse: Sendable {
     let translationsByID: [Int: String]
     let refusedIDs: Set<Int>
+    /// IDs skipped by local policy or unconfigured secondary provider (never persisted to negative cache).
+    let policyBlockedIDs: Set<Int>
     let usage: TranslationUsageMetrics
     /// IDs within `translationsByID` that were produced by Apple's on-device offline translation engine
     /// (either in offline-only mode or as an automatic fallback from Custom AI), so callers never
@@ -36,10 +38,12 @@ struct TranslationBatchResponse: Sendable {
         translationsByID: [Int: String],
         refusedIDs: Set<Int>,
         usage: TranslationUsageMetrics,
-        appleFallbackIDs: Set<Int> = []
+        appleFallbackIDs: Set<Int> = [],
+        policyBlockedIDs: Set<Int> = []
     ) {
         self.translationsByID = translationsByID
         self.refusedIDs = refusedIDs
+        self.policyBlockedIDs = policyBlockedIDs
         self.usage = usage
         self.appleFallbackIDs = appleFallbackIDs
     }

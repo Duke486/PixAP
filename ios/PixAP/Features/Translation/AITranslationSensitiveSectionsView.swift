@@ -12,6 +12,7 @@ struct AITranslationSensitiveSectionsView: View {
 
     @State private var showSecondaryProvider = false
     @State private var secondaryAPIKeyInput: String = ""
+    @State private var isHydratingSecondaryKey = false
     @State private var isTestingSecondary = false
     @State private var secondaryTestMessage: String?
     @State private var secondaryTestOK = false
@@ -98,6 +99,7 @@ struct AITranslationSensitiveSectionsView: View {
                                 .autocorrectionDisabled()
                                 .font(.callout.monospaced())
                                 .onChange(of: secondaryAPIKeyInput) { _, newValue in
+                                    guard !isHydratingSecondaryKey else { return }
                                     _ = settings.saveSecondaryAPIKey(newValue)
                                 }
                         }
@@ -138,9 +140,18 @@ struct AITranslationSensitiveSectionsView: View {
             }
         }
         .onAppear {
-            if secondaryAPIKeyInput.isEmpty {
-                secondaryAPIKeyInput = settings.loadSecondaryAPIKey()
-            }
+            hydrateSecondaryAPIKey()
+        }
+        .onChange(of: settings.isDemoMode) { _, _ in
+            hydrateSecondaryAPIKey()
+        }
+    }
+
+    private func hydrateSecondaryAPIKey() {
+        isHydratingSecondaryKey = true
+        secondaryAPIKeyInput = settings.loadSecondaryAPIKey()
+        DispatchQueue.main.async {
+            isHydratingSecondaryKey = false
         }
     }
 

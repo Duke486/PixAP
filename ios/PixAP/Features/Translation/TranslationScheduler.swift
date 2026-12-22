@@ -497,14 +497,10 @@ actor TranslationScheduler {
                             sub.completion(.translated(text: restored, fromCache: false))
                         }
                     }
+                } else if response.policyBlockedIDs.contains(idx) { for sub in currentSubs { sub.completion(.fallbackOriginal) }
                 } else if response.refusedIDs.contains(idx) {
                     if context.isR18 {
-                        await cache.storeNegative(
-                            key: item.cacheKey,
-                            reason: "r18_refused",
-                            ttl: TranslationCacheStore.r18NegativeTTL,
-                            persistToDisk: true
-                        )
+                        await cache.storeNegative(key: item.cacheKey, reason: "r18_refused", ttl: TranslationCacheStore.r18NegativeTTL, persistToDisk: true)
                         for sub in currentSubs { sub.completion(.fallbackOriginal) }
                     } else if allowRetry && items.count > 1 {
                         if !currentSubs.isEmpty {

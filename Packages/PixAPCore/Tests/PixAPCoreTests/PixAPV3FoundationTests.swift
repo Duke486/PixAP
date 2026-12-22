@@ -379,4 +379,113 @@ final class PixAPV3FoundationTests: XCTestCase {
         let recArtists = try await runtime.api.getUserRecommended(nextURL: nil)
         XCTAssertFalse(recArtists.userPreviews.isEmpty)
     }
+
+    // MARK: - 6. Regression Tests (Codex Audit Fixes)
+
+    func testSecondaryAPIKeyVaultDemoModeNeverMutatesLiveKeychain() {
+        var backingKeychain = "sk-live-secret-123"
+        var keychainWriteCount = 0
+        let vault = SecondaryTranslationKeyVault(
+            loadFromKeychain: { backingKeychain },
+            saveToKeychain: { newValue in
+                keychainWriteCount += 1
+                backingKeychain = newValue
+                return true
+            }
+        )
+
+        XCTAssertEqual(vault.load(isDemoMode: false), "sk-live-secret-123")
+        XCTAssertEqual(vault.load(isDemoMode: true), "")
+
+        // Edit and clear inside DemoMode -> MUST NOT touch live Keychain!
+        XCTAssertTrue(vault.save("sk-demo-temp", isDemoMode: true))
+        XCTAssertEqual(vault.load(isDemoMode: true), "sk-demo-temp")
+        XCTAssertTrue(vault.save("", isDemoMode: true))
+        XCTAssertEqual(vault.load(isDemoMode: true), "")
+        XCTAssertEqual(keychainWriteCount, 0)
+        XCTAssertEqual(backingKeychain, "sk-live-secret-123")
+        XCTAssertEqual(vault.load(isDemoMode: false), "sk-live-secret-123")
+
+        // Live save still persists normally
+        XCTAssertTrue(vault.save("sk-live-updated", isDemoMode: false))
+        XCTAssertEqual(keychainWriteCount, 1)
+        XCTAssertEqual(backingKeychain, "sk-live-updated")
+    }
+
+    func testMangaContinueReadingMetadataPersistenceAndLegacyDecodeSafety() throws {
+        // Legacy persisted JSON without classification keys must decode with `hasContentMetadata == false`.
+        let legacyJSON = """
+        [{"illustId":999,"title":"Legacy Manga","authorName":"Author","pageIndex":3,"pageCount":16,"updatedAtMs":1000}]
+        """
+        let decodedLegacy = try JSONDecoder().decode([MangaContinueReadingStore.Entry].self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(decodedLegacy.count, 1)
+        XCTAssertFalse(decodedLegacy[0].hasContentMetadata)
+
+        // New records persist full content-filter classification metadata.
+        let defaults = makeIsolatedDefaults()
+        let store = MangaContinueReadingStore(defaults: defaults, keyPrefix: "test.manga.meta.")
+        let scope = AuthSessionManager.ActiveAccountScopeSnapshot(
+            isDemoMode: false, userId: "1001", accountCount: 1, accountStoreReadable: true, epoch: 1
+        )
+        let entry = MangaContinueReadingStore.Entry(
+            illustId: 12345,
+            seriesId: 77,
+            seriesTitle: "Test Series",
+            title: "Chapter 2",
+            authorId: 505,
+            authorName: "Artist",
+            coverURL: "https://i.pximg.net/test.jpg",
+            pageIndex: 4,
+            pageCount: 20,
+            isNsfw: true,
+            isR18G: false,
+            isSpoiler: true,
+            isAI: true,
+            tags: ["spoiler", "original"],
+            hasContentMetadata: true
+        )
+        XCTAssertTrue(store.record(entry, liveScope: scope))
+        let loaded = store.recentEntries(for: scope)
+        XCTAssertEqual(loaded.count, 1)
+        XCTAssertTrue(loaded[0].hasContentMetadata)
+        XCTAssertTrue(loaded[0].isNsfw)
+        XCTAssertTrue(loaded[0].isSpoiler)
+        XCTAssertTrue(loaded[0].isAI)
+        XCTAssertEqual(loaded[0].authorId, 505)
+        XCTAssertEqual(loaded[0].tags, ["spoiler", "original"])
+        XCTAssertEqual(loaded[0].pageIndex, 4)
+    }
+
+    func testRankingEmptySelectionPersistsAndRoundTripsInBackup() throws {
+        let dir = try makeTempDirectory()
+        let srcDefaults = makeIsolatedDefaults()
+        let dstDefaults = makeIsolatedDefaults()
+
+        let srcSettings = AppSettingsStore(defaults: srcDefaults, appGroupDefaults: nil, isDemoMode: false)
+        // Fresh unset keys return default lists
+        XCTAssertEqual(srcSettings.illustRankingModeList, AppSettingsStore.allRankingModeKeys)
+        XCTAssertEqual(srcSettings.mangaRankingModeList, AppSettingsStore.allMangaRankingModeKeys)
+        XCTAssertEqual(srcSettings.novelRankingModeList, AppSettingsStore.allNovelRankingModeKeys)
+
+        // Explicitly saving 0 items must persist `[]` instead of snapping back to defaults
+        srcSettings.illustRankingModeList = []
+        srcSettings.mangaRankingModeList = []
+        srcSettings.novelRankingModeList = []
+
+        let reloaded = AppSettingsStore(defaults: srcDefaults, appGroupDefaults: nil, isDemoMode: false)
+        XCTAssertEqual(reloaded.illustRankingModeList, [])
+        XCTAssertEqual(reloaded.mangaRankingModeList, [])
+        XCTAssertEqual(reloaded.novelRankingModeList, [])
+
+        // Full backup export -> import must preserve explicit 0-item selections
+        let tagStore = LocalBookmarkTagIndexStore(path: dir.appendingPathComponent("tags.sqlite3").path)
+        defer { tagStore.close() }
+
+        let backupData = try reloaded.exportFullBackupJSON(bookmarkTagIndexStore: tagStore)
+        let dstSettings = AppSettingsStore(defaults: dstDefaults, appGroupDefaults: nil, isDemoMode: false)
+        _ = try dstSettings.importFullBackupJSON(backupData, bookmarkTagIndexStore: tagStore)
+        XCTAssertEqual(dstSettings.illustRankingModeList, [])
+        XCTAssertEqual(dstSettings.mangaRankingModeList, [])
+        XCTAssertEqual(dstSettings.novelRankingModeList, [])
+    }
 }

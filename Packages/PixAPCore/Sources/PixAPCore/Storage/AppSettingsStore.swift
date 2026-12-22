@@ -1551,8 +1551,7 @@ public final class AppSettingsStore: @unchecked Sendable {
 
     public var rankingModeList: [String] {
         get {
-            let stored = defaults.stringArray(forKey: k("mode_list")) ?? []
-            if !stored.isEmpty { return stored }
+            if let stored = defaults.stringArray(forKey: k("mode_list")) { return stored }
             return isDemoMode ? Self.demoRankingModeKeys : Self.allRankingModeKeys
         }
         set {

@@ -40,9 +40,22 @@ final class HomeMangaTabViewController: UIViewController,
     private let emptyLabel = UILabel()
     private let errorStateView = NativeErrorStateView()
 
+    private enum ZoomOrigin {
+        case waterfall
+        case continueReading
+    }
+
+    private struct ContinueShelfRecord: Equatable {
+        let entry: MangaContinueReadingStore.Entry
+        let card: ArtworkCardItem
+    }
+
     private var mode: FeedMode = .recommended
     private var artworks: [ArtworkCardItem] = []
-    private var continueEntries: [MangaContinueReadingStore.Entry] = []
+    private var continueRecords: [ContinueShelfRecord] = []
+    private var activeZoomOrigin: ZoomOrigin = .waterfall
+    private var activeZoomInitialArtworkID: Int?
+    private weak var activeContinueZoomSourceView: UIView?
     private var nextURL: String?
     private var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
     private var isLoading = false
@@ -67,7 +80,7 @@ final class HomeMangaTabViewController: UIViewController,
 
     private var headerRows: [HeaderRow] {
         var rows: [HeaderRow] = []
-        if PixAPRuntime.shared.settings.mangaContinueReadingEnabled && !continueEntries.isEmpty {
+        if PixAPRuntime.shared.settings.mangaContinueReadingEnabled && !continueRecords.isEmpty {
             rows.append(.continueReading)
         }
         rows.append(.modeSwitcher)
@@ -162,6 +175,7 @@ final class HomeMangaTabViewController: UIViewController,
         nc.addObserver(self, selector: #selector(handleCoreChanged(_:)), name: .pixapSettingsDidChange, object: nil)
         nc.addObserver(self, selector: #selector(handleCoreChanged(_:)), name: .pixapMuteDidChange, object: nil)
         nc.addObserver(self, selector: #selector(handleCoreChanged(_:)), name: .pixapAccountDidChange, object: nil)
+        nc.addObserver(self, selector: #selector(handleContinueReadingChanged), name: .pixapMangaContinueReadingDidChange, object: nil)
         FeedBookmarkSyncTracker.observe(target: self, selector: #selector(handleBookmarkDidChange(_:)))
 
         reloadContinueReading()
@@ -245,14 +259,54 @@ final class HomeMangaTabViewController: UIViewController,
 
     private func reloadContinueReading() {
         let scope = PixAPRuntime.shared.auth.activeScopeSnapshot
-        let fresh = PixAPRuntime.shared.mangaContinueReadingStore.recentEntries(for: scope, limit: 10)
-        if fresh != continueEntries {
-            continueEntries = fresh
+        let raw = PixAPRuntime.shared.mangaContinueReadingStore.recentEntries(for: scope, limit: 12)
+        let core = NativeCoreService.shared
+        // P0-02: Never render raw covers for legacy entries lacking authoritative content-filter metadata,
+        // and re-evaluate live 4-dimension content-filter & mute rules before surfacing on the shelf.
+        let metadataVerified = raw.filter(\.hasContentMetadata)
+        let entryByID = Dictionary(uniqueKeysWithValues: metadataVerified.map { ($0.illustId, $0) })
+        let candidates: [ArtworkCardItem] = metadataVerified.map { entry in
+            let (p, u) = core.resolveLocalOrRemote(entry.coverURL)
+            return ArtworkCardItem(
+                id: entry.illustId,
+                title: entry.title,
+                authorName: entry.authorName,
+                authorId: entry.authorId,
+                imagePath: p,
+                imageUrl: u,
+                width: 800,
+                height: 1120,
+                pageCount: entry.pageCount,
+                isBookmarked: false,
+                isAI: entry.isAI,
+                isUgoira: false,
+                isMuted: false,
+                isNsfw: entry.isNsfw,
+                tags: entry.tags,
+                maskMode: nil,
+                totalBookmarks: nil,
+                isManga: true,
+                isR18G: entry.isR18G,
+                isSpoiler: entry.isSpoiler
+            )
+        }
+        let filteredCards = NativeFeedDiskCache.reapplyLiveContentFilter(to: candidates, allowAI: false)
+        let fresh: [ContinueShelfRecord] = filteredCards.compactMap { card in
+            guard let entry = entryByID[card.id] else { return nil }
+            return ContinueShelfRecord(entry: entry, card: card)
+        }
+        if fresh != continueRecords {
+            continueRecords = fresh
             if isViewLoaded {
                 waterfall.invalidateLayout()
                 collectionView.reloadData()
             }
         }
+    }
+
+    @objc private func handleContinueReadingChanged() {
+        guard isViewLoaded else { return }
+        reloadContinueReading()
     }
 
     @objc private func handleRefresh() {
@@ -438,17 +492,9 @@ final class HomeMangaTabViewController: UIViewController,
                     withReuseIdentifier: InfuseHorizontalShelfCollectionCell.reuseID, for: indexPath
                 ) as! InfuseHorizontalShelfCollectionCell
                 let lang = PixAPRuntime.shared.settings.language
-                let core = NativeCoreService.shared
-                let shelfItems: [InfuseShelfMediaItem] = continueEntries.map { entry in
-                    let (p, u) = core.resolveLocalOrRemote(entry.coverURL)
-                    let card = ArtworkCardItem(
-                        id: entry.illustId, title: entry.title, authorName: entry.authorName,
-                        authorId: 0, imagePath: p, imageUrl: u, width: 800, height: 1120,
-                        pageCount: entry.pageCount, isBookmarked: false, isAI: false,
-                        isUgoira: false, isMuted: false, isNsfw: false, tags: [], isManga: true
-                    )
-                    let caption = entry.seriesTitle?.isEmpty == false ? entry.seriesTitle : entry.title
-                    return .artwork(card, progress: entry.progress, caption: caption)
+                let shelfItems: [InfuseShelfMediaItem] = continueRecords.map { rec in
+                    let caption = rec.entry.seriesTitle?.isEmpty == false ? rec.entry.seriesTitle : rec.entry.title
+                    return .artwork(rec.card, progress: rec.entry.progress, caption: caption)
                 }
                 cell.shelfView.updateHorizontalInset(max(12, waterfall.sectionInsets.left))
                 cell.shelfView.configure(
@@ -461,13 +507,23 @@ final class HomeMangaTabViewController: UIViewController,
                     showAIBadge: config.showAIBadge,
                     hasMore: false
                 )
-                cell.shelfView.onSelectArtwork = { [weak self] art, _ in
+                cell.shelfView.onSelectArtwork = { [weak self, weak cell] art, _ in
                     guard let self else { return }
+                    let savedPage = self.continueRecords.first(where: { $0.entry.illustId == art.id })?.entry.pageIndex ?? 0
+                    self.activeZoomOrigin = .continueReading
+                    self.activeZoomInitialArtworkID = art.id
+                    self.activeContinueZoomSourceView = cell?.shelfView.sourceImageView(forArtworkID: art.id)
                     let pager = ArtworkPagerViewController(
                         items: [art], initialIndex: 0,
-                        nsfwMode: self.config.effectiveNsfwMode, zoomSource: self
+                        nsfwMode: self.config.effectiveNsfwMode, zoomSource: self,
+                        initialMangaPageIndex: savedPage
                     )
                     pager.modalPresentationStyle = .fullScreen
+                    let zoomOptions = pager.makeZoomOptions()
+                    pager.preferredTransition = .zoom(options: zoomOptions) { [weak self, weak pager] _ in
+                        guard let self, let pager else { return nil }
+                        return self.sourceImageView(forArtworkID: pager.currentArtworkID)
+                    }
                     self.activePager = pager
                     self.present(pager, animated: true)
                 }
@@ -517,25 +573,21 @@ final class HomeMangaTabViewController: UIViewController,
         guard Section(rawValue: indexPath.section) == .artworks,
               artworks.indices.contains(indexPath.item) else { return }
         let selected = artworks[indexPath.item]
+        activeZoomOrigin = .waterfall
+        activeZoomInitialArtworkID = selected.id
+        activeContinueZoomSourceView = nil
         let pager = ArtworkPagerViewController(
             items: artworks, initialIndex: indexPath.item,
             nsfwMode: config.effectiveNsfwMode, zoomSource: self
         )
         pager.modalPresentationStyle = .fullScreen
+        let zoomOptions = pager.makeZoomOptions()
+        pager.preferredTransition = .zoom(options: zoomOptions) { [weak self, weak pager] _ in
+            guard let self, let pager else { return nil }
+            return self.sourceImageView(forArtworkID: pager.currentArtworkID)
+        }
         activePager = pager
         present(pager, animated: true)
-        if selected.pageCount >= MangaContinueReadingStore.minimumStandalonePageCount {
-            let scope = PixAPRuntime.shared.auth.activeScopeSnapshot
-            PixAPRuntime.shared.mangaContinueReadingStore.record(
-                MangaContinueReadingStore.Entry(
-                    illustId: selected.id, seriesId: nil, seriesTitle: nil,
-                    title: selected.title, authorName: selected.authorName,
-                    coverURL: selected.imageUrl ?? selected.imagePath,
-                    pageIndex: 0, pageCount: selected.pageCount
-                ),
-                liveScope: scope
-            )
-        }
     }
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
@@ -575,17 +627,34 @@ final class HomeMangaTabViewController: UIViewController,
     // MARK: - ArtworkZoomSourceProviding
 
     func sourceImageView(forArtworkID id: Int) -> UIView? {
-        if let idx = artworks.firstIndex(where: { $0.id == id }),
-           let cell = collectionView.cellForItem(at: IndexPath(item: idx, section: Section.artworks.rawValue)) as? ArtworkGridCell {
-            return cell.transitionImageView
-        }
-        for cell in collectionView.visibleCells {
-            if let shelfCell = cell as? InfuseHorizontalShelfCollectionCell,
-               let target = shelfCell.shelfView.sourceImageView(forArtworkID: id) {
-                return target
+        func findInWaterfall() -> UIView? {
+            if let idx = artworks.firstIndex(where: { $0.id == id }),
+               let cell = collectionView.cellForItem(at: IndexPath(item: idx, section: Section.artworks.rawValue)) as? ArtworkGridCell {
+                return cell.transitionImageView
             }
+            return nil
         }
-        return nil
+        func findInContinueShelf() -> UIView? {
+            if id == activeZoomInitialArtworkID,
+               let direct = activeContinueZoomSourceView,
+               direct.window != nil {
+                return direct
+            }
+            for cell in collectionView.visibleCells {
+                if let shelfCell = cell as? InfuseHorizontalShelfCollectionCell,
+                   let target = shelfCell.shelfView.sourceImageView(forArtworkID: id) {
+                    return target
+                }
+            }
+            return nil
+        }
+
+        switch activeZoomOrigin {
+        case .continueReading:
+            return findInContinueShelf() ?? findInWaterfall()
+        case .waterfall:
+            return findInWaterfall() ?? findInContinueShelf()
+        }
     }
 
     func requestMoreArtworksForPager() {

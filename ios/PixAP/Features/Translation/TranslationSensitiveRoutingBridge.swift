@@ -4,12 +4,22 @@ import PixAPCore
 // MARK: - Translation Sensitive Policy Bridge (keeps monolithic Translation files under line ceilings)
 
 extension TranslationSettingsStore {
+    private func notifySensitiveRoutingDidChange() {
+        objectWillChange.send()
+        Task {
+            await TranslationCacheStore.shared.clearNegativeEntries()
+            await MainActor.run {
+                NotificationCenter.default.post(name: .pixapTranslationStateDidChange, object: nil)
+            }
+        }
+    }
+
     var allowSensitiveAI: Bool {
         get { PixAPRuntime.shared.settings.aiAllowSensitiveTranslation }
         set {
             guard newValue != PixAPRuntime.shared.settings.aiAllowSensitiveTranslation else { return }
             PixAPRuntime.shared.settings.aiAllowSensitiveTranslation = newValue
-            objectWillChange.send()
+            notifySensitiveRoutingDidChange()
         }
     }
 
@@ -18,7 +28,7 @@ extension TranslationSettingsStore {
         set {
             guard newValue != PixAPRuntime.shared.settings.aiRouteSensitiveToSecondary else { return }
             PixAPRuntime.shared.settings.aiRouteSensitiveToSecondary = newValue
-            objectWillChange.send()
+            notifySensitiveRoutingDidChange()
         }
     }
 
@@ -27,7 +37,7 @@ extension TranslationSettingsStore {
         set {
             guard newValue != PixAPRuntime.shared.settings.aiSecondaryBaseURL else { return }
             PixAPRuntime.shared.settings.aiSecondaryBaseURL = newValue
-            objectWillChange.send()
+            notifySensitiveRoutingDidChange()
         }
     }
 
@@ -36,7 +46,7 @@ extension TranslationSettingsStore {
         set {
             guard newValue != PixAPRuntime.shared.settings.aiSecondaryModel else { return }
             PixAPRuntime.shared.settings.aiSecondaryModel = newValue
-            objectWillChange.send()
+            notifySensitiveRoutingDidChange()
         }
     }
 
@@ -46,15 +56,16 @@ extension TranslationSettingsStore {
 
     @discardableResult
     func saveSecondaryAPIKey(_ key: String) -> Bool {
-        let ok = SecondaryTranslationKeychain.save(apiKey: key)
-        if ok {
-            objectWillChange.send()
+        let previous = loadSecondaryAPIKey()
+        let ok = SecondaryTranslationKeyVault.shared.save(key, isDemoMode: isDemoMode)
+        if ok && loadSecondaryAPIKey() != previous {
+            notifySensitiveRoutingDidChange()
         }
         return ok
     }
 
     func loadSecondaryAPIKey() -> String {
-        isDemoMode ? "" : SecondaryTranslationKeychain.loadAPIKey()
+        SecondaryTranslationKeyVault.shared.load(isDemoMode: isDemoMode)
     }
 }
 
@@ -128,8 +139,9 @@ extension OpenAICompatibleClient {
             return .earlyReturn(
                 TranslationBatchResponse(
                     translationsByID: [:],
-                    refusedIDs: Set(items.map(\.id)),
-                    usage: .zero
+                    refusedIDs: [],
+                    usage: .zero,
+                    policyBlockedIDs: Set(items.map(\.id))
                 )
             )
         }

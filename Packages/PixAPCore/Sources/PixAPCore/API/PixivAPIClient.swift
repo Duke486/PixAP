@@ -838,14 +838,11 @@ public actor PixivAPIClient {
         )
     }
 
-    public func getWatchlistManga(nextURL: String? = nil) async throws -> PixivWatchlistMangaResponse {
-        if settings.isDemoMode {
-            return await demo.watchlistManga()
-        }
-        if let nextURL, !nextURL.isEmpty {
-            return try await getNext(nextURL)
-        }
-        return try await getJSON(path: "/v1/watchlist/manga", query: [:])
+    public func getWatchlistManga(nextURL: String? = nil, expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil) async throws -> PixivWatchlistMangaResponse {
+        try verifyExpectedWriteScopeIfNeeded(expectedScope)
+        if settings.isDemoMode { return await demo.watchlistManga() }
+        if let nextURL, !nextURL.isEmpty { return try await getNext(nextURL, expectedScope: expectedScope) }
+        return try await getJSON(path: "/v1/watchlist/manga", query: [:], expectedScope: expectedScope)
     }
 
     public func toggleWatchlistManga(seriesId: Int, add: Bool) async throws {
@@ -908,11 +905,15 @@ public actor PixivAPIClient {
         return try await getJSON(path: "/v1/mute/list", query: [:])
     }
 
-    public func getNext<T: Decodable>(_ nextURLString: String, requiresAuth: Bool = true) async throws -> T {
+    public func getNext<T: Decodable>(
+        _ nextURLString: String,
+        requiresAuth: Bool = true,
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil
+    ) async throws -> T {
         guard let url = Self.validatedNextURL(nextURLString) else {
             throw PixAPTransportError.invalidURL(nextURLString)
         }
-        let data = try await sendAuthorized(method: "GET", url: url, body: nil, contentType: nil, requiresAuth: requiresAuth)
+        let data = try await sendAuthorized(method: "GET", url: url, body: nil, contentType: nil, requiresAuth: requiresAuth, expectedScope: expectedScope)
         return try decode(T.self, from: data)
     }
 
@@ -976,16 +977,23 @@ public actor PixivAPIClient {
         return try await getJSON(path: "/v1/novel/follow", query: ["restrict": restrict])
     }
 
-    public func getUserBookmarkNovels(userId: Int, restrict: String = "public", nextURL: String? = nil) async throws -> PixivNovelListResponse {
+    public func getUserBookmarkNovels(
+        userId: Int,
+        restrict: String = "public",
+        nextURL: String? = nil,
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil
+    ) async throws -> PixivNovelListResponse {
+        try verifyExpectedWriteScopeIfNeeded(expectedScope)
         if settings.isDemoMode {
             return await demo.bookmarkedNovels()
         }
         if let nextURL, !nextURL.isEmpty {
-            return try await getNext(nextURL)
+            return try await getNext(nextURL, expectedScope: expectedScope)
         }
         return try await getJSON(
             path: "/v1/user/bookmarks/novel",
-            query: ["user_id": String(userId), "restrict": restrict]
+            query: ["user_id": String(userId), "restrict": restrict],
+            expectedScope: expectedScope
         )
     }
 
@@ -1055,10 +1063,14 @@ public actor PixivAPIClient {
         return try await getJSON(path: "/v2/novel/series", query: ["series_id": String(seriesId)])
     }
 
-    public func getWatchlistNovel(nextURL: String? = nil) async throws -> PixivNovelWatchlistResponse {
+    public func getWatchlistNovel(
+        nextURL: String? = nil,
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil
+    ) async throws -> PixivNovelWatchlistResponse {
+        try verifyExpectedWriteScopeIfNeeded(expectedScope)
         if settings.isDemoMode { return await demo.novelWatchlist() }
-        if let nextURL, !nextURL.isEmpty { return try await getNext(nextURL) }
-        return try await getJSON(path: "/v1/watchlist/novel", query: [:])
+        if let nextURL, !nextURL.isEmpty { return try await getNext(nextURL, expectedScope: expectedScope) }
+        return try await getJSON(path: "/v1/watchlist/novel", query: [:], expectedScope: expectedScope)
     }
 
     private func verifyExpectedWriteScopeIfNeeded(_ expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot?) throws {
@@ -1109,10 +1121,11 @@ public actor PixivAPIClient {
         }
     }
 
-    public func getNovelMarkers(nextURL: String? = nil) async throws -> PixivNovelMarkersResponse {
+    public func getNovelMarkers(nextURL: String? = nil, expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil) async throws -> PixivNovelMarkersResponse {
+        try verifyExpectedWriteScopeIfNeeded(expectedScope)
         if settings.isDemoMode { return await demo.novelMarkers() }
-        if let nextURL, !nextURL.isEmpty { return try await getNext(nextURL) }
-        return try await getJSON(path: "/v2/novel/markers", query: [:])
+        if let nextURL, !nextURL.isEmpty { return try await getNext(nextURL, expectedScope: expectedScope) }
+        return try await getJSON(path: "/v2/novel/markers", query: [:], expectedScope: expectedScope)
     }
 
     public func addNovelMarker(
@@ -1170,13 +1183,18 @@ public actor PixivAPIClient {
 
     // MARK: - Core HTTP + Single-Flight Token Refresh Execution
 
-    func getJSON<T: Decodable>(path: String, query: [String: String], requiresAuth: Bool = true) async throws -> T {
+    func getJSON<T: Decodable>(
+        path: String,
+        query: [String: String],
+        requiresAuth: Bool = true,
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil
+    ) async throws -> T {
         guard var comps = URLComponents(string: Self.baseURL + path) else { throw PixAPTransportError.invalidURL(path) }
         if !query.isEmpty {
             comps.queryItems = query.sorted(by: { $0.key < $1.key }).map { URLQueryItem(name: $0.key, value: $0.value) }
         }
         guard let url = comps.url else { throw PixAPTransportError.invalidURL(path) }
-        let data = try await sendAuthorized(method: "GET", url: url, body: nil, contentType: nil, requiresAuth: requiresAuth)
+        let data = try await sendAuthorized(method: "GET", url: url, body: nil, contentType: nil, requiresAuth: requiresAuth, expectedScope: expectedScope)
         return try decode(T.self, from: data)
     }
 

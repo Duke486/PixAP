@@ -857,6 +857,7 @@ final class TranslationSettingsStore: ObservableObject {
         if latestDemo != isDemoMode {
             isDemoMode = latestDemo
             TranslationCacheStore.shared.handleModeDidChange()
+            SecondaryTranslationKeyVault.shared.clearDemoKey()
             reloadModeScopedValuesFromDefaults(demo: latestDemo)
             circuitBrokenMessage = nil
             changed = true

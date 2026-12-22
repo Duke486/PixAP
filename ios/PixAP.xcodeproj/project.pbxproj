@@ -243,6 +243,10 @@
 		B30200032700001300000001 /* AITranslationSensitiveSectionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B30200012700001300000001 /* AITranslationSensitiveSectionsView.swift */; };
 		B30200022700001400000001 /* NativeCoreService+V3BookmarkIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = B30200012700001400000001 /* NativeCoreService+V3BookmarkIndex.swift */; };
 		B30200032700001400000001 /* NativeCoreService+V3BookmarkIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = B30200012700001400000001 /* NativeCoreService+V3BookmarkIndex.swift */; };
+		B30200022700001500000001 /* UnifiedBookmarksViewController+Data.swift in Sources */ = {isa = PBXBuildFile; fileRef = B30200012700001500000001 /* UnifiedBookmarksViewController+Data.swift */; };
+		B30200032700001500000001 /* UnifiedBookmarksViewController+Data.swift in Sources */ = {isa = PBXBuildFile; fileRef = B30200012700001500000001 /* UnifiedBookmarksViewController+Data.swift */; };
+		B30200022700001600000001 /* ArtworkDetailViewController+V3MangaProgress.swift in Sources */ = {isa = PBXBuildFile; fileRef = B30200012700001600000001 /* ArtworkDetailViewController+V3MangaProgress.swift */; };
+		B30200032700001600000001 /* ArtworkDetailViewController+V3MangaProgress.swift in Sources */ = {isa = PBXBuildFile; fileRef = B30200012700001600000001 /* ArtworkDetailViewController+V3MangaProgress.swift */; };
 		B10B00022700000200000001 /* ShieldSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10B00012700000200000001 /* ShieldSettingsView.swift */; };
 		B10B00032700000200000001 /* ShieldSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10B00012700000200000001 /* ShieldSettingsView.swift */; };
 		B10B00022700000300000001 /* AppDataSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10B00012700000300000001 /* AppDataSettingsView.swift */; };
@@ -452,6 +456,8 @@
 		B30200012700001200000001 /* MeHeroCardAndTilesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MeHeroCardAndTilesView.swift; path = Features/Settings/MeHeroCardAndTilesView.swift; sourceTree = "<group>"; };
 		B30200012700001300000001 /* AITranslationSensitiveSectionsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AITranslationSensitiveSectionsView.swift; path = Features/Translation/AITranslationSensitiveSectionsView.swift; sourceTree = "<group>"; };
 		B30200012700001400000001 /* NativeCoreService+V3BookmarkIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NativeCoreService+V3BookmarkIndex.swift"; path = "Core/NativeCoreService+V3BookmarkIndex.swift"; sourceTree = "<group>"; };
+		B30200012700001500000001 /* UnifiedBookmarksViewController+Data.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "UnifiedBookmarksViewController+Data.swift"; path = "Features/QuickView/UnifiedBookmarksViewController+Data.swift"; sourceTree = "<group>"; };
+		B30200012700001600000001 /* ArtworkDetailViewController+V3MangaProgress.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ArtworkDetailViewController+V3MangaProgress.swift"; path = "Features/ArtworkDetail/ArtworkDetailViewController+V3MangaProgress.swift"; sourceTree = "<group>"; };
 		B10B00012700000200000001 /* ShieldSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ShieldSettingsView.swift; path = Features/Settings/ShieldSettingsView.swift; sourceTree = "<group>"; };
 		B10B00012700000300000001 /* AppDataSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDataSettingsView.swift; path = Features/Settings/AppDataSettingsView.swift; sourceTree = "<group>"; };
 		B10B00012700000400000001 /* AboutAndCreditsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AboutAndCreditsView.swift; path = Features/Settings/AboutAndCreditsView.swift; sourceTree = "<group>"; };
@@ -662,6 +668,8 @@
 				B30200012700001200000001 /* MeHeroCardAndTilesView.swift */,
 				B30200012700001300000001 /* AITranslationSensitiveSectionsView.swift */,
 				B30200012700001400000001 /* NativeCoreService+V3BookmarkIndex.swift */,
+				B30200012700001500000001 /* UnifiedBookmarksViewController+Data.swift */,
+				B30200012700001600000001 /* ArtworkDetailViewController+V3MangaProgress.swift */,
 				B10B00012700000200000001 /* ShieldSettingsView.swift */,
 				B10B00012700000300000001 /* AppDataSettingsView.swift */,
 				B10B00012700000400000001 /* AboutAndCreditsView.swift */,
@@ -975,6 +983,8 @@
 				B30200022700001200000001 /* MeHeroCardAndTilesView.swift in Sources */,
 				B30200022700001300000001 /* AITranslationSensitiveSectionsView.swift in Sources */,
 				B30200022700001400000001 /* NativeCoreService+V3BookmarkIndex.swift in Sources */,
+				B30200022700001500000001 /* UnifiedBookmarksViewController+Data.swift in Sources */,
+				B30200022700001600000001 /* ArtworkDetailViewController+V3MangaProgress.swift in Sources */,
 				B10B00022700000200000001 /* ShieldSettingsView.swift in Sources */,
 				B10B00022700000300000001 /* AppDataSettingsView.swift in Sources */,
 				B10B00022700000400000001 /* AboutAndCreditsView.swift in Sources */,
@@ -1126,6 +1136,8 @@
 				B30200032700001200000001 /* MeHeroCardAndTilesView.swift in Sources */,
 				B30200032700001300000001 /* AITranslationSensitiveSectionsView.swift in Sources */,
 				B30200032700001400000001 /* NativeCoreService+V3BookmarkIndex.swift in Sources */,
+				B30200032700001500000001 /* UnifiedBookmarksViewController+Data.swift in Sources */,
+				B30200032700001600000001 /* ArtworkDetailViewController+V3MangaProgress.swift in Sources */,
 				B10B00032700000200000001 /* ShieldSettingsView.swift in Sources */,
 				B10B00032700000300000001 /* AppDataSettingsView.swift in Sources */,
 				B10B00032700000400000001 /* AboutAndCreditsView.swift in Sources */,

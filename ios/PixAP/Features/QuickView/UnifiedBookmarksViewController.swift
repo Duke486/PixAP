@@ -7,8 +7,8 @@ import UIKit
 /// - `插画·漫画`: `公开 | 私密` `LiquidGlassSegmentedControl` + optional local tag filter strip
 ///   (only visible when `bookmarkTagFilterEnabled` is ON, powered by `LocalBookmarkTagIndexStore`),
 ///   plus full `WaterfallLayout` & `.zoom` 一镜到底.
-/// - `小说`: `公开 | 私密 | 书签` (`NovelCardRowView` + `NovelReaderViewController`).
-/// - `追更`: compact small-card list (`全部 | 漫画系列 | 小说系列`).
+/// - `小说`: `公开 | 私密 | 书签` (`NovelCardRowView` + `NovelReaderViewController`, full pagination & retry).
+/// - `追更`: compact small-card list (`全部 | 漫画系列 | 小说系列`, independent cursors & retry).
 // 用户决策：3.0 收藏页严格采用结构 1（插画·漫画 / 小说 / 追更）；小说含「公开 / 私密 / 书签」；追更以紧凑小卡形式展示；取消旧「收藏标签」，改为开启「使用标签筛选收藏」后按本机静默索引标签筛选。
 final class UnifiedBookmarksViewController: UIViewController,
     UICollectionViewDataSource,
@@ -23,60 +23,137 @@ final class UnifiedBookmarksViewController: UIViewController,
     }
 
     @MainActor
-    fileprivate final class BookmarksSwiftUIModel: ObservableObject {
+    final class BookmarksSwiftUIModel: ObservableObject {
         @Published var novels: [PixivNovel] = []
         @Published var markedNovels: [PixivMarkedNovel] = []
         @Published var isNovelMarkersMode = false
         @Published var isLoadingNovels = false
         @Published var hasMoreNovels = false
+        @Published var novelErrorMessage: String?
+
         @Published var mangaSeries: [PixivWatchlistMangaSeries] = []
         @Published var novelSeries: [PixivNovelWatchlistItem] = []
         @Published var watchlistFilter = 0 // 0=全部, 1=漫画系列, 2=小说系列
-        @Published var isLoadingWatchlist = false
+        @Published var isLoadingMangaWatchlist = false
+        @Published var isLoadingNovelWatchlist = false
+        @Published var hasMoreMangaWatchlist = false
+        @Published var hasMoreNovelWatchlist = false
+        @Published var mangaWatchlistError: String?
+        @Published var novelWatchlistError: String?
         @Published var revision: Int = 0
+
+        var isLoadingAnyWatchlist: Bool {
+            isLoadingMangaWatchlist || isLoadingNovelWatchlist
+        }
     }
 
-    private let topTabBar = ProgressiveBlurTopTabBar()
+    struct IllustBookmarkBucket {
+        var items: [ArtworkCardItem] = []
+        var nextURL: String?
+        var isLoading = false
+        var hasLoadedOnce = false
+        var errorMessage: String?
+        var generation: UInt64 = 0
+        var task: Task<Void, Never>?
+    }
+
+    struct NovelListBucket {
+        var items: [PixivNovel] = []
+        var nextURL: String?
+        var isLoading = false
+        var hasLoadedOnce = false
+        var errorMessage: String?
+        var generation: UInt64 = 0
+        var task: Task<Void, Never>?
+    }
+
+    struct NovelMarkersBucket {
+        var items: [PixivMarkedNovel] = []
+        var nextURL: String?
+        var isLoading = false
+        var hasLoadedOnce = false
+        var errorMessage: String?
+        var generation: UInt64 = 0
+        var task: Task<Void, Never>?
+    }
+
+    struct WatchlistMangaBucket {
+        var items: [PixivWatchlistMangaSeries] = []
+        var nextURL: String?
+        var isLoading = false
+        var hasLoadedOnce = false
+        var errorMessage: String?
+        var generation: UInt64 = 0
+        var task: Task<Void, Never>?
+    }
+
+    struct WatchlistNovelBucket {
+        var items: [PixivNovelWatchlistItem] = []
+        var nextURL: String?
+        var isLoading = false
+        var hasLoadedOnce = false
+        var errorMessage: String?
+        var generation: UInt64 = 0
+        var task: Task<Void, Never>?
+    }
+
+    static let maxInlineTagChips = 40
+    static let maxTagFilterAutoFillPages = 5
+
+    let topTabBar = ProgressiveBlurTopTabBar()
     // 用户决策：全项目悬浮分段切换器统一采用单层真液态玻璃 LiquidGlassSegmentedControl。
-    private let subControl = LiquidGlassSegmentedControl()
-    private let tagStripScroll = UIScrollView()
-    private let tagStripStack = UIStackView()
-    private var tagStripHeightConstraint: NSLayoutConstraint?
+    let subControl = LiquidGlassSegmentedControl()
+    let tagStripScroll = UIScrollView()
+    let tagStripStack = UIStackView()
+    var tagStripHeightConstraint: NSLayoutConstraint?
 
-    private let waterfall = WaterfallLayout()
-    private lazy var illustCollectionView = UICollectionView(frame: .zero, collectionViewLayout: waterfall)
-    private let refreshControl = UIRefreshControl()
-    private var prefetcher: ArtworkFeedPrefetcher?
-    private let loadingIndicator = UIActivityIndicatorView(style: .medium)
-    private let emptyLabel = UILabel()
+    let waterfall = WaterfallLayout()
+    lazy var illustCollectionView = UICollectionView(frame: .zero, collectionViewLayout: waterfall)
+    let refreshControl = UIRefreshControl()
+    var prefetcher: ArtworkFeedPrefetcher?
+    let loadingIndicator = UIActivityIndicatorView(style: .medium)
+    let emptyLabel = UILabel()
+    let errorStateView = NativeErrorStateView()
 
-    private let swiftUIModel = BookmarksSwiftUIModel()
-    private var novelHost: UIHostingController<UnifiedBookmarksNovelView>?
-    private var watchlistHost: UIHostingController<UnifiedBookmarksWatchlistCompactView>?
+    let swiftUIModel = BookmarksSwiftUIModel()
+    var novelHost: UIHostingController<UnifiedBookmarksNovelView>?
+    var watchlistHost: UIHostingController<UnifiedBookmarksWatchlistCompactView>?
 
-    private var selectedTab: PrimaryTab = .illustManga
-    private var illustRestrict = 0 // 0=public, 1=private
-    private var novelSubTab = 0 // 0=public, 1=private, 2=markers
-    private var selectedTagJP: String?
-    private var indexedTags: [IndexedBookmarkTag] = []
+    var selectedTab: PrimaryTab = .illustManga
+    var illustRestrict = 0 // 0=public, 1=private
+    var novelSubTab = 0 // 0=public, 1=private, 2=markers
+    var selectedTagJP: String?
+    var allIndexedTags: [IndexedBookmarkTag] = []
+    var tagFilterAutoFillPagesRemaining = 0
 
-    private var allLoadedArtworks: [ArtworkCardItem] = []
-    private var displayedArtworks: [ArtworkCardItem] = []
-    private var illustNextURL: String?
-    private var novelNextURL: String?
-    private var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
-    private var isFetching = false
-    private var fetchGeneration = 0
-    private var bookmarkSync = FeedBookmarkSyncTracker()
-    private var subTabSwipeCoordinator: SubTabHorizontalSwipeCoordinator?
-    private weak var activePager: ArtworkPagerViewController?
+    // Per-bucket isolated state (prevents cross-tab/cross-restrict data bleed & wedged pagination)
+    var illustBuckets: [Int: IllustBookmarkBucket] = [0: IllustBookmarkBucket(), 1: IllustBookmarkBucket()]
+    var novelBuckets: [Int: NovelListBucket] = [0: NovelListBucket(), 1: NovelListBucket()]
+    var novelMarkersBucket = NovelMarkersBucket()
+    var watchlistMangaBucket = WatchlistMangaBucket()
+    var watchlistNovelBucket = WatchlistNovelBucket()
+
+    var displayedArtworks: [ArtworkCardItem] = []
+    var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
+    var bookmarkSync = FeedBookmarkSyncTracker()
+    var bookmarkMutationVersion: UInt64 = 0
+    var unbookmarkedWorkVersions: [Int: UInt64] = [:]
+    var unbookmarkedNovelVersions: [Int: UInt64] = [:]
+    var lastSyncedBoundsSize: CGSize = .zero
+    var lastIllustScrollY: CGFloat = 0
+    var isFloatingSubBarHidden = false
+    var subTabSwipeCoordinator: SubTabHorizontalSwipeCoordinator?
+    weak var activePager: ArtworkPagerViewController?
 
     init() { super.init(nibName: nil, bundle: nil) }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("Use init()") }
 
-    deinit { NotificationCenter.default.removeObserver(self) }
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+        cancelAllBucketTasks()
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -125,11 +202,18 @@ final class UnifiedBookmarksViewController: UIViewController,
 
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(handleSettingsChanged(_:)), name: .pixapSettingsDidChange, object: nil)
+        nc.addObserver(self, selector: #selector(handleMuteChanged(_:)), name: .pixapMuteDidChange, object: nil)
+        nc.addObserver(self, selector: #selector(handleAccountChanged(_:)), name: .pixapAccountDidChange, object: nil)
         FeedBookmarkSyncTracker.observe(target: self, selector: #selector(handleBookmarkChanged(_:)))
         nc.addObserver(self, selector: #selector(handleNovelBookmarkChanged(_:)), name: .pixapNovelBookmarkDidChange, object: nil)
 
         reloadLocalTagStrip()
-        fetchIllustBookmarks(reset: true)
+        fetchIllustBookmarks(for: illustRestrict, reset: true)
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        prefetcher?.cancelAll()
     }
 
     override func viewSafeAreaInsetsDidChange() {
@@ -139,6 +223,22 @@ final class UnifiedBookmarksViewController: UIViewController,
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        let size = view.bounds.size
+        if size.width > 1, size.height > 1, size != lastSyncedBoundsSize {
+            lastSyncedBoundsSize = size
+            let live = liveDisplayConfig()
+            if live.columns != waterfall.defaultColumns
+                || live.columns != config.columns
+                || live.pureImageMode != config.pureImageMode
+                || live.showAIBadge != config.showAIBadge {
+                config = live
+                waterfall.defaultColumns = max(1, live.columns)
+                waterfall.invalidateLayout()
+            }
+            if UIDevice.current.isPadOrMac(for: size), isFloatingSubBarHidden {
+                setFloatingSubBarHidden(false, animated: false)
+            }
+        }
         applyInsets()
     }
 
@@ -184,7 +284,14 @@ final class UnifiedBookmarksViewController: UIViewController,
             onTapAuthor: { [weak self] user in self?.openAuthor(user: user) },
             onTapSeries: { [weak self] sid in self?.openNovelSeries(sid) },
             onToggleBookmark: { [weak self] novel, isPrivate in self?.toggleNovelBookmark(novel: novel, isPrivate: isPrivate) },
-            onLoadMore: { [weak self] in self?.fetchNovelBookmarks(reset: false) }
+            onLoadMore: { [weak self] in
+                guard let self else { return }
+                self.fetchNovelBookmarks(for: self.novelSubTab, reset: false)
+            },
+            onRetry: { [weak self] in
+                guard let self else { return }
+                self.fetchNovelBookmarks(for: self.novelSubTab, reset: true)
+            }
         ))
         novelHC.view.backgroundColor = .clear
         novelHC.view.translatesAutoresizingMaskIntoConstraints = false
@@ -197,7 +304,11 @@ final class UnifiedBookmarksViewController: UIViewController,
         let watchHC = UIHostingController(rootView: UnifiedBookmarksWatchlistCompactView(
             model: swiftUIModel,
             onTapMangaSeries: { [weak self] s in self?.openMangaSeries(seriesId: s.id, title: s.title) },
-            onTapNovelSeries: { [weak self] s in self?.openNovelSeries(s.id) }
+            onTapNovelSeries: { [weak self] s in self?.openNovelSeries(s.id) },
+            onLoadMoreManga: { [weak self] in self?.fetchWatchlistManga(reset: false) },
+            onLoadMoreNovel: { [weak self] in self?.fetchWatchlistNovel(reset: false) },
+            onRetryManga: { [weak self] in self?.fetchWatchlistManga(reset: true) },
+            onRetryNovel: { [weak self] in self?.fetchWatchlistNovel(reset: true) }
         ))
         watchHC.view.backgroundColor = .clear
         watchHC.view.translatesAutoresizingMaskIntoConstraints = false
@@ -225,9 +336,13 @@ final class UnifiedBookmarksViewController: UIViewController,
         emptyLabel.font = .preferredFont(forTextStyle: .callout)
         emptyLabel.textColor = .secondaryLabel
         emptyLabel.textAlignment = .center
+        emptyLabel.numberOfLines = 0
         emptyLabel.isHidden = true
         emptyLabel.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(emptyLabel)
+
+        errorStateView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(errorStateView)
 
         let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
@@ -235,6 +350,12 @@ final class UnifiedBookmarksViewController: UIViewController,
             loadingIndicator.topAnchor.constraint(equalTo: safe.topAnchor, constant: 120),
             emptyLabel.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
             emptyLabel.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
+            emptyLabel.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: 28),
+            emptyLabel.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -28),
+            errorStateView.topAnchor.constraint(equalTo: safe.topAnchor, constant: 96),
+            errorStateView.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+            errorStateView.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+            errorStateView.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
         ])
     }
 
@@ -291,9 +412,9 @@ final class UnifiedBookmarksViewController: UIViewController,
         topTabBar.attach(to: illustCollectionView)
     }
 
-    // MARK: - Chrome & Tag Strip
+    // MARK: - Chrome, Insets & Floating Bar Scroll Visibility
 
-    private func refreshChrome() {
+    func refreshChrome() {
         let lang = PixAPRuntime.shared.settings.language
         topTabBar.configure(
             titles: [
@@ -334,98 +455,21 @@ final class UnifiedBookmarksViewController: UIViewController,
         }
     }
 
-    private func activeAccountKey() -> String {
-        let s = PixAPRuntime.shared.auth.activeScopeSnapshot
-        return "\(s.isDemoMode ? "demo" : "live"):\(s.userId ?? "guest")"
-    }
-
-    private func reloadLocalTagStrip() {
-        let enabled = PixAPRuntime.shared.settings.bookmarkTagFilterEnabled
-        guard selectedTab == .illustManga, enabled else {
-            tagStripScroll.isHidden = true
-            tagStripHeightConstraint?.constant = 0
-            selectedTagJP = nil
-            applyLocalTagFilter()
-            applyInsets()
-            return
-        }
-        let tags = Array(((try? PixAPRuntime.shared.bookmarkTagIndexStore.indexedTags(
-            accountKey: activeAccountKey(), mediaType: .illustManga
-        )) ?? []).prefix(40))
-        indexedTags = tags
-        for v in tagStripStack.arrangedSubviews {
-            tagStripStack.removeArrangedSubview(v)
-            v.removeFromSuperview()
-        }
-        guard !tags.isEmpty else {
-            tagStripScroll.isHidden = true
-            tagStripHeightConstraint?.constant = 0
-            applyInsets()
-            return
-        }
-        let lang = PixAPRuntime.shared.settings.language
-        tagStripStack.addArrangedSubview(makeTagChip(title: PixAPL10n.text("all", language: lang, fallback: "全部"), tagJP: nil))
-        for t in tags {
-            let label = (t.translated?.isEmpty == false) ? t.translated! : t.jp
-            tagStripStack.addArrangedSubview(makeTagChip(title: label, tagJP: t.jp))
-        }
-        tagStripScroll.isHidden = false
-        tagStripHeightConstraint?.constant = 34
-        applyInsets()
-    }
-
-    private func makeTagChip(title: String, tagJP: String?) -> UIButton {
-        let isSelected = selectedTagJP == tagJP
-        let btn = UIButton(type: .system)
-        var cfg = UIButton.Configuration.tinted()
-        cfg.cornerStyle = .capsule
-        cfg.title = title
-        cfg.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 11, bottom: 5, trailing: 11)
-        cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-            var out = incoming
-            out.font = .systemFont(ofSize: 12.5, weight: isSelected ? .semibold : .medium)
-            return out
-        }
-        let accent = view.tintColor ?? AppleThemeTokens.pixivBlue
-        cfg.baseForegroundColor = isSelected ? .white : .label
-        cfg.baseBackgroundColor = isSelected ? accent : UIColor.secondarySystemFill
-        btn.configuration = cfg
-        btn.addAction(UIAction { [weak self] _ in
-            guard let self else { return }
-            self.selectedTagJP = tagJP
-            self.reloadLocalTagStrip()
-            self.applyLocalTagFilter()
-        }, for: .touchUpInside)
-        return btn
-    }
-
-    private func applyLocalTagFilter() {
-        guard let tagJP = selectedTagJP else {
-            displayedArtworks = allLoadedArtworks
-            waterfall.invalidateLayout()
-            illustCollectionView.reloadData()
-            updateEmptyState()
-            return
-        }
-        let matchedIds = (try? PixAPRuntime.shared.bookmarkTagIndexStore.workIds(
-            accountKey: activeAccountKey(), mediaType: .illustManga, tagJP: tagJP
-        )) ?? []
-        displayedArtworks = allLoadedArtworks.filter { matchedIds.contains($0.id) || $0.tags.contains(tagJP) }
-        waterfall.invalidateLayout()
-        illustCollectionView.reloadData()
-        updateEmptyState()
-    }
-
-    private func updateVisibleCanvas() {
+    func updateVisibleCanvas() {
         illustCollectionView.isHidden = selectedTab != .illustManga
         novelHost?.view.isHidden = selectedTab != .novel
         watchlistHost?.view.isHidden = selectedTab != .watchlist
         if selectedTab == .illustManga {
             topTabBar.attach(to: illustCollectionView)
+        } else {
+            errorStateView.hide()
+            loadingIndicator.stopAnimating()
+            emptyLabel.isHidden = true
+            setFloatingSubBarHidden(false, animated: true)
         }
     }
 
-    private func applyInsets() {
+    func applyInsets() {
         guard isViewLoaded else { return }
         let safe = view.safeAreaInsets
         topTabBar.updateTopSafeAreaInset(safe.top)
@@ -449,297 +493,75 @@ final class UnifiedBookmarksViewController: UIViewController,
         }
     }
 
-    // MARK: - Actions & Fetching
-
-    private func switchTab(to tab: PrimaryTab) {
-        guard tab != selectedTab else { return }
-        selectedTab = tab
-        refreshChrome()
-        updateVisibleCanvas()
-        reloadLocalTagStrip()
-        applyInsets()
-        switch tab {
-        case .illustManga:
-            if allLoadedArtworks.isEmpty { fetchIllustBookmarks(reset: true) } else { updateEmptyState() }
-        case .novel:
-            if swiftUIModel.novels.isEmpty && swiftUIModel.markedNovels.isEmpty { fetchNovelBookmarks(reset: true) }
-        case .watchlist:
-            if swiftUIModel.mangaSeries.isEmpty && swiftUIModel.novelSeries.isEmpty { fetchWatchlist() }
+    func setFloatingSubBarHidden(_ hidden: Bool, animated: Bool) {
+        // 用户决策：所有带公开/私密筛选条的分页在 iPhone 上滑隐藏、下滑/顶部浮现，iPad/Mac 常显。
+        let effectiveHidden = UIDevice.current.isPadOrMac(for: view.bounds.size) ? false : hidden
+        guard effectiveHidden != isFloatingSubBarHidden else { return }
+        isFloatingSubBarHidden = effectiveHidden
+        let apply = {
+            let alpha: CGFloat = effectiveHidden ? 0 : 1
+            let tx: CGAffineTransform = effectiveHidden ? CGAffineTransform(translationX: 0, y: -22) : .identity
+            self.subControl.alpha = alpha
+            self.subControl.transform = tx
+            self.tagStripScroll.alpha = alpha
+            self.tagStripScroll.transform = tx
         }
-    }
-
-    @objc private func handleRefresh() {
-        switch selectedTab {
-        case .illustManga: fetchIllustBookmarks(reset: true)
-        case .novel: fetchNovelBookmarks(reset: true)
-        case .watchlist: fetchWatchlist()
-        }
-    }
-
-    @objc private func handleSubControlChanged() {
-        let idx = subControl.selectedSegmentIndex
-        switch selectedTab {
-        case .illustManga:
-            guard idx != illustRestrict else { return }
-            illustRestrict = idx
-            fetchIllustBookmarks(reset: true)
-        case .novel:
-            guard idx != novelSubTab else { return }
-            novelSubTab = idx
-            fetchNovelBookmarks(reset: true)
-        case .watchlist:
-            swiftUIModel.watchlistFilter = idx
-        }
-    }
-
-    @objc private func handleSettingsChanged(_ note: Notification) {
-        let cat = AppSettingsStore.changeCategory(from: note)
-        if cat.contains(.language) {
-            refreshChrome()
-            swiftUIModel.revision &+= 1
-        }
-        reloadLocalTagStrip()
-    }
-
-    @objc private func handleBookmarkChanged(_ note: Notification) {
-        guard let event = bookmarkSync.acceptExternalEvent(from: note) else { return }
-        if !event.isBookmarked {
-            try? PixAPRuntime.shared.bookmarkTagIndexStore.removeWork(
-                accountKey: activeAccountKey(), mediaType: .illustManga, workId: event.illustId
-            )
-            allLoadedArtworks.removeAll { $0.id == event.illustId }
-            applyLocalTagFilter()
-            reloadLocalTagStrip()
-        }
-    }
-
-    @objc private func handleNovelBookmarkChanged(_ note: Notification) {
-        guard let nid = note.userInfo?["novelId"] as? Int,
-              let bookmarked = note.userInfo?["bookmarked"] as? Bool else { return }
-        if !bookmarked {
-            swiftUIModel.novels.removeAll { $0.id == nid }
-        }
-    }
-
-    private func fetchIllustBookmarks(reset: Bool) {
-        if reset {
-            fetchGeneration += 1
-            isFetching = true
-            emptyLabel.isHidden = true
-            if allLoadedArtworks.isEmpty { loadingIndicator.startAnimating() }
+        if animated {
+            UIView.animate(springDuration: 0.30, bounce: 0.08, animations: apply)
         } else {
-            guard !isFetching, let next = illustNextURL, !next.isEmpty else { return }
-            isFetching = true
-        }
-        let gen = fetchGeneration
-        let restrict = illustRestrict == 1 ? "private" : "public"
-        let cursor = reset ? nil : illustNextURL
-        let acctKey = activeAccountKey()
-
-        Task { [weak self] in
-            guard let self else { return }
-            guard let uid = PixAPRuntime.shared.auth.activeScopeSnapshot.userId.flatMap(Int.init), uid > 0 else {
-                await MainActor.run {
-                    self.isFetching = false
-                    self.loadingIndicator.stopAnimating()
-                    self.refreshControl.endRefreshing()
-                    self.updateEmptyState()
-                }
-                return
-            }
-            do {
-                let resp = try await PixAPRuntime.shared.api.getUserBookmarks(
-                    userId: uid, restrict: restrict, tag: nil, nextURL: cursor
-                )
-                // Silently index tags for local bookmark tag filtering (latest non-empty translation wins)
-                for ill in resp.illusts {
-                    let tagInputs = ill.tags.map { BookmarkTagInput(jp: $0.name, translated: $0.translatedName) }
-                    try? PixAPRuntime.shared.bookmarkTagIndexStore.indexWorkTags(
-                        accountKey: acctKey, mediaType: .illustManga, workId: ill.id, tags: tagInputs
-                    )
-                }
-                let core = NativeCoreService.shared
-                let mapped = resp.illusts.map { core.cardItem(from: $0, allowAI: true) }
-                await MainActor.run {
-                    guard self.fetchGeneration == gen else { return }
-                    self.isFetching = false
-                    self.loadingIndicator.stopAnimating()
-                    self.refreshControl.endRefreshing()
-                    self.illustNextURL = resp.nextUrl
-                    if reset {
-                        self.allLoadedArtworks = mapped
-                    } else {
-                        let existing = Set(self.allLoadedArtworks.map(\.id))
-                        self.allLoadedArtworks.append(contentsOf: mapped.filter { !existing.contains($0.id) })
-                    }
-                    self.reloadLocalTagStrip()
-                    self.applyLocalTagFilter()
-                }
-            } catch {
-                await MainActor.run {
-                    guard self.fetchGeneration == gen else { return }
-                    self.isFetching = false
-                    self.loadingIndicator.stopAnimating()
-                    self.refreshControl.endRefreshing()
-                    self.updateEmptyState()
-                }
-            }
+            apply()
         }
     }
 
-    private func fetchNovelBookmarks(reset: Bool) {
-        if reset {
-            fetchGeneration += 1
-            swiftUIModel.isLoadingNovels = true
-            swiftUIModel.isNovelMarkersMode = (novelSubTab == 2)
-        } else {
-            guard !swiftUIModel.isLoadingNovels, let next = novelNextURL, !next.isEmpty else { return }
-            swiftUIModel.isLoadingNovels = true
-        }
-        let gen = fetchGeneration
-        let sub = novelSubTab
-        let cursor = reset ? nil : novelNextURL
-        Task { [weak self] in
-            guard let self else { return }
-            guard let uid = PixAPRuntime.shared.auth.activeScopeSnapshot.userId.flatMap(Int.init), uid > 0 else {
-                await MainActor.run { self.swiftUIModel.isLoadingNovels = false }
-                return
-            }
-            do {
-                if sub == 2 {
-                    let resp = try await PixAPRuntime.shared.api.getNovelMarkers(nextURL: cursor)
-                    await MainActor.run {
-                        guard self.fetchGeneration == gen else { return }
-                        self.swiftUIModel.isLoadingNovels = false
-                        self.novelNextURL = resp.nextUrl
-                        self.swiftUIModel.hasMoreNovels = resp.nextUrl?.isEmpty == false
-                        if reset {
-                            self.swiftUIModel.markedNovels = resp.markedNovels
-                        } else {
-                            let existing = Set(self.swiftUIModel.markedNovels.map(\.novel.id))
-                            self.swiftUIModel.markedNovels.append(contentsOf: resp.markedNovels.filter { !existing.contains($0.novel.id) })
-                        }
-                    }
-                } else {
-                    let resp = try await PixAPRuntime.shared.api.getUserBookmarkNovels(
-                        userId: uid, restrict: sub == 1 ? "private" : "public", nextURL: cursor
-                    )
-                    await MainActor.run {
-                        guard self.fetchGeneration == gen else { return }
-                        self.swiftUIModel.isLoadingNovels = false
-                        self.novelNextURL = resp.nextUrl
-                        self.swiftUIModel.hasMoreNovels = resp.nextUrl?.isEmpty == false
-                        if reset {
-                            self.swiftUIModel.novels = resp.novels
-                        } else {
-                            let existing = Set(self.swiftUIModel.novels.map(\.id))
-                            self.swiftUIModel.novels.append(contentsOf: resp.novels.filter { !existing.contains($0.id) })
-                        }
-                    }
-                }
-            } catch {
-                await MainActor.run {
-                    guard self.fetchGeneration == gen else { return }
-                    self.swiftUIModel.isLoadingNovels = false
-                }
-            }
-        }
-    }
-
-    private func fetchWatchlist() {
-        fetchGeneration += 1
-        let gen = fetchGeneration
-        swiftUIModel.isLoadingWatchlist = true
-        Task { [weak self] in
-            guard let self else { return }
-            let api = PixAPRuntime.shared.api
-            async let mTask = try? api.getWatchlistManga(nextURL: nil)
-            async let nTask = try? api.getWatchlistNovel(nextURL: nil)
-            let (mResp, nResp) = await (mTask, nTask)
-            await MainActor.run {
-                guard self.fetchGeneration == gen else { return }
-                self.swiftUIModel.isLoadingWatchlist = false
-                self.swiftUIModel.mangaSeries = mResp?.series ?? []
-                self.swiftUIModel.novelSeries = nResp?.series ?? []
-            }
-        }
-    }
-
-    private func updateEmptyState() {
-        let lang = PixAPRuntime.shared.settings.language
-        emptyLabel.text = PixAPL10n.text("empty_state_generic", language: lang, fallback: "这里什么也没有喵")
-        emptyLabel.isHidden = selectedTab != .illustManga || !displayedArtworks.isEmpty || isFetching
-    }
-
-    private func liveDisplayConfig() -> FeedDisplayConfig {
-        let size = (isViewLoaded && view.bounds.width > 1 && view.bounds.height > 1) ? view.bounds.size : view.window?.bounds.size
+    func liveDisplayConfig() -> FeedDisplayConfig {
+        let size = (isViewLoaded && view.bounds.width > 1 && view.bounds.height > 1)
+            ? view.bounds.size : view.window?.bounds.size
         return NativeCoreService.shared.currentDisplayConfig(containerSize: size)
     }
 
-    private func openNovel(novelId: Int, preloaded: PixivNovel?) {
-        let reader = NovelReaderViewController(novelId: novelId, preloadedNovel: preloaded)
-        let nav = UINavigationController(rootViewController: reader)
-        nav.setNavigationBarHidden(true, animated: false)
-        nav.modalPresentationStyle = .fullScreen
-        nav.enableSystemEdgeSwipeBack()
-        present(nav, animated: true)
-    }
+    // MARK: - Scroll Direction Auto-Hide (iPhone) & CollectionView Delegates
 
-    private func openAuthor(user: PixivUser) {
-        guard user.id > 0 else { return }
-        let (p, u) = NativeCoreService.shared.resolveLocalOrRemote(user.profileImageUrls.medium)
-        let vc = UserProfileViewController(userId: user.id, initialName: user.name, initialAvatarPath: p, initialAvatarUrl: u, initialFollowed: user.isFollowed)
-        let nav = UINavigationController(rootViewController: vc)
-        nav.setNavigationBarHidden(true, animated: false)
-        nav.modalPresentationStyle = .overFullScreen
-        nav.modalPresentationCapturesStatusBarAppearance = true
-        nav.enableSystemEdgeSwipeBack()
-        present(nav, animated: true)
-    }
-
-    private func openNovelSeries(_ seriesId: Int) {
-        let vc = NovelSeriesViewController(seriesId: seriesId)
-        let nav = UINavigationController(rootViewController: vc)
-        nav.setNavigationBarHidden(true, animated: false)
-        nav.modalPresentationStyle = .fullScreen
-        nav.enableSystemEdgeSwipeBack()
-        present(nav, animated: true)
-    }
-
-    private func openMangaSeries(seriesId: Int, title: String) {
-        let vc = NativeSeriesDetailViewController(seriesId: seriesId, initialTitle: title)
-        let nav = UINavigationController(rootViewController: vc)
-        nav.setNavigationBarHidden(true, animated: false)
-        nav.modalPresentationStyle = .fullScreen
-        nav.enableSystemEdgeSwipeBack()
-        present(nav, animated: true)
-    }
-
-    private func toggleNovelBookmark(novel: PixivNovel, isPrivate: Bool) {
-        Task {
-            let target = isPrivate ? true : !novel.isBookmarked
-            try? await PixAPRuntime.shared.api.setNovelBookmark(
-                novelId: novel.id, bookmarked: target, restrict: isPrivate ? "private" : "public"
-            )
-            await MainActor.run {
-                NotificationCenter.default.post(
-                    name: .pixapNovelBookmarkDidChange, object: nil,
-                    userInfo: ["novelId": novel.id, "bookmarked": target]
-                )
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView === illustCollectionView else { return }
+        guard !UIDevice.current.isPadOrMac(for: view.bounds.size) else {
+            if isFloatingSubBarHidden { setFloatingSubBarHidden(false, animated: false) }
+            return
+        }
+        let minY = -scrollView.contentInset.top
+        let maxY = max(minY, scrollView.contentSize.height - scrollView.bounds.height + scrollView.contentInset.bottom)
+        let y = scrollView.contentOffset.y
+        let scrollableRange = maxY - minY
+        guard scrollableRange >= 48, y >= minY && y <= maxY else {
+            lastIllustScrollY = min(max(y, minY), maxY)
+            if y <= minY + 12 || scrollableRange < 48 {
+                setFloatingSubBarHidden(false, animated: true)
             }
+            return
+        }
+        let delta = y - lastIllustScrollY
+        lastIllustScrollY = y
+        if y <= minY + 18 {
+            setFloatingSubBarHidden(false, animated: true)
+        } else if delta > 14 {
+            setFloatingSubBarHidden(true, animated: true)
+        } else if delta < -10 {
+            setFloatingSubBarHidden(false, animated: true)
         }
     }
 
-    // MARK: - UICollectionViewDataSource / Delegate / Waterfall / Zoom
-
-    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int { displayedArtworks.count }
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+        displayedArtworks.count
+    }
 
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
         let item = displayedArtworks[indexPath.item]
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: ArtworkGridCell.reuseIdentifier, for: indexPath) as! ArtworkGridCell
+        let expectedScope = PixAPRuntime.shared.auth.activeScopeSnapshot
         cell.configure(with: item, config: config, onToggleBookmark: {
             Task {
-                _ = await NativeCoreService.shared.toggleArtworkBookmark(id: item.id, currentlyBookmarked: item.isBookmarked)
+                _ = await NativeCoreService.shared.toggleArtworkBookmark(
+                    id: item.id, currentlyBookmarked: item.isBookmarked, expectedScope: expectedScope
+                )
             }
         })
         return cell
@@ -752,12 +574,19 @@ final class UnifiedBookmarksViewController: UIViewController,
             nsfwMode: config.effectiveNsfwMode, zoomSource: self
         )
         pager.modalPresentationStyle = .fullScreen
+        let zoomOptions = pager.makeZoomOptions()
+        pager.preferredTransition = .zoom(options: zoomOptions) { [weak self, weak pager] _ in
+            guard let self, let pager else { return nil }
+            return self.sourceImageView(forArtworkID: pager.currentArtworkID)
+        }
         activePager = pager
         present(pager, animated: true)
     }
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
-        if indexPath.item >= max(0, displayedArtworks.count - 6) { fetchIllustBookmarks(reset: false) }
+        if indexPath.item >= max(0, displayedArtworks.count - 6) {
+            fetchIllustBookmarks(for: illustRestrict, reset: false)
+        }
     }
 
     func waterfallLayout(_ layout: WaterfallLayout, heightForItemAt indexPath: IndexPath, width: CGFloat) -> CGFloat {
@@ -765,18 +594,24 @@ final class UnifiedBookmarksViewController: UIViewController,
         return ArtworkGridCell.preferredHeight(for: displayedArtworks[indexPath.item], width: width, pureImageMode: config.pureImageMode)
     }
 
-    func waterfallLayout(_ layout: WaterfallLayout, columnCountForSection section: Int) -> Int { max(1, config.columns) }
+    func waterfallLayout(_ layout: WaterfallLayout, columnCountForSection section: Int) -> Int {
+        max(1, config.columns)
+    }
 
     func sourceImageView(forArtworkID id: Int) -> UIView? {
         guard let idx = displayedArtworks.firstIndex(where: { $0.id == id }),
-              let cell = illustCollectionView.cellForItem(at: IndexPath(item: idx, section: 0)) as? ArtworkGridCell else { return nil }
+              let cell = illustCollectionView.cellForItem(at: IndexPath(item: idx, section: 0)) as? ArtworkGridCell else {
+            return nil
+        }
         return cell.transitionImageView
     }
 
-    func requestMoreArtworksForPager() { fetchIllustBookmarks(reset: false) }
+    func requestMoreArtworksForPager() {
+        fetchIllustBookmarks(for: illustRestrict, reset: false)
+    }
 }
 
-// MARK: - SwiftUI Bridge for Me → Bookmarks (iPhone Push & iPad Split Detail)
+// MARK: - SwiftUI Bridge & Sub-Views
 
 struct NativeBookmarksContainerView: View {
     let title: String
@@ -797,7 +632,7 @@ private struct BookmarksControllerRepresentable: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: UnifiedBookmarksViewController, context: Context) {}
 }
 
-private struct UnifiedBookmarksNovelView: View {
+struct UnifiedBookmarksNovelView: View {
     @ObservedObject var model: UnifiedBookmarksViewController.BookmarksSwiftUIModel
     let onTapNovel: (PixivNovel) -> Void
     let onTapMarker: (PixivMarkedNovel) -> Void
@@ -805,13 +640,24 @@ private struct UnifiedBookmarksNovelView: View {
     let onTapSeries: (Int) -> Void
     let onToggleBookmark: (PixivNovel, Bool) -> Void
     let onLoadMore: () -> Void
+    let onRetry: () -> Void
 
     var body: some View {
         let _ = model.revision
         let lang = PixAPRuntime.shared.settings.language
         ScrollView {
             LazyVStack(spacing: 10) {
-                if model.isNovelMarkersMode {
+                if let err = model.novelErrorMessage,
+                   (model.isNovelMarkersMode ? model.markedNovels.isEmpty : model.novels.isEmpty),
+                   !model.isLoadingNovels {
+                    VStack(spacing: 12) {
+                        Text(err).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        Button(PixAPL10n.text("retry", language: lang, fallback: "重试"), action: onRetry)
+                            .buttonStyle(.borderedProminent)
+                    }
+                    .padding(.top, 72)
+                    .padding(.horizontal, 24)
+                } else if model.isNovelMarkersMode {
                     if model.markedNovels.isEmpty && !model.isLoadingNovels {
                         Text(PixAPL10n.text("empty_state_generic", language: lang, fallback: "这里什么也没有喵"))
                             .foregroundStyle(.secondary).padding(.top, 72)
@@ -825,6 +671,11 @@ private struct UnifiedBookmarksNovelView: View {
                                 onToggleBookmark: { isPrivate in onToggleBookmark(item.novel, isPrivate) }
                             )
                             .padding(.horizontal, 14)
+                            .onAppear {
+                                if item.novel.id == model.markedNovels.last?.novel.id && model.hasMoreNovels {
+                                    onLoadMore()
+                                }
+                            }
                         }
                     }
                 } else {
@@ -842,7 +693,9 @@ private struct UnifiedBookmarksNovelView: View {
                             )
                             .padding(.horizontal, 14)
                             .onAppear {
-                                if novel.id == model.novels.last?.id && model.hasMoreNovels { onLoadMore() }
+                                if novel.id == model.novels.last?.id && model.hasMoreNovels {
+                                    onLoadMore()
+                                }
                             }
                         }
                     }
@@ -855,10 +708,14 @@ private struct UnifiedBookmarksNovelView: View {
     }
 }
 
-private struct UnifiedBookmarksWatchlistCompactView: View {
+struct UnifiedBookmarksWatchlistCompactView: View {
     @ObservedObject var model: UnifiedBookmarksViewController.BookmarksSwiftUIModel
     let onTapMangaSeries: (PixivWatchlistMangaSeries) -> Void
     let onTapNovelSeries: (PixivNovelWatchlistItem) -> Void
+    let onLoadMoreManga: () -> Void
+    let onLoadMoreNovel: () -> Void
+    let onRetryManga: () -> Void
+    let onRetryNovel: () -> Void
 
     var body: some View {
         let _ = model.revision
@@ -866,10 +723,29 @@ private struct UnifiedBookmarksWatchlistCompactView: View {
         let showManga = model.watchlistFilter == 0 || model.watchlistFilter == 1
         let showNovel = model.watchlistFilter == 0 || model.watchlistFilter == 2
         let isEmpty = (!showManga || model.mangaSeries.isEmpty) && (!showNovel || model.novelSeries.isEmpty)
+        let activeError: String? = {
+            if showManga && !showNovel { return model.mangaWatchlistError }
+            if showNovel && !showManga { return model.novelWatchlistError }
+            if model.mangaSeries.isEmpty && model.novelSeries.isEmpty {
+                return model.mangaWatchlistError ?? model.novelWatchlistError
+            }
+            return nil
+        }()
 
         ScrollView {
             LazyVStack(spacing: 10) {
-                if isEmpty && !model.isLoadingWatchlist {
+                if let err = activeError, isEmpty, !model.isLoadingAnyWatchlist {
+                    VStack(spacing: 12) {
+                        Text(err).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        Button(PixAPL10n.text("retry", language: lang, fallback: "重试")) {
+                            if showManga { onRetryManga() }
+                            if showNovel { onRetryNovel() }
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    .padding(.top, 72)
+                    .padding(.horizontal, 24)
+                } else if isEmpty && !model.isLoadingAnyWatchlist {
                     Text(PixAPL10n.text("empty_state_generic", language: lang, fallback: "这里什么也没有喵"))
                         .foregroundStyle(.secondary).padding(.top, 72)
                 } else {
@@ -884,6 +760,11 @@ private struct UnifiedBookmarksWatchlistCompactView: View {
                                 )
                             }
                             .buttonStyle(.plain)
+                            .onAppear {
+                                if series.id == model.mangaSeries.last?.id && model.hasMoreMangaWatchlist {
+                                    onLoadMoreManga()
+                                }
+                            }
                         }
                     }
                     if showNovel {
@@ -897,10 +778,15 @@ private struct UnifiedBookmarksWatchlistCompactView: View {
                                 )
                             }
                             .buttonStyle(.plain)
+                            .onAppear {
+                                if series.id == model.novelSeries.last?.id && model.hasMoreNovelWatchlist {
+                                    onLoadMoreNovel()
+                                }
+                            }
                         }
                     }
                 }
-                if model.isLoadingWatchlist { ProgressView().padding(.vertical, 20) }
+                if model.isLoadingAnyWatchlist { ProgressView().padding(.vertical, 20) }
             }
             .padding(.horizontal, 14)
             .padding(.top, 8)

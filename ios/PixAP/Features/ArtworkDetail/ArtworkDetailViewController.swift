@@ -210,7 +210,10 @@ final class ArtworkDetailViewController: UIViewController,
     private var didFetchDetail = false
     var didCompleteDetailFetch = false
     private var commentCountIsLowerBound = false
-    private var isMangaArtwork: Bool
+    var isMangaArtwork: Bool
+    var initialMangaPageIndex: Int = 0
+    var didApplyInitialMangaPageJump = false
+    var lastRecordedMangaProgressPage: Int?
     private var isNavigatingToTag = false
     private var padCommentsSheetTransition: PadBottomGlassSheetTransition?
 
@@ -460,6 +463,7 @@ final class ArtworkDetailViewController: UIViewController,
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         isViewCurrentlyVisible = false
+        recordMangaContinueReadingIfEligible()
         pendingMultiPageGuideRecheckAfterModal = false
         tearDownMultiPageJumpGuideWithoutMarkingSeen()
         pauseUgoiraForLifecycle()
@@ -1994,6 +1998,8 @@ final class ArtworkDetailViewController: UIViewController,
             self.renderDetails()
             self.recordBrowsingStatsIfVisible()
             self.view.layoutIfNeeded()
+            self.applyPendingMangaResumePageIfNeeded()
+            self.recordMangaContinueReadingIfEligible(pageIndex: self.initialMangaPageIndex > 0 ? self.initialMangaPageIndex : self.currentVisibleMediaPageIndex())
             self.updateJumpButtonState(animated: false)
             self.presentMultiPageJumpGuideIfNeeded()
 
@@ -2078,7 +2084,7 @@ final class ArtworkDetailViewController: UIViewController,
         handleSaveTap()
     }
 
-    private func currentVisibleMediaPageIndex() -> Int {
+    func currentVisibleMediaPageIndex() -> Int {
         guard !renderedPages.isEmpty else { return 0 }
         let activeScroll = isTwoColumnActive ? padLeftScroll : phoneScrollView
         let viewportTop = activeScroll.contentOffset.y
@@ -2711,7 +2717,7 @@ final class ArtworkDetailViewController: UIViewController,
 
     /// Scrolls the active artwork media scroll view so page `index` is visibly framed on screen
     /// when returning from full-screen zoom after swiping to a different page.
-    private func scrollToMediaPage(at index: Int, animated: Bool) {
+    func scrollToMediaPage(at index: Int, animated: Bool) {
         guard renderedPages.indices.contains(index) else { return }
         let activeScroll = isTwoColumnActive ? padLeftScroll : phoneScrollView
         activeScroll.layoutIfNeeded()
@@ -2813,6 +2819,7 @@ final class ArtworkDetailViewController: UIViewController,
             let rawIdx = viewerRef?.currentPageIndex ?? safeIndex
             let targetIndex = min(max(0, rawIdx), max(0, self.renderedPages.count - 1))
             self.scrollToMediaPage(at: targetIndex, animated: false)
+            self.recordMangaContinueReadingIfEligible(pageIndex: targetIndex)
 
             if let iv = self.mediaPageImageView(at: targetIndex) {
                 if iv.image == nil {
@@ -2854,10 +2861,12 @@ final class ArtworkDetailViewController: UIViewController,
         if scrollView === phoneScrollView {
             updateJumpButtonState(animated: true)
             updateVisibleMediaPages(force: false)
+            recordMangaContinueReadingIfEligible()
             updateVisibleRelatedCards(force: false)
             checkRelatedFillAndPagination()
         } else if scrollView === padLeftScroll {
             updateVisibleMediaPages(force: false)
+            recordMangaContinueReadingIfEligible()
         } else if scrollView === padRightScroll {
             updateVisibleRelatedCards(force: false)
             checkRelatedFillAndPagination()
