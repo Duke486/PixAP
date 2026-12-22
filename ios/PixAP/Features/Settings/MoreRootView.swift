@@ -18,11 +18,12 @@ enum SettingsDestination: String, Hashable {
     case novelReader
 }
 
-// 用户决策：完整设置备份已覆盖全部偏好设置、收藏标签与屏蔽数据；下方独立数据备份涵盖插画浏览历史、小说浏览历史与统计数据三类。
+// 用户决策：完整设置备份已覆盖全部偏好设置、收藏数据与屏蔽数据；下方独立数据备份涵盖插画浏览历史、小说浏览历史、统计数据与收藏数据。
 enum DataBackupKind: String, CaseIterable, Identifiable {
     case illustHistory = "data_2"
     case novelHistory = "data_3"
     case browsingStats = "data_4"
+    case bookmarkIndex = "data_5"
 
     var id: String { rawValue }
 
@@ -31,6 +32,7 @@ enum DataBackupKind: String, CaseIterable, Identifiable {
         case .illustHistory: return "illust_history"
         case .novelHistory: return "novel_history"
         case .browsingStats: return "browsing_stats_data"
+        case .bookmarkIndex: return "bookmark_index_data"
         }
     }
 
@@ -39,6 +41,7 @@ enum DataBackupKind: String, CaseIterable, Identifiable {
         case .illustHistory: return "插画浏览历史"
         case .novelHistory: return "小说浏览历史"
         case .browsingStats: return "统计数据"
+        case .bookmarkIndex: return "收藏数据"
         }
     }
 
@@ -47,6 +50,7 @@ enum DataBackupKind: String, CaseIterable, Identifiable {
         case .illustHistory: return "photo.on.rectangle"
         case .novelHistory: return "book"
         case .browsingStats: return "chart.xyaxis.line"
+        case .bookmarkIndex: return "heart.text.square"
         }
     }
 }
@@ -680,6 +684,8 @@ final class MoreSettingsModel: ObservableObject {
                         return (try rt.novelHistoryStore.exportJSON(), "novelpersist.json")
                     case .browsingStats:
                         return (try rt.browsingStatsStore.exportJSON(), "browsing_stats.json")
+                    case .bookmarkIndex:
+                        return (try rt.bookmarkTagIndexStore.exportJSON(), "bookmark_index.json")
                     }
                 }.value
                 guard rt === self.runtime else { return }
@@ -711,6 +717,8 @@ final class MoreSettingsModel: ObservableObject {
                             try rt.novelHistoryStore.importJSON(data)
                         case .browsingStats:
                             try rt.browsingStatsStore.importJSON(data)
+                        case .bookmarkIndex:
+                            try rt.bookmarkTagIndexStore.importJSON(data)
                         }
                     }.value
                     guard rt === self.runtime else { return }
@@ -1279,7 +1287,7 @@ struct MoreRootView: View {
         case .history:
             NativeHistoryContainerView(title: model.l10n("history_record"))
         case .jobs:
-            NativeJobsView(title: model.l10n("task_progress"))
+            NativeJobsView(title: model.l10n("me_tile_downloads", fallback: "下载"))
         case .board:
             NativeBoardView(title: model.l10n("bulletin_board"))
         case .translation:

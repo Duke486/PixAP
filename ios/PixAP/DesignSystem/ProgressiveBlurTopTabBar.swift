@@ -61,6 +61,19 @@ enum PixAPRoundedTabFont {
 
 // MARK: - Progressive Blur Top Tab Bar (Zero Hard Edge)
 
+/// Button with expanded touch area so tapping near compact top-bar titles never misses.
+private final class ExpandedHitTabButton: UIButton {
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        bounds.insetBy(dx: -12, dy: -8).contains(point)
+    }
+
+    override var isHighlighted: Bool {
+        didSet {
+            alpha = isHighlighted ? 0.62 : 1.0
+        }
+    }
+}
+
 /// 3.0 top-level navigation header with native iOS 26/27 `.soft` progressive blur,
 /// soft canvas-matched top scrim (pure OLED black in Dark mode, grouped light in Light mode),
 /// compact centered bold rounded tabs, and optional floating leading/trailing accessory slots.
@@ -218,8 +231,7 @@ final class ProgressiveBlurTopTabBar: UIView {
                 weight = 0
             }
             btn.setTitleColor(Self.interpolateColor(from: inactiveColor, to: activeColor, t: weight), for: .normal)
-            let scale = 1.0 + 0.04 * weight
-            btn.transform = CGAffineTransform(scaleX: scale, y: scale)
+            btn.transform = .identity
         }
     }
 
@@ -265,13 +277,29 @@ final class ProgressiveBlurTopTabBar: UIView {
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard !isHidden, alpha > 0.01, bounds.contains(point) else { return nil }
-        // Only intercept hits inside the interactive buttons or accessories;
-        // let gestures pass cleanly through the feathered bottom blur region.
         let hit = super.hitTest(point, with: event)
-        if hit === self || hit === contentRow || hit === tabStack || hit === leadingSlot || hit === trailingSlot {
+        if hit !== self && hit !== contentRow && hit !== tabStack && hit !== leadingSlot && hit !== trailingSlot {
+            return hit
+        }
+        // Inside the active header row (excluding feathered bottom blur), route taps near the tab stack
+        // to the closest tab button so slightly off-center taps never fall through to the feed underneath.
+        let ptInRow = convert(point, to: contentRow)
+        guard contentRow.bounds.insetBy(dx: 0, dy: -4).contains(ptInRow), !tabButtons.isEmpty else {
             return nil
         }
-        return hit
+        let expandedStackFrame = tabStack.frame.insetBy(dx: -14, dy: -6)
+        guard expandedStackFrame.contains(ptInRow) else { return nil }
+        var nearest: UIButton?
+        var minDist = CGFloat.greatestFiniteMagnitude
+        for btn in tabButtons {
+            let centerInRow = contentRow.convert(CGPoint(x: btn.bounds.midX, y: btn.bounds.midY), from: btn)
+            let d = abs(centerInRow.x - ptInRow.x)
+            if d < minDist {
+                minDist = d
+                nearest = btn
+            }
+        }
+        return nearest
     }
 
     // MARK: - Private Construction
@@ -362,14 +390,14 @@ final class ProgressiveBlurTopTabBar: UIView {
         let isWide = bounds.width >= 600
         let font = PixAPRoundedTabFont.bold(ofSize: isWide ? 18 : 17, language: currentLanguage)
         for (idx, title) in titles.enumerated() {
-            let btn = UIButton(type: .custom)
+            let btn = ExpandedHitTabButton(type: .custom)
             btn.tag = idx
             btn.setTitle(title, for: .normal)
             btn.titleLabel?.font = font
             btn.titleLabel?.lineBreakMode = .byTruncatingTail
             btn.titleLabel?.adjustsFontSizeToFitWidth = true
             btn.titleLabel?.minimumScaleFactor = 0.84
-            btn.heightAnchor.constraint(greaterThanOrEqualToConstant: 36).isActive = true
+            btn.heightAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true
             btn.isPointerInteractionEnabled = true
             btn.accessibilityLabel = title
             btn.addTarget(self, action: #selector(handleTabTap(_:)), for: .touchUpInside)
@@ -395,7 +423,7 @@ final class ProgressiveBlurTopTabBar: UIView {
             for (idx, btn) in self.tabButtons.enumerated() {
                 let isSelected = idx == self.selectedIndex
                 btn.setTitleColor(isSelected ? activeColor : inactiveColor, for: .normal)
-                btn.transform = isSelected ? CGAffineTransform(scaleX: 1.04, y: 1.04) : .identity
+                btn.transform = .identity
                 btn.accessibilityTraits = isSelected ? [.button, .selected] : [.button]
             }
         }

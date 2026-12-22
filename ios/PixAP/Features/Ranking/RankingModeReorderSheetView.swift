@@ -1,5 +1,6 @@
 import PixAPCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum RankingMediaType: Int, CaseIterable, Identifiable {
     case illust = 0
@@ -64,20 +65,21 @@ enum RankingMediaType: Int, CaseIterable, Identifiable {
         }
     }
 
-    /// Clean, concise sub-mode label without redundant media prefixes (e.g. "日榜" instead of "漫画日榜").
-    // 用户决策：3.0 榜单页子标签去除冗余「漫画/小说」前缀，三类作品各自独立重选与拖动排序。
+    /// Clean, concise sub-mode label without redundant media prefixes (e.g. "日榜" instead of "漫画日榜"),
+    /// unified strictly under the `🆁18` / `🆁18 AI` / `ranking_mode_week_r18` / `ranking_mode_week_r18g` paradigm.
+    // 用户决策：3.0 榜单页子标签去除冗余前缀并统一采用 `🆁18` / `🆁18 AI` 命名范式，三类作品各自独立重选与标签拖拽排序。
     func cleanModeTitle(for key: String, language: AppLanguage, isDemoMode: Bool) -> String {
         switch self {
         case .illust:
             return PixAPL10n.rankingModeTitle(key: key, language: language, isDemoMode: isDemoMode)
         case .manga:
             switch key {
-            case "day_manga": return PixAPL10n.text("manga_rank_day", language: language, fallback: "日榜")
-            case "week_manga": return PixAPL10n.text("manga_rank_week", language: language, fallback: "周榜")
-            case "month_manga": return PixAPL10n.text("manga_rank_month", language: language, fallback: "月榜")
-            case "week_rookie_manga": return PixAPL10n.text("manga_rank_rookie", language: language, fallback: "新人")
-            case "day_r18_manga": return PixAPL10n.text("manga_rank_day_r18", language: language, fallback: "日榜 18+")
-            case "week_r18_manga": return PixAPL10n.text("manga_rank_week_r18", language: language, fallback: "周榜 18+")
+            case "day_manga": return PixAPL10n.rankingModeTitle(key: "day", language: language)
+            case "week_manga": return PixAPL10n.rankingModeTitle(key: "week", language: language)
+            case "month_manga": return PixAPL10n.rankingModeTitle(key: "month", language: language)
+            case "week_rookie_manga": return PixAPL10n.rankingModeTitle(key: "week_rookie", language: language)
+            case "day_r18_manga": return PixAPL10n.rankingModeTitle(key: "day_r18", language: language, isDemoMode: false)
+            case "week_r18_manga": return PixAPL10n.rankingModeTitle(key: "week_r18", language: language)
             default: return key
             }
         case .novel:
@@ -86,10 +88,10 @@ enum RankingMediaType: Int, CaseIterable, Identifiable {
             case "day_male": return PixAPL10n.rankingModeTitle(key: "day_male", language: language)
             case "day_female": return PixAPL10n.rankingModeTitle(key: "day_female", language: language)
             case "week": return PixAPL10n.rankingModeTitle(key: "week", language: language)
-            case "week_ai": return "AI"
+            case "week_ai": return PixAPL10n.rankingModeTitle(key: "day_ai", language: language)
             case "day_r18": return PixAPL10n.rankingModeTitle(key: "day_r18", language: language, isDemoMode: false)
             case "week_r18": return PixAPL10n.rankingModeTitle(key: "week_r18", language: language)
-            case "week_ai_r18": return "AI 18+"
+            case "week_ai_r18": return PixAPL10n.rankingModeTitle(key: "day_r18_ai", language: language)
             case "week_r18g": return PixAPL10n.rankingModeTitle(key: "week_r18g", language: language)
             default: return key
             }
@@ -97,17 +99,18 @@ enum RankingMediaType: Int, CaseIterable, Identifiable {
     }
 }
 
-/// Interactive drag-to-reorder & enable/disable sheet scoped independently to Illust, Manga, or Novel rankings.
-// 用户决策：榜单重选支持 0 项、重置默认，并支持按插画/漫画/小说三类作品独立拖动排序。
+/// Compact tag-chip grid sheet with tap-to-toggle and drag-to-reorder, scoped independently
+/// to Illust, Manga, or Novel rankings so all modes stay visible at a glance without scrolling.
+// 用户决策：榜单重选采用紧凑胶囊标签流式网格（非长列表），点击开关、拖动标签即可排序，支持 0 项与恢复默认。
 struct RankingModeReorderSheetView: View {
     let mediaType: RankingMediaType
     let onApply: ([String]) -> Void
     let onDismiss: () -> Void
 
     @State private var orderedEntries: [Entry] = []
-    @Environment(\.colorScheme) private var colorScheme
+    @State private var draggedKey: String?
 
-    private struct Entry: Identifiable, Equatable {
+    fileprivate struct Entry: Identifiable, Equatable {
         let key: String
         var enabled: Bool
         var id: String { key }
@@ -131,52 +134,246 @@ struct RankingModeReorderSheetView: View {
     var body: some View {
         let lang = PixAPRuntime.shared.settings.language
         let isDemo = PixAPRuntime.shared.isDemoMode
-        NavigationStack {
-            List {
-                Section {
-                    ForEach($orderedEntries) { $entry in
-                        HStack(spacing: 12) {
-                            Image(systemName: entry.enabled ? "checkmark.circle.fill" : "circle")
-                                .font(.system(size: 20))
-                                .foregroundStyle(entry.enabled ? Color.accentColor : .secondary)
-                            Text(mediaType.cleanModeTitle(for: entry.key, language: lang, isDemoMode: isDemo))
-                                .font(.body.weight(entry.enabled ? .semibold : .regular))
-                                .foregroundStyle(entry.enabled ? .primary : .secondary)
-                            Spacer()
-                        }
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            if PixAPHaptics.isEnabled { PixAPHaptics.selection() }
-                            entry.enabled.toggle()
-                        }
-                    }
-                    .onMove { from, to in
-                        orderedEntries.move(fromOffsets: from, toOffset: to)
-                    }
-                } header: {
-                    Text(mediaType.topTabTitle(language: lang))
-                } footer: {
-                    Text(PixAPL10n.text("ranking_drag_hint", language: lang, fallback: "拖动右侧手柄排序，点击开关显示"))
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(PixAPL10n.text("ranking_manage_title", language: lang, fallback: "榜单重选与排序"))
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(.primary)
+                    Text(PixAPL10n.text("ranking_drag_hint", language: lang, fallback: "点击开关显示，拖动标签调整顺序"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
+                Spacer(minLength: 8)
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 30, height: 30)
+                        .background(Color(uiColor: .secondarySystemFill), in: Circle())
+                }
+                .buttonStyle(.plain)
             }
-            .environment(\.editMode, .constant(.active))
-            .navigationTitle(PixAPL10n.text("ranking_manage_title", language: lang, fallback: "榜单重选与排序"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(PixAPL10n.text("reset", language: lang, fallback: "恢复默认")) {
-                        let settings = PixAPRuntime.shared.settings
-                        let allKeys = mediaType.allAvailableModeKeys(settings: settings, isDemoMode: isDemo)
+
+            ScrollView(.vertical, showsIndicators: false) {
+                PixAPFlowLayout(horizontalSpacing: 10, verticalSpacing: 10) {
+                    ForEach(orderedEntries) { entry in
+                        let title = mediaType.cleanModeTitle(for: entry.key, language: lang, isDemoMode: isDemo)
+                        RankingTagChipView(
+                            title: title,
+                            enabled: entry.enabled,
+                            isDragging: draggedKey == entry.key
+                        ) {
+                            if PixAPHaptics.isEnabled { PixAPHaptics.selection() }
+                            if let idx = orderedEntries.firstIndex(where: { $0.key == entry.key }) {
+                                withAnimation(.spring(duration: 0.22, bounce: 0.15)) {
+                                    orderedEntries[idx].enabled.toggle()
+                                }
+                            }
+                        }
+                        .onDrag {
+                            draggedKey = entry.key
+                            return NSItemProvider(object: entry.key as NSString)
+                        }
+                        .onDrop(
+                            of: [UTType.plainText],
+                            delegate: RankingChipDropDelegate(
+                                targetKey: entry.key,
+                                entries: $orderedEntries,
+                                draggedKey: $draggedKey
+                            )
+                        )
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+
+            HStack {
+                Button(PixAPL10n.text("reset", language: lang, fallback: "恢复默认")) {
+                    if PixAPHaptics.isEnabled { PixAPHaptics.selection() }
+                    let settings = PixAPRuntime.shared.settings
+                    let allKeys = mediaType.allAvailableModeKeys(settings: settings, isDemoMode: isDemo)
+                    withAnimation(.spring(duration: 0.24, bounce: 0.1)) {
                         orderedEntries = allKeys.map { Entry(key: $0, enabled: true) }
                     }
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(PixAPL10n.text("done", language: lang, fallback: "完成")) {
-                        let chosen = orderedEntries.filter(\.enabled).map(\.key)
-                        onApply(chosen)
-                        onDismiss()
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.secondary)
+                .buttonStyle(.plain)
+
+                Spacer()
+
+                Button {
+                    if PixAPHaptics.isEnabled { PixAPHaptics.impact(.light) }
+                    let chosen = orderedEntries.filter(\.enabled).map(\.key)
+                    onApply(chosen)
+                    onDismiss()
+                } label: {
+                    Text(PixAPL10n.text("done", language: lang, fallback: "完成"))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 10)
+                        .background(Color.accentColor, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 22)
+        .padding(.bottom, 18)
+    }
+}
+
+private struct RankingTagChipView: View {
+    let title: String
+    let enabled: Bool
+    let isDragging: Bool
+    let onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: 5) {
+                if enabled {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 11.5, weight: .bold))
+                }
+                Text(title)
+                    .font(.system(size: 14, weight: enabled ? .semibold : .medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(enabled ? Color.accentColor : Color.secondary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .background(
+                Capsule()
+                    .fill(enabled ? Color.accentColor.opacity(0.13) : Color(uiColor: .secondarySystemFill))
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(
+                        enabled ? Color.accentColor.opacity(0.48) : Color(uiColor: .separator).opacity(0.28),
+                        lineWidth: 1
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+        .opacity(isDragging ? 0.45 : 1.0)
+        .scaleEffect(isDragging ? 0.96 : 1.0)
+    }
+}
+
+private struct RankingChipDropDelegate: DropDelegate {
+    let targetKey: String
+    @Binding var entries: [RankingModeReorderSheetView.Entry]
+    @Binding var draggedKey: String?
+
+    func dropEntered(info: DropInfo) {
+        guard let draggedKey, draggedKey != targetKey,
+              let fromIndex = entries.firstIndex(where: { $0.key == draggedKey }),
+              let toIndex = entries.firstIndex(where: { $0.key == targetKey }) else { return }
+        if PixAPHaptics.isEnabled { PixAPHaptics.selection() }
+        withAnimation(.spring(duration: 0.24, bounce: 0.12)) {
+            entries.move(
+                fromOffsets: IndexSet(integer: fromIndex),
+                toOffset: toIndex > fromIndex ? toIndex + 1 : toIndex
+            )
+        }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        draggedKey = nil
+        return true
+    }
+}
+
+struct RankingNovelListHostView: View {
+    @ObservedObject var model: RankingContainerViewController.NovelRankModel
+    let onTapNovel: (PixivNovel) -> Void
+    let onTapAuthor: (PixivNovel) -> Void
+    let onTapSeries: (Int) -> Void
+    let onToggleBookmark: (PixivNovel, Bool) -> Void
+    let onRetry: () -> Void
+    let onLoadMore: () -> Void
+
+    var body: some View {
+        let _ = model.revision
+        let lang = PixAPRuntime.shared.settings.language
+        ScrollView {
+            LazyVStack(spacing: 10) {
+                if model.novels.isEmpty && model.isLoading {
+                    ProgressView().padding(.top, 48)
+                } else if let err = model.errorMessage, model.novels.isEmpty {
+                    VStack(spacing: 12) {
+                        Text(err).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        Button(PixAPL10n.text("retry", language: lang, fallback: "重试"), action: onRetry)
+                            .buttonStyle(.borderedProminent)
+                    }.padding(.top, 48)
+                } else {
+                    ForEach(model.novels, id: \.id) { novel in
+                        NovelCardRowView(
+                            novel: novel, allowAI: true,
+                            onTap: { onTapNovel(novel) },
+                            onTapAuthor: { onTapAuthor(novel) },
+                            onTapSeries: onTapSeries,
+                            onToggleBookmark: { isPrivate in onToggleBookmark(novel, isPrivate) }
+                        )
+                        .padding(.horizontal, 14)
+                        .onAppear {
+                            if novel.id == model.novels.last?.id && model.hasMore { onLoadMore() }
+                        }
                     }
-                    .fontWeight(.semibold)
+                    if model.isLoading && !model.novels.isEmpty { ProgressView().padding(.vertical, 16) }
+                }
+            }
+            .padding(.top, 6)
+            .padding(.bottom, 16)
+        }
+    }
+}
+
+struct RankingDatePickerSheetView: View {
+    @State var selectedDate: Date
+    let hasActiveDate: Bool
+    let language: AppLanguage
+    let onApply: (Date) -> Void
+    let onReset: () -> Void
+    let onDismiss: () -> Void
+
+    var body: some View {
+        let maxDate = Calendar.current.date(byAdding: .day, value: -1, to: Date()) ?? Date()
+        NavigationStack {
+            VStack(spacing: 16) {
+                DatePicker(
+                    PixAPL10n.text("date", language: language, fallback: "日期"),
+                    selection: $selectedDate,
+                    in: ...maxDate,
+                    displayedComponents: [.date]
+                )
+                .datePickerStyle(.graphical)
+                .padding(.horizontal)
+                Spacer(minLength: 0)
+            }
+            .navigationTitle(PixAPL10n.text("date", language: language, fallback: "选择日期"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    if hasActiveDate {
+                        Button(PixAPL10n.text("reset", language: language, fallback: "恢复最新")) {
+                            onReset(); onDismiss()
+                        }
+                    } else {
+                        Button(PixAPL10n.text("cancel", language: language, fallback: "取消")) { onDismiss() }
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(PixAPL10n.text("done", language: language, fallback: "完成")) {
+                        onApply(selectedDate); onDismiss()
+                    }.fontWeight(.semibold)
                 }
             }
         }

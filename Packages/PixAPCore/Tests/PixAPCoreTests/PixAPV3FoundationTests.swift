@@ -488,4 +488,42 @@ final class PixAPV3FoundationTests: XCTestCase {
         XCTAssertEqual(dstSettings.mangaRankingModeList, [])
         XCTAssertEqual(dstSettings.novelRankingModeList, [])
     }
+
+    func testLocalBookmarkTagIndexLiveNetworkAlwaysOverwritesImportedConflicts() throws {
+        let dir = try makeTempDirectory()
+        let store = LocalBookmarkTagIndexStore(path: dir.appendingPathComponent("conflict.sqlite3").path)
+        defer { store.close() }
+
+        // 1) Import backup carrying a future timestamp and stale tag mapping/translation
+        let importedSnapshot = LocalBookmarkTagIndexSnapshot(
+            lexicon: [
+                .init(accountKey: "live:42", jp: "風景", translated: "旧导入风景", updatedAtMs: 9_999_999_999_999),
+            ],
+            mappings: [
+                .init(accountKey: "live:42", mediaType: BookmarkIndexMediaType.illustManga.rawValue, workId: 777, jp: "風景", updatedAtMs: 9_999_999_999_999),
+                .init(accountKey: "live:42", mediaType: BookmarkIndexMediaType.illustManga.rawValue, workId: 777, jp: "旧标签", updatedAtMs: 9_999_999_999_999),
+            ]
+        )
+        let importedData = try JSONEncoder().encode(importedSnapshot)
+        try store.importJSON(importedData)
+
+        // 2) Live network fetch (even with an earlier clock timestamp) MUST overwrite the conflicting work mappings & translation
+        try store.indexWorkTags(
+            accountKey: "live:42",
+            mediaType: .illustManga,
+            workId: 777,
+            tags: [BookmarkTagInput(jp: "風景", translated: "联网最新风景"), BookmarkTagInput(jp: "空", translated: "天空")],
+            updatedAtMs: 1_000
+        )
+        let tagsAfterLive = try store.indexedTags(accountKey: "live:42", mediaType: .illustManga)
+        XCTAssertEqual(tagsAfterLive.first(where: { $0.jp == "風景" })?.translated, "联网最新风景")
+        XCTAssertNil(tagsAfterLive.first(where: { $0.jp == "旧标签" }))
+        XCTAssertEqual(try store.workIds(accountKey: "live:42", mediaType: .illustManga, tagJP: "空"), [777])
+
+        // 3) Re-importing the stale backup MUST NOT overwrite the live network data
+        try store.importJSON(importedData)
+        let tagsAfterReimport = try store.indexedTags(accountKey: "live:42", mediaType: .illustManga)
+        XCTAssertEqual(tagsAfterReimport.first(where: { $0.jp == "風景" })?.translated, "联网最新风景")
+        XCTAssertNil(tagsAfterReimport.first(where: { $0.jp == "旧标签" }))
+    }
 }

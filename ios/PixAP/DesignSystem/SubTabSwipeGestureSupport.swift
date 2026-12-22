@@ -73,6 +73,10 @@ final class SubTabHorizontalSwipeCoordinator: NSObject, UIGestureRecognizerDeleg
         hostView.addGestureRecognizer(pan)
     }
 
+    func cancelActiveTransition() {
+        cleanupInFlightTransition()
+    }
+
     func detach() {
         cleanupInFlightTransition()
         if let pan = panGesture, let view = pan.view {
@@ -145,7 +149,7 @@ final class SubTabHorizontalSwipeCoordinator: NSObject, UIGestureRecognizerDeleg
         // Yield touches originating inside segmented controls, sliders, text inputs, or horizontally scrollable strips.
         var cursor: UIView? = touch.view
         while let current = cursor, current !== hostView {
-            if current is LiquidGlassSegmentedControl || current is UISlider || current is UITextInput {
+            if current is ProgressiveBlurTopTabBar || current is LiquidGlassSegmentedControl || current is UISlider || current is UITextInput {
                 return false
             }
             if let sv = current as? UIScrollView, sv.isScrollEnabled {
@@ -263,13 +267,14 @@ final class SubTabHorizontalSwipeCoordinator: NSObject, UIGestureRecognizerDeleg
             if shouldCommit {
                 didConsumeCurrentGesture = true
                 PixAPHaptics.selection()
-                if let onLiveDragEnded {
+                if contentViewProvider == nil && contentElementsProvider == nil, let onLiveDragEnded {
                     onLiveDragEnded(delta)
                     onStep(delta)
                     activeDragControls = []
                     activeContentElements = []
                     return
                 }
+                onLiveDragEnded?(delta)
                 performUIKitAnimatedCommit(delta: delta, width: width)
             } else {
                 snapBackCancelledDrag()
@@ -336,9 +341,8 @@ final class SubTabHorizontalSwipeCoordinator: NSObject, UIGestureRecognizerDeleg
             incomingViews = elementsProvider()
         } else {
             let incoming = contentViewProvider?() ?? outgoingView
-            if outgoingView !== incoming {
-                outgoingView?.transform = .identity
-            }
+            outgoingView?.layer.removeAllAnimations()
+            outgoingView?.transform = .identity
             incomingViews = incoming.map { [$0] } ?? []
         }
 

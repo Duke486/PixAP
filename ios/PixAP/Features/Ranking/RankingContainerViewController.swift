@@ -13,7 +13,7 @@ final class RankingContainerViewController: UIViewController,
     ArtworkZoomSourceProviding
 {
     @MainActor
-    fileprivate final class NovelRankModel: ObservableObject {
+    final class NovelRankModel: ObservableObject {
         @Published var novels: [PixivNovel] = []
         @Published var isLoading = false
         @Published var errorMessage: String?
@@ -112,6 +112,14 @@ final class RankingContainerViewController: UIViewController,
                 guard let self else { return nil }
                 return self.selectedMedia == .novel ? self.novelHostController?.view : self.artworkCollectionView
             },
+            companionViewsProvider: { [weak self] in
+                guard let self, !self.subModeScrollView.isHidden else { return [] }
+                return [self.subModeScrollView]
+            },
+            snapshotClipMinYProvider: { [weak self] in
+                guard let self else { return 0 }
+                return self.view.safeAreaInsets.top + ProgressiveBlurTopTabBar.barContentHeight
+            },
             onLiveDragChanged: { [weak self] _, progress in
                 self?.topTabBar.setInteractiveSwipeProgress(progress)
             },
@@ -129,6 +137,8 @@ final class RankingContainerViewController: UIViewController,
         nc.addObserver(self, selector: #selector(handleCoreChanged(_:)), name: .pixapSettingsDidChange, object: nil)
         nc.addObserver(self, selector: #selector(handleCoreChanged(_:)), name: .pixapMuteDidChange, object: nil)
         nc.addObserver(self, selector: #selector(handleCoreChanged(_:)), name: .pixapAccountDidChange, object: nil)
+        nc.addObserver(self, selector: #selector(handleTranslationChanged), name: .pixapTranslationStateDidChange, object: nil)
+        nc.addObserver(self, selector: #selector(handleTranslationChanged), name: .pixapTranslationCacheDidClear, object: nil)
         FeedBookmarkSyncTracker.observe(target: self, selector: #selector(handleBookmarkDidChange(_:)))
         nc.addObserver(self, selector: #selector(handleNovelBookmarkDidChange(_:)), name: .pixapNovelBookmarkDidChange, object: nil)
 
@@ -481,6 +491,7 @@ final class RankingContainerViewController: UIViewController,
         topTabBar.setTrailingAccessory(trailingAccessoryStack)
         topTabBar.onSelectTab = { [weak self] index in
             guard let self, let next = RankingMediaType(rawValue: index) else { return }
+            self.subTabSwipeCoordinator?.cancelActiveTransition()
             self.switchMedia(to: next)
         }
         topTabBar.onReselectCurrentTab = { [weak self] _ in
@@ -739,10 +750,16 @@ final class RankingContainerViewController: UIViewController,
         ))
         sheet.modalPresentationStyle = .pageSheet
         if let detents = sheet.sheetPresentationController {
-            detents.detents = [.medium(), .large()]
+            detents.detents = [.custom(resolver: { _ in 340 }), .medium()]
             detents.prefersGrabberVisible = true
         }
         present(sheet, animated: true)
+    }
+
+    @objc private func handleTranslationChanged() {
+        guard isViewLoaded else { return }
+        novelRankModel.revision &+= 1
+        artworkCollectionView.reloadData()
     }
 
     @objc private func handleCoreChanged(_ note: Notification) {
@@ -869,12 +886,22 @@ final class RankingContainerViewController: UIViewController,
             nsfwMode: config.effectiveNsfwMode, zoomSource: self
         )
         pager.modalPresentationStyle = .fullScreen
+        let zoomOptions = pager.makeZoomOptions()
+        pager.preferredTransition = .zoom(options: zoomOptions) { [weak self, weak pager] _ in
+            guard let self, let pager else { return nil }
+            return self.sourceImageView(forArtworkID: pager.currentArtworkID)
+        }
         activePager = pager
         present(pager, animated: true)
     }
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        (cell as? ArtworkGridCell)?.ensureTranslationIfNeeded()
         if indexPath.item >= max(0, artworks.count - 6) { fetchRanking(reset: false) }
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        (cell as? ArtworkGridCell)?.cancelTranslation()
     }
 
     func waterfallLayout(_ layout: WaterfallLayout, heightForItemAt indexPath: IndexPath, width: CGFloat) -> CGFloat {
@@ -895,93 +922,4 @@ final class RankingContainerViewController: UIViewController,
     }
 
     func requestMoreArtworksForPager() { fetchRanking(reset: false) }
-}
-
-private struct RankingNovelListHostView: View {
-    @ObservedObject var model: RankingContainerViewController.NovelRankModel
-    let onTapNovel: (PixivNovel) -> Void
-    let onTapAuthor: (PixivNovel) -> Void
-    let onTapSeries: (Int) -> Void
-    let onToggleBookmark: (PixivNovel, Bool) -> Void
-    let onRetry: () -> Void
-    let onLoadMore: () -> Void
-
-    var body: some View {
-        let _ = model.revision
-        let lang = PixAPRuntime.shared.settings.language
-        ScrollView {
-            LazyVStack(spacing: 10) {
-                if model.novels.isEmpty && model.isLoading {
-                    ProgressView().padding(.top, 48)
-                } else if let err = model.errorMessage, model.novels.isEmpty {
-                    VStack(spacing: 12) {
-                        Text(err).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                        Button(PixAPL10n.text("retry", language: lang, fallback: "重试"), action: onRetry)
-                            .buttonStyle(.borderedProminent)
-                    }.padding(.top, 48)
-                } else {
-                    ForEach(model.novels, id: \.id) { novel in
-                        NovelCardRowView(
-                            novel: novel, allowAI: true,
-                            onTap: { onTapNovel(novel) },
-                            onTapAuthor: { onTapAuthor(novel) },
-                            onTapSeries: onTapSeries,
-                            onToggleBookmark: { isPrivate in onToggleBookmark(novel, isPrivate) }
-                        )
-                        .padding(.horizontal, 14)
-                        .onAppear {
-                            if novel.id == model.novels.last?.id && model.hasMore { onLoadMore() }
-                        }
-                    }
-                    if model.isLoading && !model.novels.isEmpty { ProgressView().padding(.vertical, 16) }
-                }
-            }
-            .padding(.top, 6)
-            .padding(.bottom, 16)
-        }
-    }
-}
-
-private struct RankingDatePickerSheetView: View {
-    @State var selectedDate: Date
-    let hasActiveDate: Bool
-    let language: AppLanguage
-    let onApply: (Date) -> Void
-    let onReset: () -> Void
-    let onDismiss: () -> Void
-
-    var body: some View {
-        let maxDate = Calendar.current.date(byAdding: .day, value: -1, to: Date()) ?? Date()
-        NavigationStack {
-            VStack(spacing: 16) {
-                DatePicker(
-                    PixAPL10n.text("date", language: language, fallback: "日期"),
-                    selection: $selectedDate,
-                    in: ...maxDate,
-                    displayedComponents: [.date]
-                )
-                .datePickerStyle(.graphical)
-                .padding(.horizontal)
-                Spacer(minLength: 0)
-            }
-            .navigationTitle(PixAPL10n.text("date", language: language, fallback: "选择日期"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    if hasActiveDate {
-                        Button(PixAPL10n.text("reset", language: language, fallback: "恢复最新")) {
-                            onReset(); onDismiss()
-                        }
-                    } else {
-                        Button(PixAPL10n.text("cancel", language: language, fallback: "取消")) { onDismiss() }
-                    }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(PixAPL10n.text("done", language: language, fallback: "完成")) {
-                        onApply(selectedDate); onDismiss()
-                    }.fontWeight(.semibold)
-                }
-            }
-        }
-    }
 }

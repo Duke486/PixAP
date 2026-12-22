@@ -73,6 +73,15 @@ final class LiquidGlassSegmentedControl: UIControl {
         }
     }
 
+    /// Tones down high-contrast glass specular reflection and resting thumb glare while
+    /// strictly preserving single-layer `UIGlassEffect(style: .regular)`.
+    var subtleGlassStyle: Bool = false {
+        didSet {
+            guard subtleGlassStyle != oldValue else { return }
+            updateRestingThumbAppearance()
+        }
+    }
+
     private var cachedNaturalWidths: [CGFloat]?
     private var lastRestingThumbShadowBounds: CGRect = .zero
     private var lastActiveLensShadowBounds: CGRect = .zero
@@ -497,13 +506,25 @@ final class LiquidGlassSegmentedControl: UIControl {
 
     private func updateRestingThumbAppearance() {
         let isDark = traitCollection.userInterfaceStyle == .dark
-        if isDark {
-            restingThumbView.backgroundColor = UIColor.white.withAlphaComponent(0.20)
-            restingThumbView.layer.shadowOpacity = 0.24
-        } else {
-            restingThumbView.backgroundColor = UIColor.white.withAlphaComponent(0.88)
-            restingThumbView.layer.shadowOpacity = 0.10
+        let trackEffect = UIGlassEffect(style: .regular)
+        trackEffect.isInteractive = !subtleGlassStyle
+        if subtleGlassStyle {
+            trackEffect.tintColor = isDark
+                ? UIColor.secondarySystemBackground.withAlphaComponent(0.32)
+                : UIColor.systemBackground.withAlphaComponent(0.38)
         }
+        trackGlassView.effect = trackEffect
+
+        if isDark {
+            restingThumbView.backgroundColor = UIColor.white.withAlphaComponent(subtleGlassStyle ? 0.14 : 0.20)
+            restingThumbView.layer.shadowOpacity = subtleGlassStyle ? 0.10 : 0.24
+            restingThumbView.layer.shadowRadius = subtleGlassStyle ? 2 : 4
+        } else {
+            restingThumbView.backgroundColor = UIColor.white.withAlphaComponent(subtleGlassStyle ? 0.72 : 0.88)
+            restingThumbView.layer.shadowOpacity = subtleGlassStyle ? 0.04 : 0.10
+            restingThumbView.layer.shadowRadius = subtleGlassStyle ? 2 : 4
+        }
+        activeGlassLens.layer.shadowOpacity = subtleGlassStyle ? 0.06 : 0.14
     }
 
     private func updateLabelStyles() {

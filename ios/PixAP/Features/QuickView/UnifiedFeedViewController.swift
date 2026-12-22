@@ -82,11 +82,11 @@ final class UnifiedFeedViewController: UIViewController {
 
     // Novel scroll view + avatar strip + SwiftUI novel cards
     private let novelScrollView = UIScrollView()
-    private let novelStack = UIStackView()
+    let novelStack = UIStackView()
     let novelAvatarStrip = FeedArtistAvatarStripView()
     let novelRefreshControl = UIRefreshControl()
     let novelModel = NovelFeedModel()
-    private var novelHostController: UIHostingController<UnifiedNovelFeedListView>?
+    var novelHostController: UIHostingController<UnifiedNovelFeedListView>?
 
     // Watchlist Infuse shelves collection view
     private let watchlistLayout = UICollectionViewFlowLayout()
@@ -168,6 +168,14 @@ final class UnifiedFeedViewController: UIViewController {
                 self.switchTab(to: next)
             },
             contentViewProvider: { [weak self] in self?.activeScrollView() },
+            companionViewsProvider: { [weak self] in
+                guard let self, !self.filterBarContainer.isHidden else { return [] }
+                return [self.filterBarContainer]
+            },
+            snapshotClipMinYProvider: { [weak self] in
+                guard let self else { return 0 }
+                return self.topTabBar.frame.maxY
+            },
             onLiveDragChanged: { [weak self] _, progress in
                 self?.topTabBar.setInteractiveSwipeProgress(progress)
             },
@@ -185,6 +193,8 @@ final class UnifiedFeedViewController: UIViewController {
         nc.addObserver(self, selector: #selector(handleCoreChanged(_:)), name: .pixapSettingsDidChange, object: nil)
         nc.addObserver(self, selector: #selector(handleCoreChanged(_:)), name: .pixapMuteDidChange, object: nil)
         nc.addObserver(self, selector: #selector(handleCoreChanged(_:)), name: .pixapAccountDidChange, object: nil)
+        nc.addObserver(self, selector: #selector(handleTranslationChanged), name: .pixapTranslationStateDidChange, object: nil)
+        nc.addObserver(self, selector: #selector(handleTranslationChanged), name: .pixapTranslationCacheDidClear, object: nil)
         FeedBookmarkSyncTracker.observe(target: self, selector: #selector(handleBookmarkDidChange(_:)))
         nc.addObserver(self, selector: #selector(handleNovelBookmarkDidChange(_:)), name: .pixapNovelBookmarkDidChange, object: nil)
 
@@ -454,6 +464,7 @@ final class UnifiedFeedViewController: UIViewController {
         topTabBar.translatesAutoresizingMaskIntoConstraints = false
         topTabBar.onSelectTab = { [weak self] idx in
             guard let self, let next = PrimaryTab(rawValue: idx) else { return }
+            self.subTabSwipeCoordinator?.cancelActiveTransition()
             self.switchTab(to: next)
         }
         topTabBar.onReselectCurrentTab = { [weak self] _ in self?.scrollToTop() }
@@ -629,6 +640,9 @@ final class UnifiedFeedViewController: UIViewController {
             return
         }
         selectedTab = tab
+        illustCollectionView.transform = .identity
+        novelScrollView.transform = .identity
+        watchlistCollectionView.transform = .identity
         filterBarHiddenByScroll = false
         filterBarContainer.alpha = 1
         filterBarContainer.transform = .identity
@@ -661,6 +675,15 @@ final class UnifiedFeedViewController: UIViewController {
 
     @objc private func handleRefresh() { refreshActiveTab(reset: true) }
     @objc private func handleLoginTap() { onRequestLogin?() }
+
+    @objc private func handleTranslationChanged() {
+        guard isViewLoaded else { return }
+        novelModel.revision &+= 1
+        illustCollectionView.reloadData()
+        for cell in watchlistCollectionView.visibleCells {
+            (cell as? InfuseHorizontalShelfCollectionCell)?.shelfView.refreshVisibleCells()
+        }
+    }
 
     func refreshActiveTab(reset: Bool) {
         Task { @MainActor [weak self] in

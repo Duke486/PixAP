@@ -143,6 +143,8 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                         selectedArtistId: self.selectedNovelArtist?.userId,
                         language: PixAPRuntime.shared.settings.language
                     )
+                    self.novelHostController?.view.invalidateIntrinsicContentSize()
+                    self.novelStack.setNeedsLayout()
                     self.updateEmptyState()
                 }
             } catch {
@@ -477,18 +479,30 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
             switch row {
             case .manga(let series, let episodes, let loading):
                 let (p, u) = NativeCoreService.shared.resolveLocalOrRemote(series.user.profileImageUrls.medium)
+                let lang = settings.language
+                let epSuffix = episodes.isEmpty ? "" : " · \(episodes.count) \(PixAPL10n.text("works_count_unit", language: lang, fallback: "作品"))"
                 cell.shelfView.configure(
                     header: InfuseShelfHeaderConfig(
-                        title: series.title, subtitle: series.user.name,
-                        avatarURL: u, avatarPath: p, showsChevron: true
+                        title: series.title,
+                        subtitle: series.user.name + epSuffix,
+                        avatarURL: u, avatarPath: p, showsChevron: true,
+                        translatableTitle: true
                     ),
                     items: episodes.map { .artwork($0) },
-                    tileSize: CGSize(width: 132, height: 184),
+                    tileSize: CGSize(width: 158, height: 230),
+                    adaptiveAspectWidth: true,
                     nsfwMode: settings.nsfwDisplayMode.rawValue,
                     showAIBadge: settings.feedAIBadge,
+                    pureImageMode: config.pureImageMode,
                     hasMore: episodes.isEmpty, isLoadingMore: loading
                 )
                 cell.shelfView.onTapHeader = { [weak self] in self?.openMangaSeries(seriesId: series.id, title: series.title) }
+                cell.shelfView.onToggleArtworkBookmark = { [weak self] art in
+                    self?.toggleWatchlistArtworkBookmark(id: art.id)
+                }
+                cell.shelfView.onPrivateArtworkBookmark = { [weak self] art in
+                    self?.toggleWatchlistArtworkBookmark(id: art.id, forcePrivate: true, showPrivateTip: true)
+                }
                 cell.shelfView.onSelectArtwork = { [weak self] _, idx in
                     guard let self, episodes.indices.contains(idx) else { return }
                     let pager = ArtworkPagerViewController(
@@ -496,18 +510,28 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                         nsfwMode: self.config.effectiveNsfwMode, zoomSource: self
                     )
                     pager.modalPresentationStyle = .fullScreen
+                    let zoomOptions = pager.makeZoomOptions()
+                    pager.preferredTransition = .zoom(options: zoomOptions) { [weak self, weak pager] _ in
+                        guard let self, let pager else { return nil }
+                        return self.sourceImageView(forArtworkID: pager.currentArtworkID)
+                    }
                     self.activePager = pager
                     self.present(pager, animated: true)
                 }
             case .novel(let series, let episodes, let loading):
                 let (p, u) = NativeCoreService.shared.resolveLocalOrRemote(series.user?.profileImageUrls.medium)
+                let lang = settings.language
+                let epSuffix = episodes.isEmpty ? "" : " · \(episodes.count) \(PixAPL10n.text("works_count_unit", language: lang, fallback: "作品"))"
+                let authorBase = series.user?.name ?? ""
                 cell.shelfView.configure(
                     header: InfuseShelfHeaderConfig(
-                        title: series.title, subtitle: series.user?.name,
-                        avatarURL: u, avatarPath: p, showsChevron: true
+                        title: series.title,
+                        subtitle: authorBase.isEmpty ? nil : authorBase + epSuffix,
+                        avatarURL: u, avatarPath: p, showsChevron: true,
+                        translatableTitle: true
                     ),
                     items: episodes.map { .novel($0) },
-                    tileSize: CGSize(width: 118, height: 184),
+                    tileSize: CGSize(width: 126, height: 196),
                     nsfwMode: settings.nsfwDisplayMode.rawValue,
                     hasMore: episodes.isEmpty, isLoadingMore: loading
                 )
@@ -565,6 +589,11 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
             nsfwMode: config.effectiveNsfwMode, zoomSource: self
         )
         pager.modalPresentationStyle = .fullScreen
+        let zoomOptions = pager.makeZoomOptions()
+        pager.preferredTransition = .zoom(options: zoomOptions) { [weak self, weak pager] _ in
+            guard let self, let pager else { return nil }
+            return self.sourceImageView(forArtworkID: pager.currentArtworkID)
+        }
         activePager = pager
         present(pager, animated: true)
     }
@@ -576,9 +605,47 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
             }
             return
         }
+        (cell as? ArtworkGridCell)?.ensureTranslationIfNeeded()
         if IllustSection(rawValue: indexPath.section) == .artworks,
            indexPath.item >= max(0, artworks.count - 6) {
             fetchIllustFeed(reset: false)
+        }
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        (cell as? ArtworkGridCell)?.cancelTranslation()
+    }
+
+    private func toggleWatchlistArtworkBookmark(id: Int, forcePrivate: Bool? = nil, showPrivateTip: Bool = false) {
+        let scope = PixAPRuntime.shared.auth.activeScopeSnapshot
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            var foundRowIdx: Int?
+            var foundEpIdx: Int?
+            for (rIdx, row) in self.watchlistRows.enumerated() {
+                if case .manga(_, let eps, _) = row, let eIdx = eps.firstIndex(where: { $0.id == id }) {
+                    foundRowIdx = rIdx; foundEpIdx = eIdx; break
+                }
+            }
+            guard let rIdx = foundRowIdx, let eIdx = foundEpIdx,
+                  case .manga(let series, var eps, let loading) = self.watchlistRows[rIdx] else { return }
+            let old = eps[eIdx]
+            let next = forcePrivate == true ? true : !old.isBookmarked
+            eps[eIdx] = old.withBookmarked(next)
+            self.watchlistRows[rIdx] = .manga(series, episodes: eps, loading: loading)
+            self.watchlistCollectionView.reloadItems(at: [IndexPath(item: rIdx, section: 0)])
+            PixAPHaptics.impact(.light)
+            let confirmed = await NativeCoreService.shared.toggleArtworkBookmark(
+                id: id, currentlyBookmarked: old.isBookmarked, forcePrivate: forcePrivate, expectedScope: scope
+            )
+            if confirmed == true, showPrivateTip, forcePrivate == true {
+                PrivateBookmarkFeedback.showPrivateBookmarkedTip()
+            } else if confirmed == nil, case .manga(let s2, var eps2, let l2) = self.watchlistRows[rIdx],
+                      let curIdx = eps2.firstIndex(where: { $0.id == id }) {
+                eps2[curIdx] = eps2[curIdx].withBookmarked(old.isBookmarked)
+                self.watchlistRows[rIdx] = .manga(s2, episodes: eps2, loading: l2)
+                self.watchlistCollectionView.reloadItems(at: [IndexPath(item: rIdx, section: 0)])
+            }
         }
     }
 
@@ -635,7 +702,16 @@ extension UnifiedFeedViewController: UICollectionViewDelegateFlowLayout {
         layout collectionViewLayout: UICollectionViewLayout,
         sizeForItemAt indexPath: IndexPath
     ) -> CGSize {
-        CGSize(width: max(200, collectionView.bounds.width), height: InfuseHorizontalShelfCollectionCell.preferredHeight(tileHeight: 184))
+        let tileH: CGFloat
+        if watchlistRows.indices.contains(indexPath.item), case .novel = watchlistRows[indexPath.item] {
+            tileH = 196
+        } else {
+            tileH = 230
+        }
+        return CGSize(
+            width: max(200, collectionView.bounds.width),
+            height: InfuseHorizontalShelfCollectionCell.preferredHeight(tileHeight: tileH, hasAvatar: true)
+        )
     }
 }
 
@@ -651,7 +727,7 @@ struct UnifiedNovelFeedListView: View {
     var body: some View {
         let _ = model.revision
         let lang = PixAPRuntime.shared.settings.language
-        LazyVStack(spacing: 10) {
+        VStack(spacing: 10) {
             if model.novels.isEmpty && model.isLoading {
                 ProgressView().padding(.top, 44)
             } else if let err = model.errorMessage, model.novels.isEmpty {

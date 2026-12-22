@@ -176,6 +176,8 @@ final class HomeMangaTabViewController: UIViewController,
         nc.addObserver(self, selector: #selector(handleCoreChanged(_:)), name: .pixapMuteDidChange, object: nil)
         nc.addObserver(self, selector: #selector(handleCoreChanged(_:)), name: .pixapAccountDidChange, object: nil)
         nc.addObserver(self, selector: #selector(handleContinueReadingChanged), name: .pixapMangaContinueReadingDidChange, object: nil)
+        nc.addObserver(self, selector: #selector(handleTranslationChanged), name: .pixapTranslationStateDidChange, object: nil)
+        nc.addObserver(self, selector: #selector(handleTranslationChanged), name: .pixapTranslationCacheDidClear, object: nil)
         FeedBookmarkSyncTracker.observe(target: self, selector: #selector(handleBookmarkDidChange(_:)))
 
         reloadContinueReading()
@@ -312,6 +314,11 @@ final class HomeMangaTabViewController: UIViewController,
     @objc private func handleRefresh() {
         reloadContinueReading()
         fetchFeed(reset: true)
+    }
+
+    @objc private func handleTranslationChanged() {
+        guard isViewLoaded else { return }
+        collectionView.reloadData()
     }
 
     @objc private func handleCoreChanged(_ note: Notification) {
@@ -502,9 +509,11 @@ final class HomeMangaTabViewController: UIViewController,
                         title: PixAPL10n.text("continue_reading", language: lang, fallback: "继续阅读")
                     ),
                     items: shelfItems,
-                    tileSize: CGSize(width: 132, height: 186),
+                    tileSize: CGSize(width: 152, height: 224),
+                    adaptiveAspectWidth: true,
                     nsfwMode: config.effectiveNsfwMode,
                     showAIBadge: config.showAIBadge,
+                    pureImageMode: config.pureImageMode,
                     hasMore: false
                 )
                 cell.shelfView.onSelectArtwork = { [weak self, weak cell] art, _ in
@@ -591,10 +600,15 @@ final class HomeMangaTabViewController: UIViewController,
     }
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        (cell as? ArtworkGridCell)?.ensureTranslationIfNeeded()
         if Section(rawValue: indexPath.section) == .artworks,
            indexPath.item >= max(0, artworks.count - 6) {
             fetchFeed(reset: false)
         }
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        (cell as? ArtworkGridCell)?.cancelTranslation()
     }
 
     // MARK: - WaterfallLayoutDelegate
@@ -604,7 +618,7 @@ final class HomeMangaTabViewController: UIViewController,
         case .header:
             switch headerRows[indexPath.item] {
             case .continueReading:
-                return InfuseHorizontalShelfCollectionCell.preferredHeight(tileHeight: 186)
+                return InfuseHorizontalShelfCollectionCell.preferredHeight(tileHeight: 224, hasAvatar: false)
             case .modeSwitcher:
                 return HomeSubModeSwitcherCell.preferredHeight
             }
@@ -622,6 +636,10 @@ final class HomeMangaTabViewController: UIViewController,
         case .artworks: return max(1, config.columns)
         case .none: return 1
         }
+    }
+
+    func waterfallLayout(_ layout: WaterfallLayout, spansFullWidthInSection section: Int) -> Bool {
+        Section(rawValue: section) == .header
     }
 
     // MARK: - ArtworkZoomSourceProviding
@@ -677,7 +695,11 @@ final class HomeSubModeSwitcherCell: UICollectionViewCell {
         super.init(frame: frame)
         backgroundColor = .clear
         contentView.backgroundColor = .clear
+        // 用户决策：首页「推荐 / 最新」切换器适度拉宽并降低液态玻璃反光与高光，同时保持单层真液态玻璃。
         segmentedControl.preferredControlHeight = 36
+        segmentedControl.horizontalItemPadding = 24
+        segmentedControl.apportionsSegmentWidthsByContent = false
+        segmentedControl.subtleGlassStyle = true
         segmentedControl.translatesAutoresizingMaskIntoConstraints = false
         segmentedControl.addTarget(self, action: #selector(handleValueChanged), for: .valueChanged)
         contentView.addSubview(segmentedControl)

@@ -6,10 +6,11 @@ import UIKit
 ///
 /// Confirmed user decisions:
 /// - Removes legacy 2.x Manga / Novel portal cards (now top-level Home categories).
-/// - User card integrates a blue clickable `我的关注 · N` entry opening `UserFollowingListViewController`.
-/// - Fuses `收藏 / 历史 / 下载 / 统计` seamlessly into the lower half of the Hero User Card.
+/// - Preserves full 2.x user identity richness (60pt avatar, display name, `@account`, masked/unmasked email
+///   with eye toggle, plus blue clickable `我的关注 · N >` opening `UserFollowingListViewController`).
+/// - Clean non-bleeding inset horizontal divider separating user info from four generous quick tiles.
 /// - On iPad Split View, each tile opens directly in the right secondary detail pane.
-// 用户决策：3.0「我的」页移除旧版漫画/小说两大入口方块，将用户信息卡（含蓝色「我的关注 · N」）与「收藏 / 历史 / 下载 / 统计」四宫格融为一体，iPad 在右侧二级页打开。
+// 用户决策：3.0「我的」页将完整用户信息卡（头像、昵称、账号/邮箱隐显切换、蓝色「我的关注 · N」）与放大版「收藏 / 历史 / 下载 / 统计」四入口以不出血横向分割线融为一体，iPad 在右侧二级页打开。
 struct MeHeroCardAndTilesView: View {
     @ObservedObject var model: MoreSettingsModel
     let split: Bool
@@ -26,10 +27,12 @@ struct MeHeroCardAndTilesView: View {
                 guestHeader
             }
 
-            Divider()
-                .padding(.horizontal, 14)
+            Rectangle()
+                .fill(Color(uiColor: .separator).opacity(0.75))
+                .frame(height: 0.67)
+                .padding(.horizontal, 16)
 
-            HStack(spacing: 4) {
+            HStack(spacing: 6) {
                 tileButton(
                     destination: .bookmarks,
                     title: model.l10n("me_tile_bookmarks", fallback: "收藏"),
@@ -59,8 +62,9 @@ struct MeHeroCardAndTilesView: View {
                     id: "settings-more-stats"
                 )
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 12)
+            .padding(.horizontal, 10)
+            .padding(.top, 14)
+            .padding(.bottom, 16)
         }
         .background(Color.pixapCardBackground, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .task(id: model.account?.userId) {
@@ -69,41 +73,85 @@ struct MeHeroCardAndTilesView: View {
     }
 
     private func signedInHeader(account: AccountRecord) -> some View {
-        HStack(spacing: 12) {
+        let emailDetail: String? = account.mailAddress.isEmpty
+            ? nil
+            : (model.hideEmail ? MoreSettingsModel.maskedEmail(account.mailAddress) : account.mailAddress)
+        let handleText: String = {
+            if !account.account.isEmpty { return "@\(account.account)" }
+            return "ID \(account.userId)"
+        }()
+
+        return HStack(alignment: .center, spacing: 14) {
             Button {
                 model.openProfile()
             } label: {
-                HStack(spacing: 12) {
-                    avatarView
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(account.name.isEmpty ? account.account : account.name)
-                            .font(.headline.weight(.semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-
-                        Button {
-                            openMyFollowing(account: account)
-                        } label: {
-                            HStack(spacing: 3) {
-                                let label = model.l10n("me_my_following", fallback: "我的关注")
-                                Text(followingCount.map { "\(label) · \($0)" } ?? label)
-                                    .font(.subheadline.weight(.medium).monospacedDigit())
-                                    .foregroundStyle(Color.accentColor)
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                    .foregroundStyle(Color.accentColor.opacity(0.8))
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("settings-me-following")
-                    }
-                }
-                .contentShape(Rectangle())
+                avatarView
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("settings-more-profile")
 
-            Spacer(minLength: 8)
+            VStack(alignment: .leading, spacing: 4) {
+                Button {
+                    model.openProfile()
+                } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(account.name.isEmpty ? account.account : account.name)
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        if !account.name.isEmpty && !account.account.isEmpty {
+                            Text(handleText)
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+
+                if let detail = emailDetail, !detail.isEmpty {
+                    HStack(spacing: 4) {
+                        Text(detail)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Button {
+                            model.toggleHideEmail()
+                        } label: {
+                            Image(systemName: model.hideEmail ? "eye" : "eye.slash")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 24, height: 22)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                } else {
+                    Text("ID \(account.userId)")
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Button {
+                    openMyFollowing(account: account)
+                } label: {
+                    HStack(spacing: 3) {
+                        let label = model.l10n("me_my_following", fallback: "我的关注")
+                        Text(followingCount.map { "\(label) · \($0)" } ?? label)
+                            .font(.subheadline.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(Color.accentColor)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundStyle(Color.accentColor.opacity(0.82))
+                    }
+                    .padding(.top, 2)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("settings-me-following")
+            }
+
+            Spacer(minLength: 6)
 
             Button {
                 model.presentAccountsSheet()
@@ -111,7 +159,7 @@ struct MeHeroCardAndTilesView: View {
                 Image(systemName: "arrow.left.arrow.right")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.secondary)
-                    .frame(width: 34, height: 34)
+                    .frame(width: 36, height: 36)
                     .background(Color.primary.opacity(0.06), in: Circle())
             }
             .buttonStyle(.plain)
@@ -119,23 +167,23 @@ struct MeHeroCardAndTilesView: View {
             .accessibilityIdentifier("settings-more-accounts")
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 14)
+        .padding(.vertical, 16)
     }
 
     private var guestHeader: some View {
         Button {
             PixAPNavigationBus.navigate(.login)
         } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: 14) {
                 Image(systemName: "person.crop.circle.badge.plus")
-                    .font(.system(size: 36))
+                    .font(.system(size: 42))
                     .foregroundStyle(Color.accentColor)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text(model.l10n("login", fallback: "登录 Pixiv"))
-                        .font(.headline.weight(.semibold))
+                        .font(.system(size: 17, weight: .bold))
                         .foregroundStyle(.primary)
                     Text(model.l10n("quick_view_guest_subtitle", fallback: "登录以同步收藏、关注与动态"))
-                        .font(.caption)
+                        .font(.footnote)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -145,7 +193,7 @@ struct MeHeroCardAndTilesView: View {
                     .foregroundStyle(.tertiary)
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 14)
+            .padding(.vertical, 16)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -158,13 +206,16 @@ struct MeHeroCardAndTilesView: View {
             Image(uiImage: img)
                 .resizable()
                 .scaledToFill()
-                .frame(width: 52, height: 52)
+                .frame(width: 60, height: 60)
                 .clipShape(Circle())
+                .overlay(
+                    Circle().strokeBorder(Color(uiColor: .separator).opacity(0.35), lineWidth: 0.5)
+                )
         } else {
             Image(systemName: "person.crop.circle.fill")
                 .resizable()
                 .scaledToFit()
-                .frame(width: 52, height: 52)
+                .frame(width: 60, height: 60)
                 .foregroundStyle(.secondary)
         }
     }
@@ -181,17 +232,17 @@ struct MeHeroCardAndTilesView: View {
             if PixAPHaptics.isEnabled { PixAPHaptics.selection() }
             onOpenDestination(destination)
         } label: {
-            VStack(spacing: 6) {
+            VStack(spacing: 8) {
                 Image(systemName: symbol)
-                    .font(.system(size: 19, weight: .semibold))
+                    .font(.system(size: 23, weight: .semibold))
                     .foregroundStyle(tint)
-                    .frame(width: 38, height: 38)
+                    .frame(width: 50, height: 50)
                     .background(
-                        tint.opacity(isSelected ? 0.22 : 0.12),
-                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        tint.opacity(isSelected ? 0.22 : 0.13),
+                        in: RoundedRectangle(cornerRadius: 15, style: .continuous)
                     )
                 Text(title)
-                    .font(.caption.weight(isSelected ? .semibold : .medium))
+                    .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
                     .foregroundStyle(isSelected ? Color.accentColor : .primary)
                     .lineLimit(1)
             }

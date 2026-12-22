@@ -189,6 +189,17 @@ final class UnifiedBookmarksViewController: UIViewController,
                 case .watchlist: return self.watchlistHost?.view
                 }
             },
+            companionViewsProvider: { [weak self] in
+                guard let self else { return [] }
+                var views: [UIView] = [self.subControl]
+                if !self.tagStripScroll.isHidden { views.append(self.tagStripScroll) }
+                return views
+            },
+            snapshotClipMinYProvider: { [weak self] in
+                guard let self else { return 0 }
+                let safeTop = min(self.view.safeAreaInsets.top, self.view.window?.safeAreaInsets.top ?? self.view.safeAreaInsets.top)
+                return safeTop + ProgressiveBlurTopTabBar.barContentHeight
+            },
             onLiveDragChanged: { [weak self] _, progress in
                 self?.topTabBar.setInteractiveSwipeProgress(progress)
             },
@@ -206,6 +217,8 @@ final class UnifiedBookmarksViewController: UIViewController,
         nc.addObserver(self, selector: #selector(handleSettingsChanged(_:)), name: .pixapSettingsDidChange, object: nil)
         nc.addObserver(self, selector: #selector(handleMuteChanged(_:)), name: .pixapMuteDidChange, object: nil)
         nc.addObserver(self, selector: #selector(handleAccountChanged(_:)), name: .pixapAccountDidChange, object: nil)
+        nc.addObserver(self, selector: #selector(handleTranslationChanged), name: .pixapTranslationStateDidChange, object: nil)
+        nc.addObserver(self, selector: #selector(handleTranslationChanged), name: .pixapTranslationCacheDidClear, object: nil)
         FeedBookmarkSyncTracker.observe(target: self, selector: #selector(handleBookmarkChanged(_:)))
         nc.addObserver(self, selector: #selector(handleNovelBookmarkChanged(_:)), name: .pixapNovelBookmarkDidChange, object: nil)
 
@@ -365,6 +378,7 @@ final class UnifiedBookmarksViewController: UIViewController,
         topTabBar.translatesAutoresizingMaskIntoConstraints = false
         topTabBar.onSelectTab = { [weak self] idx in
             guard let self, let next = PrimaryTab(rawValue: idx) else { return }
+            self.subTabSwipeCoordinator?.cancelActiveTransition()
             self.switchTab(to: next)
         }
         view.addSubview(topTabBar)
@@ -592,9 +606,20 @@ final class UnifiedBookmarksViewController: UIViewController,
     }
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        (cell as? ArtworkGridCell)?.ensureTranslationIfNeeded()
         if indexPath.item >= max(0, displayedArtworks.count - 6) {
             fetchIllustBookmarks(for: illustRestrict, reset: false)
         }
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        (cell as? ArtworkGridCell)?.cancelTranslation()
+    }
+
+    @objc private func handleTranslationChanged() {
+        guard isViewLoaded else { return }
+        swiftUIModel.revision &+= 1
+        illustCollectionView.reloadData()
     }
 
     func waterfallLayout(_ layout: WaterfallLayout, heightForItemAt indexPath: IndexPath, width: CGFloat) -> CGFloat {
@@ -803,6 +828,19 @@ struct UnifiedBookmarksWatchlistCompactView: View {
     }
 
     private func compactSeriesCard(title: String, subtitle: String, badge: String, symbol: String) -> some View {
+        BookmarksCompactSeriesCardRow(title: title, subtitle: subtitle, badge: badge, symbol: symbol)
+    }
+}
+
+private struct BookmarksCompactSeriesCardRow: View {
+    let title: String
+    let subtitle: String
+    let badge: String
+    let symbol: String
+    @State private var translatedTitle: String?
+    @State private var translationHandle: TranslationHandle?
+
+    var body: some View {
         HStack(spacing: 12) {
             Image(systemName: symbol)
                 .font(.system(size: 18, weight: .semibold))
@@ -810,7 +848,7 @@ struct UnifiedBookmarksWatchlistCompactView: View {
                 .frame(width: 40, height: 40)
                 .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+                Text(translatedTitle ?? title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
                 if !subtitle.isEmpty {
                     Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -826,5 +864,28 @@ struct UnifiedBookmarksWatchlistCompactView: View {
         }
         .padding(12)
         .background(Color.pixapCardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .onAppear { requestTranslation() }
+        .onDisappear { translationHandle?.cancel(); translationHandle = nil }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapTranslationStateDidChange)) { _ in requestTranslation() }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapTranslationCacheDidClear)) { _ in
+            translatedTitle = nil
+            requestTranslation()
+        }
+    }
+
+    private func requestTranslation() {
+        translationHandle?.cancel()
+        translationHandle = nil
+        guard TranslationService.shared.canTranslate, !title.isEmpty else {
+            translatedTitle = nil
+            return
+        }
+        translationHandle = TranslationService.shared.translate(
+            text: title, priority: .normal, debounceMs: 180
+        ) { result in
+            if case .translated(let translated, _) = result, !translated.isEmpty {
+                translatedTitle = translated
+            }
+        }
     }
 }

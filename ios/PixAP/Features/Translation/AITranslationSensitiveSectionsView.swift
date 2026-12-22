@@ -142,6 +142,17 @@ struct AITranslationSensitiveSectionsView: View {
         .onAppear {
             hydrateSecondaryAPIKey()
         }
+        .onDisappear {
+            // 用户决策：若用户未完整填写特定内容 AI 服务商即返回，静默关闭「特定内容发至另一个 AI 服务」开关并保留已填写内容。
+            if settings.routeSensitiveToSecondary {
+                let hasURL = !settings.secondaryBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                let hasModel = !settings.secondaryModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                let hasKey = settings.hasSecondaryAPIKey
+                if !(hasURL && hasModel && hasKey) {
+                    settings.routeSensitiveToSecondary = false
+                }
+            }
+        }
         .onChange(of: settings.isDemoMode) { _, _ in
             hydrateSecondaryAPIKey()
         }

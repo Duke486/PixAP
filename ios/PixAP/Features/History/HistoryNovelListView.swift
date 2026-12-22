@@ -420,7 +420,7 @@ extension HistoryViewController {
         present(sheet, animated: true)
     }
 
-    private func performClearIllustHistory() {
+    func performClearIllustHistory() {
         do {
             try NativeCoreService.shared.clearHistory()
             PixAPHaptics.notification(.success)
@@ -430,7 +430,7 @@ extension HistoryViewController {
         }
     }
 
-    private func performClearNovelHistory() {
+    func performClearNovelHistory() {
         do {
             try PixAPRuntime.shared.novelHistoryStore.deleteAll()
             NovelSeriesLastReadStore.clearAllForCurrentAccount()
@@ -441,7 +441,7 @@ extension HistoryViewController {
         }
     }
 
-    private func performClearAllHistory() {
+    func performClearAllHistory() {
         var firstError: Error?
         do {
             try NativeCoreService.shared.clearHistory()
@@ -922,16 +922,30 @@ struct NativeHistoryContainerView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(role: .destructive) {
-                        controllerRef.value?.confirmClearAll()
+                // 用户决策：历史记录右上角放无字圆形图标按钮（搜索 + 更多三点），更多展开三项清空选项。
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        controllerRef.value?.toggleSearchBar()
                     } label: {
-                        Image(systemName: "trash")
+                        Image(systemName: "magnifyingglass")
+                    }
+                    .accessibilityLabel(PixAPL10n.text("search", language: language, fallback: "搜索"))
+
+                    Menu {
+                        Button(role: .destructive) { controllerRef.value?.performClearIllustHistory() } label: {
+                            Label(PixAPL10n.text("history_clear_illusts", language: language, fallback: "清空插画"), systemImage: "photo")
+                        }
+                        Button(role: .destructive) { controllerRef.value?.performClearNovelHistory() } label: {
+                            Label(PixAPL10n.text("history_clear_novels", language: language, fallback: "清空小说"), systemImage: "book")
+                        }
+                        Button(role: .destructive) { controllerRef.value?.performClearAllHistory() } label: {
+                            Label(PixAPL10n.text("history_clear_all_option", language: language, fallback: "清空全部历史"), systemImage: "trash")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
                     }
                     .disabled(!canClearHistory)
-                    .accessibilityLabel(
-                        PixAPL10n.text("history_clear_title", language: language, fallback: "清空历史记录")
-                    )
+                    .accessibilityLabel(PixAPL10n.text("history_clear_title", language: language, fallback: "清空历史记录"))
                 }
             }
             .onAppear {

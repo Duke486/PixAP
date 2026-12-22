@@ -44,6 +44,9 @@ final class HistoryViewController: UIViewController,
     private var lastCollectionWidth: CGFloat = 0
     private var privacyOverlayView: UIView?
     var isCategoryCapsuleHidden = false
+    var isSearchBarVisible = false
+    private var categoryTopToSearchConstraint: NSLayoutConstraint?
+    private var categoryTopToSafeConstraint: NSLayoutConstraint?
     var scrollTrackingY: CGFloat = 0
     var scrollDirectionAnchorY: CGFloat = 0
 
@@ -117,46 +120,16 @@ final class HistoryViewController: UIViewController,
             unlockAndLoad()
         }
 
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleTranslationStateChanged),
-            name: .pixapTranslationStateDidChange,
-            object: nil
-        )
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleTranslationStateChanged),
-            name: .pixapTranslationCacheDidClear,
-            object: nil
-        )
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleSettingsDidChange),
-            name: .pixapSettingsDidChange,
-            object: nil
-        )
+        NotificationCenter.default.addObserver(self, selector: #selector(handleTranslationStateChanged), name: .pixapTranslationStateDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleTranslationStateChanged), name: .pixapTranslationCacheDidClear, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleSettingsDidChange), name: .pixapSettingsDidChange, object: nil)
         registerBookmarkAndAccountObservers()
         installHistoryGestures()
 
         // 用户决策：历史记录隐私防线与统计页对齐，退后台立即重锁并关闭顶层模态页；失活期间仅叠加临时防窥模糊，避免拉通知中心误锁。
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleAppDidEnterBackground),
-            name: UIApplication.didEnterBackgroundNotification,
-            object: nil
-        )
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleAppWillResignActive),
-            name: UIApplication.willResignActiveNotification,
-            object: nil
-        )
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleAppDidBecomeActive),
-            name: UIApplication.didBecomeActiveNotification,
-            object: nil
-        )
+        NotificationCenter.default.addObserver(self, selector: #selector(handleAppDidEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleAppWillResignActive), name: UIApplication.willResignActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleAppDidBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
     }
 
     func l10n(_ key: String, fallback: String? = nil) -> String {
@@ -306,23 +279,36 @@ final class HistoryViewController: UIViewController,
     private func applyScrollInsets() {
         guard isViewLoaded else { return }
         let safe = view.safeAreaInsets
-        let headerBelowSafe: CGFloat = 98
+        let headerBelowSafe: CGFloat = isSearchBarVisible ? 98 : 48
         let target = UIEdgeInsets(top: safe.top + headerBelowSafe, left: 0, bottom: safe.bottom + 18, right: 0)
         if collectionView.contentInset != target {
             let wasAtTop = abs(collectionView.contentOffset.y + collectionView.contentInset.top) < 4
             collectionView.contentInset = target
-            if wasAtTop {
-                collectionView.contentOffset = CGPoint(x: 0, y: -target.top)
+            if wasAtTop { collectionView.contentOffset = CGPoint(x: 0, y: -target.top) }
+        }
+        collectionView.verticalScrollIndicatorInsets = UIEdgeInsets(top: safe.top + headerBelowSafe - 4, left: 0, bottom: safe.bottom, right: 0)
+        if abs(novelListModel.topInset - headerBelowSafe) > 0.5 { novelListModel.topInset = headerBelowSafe }
+    }
+
+    // 用户决策：历史记录搜索按钮移至右上角圆形图标键，点击展开/收起搜索栏，默认隐藏保持界面简洁。
+    func toggleSearchBar() {
+        guard isViewLoaded, isUnlocked else { return }
+        isSearchBarVisible.toggle()
+        searchCapsule.isHidden = !isSearchBarVisible
+        categoryTopToSearchConstraint?.isActive = isSearchBarVisible
+        categoryTopToSafeConstraint?.isActive = !isSearchBarVisible
+        if isSearchBarVisible {
+            searchField.becomeFirstResponder()
+        } else {
+            searchField.resignFirstResponder()
+            if !(searchField.text?.isEmpty ?? true) {
+                searchField.text = ""
+                handleSearchTextChanged()
             }
         }
-        collectionView.verticalScrollIndicatorInsets = UIEdgeInsets(
-            top: safe.top + headerBelowSafe - 4,
-            left: 0,
-            bottom: safe.bottom,
-            right: 0
-        )
-        if abs(novelListModel.topInset - headerBelowSafe) > 0.5 {
-            novelListModel.topInset = headerBelowSafe
+        UIView.animate(springDuration: 0.24, bounce: 0.04) {
+            self.view.layoutIfNeeded()
+            self.applyScrollInsets()
         }
     }
 
@@ -376,6 +362,7 @@ final class HistoryViewController: UIViewController,
         searchField.delegate = self
         searchField.addTarget(self, action: #selector(handleSearchTextChanged), for: .editingChanged)
 
+        searchCapsule.isHidden = true
         searchCapsule.contentView.addSubview(icon)
         searchCapsule.contentView.addSubview(searchField)
         view.addSubview(searchCapsule)
@@ -390,23 +377,25 @@ final class HistoryViewController: UIViewController,
         categorySegmented.addTarget(self, action: #selector(handleCategoryChanged), for: .valueChanged)
         view.addSubview(categorySegmented)
 
+        let topToSearch = categorySegmented.topAnchor.constraint(equalTo: searchCapsule.bottomAnchor, constant: 8)
+        let topToSafe = categorySegmented.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6)
+        categoryTopToSearchConstraint = topToSearch
+        categoryTopToSafeConstraint = topToSafe
+        topToSearch.isActive = false
+
         NSLayoutConstraint.activate([
             searchCapsule.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
             searchCapsule.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 14),
             searchCapsule.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -14),
             searchCapsule.heightAnchor.constraint(equalToConstant: 42),
-
             icon.leadingAnchor.constraint(equalTo: searchCapsule.contentView.leadingAnchor, constant: 14),
             icon.centerYAnchor.constraint(equalTo: searchCapsule.contentView.centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: 17),
-            icon.heightAnchor.constraint(equalToConstant: 17),
-
+            icon.widthAnchor.constraint(equalToConstant: 17), icon.heightAnchor.constraint(equalToConstant: 17),
             searchField.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
             searchField.trailingAnchor.constraint(equalTo: searchCapsule.contentView.trailingAnchor, constant: -12),
             searchField.topAnchor.constraint(equalTo: searchCapsule.contentView.topAnchor),
             searchField.bottomAnchor.constraint(equalTo: searchCapsule.contentView.bottomAnchor),
-
-            categorySegmented.topAnchor.constraint(equalTo: searchCapsule.bottomAnchor, constant: 8),
+            topToSafe,
             categorySegmented.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
             categorySegmented.heightAnchor.constraint(equalToConstant: 34),
         ])
@@ -626,7 +615,7 @@ final class HistoryViewController: UIViewController,
         removeTemporaryPrivacyBlur()
         isUnlocked = true
         lockStack.isHidden = true
-        searchCapsule.isHidden = false
+        searchCapsule.isHidden = !isSearchBarVisible
         categorySegmented.isHidden = false
         resetCategoryCapsuleVisibility()
         novelListModel.isUnlocked = true

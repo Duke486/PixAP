@@ -52,8 +52,6 @@ struct ShieldSettingsView: View {
             .compactMap { user in user.id.map { ($0, user) } }
         let banIllusts: [(id: Int, record: BanIllustRecord)] = model.muteStore.banIllusts
             .compactMap { work in work.id.map { ($0, work) } }
-        let banComments: [(id: Int, record: BanCommentRecord)] = model.muteStore.banComments
-            .compactMap { comment in comment.id.map { ($0, comment) } }
 
         List {
             Section(header: Text(model.l10n("content_filter_section", fallback: "内容分级与过滤"))) {
@@ -336,31 +334,7 @@ struct ShieldSettingsView: View {
                 }
             }
 
-            if !banComments.isEmpty {
-                Section(header: Text(model.l10n("banned_comments", fallback: "已屏蔽评论"))) {
-                    ForEach(banComments, id: \.id) { item in
-                        let display = item.record.name.isEmpty ? "#\(item.record.commentId)" : item.record.name
-                        let detail = item.record.name.isEmpty ? nil : "#\(item.record.commentId)"
-                        Button {
-                            model.confirmRemoveBanComment(id: item.id, displayName: display)
-                        } label: {
-                            SettingsRowLabel(title: display, detail: detail, symbol: "bubble.left.and.exclamationmark.bubble.right")
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                            Button(role: .destructive) {
-                                model.removeBanComment(id: item.id)
-                            } label: {
-                                Label(model.l10n("delete"), systemImage: "trash")
-                            }
-                        }
-                        .settingsRowBackground()
-                        .accessibilityIdentifier("settings-shield-comment-\(item.id)")
-                    }
-                }
-            }
+            // TODO: 屏蔽评论功能暂删，后续重构为屏蔽发言者、屏蔽评论关键词、AI 评论屏蔽。
         }
         .alert(model.l10n("input"), isPresented: $showAddTagPrompt) {
             TextField(model.l10n("input_regexp_hint"), text: $newTagInput)

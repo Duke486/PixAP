@@ -2662,13 +2662,15 @@ public final class AppSettingsStore: @unchecked Sendable {
             return summary
         }
 
-        // 2. Standalone browsing statistics backup payload
+        // 2. Standalone browsing statistics or local bookmark tag index backup payload
         if let statsPayload = try? dec.decode(BrowsingStatsExportPayload.self, from: data),
-           statsPayload.backupFormat == BrowsingStatsExportPayload.formatIdentifier,
-           let browsingStatsStore {
+           statsPayload.backupFormat == BrowsingStatsExportPayload.formatIdentifier, let browsingStatsStore {
             try browsingStatsStore.importJSON(data)
             NotificationCenter.default.postOnMain(name: .pixapBrowsingStatsDidChange, object: self)
             return FullBackupImportSummary(importedBrowsingStats: true)
+        }
+        if (try? dec.decode(LocalBookmarkTagIndexSnapshot.self, from: data)) != nil, let bookmarkTagIndexStore {
+            try bookmarkTagIndexStore.importJSON(data); return FullBackupImportSummary()
         }
 
         // 3. Standalone illust / novel browsing history JSON arrays (including valid empty `[]` exports)

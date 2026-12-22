@@ -14,6 +14,8 @@ final class HomeArtistsShelfViewController: UIViewController,
     private struct ArtistShelfRow: Equatable {
         let userId: Int
         let name: String
+        let account: String
+        let bio: String?
         let avatarPath: String?
         let avatarURL: String?
         var isFollowed: Bool
@@ -26,6 +28,27 @@ final class HomeArtistsShelfViewController: UIViewController,
             guard artworks.count < InfuseHorizontalShelfView.defaultMaxItems else { return false }
             if !didAttemptFullFetch { return true }
             return nextWorkURL?.isEmpty == false
+        }
+
+        func formattedSubtitle(language: AppLanguage) -> String? {
+            if let bio = bio?.trimmingCharacters(in: .whitespacesAndNewlines), !bio.isEmpty {
+                let singleLine = bio
+                    .replacingOccurrences(of: "\r\n", with: " ")
+                    .replacingOccurrences(of: "\n", with: " ")
+                return singleLine
+            }
+            var parts: [String] = []
+            let cleanAccount = account.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleanAccount.isEmpty {
+                parts.append("@\(cleanAccount)")
+            } else {
+                parts.append("ID \(userId)")
+            }
+            if !artworks.isEmpty {
+                let unit = PixAPL10n.text("works_count_unit", language: language, fallback: "作品")
+                parts.append("\(artworks.count) \(unit)")
+            }
+            return parts.joined(separator: " · ")
         }
     }
 
@@ -131,6 +154,8 @@ final class HomeArtistsShelfViewController: UIViewController,
         nc.addObserver(self, selector: #selector(handleCoreChanged(_:)), name: .pixapSettingsDidChange, object: nil)
         nc.addObserver(self, selector: #selector(handleCoreChanged(_:)), name: .pixapMuteDidChange, object: nil)
         nc.addObserver(self, selector: #selector(handleCoreChanged(_:)), name: .pixapAccountDidChange, object: nil)
+        nc.addObserver(self, selector: #selector(handleTranslationChanged), name: .pixapTranslationStateDidChange, object: nil)
+        nc.addObserver(self, selector: #selector(handleTranslationChanged), name: .pixapTranslationCacheDidClear, object: nil)
         FeedBookmarkSyncTracker.observe(target: self, selector: #selector(handleBookmarkDidChange(_:)))
 
         applyInsets()
@@ -172,6 +197,13 @@ final class HomeArtistsShelfViewController: UIViewController,
 
     @objc private func handleRefresh() {
         fetchArtists(reset: true)
+    }
+
+    @objc private func handleTranslationChanged() {
+        guard isViewLoaded else { return }
+        for cell in collectionView.visibleCells {
+            (cell as? InfuseHorizontalShelfCollectionCell)?.shelfView.refreshVisibleCells()
+        }
     }
 
     @objc private func handleCoreChanged(_ note: Notification) {
@@ -217,7 +249,7 @@ final class HomeArtistsShelfViewController: UIViewController,
 
     private func tileSizeForCurrentWidth() -> CGSize {
         let isWide = view.bounds.width >= 600
-        return isWide ? CGSize(width: 158, height: 206) : CGSize(width: 136, height: 182)
+        return isWide ? CGSize(width: 176, height: 256) : CGSize(width: 158, height: 230)
     }
 
     private func horizontalMargin() -> CGFloat {
@@ -257,6 +289,8 @@ final class HomeArtistsShelfViewController: UIViewController,
                     return ArtistShelfRow(
                         userId: preview.user.id,
                         name: preview.user.name,
+                        account: preview.user.account,
+                        bio: preview.user.comment,
                         avatarPath: avatarPath,
                         avatarURL: avatarURL,
                         isFollowed: preview.user.isFollowed ?? false,
@@ -395,6 +429,39 @@ final class HomeArtistsShelfViewController: UIViewController,
         emptyLabel.isHidden = !rows.isEmpty || isLoading || !errorStateView.isHidden
     }
 
+    private func toggleArtworkBookmark(id: Int, forcePrivate: Bool? = nil, showPrivateTip: Bool = false) {
+        let scope = PixAPRuntime.shared.auth.activeScopeSnapshot
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard await PixAPRuntime.shared.auth.isLoggedIn() else {
+                self.onRequestLogin?()
+                return
+            }
+            guard let rIdx = self.rows.firstIndex(where: { $0.artworks.contains(where: { $0.id == id }) }),
+                  let aIdx = self.rows[rIdx].artworks.firstIndex(where: { $0.id == id }) else { return }
+            let old = self.rows[rIdx].artworks[aIdx]
+            let nextState = forcePrivate == true ? true : !old.isBookmarked
+            let ticket = self.bookmarkSync.beginLocalRequest(id: id, baseline: old.isBookmarked)
+            self.rows[rIdx].artworks[aIdx] = old.withBookmarked(nextState)
+            self.refreshRowCell(at: rIdx)
+            PixAPHaptics.impact(.light)
+            let confirmed = await NativeCoreService.shared.toggleArtworkBookmark(
+                id: id, currentlyBookmarked: old.isBookmarked, forcePrivate: forcePrivate, expectedScope: scope
+            )
+            let decision = self.bookmarkSync.finishLocalRequest(ticket, confirmed: confirmed)
+            guard decision.shouldApply else { return }
+            if !decision.showError {
+                if showPrivateTip && forcePrivate == true && decision.targetState {
+                    PrivateBookmarkFeedback.showPrivateBookmarkedTip()
+                }
+            } else if let curR = self.rows.firstIndex(where: { $0.artworks.contains(where: { $0.id == id }) }),
+                      let curA = self.rows[curR].artworks.firstIndex(where: { $0.id == id }) {
+                self.rows[curR].artworks[curA] = self.rows[curR].artworks[curA].withBookmarked(decision.targetState)
+                self.refreshRowCell(at: curR)
+            }
+        }
+    }
+
     private func configure(cell: InfuseHorizontalShelfCollectionCell, at index: Int) {
         let row = rows[index]
         let lang = PixAPRuntime.shared.settings.language
@@ -403,21 +470,25 @@ final class HomeArtistsShelfViewController: UIViewController,
             : PixAPL10n.text("follow", language: lang, fallback: "关注")
         let settings = PixAPRuntime.shared.settings
         cell.shelfView.updateHorizontalInset(horizontalMargin())
+        let hasBio = !(row.bio?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         cell.shelfView.configure(
             header: InfuseShelfHeaderConfig(
                 title: row.name,
+                subtitle: row.formattedSubtitle(language: lang),
                 avatarURL: row.avatarURL,
                 avatarPath: row.avatarPath,
                 actionTitle: followTitle,
                 actionIsActive: row.isFollowed,
                 showsChevron: true,
-                supportsPrivateLongPress: true
+                supportsPrivateLongPress: true,
+                translatableSubtitle: hasBio
             ),
             items: row.artworks.map { .artwork($0) },
             tileSize: tileSizeForCurrentWidth(),
             adaptiveAspectWidth: true,
             nsfwMode: settings.nsfwDisplayMode.rawValue,
             showAIBadge: settings.feedAIBadge,
+            pureImageMode: NativeCoreService.shared.currentDisplayConfig(containerSize: view.bounds.size).pureImageMode,
             hasMore: row.hasMoreWorks,
             isLoadingMore: row.isLoadingMoreWorks,
             maxItems: InfuseHorizontalShelfView.defaultMaxItems
@@ -433,6 +504,12 @@ final class HomeArtistsShelfViewController: UIViewController,
         }
         cell.shelfView.onRequestMore = { [weak self] in
             self?.loadMoreWorksIfNeeded(for: row.userId)
+        }
+        cell.shelfView.onToggleArtworkBookmark = { [weak self] art in
+            self?.toggleArtworkBookmark(id: art.id)
+        }
+        cell.shelfView.onPrivateArtworkBookmark = { [weak self] art in
+            self?.toggleArtworkBookmark(id: art.id, forcePrivate: true, showPrivateTip: true)
         }
         cell.shelfView.onSelectArtwork = { [weak self] _, artIndex in
             self?.presentArtwork(userId: row.userId, initialIndex: artIndex)
@@ -466,6 +543,11 @@ final class HomeArtistsShelfViewController: UIViewController,
             zoomSource: self
         )
         pager.modalPresentationStyle = .fullScreen
+        let zoomOptions = pager.makeZoomOptions()
+        pager.preferredTransition = .zoom(options: zoomOptions) { [weak self, weak pager] _ in
+            guard let self, let pager else { return nil }
+            return self.sourceImageView(forArtworkID: pager.currentArtworkID)
+        }
         activePager = pager
         present(pager, animated: true)
     }

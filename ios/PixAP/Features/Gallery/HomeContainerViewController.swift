@@ -96,6 +96,7 @@ final class HomeContainerViewController: UIViewController {
         topTabBar.translatesAutoresizingMaskIntoConstraints = false
         topTabBar.onSelectTab = { [weak self] index in
             guard let self, let cat = Category(rawValue: index) else { return }
+            self.subTabSwipeCoordinator?.cancelActiveTransition()
             self.switchCategory(to: cat, animated: true)
         }
         topTabBar.onReselectCurrentTab = { [weak self] _ in
@@ -129,6 +130,10 @@ final class HomeContainerViewController: UIViewController {
                 self.switchCategory(to: next, animated: true)
             },
             contentViewProvider: { [weak self] in self?.activeChildVC?.view },
+            snapshotClipMinYProvider: { [weak self] in
+                guard let self else { return 0 }
+                return self.view.safeAreaInsets.top + ProgressiveBlurTopTabBar.barContentHeight
+            },
             onLiveDragChanged: { [weak self] _, progress in
                 self?.topTabBar.setInteractiveSwipeProgress(progress)
             },
@@ -234,28 +239,35 @@ final class HomeContainerViewController: UIViewController {
     private func switchCategory(to category: Category, animated: Bool) {
         selectedCategory = category
         let target = viewController(for: category)
+        target.view.layer.removeAllAnimations()
+        target.view.transform = .identity
         if activeChildVC === target {
+            target.view.isHidden = false
             topTabBar.attach(to: scrollView(for: category))
             return
         }
 
-        if let old = activeChildVC {
-            old.willMove(toParent: nil)
-            old.view.removeFromSuperview()
-            old.removeFromParent()
+        if target.parent !== self {
+            addChild(target)
+            target.view.translatesAutoresizingMaskIntoConstraints = false
+            pageContainer.addSubview(target.view)
+            NSLayoutConstraint.activate([
+                target.view.topAnchor.constraint(equalTo: pageContainer.topAnchor),
+                target.view.leadingAnchor.constraint(equalTo: pageContainer.leadingAnchor),
+                target.view.trailingAnchor.constraint(equalTo: pageContainer.trailingAnchor),
+                target.view.bottomAnchor.constraint(equalTo: pageContainer.bottomAnchor),
+            ])
+            target.didMove(toParent: self)
         }
-
-        addChild(target)
-        target.view.translatesAutoresizingMaskIntoConstraints = false
-        pageContainer.addSubview(target.view)
-        NSLayoutConstraint.activate([
-            target.view.topAnchor.constraint(equalTo: pageContainer.topAnchor),
-            target.view.leadingAnchor.constraint(equalTo: pageContainer.leadingAnchor),
-            target.view.trailingAnchor.constraint(equalTo: pageContainer.trailingAnchor),
-            target.view.bottomAnchor.constraint(equalTo: pageContainer.bottomAnchor),
-        ])
         updateChildTopInset(target)
-        target.didMove(toParent: self)
+
+        if let old = activeChildVC {
+            old.view.layer.removeAllAnimations()
+            old.view.transform = .identity
+            old.view.isHidden = true
+        }
+        target.view.isHidden = false
+        pageContainer.bringSubviewToFront(target.view)
         activeChildVC = target
 
         if let sv = scrollView(for: category) {

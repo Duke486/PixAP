@@ -162,7 +162,7 @@ public struct PixivNovelListResponse: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.novels = try c.decodeIfPresent([PixivNovel].self, forKey: .novels) ?? []
+        self.novels = (try? c.decodeIfPresent(LossyDecodableArray<PixivNovel>.self, forKey: .novels))?.elements ?? []
         self.nextUrl = try c.decodeIfPresent(String.self, forKey: .nextUrl)
     }
 }

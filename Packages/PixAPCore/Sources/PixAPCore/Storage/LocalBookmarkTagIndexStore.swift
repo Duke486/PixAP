@@ -104,6 +104,7 @@ public final class LocalBookmarkTagIndexStore: @unchecked Sendable {
                     tag_jp TEXT NOT NULL,
                     tag_translated TEXT NOT NULL DEFAULT '',
                     updated_at_ms INTEGER NOT NULL,
+                    source INTEGER NOT NULL DEFAULT 1,
                     PRIMARY KEY (account_key, tag_jp)
                 );
             """)
@@ -114,9 +115,18 @@ public final class LocalBookmarkTagIndexStore: @unchecked Sendable {
                     work_id INTEGER NOT NULL,
                     tag_jp TEXT NOT NULL,
                     updated_at_ms INTEGER NOT NULL,
+                    source INTEGER NOT NULL DEFAULT 1,
                     PRIMARY KEY (account_key, media_type, work_id, tag_jp)
                 );
             """)
+            let lexCols = Set(try db.query("PRAGMA table_info(bookmark_tag_lexicon);").compactMap { $0.string("name") })
+            if !lexCols.contains("source") {
+                try db.execute("ALTER TABLE bookmark_tag_lexicon ADD COLUMN source INTEGER NOT NULL DEFAULT 1;")
+            }
+            let mapCols = Set(try db.query("PRAGMA table_info(bookmark_tag_work_map);").compactMap { $0.string("name") })
+            if !mapCols.contains("source") {
+                try db.execute("ALTER TABLE bookmark_tag_work_map ADD COLUMN source INTEGER NOT NULL DEFAULT 1;")
+            }
             try db.execute("""
                 CREATE INDEX IF NOT EXISTS idx_bm_tag_map_lookup
                 ON bookmark_tag_work_map(account_key, media_type, tag_jp);
@@ -174,10 +184,11 @@ public final class LocalBookmarkTagIndexStore: @unchecked Sendable {
                 )
                 for jp in normalizedOrder {
                     let translated = translationByJP[jp] ?? ""
+                    // 用户决策：收藏数据出现冲突时，联网获取的新数据（source = 1）无条件覆盖导入/旧本地数据。
                     try db.execute(
                         """
-                        INSERT INTO bookmark_tag_work_map (account_key, media_type, work_id, tag_jp, updated_at_ms)
-                        VALUES (?, ?, ?, ?, ?);
+                        INSERT INTO bookmark_tag_work_map (account_key, media_type, work_id, tag_jp, updated_at_ms, source)
+                        VALUES (?, ?, ?, ?, ?, 1);
                         """,
                         params: [
                             .text(safeAccount),
@@ -189,17 +200,15 @@ public final class LocalBookmarkTagIndexStore: @unchecked Sendable {
                     )
                     try db.execute(
                         """
-                        INSERT INTO bookmark_tag_lexicon (account_key, tag_jp, tag_translated, updated_at_ms)
-                        VALUES (?, ?, ?, ?)
+                        INSERT INTO bookmark_tag_lexicon (account_key, tag_jp, tag_translated, updated_at_ms, source)
+                        VALUES (?, ?, ?, ?, 1)
                         ON CONFLICT(account_key, tag_jp) DO UPDATE SET
                             tag_translated = CASE
                                 WHEN excluded.tag_translated <> '' THEN excluded.tag_translated
                                 ELSE bookmark_tag_lexicon.tag_translated
                             END,
-                            updated_at_ms = CASE
-                                WHEN excluded.updated_at_ms > bookmark_tag_lexicon.updated_at_ms THEN excluded.updated_at_ms
-                                ELSE bookmark_tag_lexicon.updated_at_ms
-                            END;
+                            updated_at_ms = excluded.updated_at_ms,
+                            source = 1;
                         """,
                         params: [
                             .text(safeAccount),
@@ -365,20 +374,31 @@ public final class LocalBookmarkTagIndexStore: @unchecked Sendable {
         try lock.withLock {
             let db = try openDatabaseLocked()
             try db.transaction {
+                // 用户决策：导入的收藏数据（source = 0）绝不覆盖已有的联网实时数据（source = 1）；
+                // 一旦联网获取到作品或标签新数据，立即覆盖冲突的导入记录。
                 for item in snapshot.lexicon {
                     try db.execute(
                         """
-                        INSERT INTO bookmark_tag_lexicon (account_key, tag_jp, tag_translated, updated_at_ms)
-                        VALUES (?, ?, ?, ?)
+                        INSERT INTO bookmark_tag_lexicon (account_key, tag_jp, tag_translated, updated_at_ms, source)
+                        VALUES (?, ?, ?, ?, 0)
                         ON CONFLICT(account_key, tag_jp) DO UPDATE SET
                             tag_translated = CASE
+                                WHEN bookmark_tag_lexicon.source = 1 THEN
+                                    CASE
+                                        WHEN bookmark_tag_lexicon.tag_translated = '' AND excluded.tag_translated <> ''
+                                            THEN excluded.tag_translated
+                                        ELSE bookmark_tag_lexicon.tag_translated
+                                    END
                                 WHEN excluded.updated_at_ms >= bookmark_tag_lexicon.updated_at_ms AND excluded.tag_translated <> ''
                                     THEN excluded.tag_translated
                                 WHEN bookmark_tag_lexicon.tag_translated = '' AND excluded.tag_translated <> ''
                                     THEN excluded.tag_translated
                                 ELSE bookmark_tag_lexicon.tag_translated
                             END,
-                            updated_at_ms = MAX(bookmark_tag_lexicon.updated_at_ms, excluded.updated_at_ms);
+                            updated_at_ms = CASE
+                                WHEN bookmark_tag_lexicon.source = 1 THEN bookmark_tag_lexicon.updated_at_ms
+                                ELSE MAX(bookmark_tag_lexicon.updated_at_ms, excluded.updated_at_ms)
+                            END;
                         """,
                         params: [
                             .text(item.accountKey),
@@ -388,13 +408,30 @@ public final class LocalBookmarkTagIndexStore: @unchecked Sendable {
                         ]
                     )
                 }
+                let liveWorkRows = try db.query(
+                    "SELECT DISTINCT account_key, media_type, work_id FROM bookmark_tag_work_map WHERE source = 1;"
+                )
+                var liveWorkKeys = Set<String>()
+                for row in liveWorkRows {
+                    if let ak = row.string("account_key"),
+                       let mt = row.string("media_type"),
+                       let wid = row.int("work_id") {
+                        liveWorkKeys.insert("\(ak)|\(mt)|\(wid)")
+                    }
+                }
                 for m in snapshot.mappings {
+                    if liveWorkKeys.contains("\(m.accountKey)|\(m.mediaType)|\(m.workId)") {
+                        continue
+                    }
                     try db.execute(
                         """
-                        INSERT INTO bookmark_tag_work_map (account_key, media_type, work_id, tag_jp, updated_at_ms)
-                        VALUES (?, ?, ?, ?, ?)
+                        INSERT INTO bookmark_tag_work_map (account_key, media_type, work_id, tag_jp, updated_at_ms, source)
+                        VALUES (?, ?, ?, ?, ?, 0)
                         ON CONFLICT(account_key, media_type, work_id, tag_jp) DO UPDATE SET
-                            updated_at_ms = MAX(bookmark_tag_work_map.updated_at_ms, excluded.updated_at_ms);
+                            updated_at_ms = CASE
+                                WHEN bookmark_tag_work_map.source = 1 THEN bookmark_tag_work_map.updated_at_ms
+                                ELSE MAX(bookmark_tag_work_map.updated_at_ms, excluded.updated_at_ms)
+                            END;
                         """,
                         params: [
                             .text(m.accountKey),

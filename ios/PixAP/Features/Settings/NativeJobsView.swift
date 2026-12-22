@@ -192,7 +192,7 @@ struct NativeJobsView: View {
             .padding(.top, 8)
             .padding(.bottom, 6)
         }
-        .navigationTitle(l10n("task_progress", fallback: title.isEmpty ? "任务进度" : title))
+        .navigationTitle(l10n("me_tile_downloads", fallback: title.isEmpty ? "下载" : title))
         .navigationBarTitleDisplayMode(.inline)
         .toolbarColorScheme(preferredColorScheme, for: .navigationBar)
         .toolbar {

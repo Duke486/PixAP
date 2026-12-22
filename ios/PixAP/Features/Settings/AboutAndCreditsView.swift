@@ -147,6 +147,16 @@ struct AboutSettingsView: View {
                     model.openRepo()
                 }
 
+                // 用户决策：关于页提供「下载 Mac 版」外链入口，点击直接跳转 GitHub Releases。
+                aboutActionRow(
+                    id: "download-mac",
+                    title: model.l10n("about_download_mac", fallback: "下载 Mac 版"),
+                    symbol: "macbook",
+                    isExternalLink: true
+                ) {
+                    model.openURL("https://github.com/Duke486/PixAP/releases")
+                }
+
                 // 用户决策：关于页提供「更新日志」入口，点开即可查看最近 5 个版本的多语言更新日志。
                 aboutActionRow(
                     id: "changelog",

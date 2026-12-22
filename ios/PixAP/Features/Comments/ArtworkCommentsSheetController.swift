@@ -1181,15 +1181,7 @@ final class ArtworkCommentsSheetController: UIViewController,
                     }
                 )
             }
-            actions.append(
-                UIAction(
-                    title: self.l10n("mute_comment", fallback: "屏蔽此评论"),
-                    image: UIImage(systemName: "eye.slash"),
-                    attributes: .destructive
-                ) { [weak self] _ in
-                    self?.muteComment(item)
-                }
-            )
+            // TODO: 屏蔽评论功能暂删，后续重构为屏蔽发言者、屏蔽评论关键词、AI 评论屏蔽。
             return UIMenu(title: "", children: actions)
         }
     }
