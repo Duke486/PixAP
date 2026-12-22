@@ -41,6 +41,12 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         _ application: UIApplication,
         supportedInterfaceOrientationsFor window: UIWindow?
     ) -> UIInterfaceOrientationMask {
+        #if targetEnvironment(simulator)
+        if UIDevice.current.userInterfaceIdiom == .pad,
+           ProcessInfo.processInfo.environment["PIXAP_DEMO_LANDSCAPE"] == "1" {
+            return .landscapeRight
+        }
+        #endif
         let isPadLike: Bool
         if let size = window?.bounds.size, size.width > 1, size.height > 1 {
             isPadLike = UIDevice.current.isPadOrMac(for: size)

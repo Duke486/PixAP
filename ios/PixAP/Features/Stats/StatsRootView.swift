@@ -458,8 +458,8 @@ struct StatsRootView: View {
                         .font(.caption2)
                     Text(
                         viewModel.hideR18
-                            ? l10n("stats_r18_hidden_pill", "已隐藏 R-18")
-                            : l10n("stats_r18_shown_pill", "含 R-18")
+                            ? l10n("stats_r18_hidden_pill", "已隐藏特定内容")
+                            : l10n("stats_r18_shown_pill", "含特定内容")
                     )
                     .font(.caption2.weight(.semibold))
                 }

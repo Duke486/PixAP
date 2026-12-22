@@ -154,94 +154,187 @@ struct MacStatsDashboardView: View {
     // MARK: - Main Dashboard Canvas
 
     private var dashboardScrollContent: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                headerControlBar
-                if !isTrackingEnabled && hasAnyRawData { pausedBanner }
-                if isLoading && snapshot == nil {
-                    ProgressView().frame(maxWidth: .infinity, minHeight: 320)
-                } else if let snapshot, !snapshot.isEmptyInScope {
-                    kpiCardsRow(snapshot: snapshot)
-                    chartsRow(snapshot: snapshot)
-                    leaderboardsRow(snapshot: snapshot)
-                } else {
-                    emptyPeriodCard
+        #if DEBUG
+        let isSnapshotRun = ProcessInfo.processInfo.environment["PIXAP_MAC_DEMO_SNAPSHOT_DIR"] != nil
+        #else
+        let isSnapshotRun = false
+        #endif
+        let content = VStack(alignment: .leading, spacing: 20) {
+            headerControlBar
+            if !isTrackingEnabled && hasAnyRawData { pausedBanner }
+            if isLoading && snapshot == nil {
+                ProgressView().frame(maxWidth: .infinity, minHeight: 320)
+            } else if let snapshot, !snapshot.isEmptyInScope {
+                kpiCardsRow(snapshot: snapshot)
+                chartsRow(snapshot: snapshot)
+                leaderboardsRow(snapshot: snapshot)
+            } else {
+                emptyPeriodCard
+            }
+        }
+        .padding(.horizontal, 28).padding(.vertical, 22)
+        .frame(maxWidth: 1080, alignment: .leading).frame(maxWidth: .infinity)
+
+        return Group {
+            if isSnapshotRun {
+                VStack(spacing: 0) {
+                    content
+                    Spacer(minLength: 0)
+                }
+            } else {
+                ScrollView {
+                    content
                 }
             }
-            .padding(.horizontal, 28).padding(.vertical, 22)
-            .frame(maxWidth: 1080, alignment: .leading).frame(maxWidth: .infinity)
         }
     }
 
     private var headerControlBar: some View {
-        HStack(spacing: 12) {
-            Picker("", selection: $scope) {
-                ForEach(StatsTimeScope.allCases) { item in
-                    Text(MacStatsFormatters.scopeSegmentTitle(item, language: lang)).tag(item)
-                }
-            }
-            .pickerStyle(.segmented).labelsHidden().frame(width: 260)
-
-            if scope != .all {
-                HStack(spacing: 4) {
-                    Button { stepPeriod(by: -1) } label: { Image(systemName: "chevron.left").font(.caption.weight(.semibold)) }
-                        .buttonStyle(.bordered).controlSize(.small)
-                    Text(MacStatsFormatters.periodTitle(scope: scope, anchorDate: anchorDate, language: lang))
-                        .font(.subheadline.weight(.semibold).monospacedDigit()).frame(minWidth: 104).multilineTextAlignment(.center)
-                    Button { stepPeriod(by: 1) } label: { Image(systemName: "chevron.right").font(.caption.weight(.semibold)) }
-                        .buttonStyle(.bordered).controlSize(.small).disabled(!canStepForward)
-                }
-            } else {
-                Text(MacStatsFormatters.periodTitle(scope: .all, anchorDate: anchorDate, language: lang))
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-            }
-
-            Spacer(minLength: 8)
-
-            Toggle(isOn: Binding(
-                get: { !settings.browsingStatsHideR18 },
-                set: { showSpecific in
-                    appState.runtime.settings.browsingStatsHideR18 = !showSpecific
-                    appState.settingsRevision &+= 1
-                    reloadToken = UUID()
-                }
-            )) {
-                Text(p("stats_show_specific_content", en: "Show Specific Content", zhCN: "显示特定内容", zhTW: "顯示特定內容", ja: "特定コンテンツを表示", ko: "특정 콘텐츠 표시")).font(.caption.weight(.medium)).foregroundStyle(.secondary)
-            }
-            .toggleStyle(.switch).controlSize(.small)
-
-            Button { showReplaySheet = true } label: { Label("Replay", systemImage: "sparkles") }
-                .buttonStyle(.glassProminent).disabled(!hasActivePeriodData)
-
-            Button { showPosterSheet = true } label: { Label(p("stats_poster_button", en: "Poster", zhCN: "海报", zhTW: "海報", ja: "ポスター", ko: "포스터"), systemImage: "photo.artframe") }
-                .buttonStyle(.glass).disabled(!hasActivePeriodData)
-
-            Menu {
-                Button {
-                    appState.runtime.settings.browsingStatsEnabled = !isTrackingEnabled
-                    appState.settingsRevision &+= 1
-                    reloadToken = UUID()
-                } label: {
-                    Label(
-                        isTrackingEnabled
-                            ? p("stats_stop_recording", en: "Stop Recording", zhCN: "停止记录", zhTW: "停止記錄", ja: "記録を停止", ko: "기록 중지")
-                            : p("stats_resume_recording", en: "Resume Recording", zhCN: "继续记录", zhTW: "繼續記錄", ja: "記録を再開", ko: "기록 재개"),
-                        systemImage: isTrackingEnabled ? "pause.circle" : "record.circle"
-                    )
-                }
-                if hasAnyRawData {
-                    Divider()
-                    Button(role: .destructive) { showClearConfirmAlert = true } label: {
-                        Label(t("stats_clear_data", "清除当前账号统计"), systemImage: "trash")
+        #if DEBUG
+        let isSnapshotRun = ProcessInfo.processInfo.environment["PIXAP_MAC_DEMO_SNAPSHOT_DIR"] != nil
+        #else
+        let isSnapshotRun = false
+        #endif
+        return HStack(spacing: 12) {
+            if isSnapshotRun {
+                HStack(spacing: 2) {
+                    ForEach(StatsTimeScope.allCases) { item in
+                        let selected = scope == item
+                        Text(MacStatsFormatters.scopeSegmentTitle(item, language: lang))
+                            .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
+                            .foregroundStyle(selected ? Color.white : Color.primary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 5)
+                            .background(selected ? Color.accentColor : Color.clear, in: Capsule())
                     }
-                    .disabled(isClearing)
                 }
-            } label: {
-                Image(systemName: "ellipsis.circle").font(.title3)
+                .padding(3)
+                .background(Color.primary.opacity(0.065), in: Capsule())
+
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.left")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 24)
+                        .background(Color.primary.opacity(0.06), in: Circle())
+                    Text(MacStatsFormatters.periodTitle(scope: scope, anchorDate: anchorDate, language: lang))
+                        .font(.subheadline.weight(.semibold).monospacedDigit())
+                        .frame(minWidth: 100)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .frame(width: 24, height: 24)
+                        .background(Color.primary.opacity(0.04), in: Circle())
+                }
+
+                Spacer(minLength: 8)
+
+                HStack(spacing: 7) {
+                    Text(p("stats_show_specific_content", en: "Show Specific Content", zhCN: "显示特定内容", zhTW: "顯示特定內容", ja: "特定コンテンツを表示", ko: "특정 콘텐츠 표시"))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Capsule()
+                        .fill(Color.primary.opacity(0.14))
+                        .frame(width: 30, height: 17)
+                        .overlay(alignment: .leading) {
+                            Circle()
+                                .fill(Color.white)
+                                .frame(width: 13, height: 13)
+                                .padding(.leading, 2)
+                        }
+                }
+
+                HStack(spacing: 5) {
+                    Image(systemName: "sparkles").font(.caption.weight(.semibold))
+                    Text("Replay").font(.subheadline.weight(.semibold))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 13)
+                .padding(.vertical, 6)
+                .background(Color.accentColor, in: Capsule())
+
+                HStack(spacing: 5) {
+                    Image(systemName: "photo.artframe").font(.caption.weight(.medium))
+                    Text(p("stats_poster_button", en: "Poster", zhCN: "海报", zhTW: "海報", ja: "ポスター", ko: "포스터")).font(.subheadline.weight(.medium))
+                }
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Color.primary.opacity(0.065), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.75))
+
+                Image(systemName: "ellipsis.circle")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(.secondary)
+            } else {
+                Picker("", selection: $scope) {
+                    ForEach(StatsTimeScope.allCases) { item in
+                        Text(MacStatsFormatters.scopeSegmentTitle(item, language: lang)).tag(item)
+                    }
+                }
+                .pickerStyle(.segmented).labelsHidden().frame(width: 260)
+
+                if scope != .all {
+                    HStack(spacing: 4) {
+                        Button { stepPeriod(by: -1) } label: { Image(systemName: "chevron.left").font(.caption.weight(.semibold)) }
+                            .buttonStyle(.bordered).controlSize(.small)
+                        Text(MacStatsFormatters.periodTitle(scope: scope, anchorDate: anchorDate, language: lang))
+                            .font(.subheadline.weight(.semibold).monospacedDigit()).frame(minWidth: 104).multilineTextAlignment(.center)
+                        Button { stepPeriod(by: 1) } label: { Image(systemName: "chevron.right").font(.caption.weight(.semibold)) }
+                            .buttonStyle(.bordered).controlSize(.small).disabled(!canStepForward)
+                    }
+                } else {
+                    Text(MacStatsFormatters.periodTitle(scope: .all, anchorDate: anchorDate, language: lang))
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                }
+
+                Spacer(minLength: 8)
+
+                Toggle(isOn: Binding(
+                    get: { !settings.browsingStatsHideR18 },
+                    set: { showSpecific in
+                        appState.runtime.settings.browsingStatsHideR18 = !showSpecific
+                        appState.settingsRevision &+= 1
+                        reloadToken = UUID()
+                    }
+                )) {
+                    Text(p("stats_show_specific_content", en: "Show Specific Content", zhCN: "显示特定内容", zhTW: "顯示特定內容", ja: "特定コンテンツを表示", ko: "특정 콘텐츠 표시")).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                }
+                .toggleStyle(.switch).controlSize(.small)
+
+                Button { showReplaySheet = true } label: { Label("Replay", systemImage: "sparkles") }
+                    .buttonStyle(.glassProminent).disabled(!hasActivePeriodData)
+
+                Button { showPosterSheet = true } label: { Label(p("stats_poster_button", en: "Poster", zhCN: "海报", zhTW: "海報", ja: "ポスター", ko: "포스터"), systemImage: "photo.artframe") }
+                    .buttonStyle(.glass).disabled(!hasActivePeriodData)
+
+                Menu {
+                    Button {
+                        appState.runtime.settings.browsingStatsEnabled = !isTrackingEnabled
+                        appState.settingsRevision &+= 1
+                        reloadToken = UUID()
+                    } label: {
+                        Label(
+                            isTrackingEnabled
+                                ? p("stats_stop_recording", en: "Stop Recording", zhCN: "停止记录", zhTW: "停止記錄", ja: "記録を停止", ko: "기록 중지")
+                                : p("stats_resume_recording", en: "Resume Recording", zhCN: "继续记录", zhTW: "繼續記錄", ja: "記録を再開", ko: "기록 재개"),
+                            systemImage: isTrackingEnabled ? "pause.circle" : "record.circle"
+                        )
+                    }
+                    if hasAnyRawData {
+                        Divider()
+                        Button(role: .destructive) { showClearConfirmAlert = true } label: {
+                            Label(t("stats_clear_data", "清除当前账号统计"), systemImage: "trash")
+                        }
+                        .disabled(isClearing)
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle").font(.title3)
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(width: 28, height: 28)
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .frame(width: 28, height: 28)
         }
     }
 

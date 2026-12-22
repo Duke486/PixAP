@@ -20,7 +20,7 @@ final class MacAppLockManager: ObservableObject {
     init(settingsProvider: @escaping () -> AppSettingsStore) {
         self.settingsProvider = settingsProvider
         let settings = settingsProvider()
-        self.isAppLocked = settings.appLockEnabled && Self.canEvaluateDeviceOwnerAuth()
+        self.isAppLocked = !settings.isDemoMode && settings.appLockEnabled && Self.canEvaluateDeviceOwnerAuth()
 
         resignObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didResignActiveNotification,
@@ -59,15 +59,15 @@ final class MacAppLockManager: ObservableObject {
     }
 
     func syncWithSettings(_ settings: AppSettingsStore) {
-        if !settings.appLockEnabled {
+        if settings.isDemoMode || !settings.appLockEnabled {
             isAppLocked = false
         }
-        if !settings.historyStatsLockEnabled {
+        if settings.isDemoMode || !settings.historyStatsLockEnabled {
             isHistoryStatsUnlocked = false
         }
     }
 
-    // 用户决策：偏好设置→隐私与安全→应用锁下方提供「历史与统计锁」（默认开启），开启时离开历史/统计页或退后台立即重锁。
+    // 用户决策：偏好设置→隐私与安全→应用锁下方提供「历史与统计锁」（默认开启），开启时离开历史/统计页或退后台立即重锁；演示模式永不锁定。
     func handleSectionChange(to section: MacSidebarSection) {
         if section != .history && section != .stats {
             isHistoryStatsUnlocked = false
@@ -75,6 +75,7 @@ final class MacAppLockManager: ObservableObject {
     }
 
     func requiresHistoryStatsUnlock(for section: MacSidebarSection, settings: AppSettingsStore) -> Bool {
+        guard !settings.isDemoMode else { return false }
         guard section == .history || section == .stats else { return false }
         guard settings.historyStatsLockEnabled else { return false }
         guard Self.canEvaluateDeviceOwnerAuth() else { return false }
@@ -83,6 +84,10 @@ final class MacAppLockManager: ObservableObject {
 
     func lockNow() {
         let settings = settingsProvider()
+        guard !settings.isDemoMode else {
+            isAppLocked = false
+            return
+        }
         if settings.appLockEnabled && Self.canEvaluateDeviceOwnerAuth() {
             isAppLocked = true
         }
@@ -128,7 +133,7 @@ final class MacAppLockManager: ObservableObject {
 
     private func handleAppDidBecomeActive() {
         let settings = settingsProvider()
-        guard settings.appLockEnabled, Self.canEvaluateDeviceOwnerAuth() else {
+        guard !settings.isDemoMode, settings.appLockEnabled, Self.canEvaluateDeviceOwnerAuth() else {
             isAppLocked = false
             resignedAt = nil
             return

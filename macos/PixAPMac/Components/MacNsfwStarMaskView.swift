@@ -441,7 +441,7 @@ final class MacNsfwStarMaskNSView: NSView {
         if let tintView { return tintView }
         let view = NSView(frame: bounds)
         view.wantsLayer = true; view.autoresizingMask = [.width, .height]
-        view.layer?.backgroundColor = NSColor(srgbRed: 40 / 255, green: 40 / 255, blue: 48 / 255, alpha: 0.08).cgColor
+        view.layer?.backgroundColor = NSColor(srgbRed: 28 / 255, green: 30 / 255, blue: 44 / 255, alpha: 0.22).cgColor
         addSubview(view, positioned: .above, relativeTo: blur); tintView = view
         return view
     }

@@ -579,7 +579,7 @@ struct NovelReaderAppearanceControls: View {
                     NovelFontDownloadRing(progress: progress, isStalled: isStalled)
                         .frame(width: 14, height: 14)
                         .padding(5)
-                } else if !installed && !reactivating {
+                } else if !installed && !reactivating && ProcessInfo.processInfo.environment["PIXAP_DEMO_HIDE_FONT_CLOUDS"] != "1" {
                     Image(systemName: "icloud.and.arrow.down")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(.secondary)

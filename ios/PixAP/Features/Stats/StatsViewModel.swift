@@ -492,8 +492,17 @@ final class StatsViewModel: ObservableObject {
             let canAuthenticate = context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError)
             self.deviceHasPasscode = canAuthenticate
 
-            // 用户决策：当「历史与统计锁」关闭、无统计数据或设备未设密码时直接放行。
-            if !self.runtime.settings.historyStatsLockEnabled || !hasData || !canAuthenticate {
+            // 用户决策：演示模式永不锁定（显式预览 stats_locked 除外）；当「历史与统计锁」关闭、无统计数据或设备未设密码时直接放行。
+            #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
+            let forceLockedDemoPreview = self.runtime.isDemoMode
+                && ProcessInfo.processInfo.environment["PIXAP_DEMO_PAGE"] == "stats_locked"
+            #else
+            let forceLockedDemoPreview = false
+            #endif
+            if (self.runtime.isDemoMode && !forceLockedDemoPreview)
+                || !self.runtime.settings.historyStatsLockEnabled
+                || !hasData
+                || !canAuthenticate {
                 self.lockState = .unlocked
                 self.reload()
                 return
@@ -539,7 +548,7 @@ final class StatsViewModel: ObservableObject {
         if resetDataState {
             hasAnyStoredData = false
             lockState = .checking
-        } else if runtime.settings.historyStatsLockEnabled && hasAnyStoredData && deviceHasPasscode {
+        } else if !runtime.isDemoMode && runtime.settings.historyStatsLockEnabled && hasAnyStoredData && deviceHasPasscode {
             lockState = .locked
         } else {
             lockState = .checking

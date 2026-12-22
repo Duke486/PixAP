@@ -45,6 +45,9 @@ struct MacMainWindowView: View {
             }
             .navigationTitle(appState.selectedSection.title(language: lang))
             .toolbar { toolbarContent }
+            #if DEBUG
+            .toolbar(removing: ProcessInfo.processInfo.environment["PIXAP_MAC_DEMO_SNAPSHOT_DIR"] != nil ? .sidebarToggle : nil)
+            #endif
 
             if let toast = appState.toast {
                 toastBanner(toast)
@@ -87,6 +90,9 @@ struct MacMainWindowView: View {
         .onAppear {
             mountedSections.insert(appState.selectedSection)
             updateManager.scheduleLaunchCheckIfNeeded()
+            #if DEBUG
+            runDebugDemoSnapshotSequenceIfRequested()
+            #endif
         }
         .onChange(of: appState.selectedSection) { _, next in
             mountedSections.insert(next)
@@ -118,27 +124,41 @@ struct MacMainWindowView: View {
 
     // MARK: - Sidebar
 
-    private var sidebarView: some View {
-        VStack(spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    ForEach(MacSidebarGroup.allCases) { group in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(group.title(language: lang))
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 10)
-                                .padding(.bottom, 3)
+    private var sidebarNavItemsStack: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ForEach(MacSidebarGroup.allCases) { group in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(group.title(language: lang))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 10)
+                        .padding(.bottom, 3)
 
-                            ForEach(MacSidebarSection.sections(in: group)) { section in
-                                sidebarNavRow(section)
-                            }
-                        }
+                    ForEach(MacSidebarSection.sections(in: group)) { section in
+                        sidebarNavRow(section)
                     }
                 }
-                .padding(.horizontal, 10)
-                .padding(.top, 16)
-                .padding(.bottom, 12)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.top, 16)
+        .padding(.bottom, 12)
+    }
+
+    private var sidebarView: some View {
+        #if DEBUG
+        let isSnapshotRun = ProcessInfo.processInfo.environment["PIXAP_MAC_DEMO_SNAPSHOT_DIR"] != nil
+        #else
+        let isSnapshotRun = false
+        #endif
+        return VStack(spacing: 0) {
+            if isSnapshotRun {
+                sidebarNavItemsStack
+                Spacer(minLength: 0)
+            } else {
+                ScrollView {
+                    sidebarNavItemsStack
+                }
             }
 
             if let updateInfo = updateManager.visibleBannerInfo {
@@ -732,6 +752,199 @@ struct MacMainWindowView: View {
         default: return .secondary
         }
     }
+
+    #if DEBUG
+    private func runDebugDemoSnapshotSequenceIfRequested() {
+        guard appState.isDemoMode,
+              let outDir = ProcessInfo.processInfo.environment["PIXAP_MAC_DEMO_SNAPSHOT_DIR"],
+              !outDir.isEmpty else { return }
+        struct Once { @MainActor static var started = false }
+        guard !Once.started else { return }
+        Once.started = true
+
+        Task { @MainActor in
+            let fm = FileManager.default
+            let dirURL = URL(fileURLWithPath: outDir, isDirectory: true)
+            try? fm.createDirectory(at: dirURL, withIntermediateDirectories: true)
+
+            let rt = appState.runtime
+            rt.settings.language = .zhCN
+            rt.settings.themeMode = 1 // crisp light mode
+            rt.settings.r18FilterRule = .mask
+            rt.settings.browsingStatsEnabled = true
+            rt.settings.browsingStatsHideR18 = true
+            rt.settings.novelReadingMode = "paged_two_col"
+            rt.settings.novelBilingualMode = true
+            try? rt.browsingStatsStore.clearAll()
+            rt.browsingStatsStore.seedDemoStatsIfNeeded()
+            appState.isPresentingOOBE = false
+            appState.settingsRevision &+= 1
+            NSApp.appearance = NSAppearance(named: .aqua)
+
+            func saveWindow(_ window: NSWindow?, name: String) {
+                guard let window, let targetView = window.contentView?.superview ?? window.contentView else { return }
+                NSApp.activate(ignoringOtherApps: true)
+                window.makeKeyAndOrderFront(nil)
+                targetView.layoutSubtreeIfNeeded()
+                let bounds = targetView.bounds
+                guard bounds.width > 10, bounds.height > 10,
+                      let rep = targetView.bitmapImageRepForCachingDisplay(in: bounds) else { return }
+                targetView.cacheDisplay(in: bounds, to: rep)
+
+                if let sheet = window.attachedSheet,
+                   let sheetView = sheet.contentView?.superview ?? sheet.contentView {
+                    sheetView.layoutSubtreeIfNeeded()
+                    let sBounds = sheetView.bounds
+                    if sBounds.width > 10, sBounds.height > 10,
+                       let sheetRep = sheetView.bitmapImageRepForCachingDisplay(in: sBounds),
+                       let parentCG = rep.cgImage {
+                        sheetView.cacheDisplay(in: sBounds, to: sheetRep)
+                        if let sheetCG = sheetRep.cgImage,
+                           let compRep = NSBitmapImageRep(
+                               bitmapDataPlanes: nil,
+                               pixelsWide: parentCG.width,
+                               pixelsHigh: parentCG.height,
+                               bitsPerSample: 8,
+                               samplesPerPixel: 4,
+                               hasAlpha: true,
+                               isPlanar: false,
+                               colorSpaceName: .deviceRGB,
+                               bytesPerRow: 0,
+                               bitsPerPixel: 0
+                           ) {
+                            let scale = CGFloat(parentCG.width) / bounds.width
+                            let ctx = NSGraphicsContext(bitmapImageRep: compRep)!.cgContext
+                            ctx.draw(parentCG, in: CGRect(x: 0, y: 0, width: parentCG.width, height: parentCG.height))
+                            ctx.setFillColor(NSColor.black.withAlphaComponent(0.18).cgColor)
+                            ctx.fill(CGRect(x: 0, y: 0, width: parentCG.width, height: parentCG.height))
+                            let sw = CGFloat(sheetCG.width)
+                            let sh = CGFloat(sheetCG.height)
+                            let sx = (CGFloat(parentCG.width) - sw) * 0.5
+                            let sy = (CGFloat(parentCG.height) - sh) * 0.5
+                            let sRect = CGRect(x: sx, y: sy, width: sw, height: sh)
+                            let cornerR = 16.0 * scale
+                            let clipPath = CGPath(roundedRect: sRect, cornerWidth: cornerR, cornerHeight: cornerR, transform: nil)
+                            ctx.saveGState()
+                            ctx.setShadow(offset: CGSize(width: 0, height: -12 * scale), blur: 36 * scale, color: NSColor.black.withAlphaComponent(0.32).cgColor)
+                            ctx.setFillColor(NSColor.white.cgColor)
+                            ctx.addPath(clipPath)
+                            ctx.fillPath()
+                            ctx.restoreGState()
+                            ctx.saveGState()
+                            ctx.addPath(clipPath)
+                            ctx.clip()
+                            ctx.draw(sheetCG, in: sRect)
+                            ctx.restoreGState()
+                            if let png = compRep.representation(using: .png, properties: [:]) {
+                                try? png.write(to: dirURL.appendingPathComponent(name))
+                                return
+                            }
+                        }
+                    }
+                }
+
+                if let png = rep.representation(using: .png, properties: [:]) {
+                    try? png.write(to: dirURL.appendingPathComponent(name))
+                }
+            }
+
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            NSApp.activate(ignoringOtherApps: true)
+            let mainWin = NSApp.windows.first { $0.isVisible && $0.frame.width >= 700 }
+            mainWin?.setContentSize(NSSize(width: 1280, height: 860))
+            mainWin?.center()
+            mainWin?.makeKeyAndOrderFront(nil)
+            try? await Task.sleep(nanoseconds: 1_600_000_000)
+
+            // 1. Home Illust (Light Mode, full unobstructed sidebar)
+            columnVisibility = .all
+            appState.navigationPath = NavigationPath()
+            appState.selectedSection = .home
+            appState.homeTab = .illust
+            mainWin?.title = "首页"
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            saveWindow(mainWin, name: "mac-01-home.png")
+
+            // 2. Live Translated Artwork Workspace (for v2-06: full-bleed art-01.jpg + translated Chinese title & caption!)
+            let ts = TranslationSettingsStore.shared
+            ts.isEnabled = true
+            ts.appleNativeFallbackEnabled = true
+            ts.updateAPIKey("")
+            ts.circuitBrokenMessage = nil
+            ts.translateComments = true
+            ts.translateImages = true
+            await ts.refreshAppleOfflineAvailability()
+            _ = await rt.demo.illust(forArtworkFile: "art-01.jpg")
+            columnVisibility = .detailOnly
+            appState.inspectorVisible = true
+            appState.navigationPath = NavigationPath()
+            appState.selectedSection = .home
+            appState.navigationPath.append(MacNavigationDestination.illust(id: 1, title: "青空のバルコニー", initialPageIndex: 0))
+            mainWin?.title = "青空のバルコニー"
+            try? await Task.sleep(nanoseconds: 2_600_000_000)
+            saveWindow(mainWin, name: "mac-06-live-translate.png")
+
+            // 3. Artist Profile (Light Mode, userId 2 小鳥遊みお -> real ✓ 已关注 button + crisp 4-tab capsule)
+            columnVisibility = .detailOnly
+            appState.navigationPath = NavigationPath()
+            appState.selectedSection = .following
+            appState.navigationPath.append(MacNavigationDestination.artist(userId: 2, name: "小鳥遊みお"))
+            mainWin?.title = "小鳥遊みお"
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            saveWindow(mainWin, name: "mac-07-profile.png")
+
+            // 4. Settings -> General (Light Mode bare floating window for v2-09)
+            let settingsHost = NSHostingController(
+                rootView: MacSettingsView()
+                    .environmentObject(appState)
+                    .preferredColorScheme(.light)
+                    .tint(appState.accentTintColor)
+            )
+            let settingsWin = NSWindow(contentViewController: settingsHost)
+            settingsWin.styleMask = [.titled, .closable, .miniaturizable]
+            settingsWin.title = "设置"
+            settingsWin.appearance = NSAppearance(named: .aqua)
+            settingsWin.setContentSize(NSSize(width: 820, height: 610))
+            settingsWin.center()
+            appState.debugDemoTranslationScopeOnly = false
+            appState.debugDemoSettingsTab = MacSettingsTab.general.rawValue
+            settingsWin.makeKeyAndOrderFront(nil)
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            saveWindow(settingsWin, name: "mac-09-settings.png")
+            settingsWin.close()
+
+            // 5. Switch to OLED DARK MODE (#000000) for v2-03 Search & v2-11 Local Stats!
+            rt.settings.themeMode = 2
+            appState.settingsRevision &+= 1
+            NSApp.appearance = NSAppearance(named: .darkAqua)
+            mainWin?.appearance = NSAppearance(named: .darkAqua)
+
+            // 5a. Dark Mode Search Page (sidebar collapsed -> huge 4-col glowing trend tag wall!)
+            columnVisibility = .detailOnly
+            appState.navigationPath = NavigationPath()
+            appState.selectedSection = .search
+            mainWin?.title = "搜索"
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            mainWin?.title = "搜索"
+            saveWindow(mainWin, name: "mac-03-search-dark.png")
+
+            // 5b. Dark Mode Local Stats Dashboard (re-seeded right before capture, glowing blue charts on OLED black!)
+            try? rt.browsingStatsStore.clearAll()
+            rt.browsingStatsStore.seedDemoStatsIfNeeded()
+            columnVisibility = .detailOnly
+            appState.navigationPath = NavigationPath()
+            appState.selectedSection = .stats
+            appState.settingsRevision &+= 1
+            appState.refreshRevision &+= 1
+            mainWin?.title = "统计"
+            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            mainWin?.title = "统计"
+            saveWindow(mainWin, name: "mac-11-stats-dark.png")
+
+            NSApp.terminate(nil)
+        }
+    }
+    #endif
 }
 
 private struct MacToolbarShareAnchorView: NSViewRepresentable {

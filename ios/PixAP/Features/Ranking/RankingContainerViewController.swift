@@ -200,10 +200,16 @@ final class RankingContainerViewController: UIViewController,
     }
 
     func selectDemoMedia(_ index: Int) {
-        if let media = RankingMediaType(rawValue: index) {
-            topTabBar.setSelectedIndex(media.rawValue, animated: false)
-            switchMedia(to: media)
-        }
+        guard let media = RankingMediaType(rawValue: index) else { return }
+        topTabBar.setSelectedIndex(media.rawValue, animated: false); switchMedia(to: media)
+    }
+
+    func selectDemoModeKey(_ modeKey: String) {
+        let modes = currentActiveModes(); guard let idx = modes.firstIndex(of: modeKey) else { return }
+        selectedModeIndexByMedia[selectedMedia] = idx; refreshTopBarAndSubModes(); subModeScrollView.layoutIfNeeded()
+        let maxX = max(0, subModeScrollView.contentSize.width - subModeScrollView.bounds.width + subModeScrollView.contentInset.right)
+        if maxX > 0 && modes.count > 1 { subModeScrollView.setContentOffset(CGPoint(x: maxX * CGFloat(idx) / CGFloat(modes.count - 1), y: 0), animated: false) }
+        fetchRanking(reset: true)
     }
 
     func fetchRanking(reset: Bool) {

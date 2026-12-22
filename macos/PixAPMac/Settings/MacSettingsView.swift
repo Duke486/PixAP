@@ -125,5 +125,17 @@ struct MacSettingsView: View {
         }
         .frame(width: 740, height: 580)
         .preferredColorScheme(resolvedColorScheme)
+        #if DEBUG
+        .onAppear {
+            if let raw = appState.debugDemoSettingsTab, let tab = MacSettingsTab(rawValue: raw) {
+                selectedTab = tab
+            }
+        }
+        .onChange(of: appState.debugDemoSettingsTab) { _, raw in
+            if let raw, let tab = MacSettingsTab(rawValue: raw) {
+                selectedTab = tab
+            }
+        }
+        #endif
     }
 }

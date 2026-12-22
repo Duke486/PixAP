@@ -17,8 +17,10 @@ private extension NSView {
 // MARK: - Aspect-Fill Layer Image View (AppKit)
 
 private final class MacAspectFillImageView: NSView {
+    private static let blurContext = CIContext(options: [.useSoftwareRenderer: false])
     private let imageLayer = CALayer()
     private var isBlurred: Bool = false
+    private var rawCGImage: CGImage?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -35,27 +37,29 @@ private final class MacAspectFillImageView: NSView {
         super.layout()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        imageLayer.frame = isBlurred ? bounds.insetBy(dx: -24, dy: -24) : bounds
+        imageLayer.frame = bounds
         CATransaction.commit()
     }
 
     func setBlurred(_ blurred: Bool) {
         guard isBlurred != blurred else { return }
         isBlurred = blurred
-        layerUsesCoreImageFilters = blurred
-        if blurred, let filter = CIFilter(name: "CIGaussianBlur") {
-            filter.setDefaults()
-            filter.setValue(18.0, forKey: kCIInputRadiusKey)
-            imageLayer.filters = [filter]
-        } else {
-            imageLayer.filters = nil
-        }
-        needsLayout = true
+        applyDisplayedContents(animated: false)
     }
 
     func setImage(_ image: NSImage?, animated: Bool) {
-        let cgImage = image?.cgImage(forProposedRect: nil, context: nil, hints: nil)
-        if animated && cgImage != nil && imageLayer.contents == nil {
+        rawCGImage = image?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        applyDisplayedContents(animated: animated, fallbackImage: image)
+    }
+
+    private func applyDisplayedContents(animated: Bool, fallbackImage: NSImage? = nil) {
+        let displayed: Any?
+        if isBlurred, let src = rawCGImage {
+            displayed = Self.makeBlurredCGImage(from: src) ?? src
+        } else {
+            displayed = rawCGImage ?? fallbackImage
+        }
+        if animated && displayed != nil && imageLayer.contents == nil {
             let transition = CATransition()
             transition.type = .fade
             transition.duration = 0.18
@@ -65,8 +69,20 @@ private final class MacAspectFillImageView: NSView {
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        imageLayer.contents = cgImage ?? image
+        imageLayer.contents = displayed
         CATransaction.commit()
+    }
+
+    private static func makeBlurredCGImage(from source: CGImage) -> CGImage? {
+        let ciImage = CIImage(cgImage: source)
+        let extent = ciImage.extent
+        guard extent.width > 2, extent.height > 2 else { return source }
+        let radius = max(18.0, min(extent.width, extent.height) * 0.055)
+        let blurred = ciImage
+            .clampedToExtent()
+            .applyingGaussianBlur(sigma: Double(radius))
+            .cropped(to: extent)
+        return blurContext.createCGImage(blurred, from: extent)
     }
 }
 

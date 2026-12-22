@@ -1292,7 +1292,14 @@ public final class BrowsingStatsStore: @unchecked Sendable {
             let y = comps.year ?? 2026
             let m = comps.month ?? 1
             let start = gregCal.date(from: DateComponents(year: y, month: m, day: 1)) ?? anchorDate
-            let daysCount = gregCal.range(of: .day, in: .month, for: start)?.count ?? 30
+            let fullDaysCount = gregCal.range(of: .day, in: .month, for: start)?.count ?? 30
+            let nowComps = gregCal.dateComponents([.year, .month, .day], from: Date())
+            let daysCount: Int
+            if nowComps.year == y && nowComps.month == m, let todayDay = nowComps.day {
+                daysCount = min(fullDaysCount, max(1, todayDay))
+            } else {
+                daysCount = fullDaysCount
+            }
             var buckets: [TrendBucketSeed] = []
             buckets.reserveCapacity(daysCount)
             for d in 1...daysCount {

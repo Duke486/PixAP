@@ -122,6 +122,16 @@ struct MacRankingView: View {
             syncAllModeCatalogs()
             restoreOrFetchCurrentSelection(forceReset: true)
         }
+        #if DEBUG
+        .onChange(of: appState.debugDemoRankingMode) { _, modeKey in
+            guard let modeKey, !modeKey.isEmpty else { return }
+            syncAllModeCatalogs()
+            if currentModes.contains(modeKey) {
+                selectedModeByCategory[category] = modeKey
+                restoreOrFetchCurrentSelection(forceReset: true)
+            }
+        }
+        #endif
         .onReceive(NotificationCenter.default.publisher(for: .pixapMuteDidChange)) { _ in
             illustCache.removeAll()
             novelCache.removeAll()
@@ -161,11 +171,16 @@ struct MacRankingView: View {
     }
 
     private var modeChipRow: some View {
-        HStack(spacing: 6) {
+        #if DEBUG
+        let isSnapshotRun = ProcessInfo.processInfo.environment["PIXAP_MAC_DEMO_SNAPSHOT_DIR"] != nil
+        #else
+        let isSnapshotRun = false
+        #endif
+        return HStack(spacing: 6) {
             ForEach(currentModes, id: \.self) { modeKey in
                 let active = currentModeKey == modeKey
                 let title = category.cleanModeTitle(for: modeKey, language: lang, isDemoMode: isDemoMode)
-                Button {
+                let chipButton = Button {
                     guard currentModeKey != modeKey else { return }
                     withAnimation(.spring(duration: 0.22, bounce: 0.10)) {
                         selectedModeByCategory[category] = modeKey
@@ -180,10 +195,26 @@ struct MacRankingView: View {
                         .padding(.vertical, 5.5)
                 }
                 .buttonStyle(.plain)
-                .glassEffect(
-                    active ? .regular.tint(Color.accentColor).interactive() : .regular.interactive(),
-                    in: .capsule
-                )
+
+                if isSnapshotRun {
+                    chipButton
+                        .background(
+                            active ? Color.accentColor : Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.065),
+                            in: Capsule()
+                        )
+                        .overlay(
+                            Capsule().strokeBorder(
+                                active ? Color.clear : Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08),
+                                lineWidth: 0.75
+                            )
+                        )
+                } else {
+                    chipButton
+                        .glassEffect(
+                            active ? .regular.tint(Color.accentColor).interactive() : .regular.interactive(),
+                            in: .capsule
+                        )
+                }
             }
         }
     }

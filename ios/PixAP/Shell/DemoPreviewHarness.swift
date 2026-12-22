@@ -13,6 +13,12 @@ extension PhoneTabShellController {
             return
         }
 
+        if UIDevice.current.userInterfaceIdiom == .pad,
+           ProcessInfo.processInfo.environment["PIXAP_DEMO_LANDSCAPE"] == "1",
+           let ws = view.window?.windowScene {
+            ws.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
+        }
+
         if ProcessInfo.processInfo.environment["PIXAP_DEMO_LOGGED_OUT"] == "1" {
             Task {
                 try? await PixAPRuntime.shared.auth.logoutAll()
@@ -36,6 +42,9 @@ extension PhoneTabShellController {
                         PixAPRuntime.shared.settings.browsingStatsEnabled = false
                         try? PixAPRuntime.shared.browsingStatsStore.clearAll()
                     } else {
+                        if ProcessInfo.processInfo.environment["PIXAP_DEMO_RESET_STATS"] == "1" {
+                            try? PixAPRuntime.shared.browsingStatsStore.clearAll()
+                        }
                         PixAPRuntime.shared.browsingStatsStore.seedDemoStatsIfNeeded()
                         if preview == "stats_paused" || ProcessInfo.processInfo.environment["PIXAP_DEMO_STATS_PAUSED"] == "1" {
                             PixAPRuntime.shared.settings.browsingStatsEnabled = false
@@ -52,7 +61,37 @@ extension PhoneTabShellController {
                     self.moreModel.selected = preview
                     self.moreModel.path = [preview]
                 }
+                if preview == "translation",
+                   ProcessInfo.processInfo.environment["PIXAP_DEMO_TRANSLATION_FILLED"] == "1" {
+                    let ts = TranslationSettingsStore.shared
+                    ts.isEnabled = true
+                    ts.appleNativeFallbackEnabled = true
+                    ts.model = "deepseek-chat"
+                    ts.updateAPIKey("")
+                    ts.circuitBrokenMessage = nil
+                    ts.translateComments = true
+                    ts.translateImages = true
+                    ts.autoTranslateImagesOnSwipe = true
+                    ts.novelAdvancedTranslationEnabled = true
+                    Task { await ts.refreshAppleOfflineAvailability() }
+                }
                 self.select(targetIndex)
+                if preview == "home",
+                   let scrollYStr = ProcessInfo.processInfo.environment["PIXAP_DEMO_SCROLL"],
+                   let scrollY = Double(scrollYStr) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                        func findScrollView(in view: UIView) -> UIScrollView? {
+                            if let cv = view as? UICollectionView, !cv.isHidden, cv.bounds.height > 200 { return cv }
+                            for sub in view.subviews {
+                                if let found = findScrollView(in: sub) { return found }
+                            }
+                            return nil
+                        }
+                        if let cv = findScrollView(in: self.homeFeed.view) {
+                            cv.setContentOffset(CGPoint(x: 0, y: scrollY), animated: false)
+                        }
+                    }
+                }
                 if preview == "search", ProcessInfo.processInfo.environment["PIXAP_DEMO_FOCUS"] == "1" {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
                         self.searchFeed.triggerEditingForDemo()
@@ -118,10 +157,11 @@ extension PhoneTabShellController {
                 let reader = SpotlightArticleViewController(spotlight: item)
                 reader.modalPresentationStyle = .fullScreen
                 self.topMostPresenter().present(reader, animated: false)
-            } else if preview == "detail" || preview == "detail_tall" || preview == "detail_series" || preview == "detail_multipage" {
+            } else if preview == "detail" || preview == "detail_tall" || preview == "detail_series" || preview == "detail_multipage" || preview == "detail_with_comments" {
                 let isTall = preview == "detail_tall"
                 let isSeries = preview == "detail_series"
                 let isMultiPage = preview == "detail_multipage"
+                let openComments = preview == "detail_with_comments"
                 if isMultiPage, ProcessInfo.processInfo.environment["PIXAP_DEMO_RESET_MULTIPAGE_GUIDE"] == "1" {
                     PixAPRuntime.shared.settings.didShowMultiPageJumpGuide = false
                 }
@@ -161,6 +201,30 @@ extension PhoneTabShellController {
                     )
                     pager.modalPresentationStyle = .fullScreen
                     self.topMostPresenter().present(pager, animated: false)
+                    if openComments {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
+                            guard let self else { return }
+                            let commentsVC = ArtworkCommentsSheetController(
+                                artworkID: ill.id,
+                                translationContext: .none
+                            )
+                            let nav = UINavigationController(rootViewController: commentsVC)
+                            nav.view.backgroundColor = .clear
+                            if UIDevice.current.isPadOrMac {
+                                let transition = PadBottomGlassSheetTransition(preferredWidth: 500)
+                                self.demoCommentsTransition = transition
+                                nav.modalPresentationStyle = .custom
+                                nav.transitioningDelegate = transition
+                            } else {
+                                nav.modalPresentationStyle = .pageSheet
+                                if let sheet = nav.sheetPresentationController {
+                                    sheet.detents = [.medium(), .large()]
+                                    sheet.prefersGrabberVisible = true
+                                }
+                            }
+                            self.topMostPresenter().present(nav, animated: false)
+                        }
+                    }
                     if let scrollYStr = ProcessInfo.processInfo.environment["PIXAP_DEMO_SCROLL"],
                        let scrollY = Double(scrollYStr) {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
@@ -227,6 +291,12 @@ extension PhoneTabShellController {
                 self.select(0)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
                     self.homeFeed.selectCategory(.artists, animated: false)
+                }
+            } else if preview == "ranking_spoiler" {
+                PixAPRuntime.shared.settings.r18FilterRule = .mask
+                self.select(1)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    self.rankingFeed.selectDemoModeKey("day_r18")
                 }
             } else if preview == "ranking_manga" || preview == "ranking_novel" {
                 self.select(1)
@@ -341,6 +411,12 @@ extension PhoneTabShellController {
                 }
                 if ProcessInfo.processInfo.environment["PIXAP_DEMO_NOVEL_BILINGUAL"] == "1" {
                     PixAPRuntime.shared.settings.novelBilingualMode = true
+                }
+                if let themeEnv = ProcessInfo.processInfo.environment["PIXAP_DEMO_NOVEL_THEME"], !themeEnv.isEmpty {
+                    PixAPRuntime.shared.settings.novelReaderTheme = themeEnv
+                }
+                if let fontEnv = ProcessInfo.processInfo.environment["PIXAP_DEMO_NOVEL_FONT"], !fontEnv.isEmpty {
+                    PixAPRuntime.shared.settings.novelReaderFontFamily = fontEnv
                 }
                 let hideChrome = ProcessInfo.processInfo.environment["PIXAP_DEMO_HIDE_CHROME"] == "1"
                 let useAlice = ProcessInfo.processInfo.environment["PIXAP_DEMO_NOVEL_ALICE"] == "1"

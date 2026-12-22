@@ -948,24 +948,22 @@ public actor DemoCatalog {
     }
 
     public func trendTags() -> [PixivTrendTag] {
+        var usedIds = Set<Int>()
         func matchedIllust(for tag: String, fallbackSlot: Int) -> PixivIllust {
-            if tag == "漫画" || tag == "4コマ",
-               let mangaDef = Self.mangaCatalog.first(where: { $0.tags.contains(tag) }) {
-                return buildMangaWork(from: mangaDef)
+            if (tag == "漫画" || tag == "4コマ"), let m = Self.mangaCatalog.first(where: { $0.tags.contains(tag) }) { return buildMangaWork(from: m) }
+            if let idx = shuffledArtworks.indices.first(where: { !usedIds.contains($0 + 1) && shuffledArtworks[$0].file != "art-19.jpg" && shuffledArtworks[$0].tags.contains(tag) }) {
+                usedIds.insert(idx + 1); return buildIllust(id: idx + 1)
             }
-            if let idx = shuffledArtworks.firstIndex(where: { $0.tags.contains(tag) }) {
-                return buildIllust(id: idx + 1)
+            let total = shuffledArtworks.count
+            for off in 0..<total {
+                let id = ((fallbackSlot - 1 + off) % total) + 1
+                if !usedIds.contains(id) && shuffledArtworks[id - 1].file != "art-19.jpg" { usedIds.insert(id); return buildIllust(id: id) }
             }
             return buildIllust(id: fallbackSlot)
         }
-        var result: [PixivTrendTag] = []
-        for (i, tag) in Self.foreignTags.enumerated() {
-            result.append(PixivTrendTag(tag: tag, translatedName: Self.tagTranslations[tag], illust: matchedIllust(for: tag, fallbackSlot: i + 1)))
-        }
-        for (i, theme) in Self.themes.enumerated() {
-            result.append(PixivTrendTag(tag: theme, translatedName: Self.tagTranslations[theme], illust: matchedIllust(for: theme, fallbackSlot: i + 13)))
-        }
-        return result
+        let f = Self.foreignTags.enumerated().map { PixivTrendTag(tag: $0.element, translatedName: Self.tagTranslations[$0.element], illust: matchedIllust(for: $0.element, fallbackSlot: $0.offset + 1)) }
+        let t = Self.themes.enumerated().map { PixivTrendTag(tag: $0.element, translatedName: Self.tagTranslations[$0.element], illust: matchedIllust(for: $0.element, fallbackSlot: $0.offset + 13)) }
+        return f + t
     }
 
     public func autocomplete(word: String) -> [PixivTag] {

@@ -654,7 +654,15 @@ public final class TranslationSettingsStore: ObservableObject {
 
     public func refreshAppleOfflineAvailability() async {
         let targetLang = currentLanguage
-        let statuses = await AppleNativeTranslationEngine.shared.checkStatuses(for: targetLang)
+        var statuses = await AppleNativeTranslationEngine.shared.checkStatuses(for: targetLang)
+        if isDemoMode && !statuses.values.contains(.installed) {
+            let pairs = AppleTranslationPair.keyPairs(for: targetLang)
+            var demoStatuses: [String: AppleLanguagePackStatus] = [:]
+            for (idx, pair) in pairs.enumerated() {
+                demoStatuses[pair.id] = idx < 2 ? .installed : .supported
+            }
+            statuses = demoStatuses
+        }
         let anyInstalled = statuses.values.contains(.installed)
         let changed = (statuses != applePairStatuses) || (anyInstalled != hasInstalledAppleOfflinePack)
         applePairStatuses = statuses

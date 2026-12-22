@@ -41,8 +41,12 @@ public enum DemoMockTranslator {
             "加满冰块的哈密瓜苏打里，细密的气泡折射着阳光接连升腾。隔街相望的防波堤上，穿制服的学生们推着自行车一路欢声笑语。",
         "ページをめくると、少し滲んだ水彩の青色が午後の日差しに透けて見えた。夏の終わりが近づいていることだけは、風の色が静かに教えてくれていた。":
             "轻轻翻开画页，微微晕染开的水彩蓝在午后的日光中显得格外通透。唯有海风的色泽，正悄悄诉说着盛夏将尽。",
+        "ページをめくると、澄んだ空の青色が午後の日差しに透けて見えた。夏の終わりが近づいていることだけは、風の色が静かに教えてくれていた。":
+            "轻轻翻开画页，澄澈天空的蔚蓝在午后的日光中显得格外通透。唯有海风的色泽，正悄悄诉说着盛夏将尽。",
         "日が傾き始める頃、石畳の小道を抜けて灯台の見える丘へと向かった。空は淡い青から優しい琥珀色へと移り変わり、木々の葉擦れが静かなリズムを刻んでいる。":
             "日头渐斜时，我穿过石板小径，朝着能望见灯塔的山丘走去。天空从浅蓝渐变成温柔的琥珀色，树叶摩挲着沙沙作响，像在轻敲静谧的节拍。",
+        "日が傾き始める頃、海沿いの小道を抜けて灯台の見える丘へと向かった。空は淡い青から優しい琥珀色へと移り変わり、波の音が静かなリズムを刻んでいる。":
+            "日头渐斜时，我沿着海岸小径，朝着能望见灯塔的山丘走去。天空从浅蓝渐变成温柔的琥珀色，海浪声在耳畔轻敲着静谧的节拍。",
         "ポケットから取り出した手紙には、次の季節にまたこの場所で再会しようと綴られていた。":
             "从口袋里掏出的信纸上写着：待到下一个季节，我们再在这里重逢吧。",
         "夜のとばりが下りると、丘の上には満天の星空が広がった。ランタンの温かな灯りを頼りに、二人は小さなノートへ今日の記憶を書き留めた。":
@@ -50,6 +54,8 @@ public enum DemoMockTranslator {
         // Demo captions & comments
         "光の表現と空気感にこだわって描きました✨\nブクマ・いいね・コメントいつも励みになっています！":
             "这次特别用心刻画了光影层次和空气感✨\n大家的收藏、点赞和评论一直都是我的动力！",
+        "初夏の澄んだ青空と風になびくショートヘアを意識して描きました✨ ブクマ・いいねいつも励みになります！":
+            "刻意描绘了初夏澄澈的蓝天与随风轻扬的短发✨ 大家的收藏与点赞一直都是我的动力！",
         "光の使い方が本当に素敵です！夏の風を感じました✨":
             "光影运用太美了！仿佛真的感受到了夏日的海风✨",
         "構図がとても綺麗ですね。ずっと見ていたくなります。":
@@ -87,8 +93,12 @@ public enum DemoMockTranslator {
             "Inside the iced melon soda, tiny bubbles caught the sunlight as they rose one after another. Across the road along the breakwater, students in summer uniforms laughed together as they walked their bicycles home.",
         "ページをめくると、少し滲んだ水彩の青色が午後の日差しに透けて見えた。夏の終わりが近づいていることだけは、風の色が静かに教えてくれていた。":
             "Turning the page, the softly bled watercolor blues glowed translucent in the afternoon sun. Even without a calendar, the tint of the wind quietly whispered that summer was drawing to a close.",
+        "ページをめくると、澄んだ空の青色が午後の日差しに透けて見えた。夏の終わりが近づいていることだけは、風の色が静かに教えてくれていた。":
+            "Turning the page, the clear azure of the sky glowed translucent in the afternoon sun. Even without a calendar, the tint of the wind quietly whispered that summer was drawing to a close.",
         "日が傾き始める頃、石畳の小道を抜けて灯台の見える丘へと向かった。空は淡い青から優しい琥珀色へと移り変わり、木々の葉擦れが静かなリズムを刻んでいる。":
             "As the sun began to dip, I followed the cobblestone path toward the hill overlooking the lighthouse. The sky shifted from pale azure to soft amber while the rustling leaves kept a quiet rhythm.",
+        "日が傾き始める頃、海沿いの小道を抜けて灯台の見える丘へと向かった。空は淡い青から優しい琥珀色へと移り変わり、波の音が静かなリズムを刻んでいる。":
+            "As the sun began to dip, I followed the seaside path toward the hill overlooking the lighthouse. The sky shifted from pale azure to soft amber while the gentle waves kept a quiet rhythm.",
         "ポケットから取り出した手紙には、次の季節にまたこの場所で再会しようと綴られていた。":
             "The letter pulled from my pocket carried a simple promise: to meet here again when the next season arrives.",
         "夜のとばりが下りると、丘の上には満天の星空が広がった。ランタンの温かな灯りを頼りに、二人は小さなノートへ今日の記憶を書き留めた。":
@@ -96,6 +106,8 @@ public enum DemoMockTranslator {
         // Demo captions & comments
         "光の表現と空気感にこだわって描きました✨\nブクマ・いいね・コメントいつも励みになっています！":
             "I focused closely on the lighting and atmosphere for this piece ✨\nThank you as always for every bookmark, like, and comment!",
+        "初夏の澄んだ青空と風になびくショートヘアを意識して描きました✨ ブクマ・いいねいつも励みになります！":
+            "Painted to capture the crisp early-summer sky and short hair fluttering in the breeze ✨ Thank you for every bookmark and like!",
         "光の使い方が本当に素敵です！夏の風を感じました✨":
             "Your use of light is gorgeous! I can practically feel the summer breeze ✨",
         "構図がとても綺麗ですね。ずっと見ていたくなります。":

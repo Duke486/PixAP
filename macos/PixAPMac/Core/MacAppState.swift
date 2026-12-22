@@ -46,6 +46,12 @@ final class MacAppState: ObservableObject {
     @Published var selectedFolderDisplayName: String
     @Published var pendingArtworkRequest: MacArtworkWindowRequest?
     @Published var pendingNovelRequest: MacNovelWindowRequest?
+    #if DEBUG
+    @Published var debugDemoRankingMode: String?
+    @Published var debugDemoSettingsTab: String?
+    @Published var debugDemoOpenComments: Bool = false
+    @Published var debugDemoTranslationScopeOnly: Bool = false
+    #endif
 
     let appLockManager: MacAppLockManager
 

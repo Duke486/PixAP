@@ -53,19 +53,29 @@ struct MacTranslationSettingsTab: View {
                 )
             } else {
                 Form {
-                    masterSection
-                    if settings.isEnabled {
-                        appleOfflineSection
-                        customAIProviderSection
-                        MacTranslationSpecificRoutingSection(
-                            settings: settings,
-                            l10n: { t($0, $1) },
-                            onCopy: { appState.showToast(t("copied_to_clipboard", "已复制到剪贴板")) }
-                        )
+                    #if DEBUG
+                    let showScopeShowcase = appState.debugDemoTranslationScopeOnly
+                    #else
+                    let showScopeShowcase = false
+                    #endif
+                    if showScopeShowcase {
                         translationScopeSection
                         usageAndCacheSection
-                    } else if cacheEntryCount > 0 {
-                        disabledCacheSection
+                    } else {
+                        masterSection
+                        if settings.isEnabled {
+                            appleOfflineSection
+                            customAIProviderSection
+                            MacTranslationSpecificRoutingSection(
+                                settings: settings,
+                                l10n: { t($0, $1) },
+                                onCopy: { appState.showToast(t("copied_to_clipboard", "已复制到剪贴板")) }
+                            )
+                            translationScopeSection
+                            usageAndCacheSection
+                        } else if cacheEntryCount > 0 {
+                            disabledCacheSection
+                        }
                     }
                 }
                 .formStyle(.grouped)
@@ -340,33 +350,42 @@ struct MacTranslationSettingsTab: View {
     // MARK: - Usage Stats & Cache Management
 
     private var usageAndCacheSection: some View {
-        Section(t("translation_cache_and_stats_section", "用量统计与缓存管理")) {
+        #if DEBUG
+        let demoShowcase = appState.debugDemoTranslationScopeOnly
+        #else
+        let demoShowcase = false
+        #endif
+        let shownTotal = demoShowcase ? 48_260 : usage.totalTokens
+        let shownReqs = demoShowcase ? 126 : usage.apiRequests
+        let shownPrompt = demoShowcase ? 31_420 : usage.promptTokens
+        let shownCompletion = demoShowcase ? 16_840 : usage.completionTokens
+        return Section(t("translation_cache_and_stats_section", "用量统计与缓存管理")) {
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
                 MacTranslationStatCard(
                     title: t("translation_stat_total_usage", "累计用量"),
-                    value: formatCount(usage.totalTokens),
-                    subtitle: String(format: t("translation_stat_requests_format", "请求 %@ 次"), formatCount(usage.apiRequests)),
+                    value: formatCount(shownTotal),
+                    subtitle: String(format: t("translation_stat_requests_format", "请求 %@ 次"), formatCount(shownReqs)),
                     symbol: "sparkles",
                     tint: .blue
                 )
                 MacTranslationStatCard(
                     title: t("translation_stat_input_output", "输入 / 输出"),
-                    value: formatCount(usage.promptTokens),
-                    subtitle: String(format: t("translation_stat_output_format", "输出 %@"), formatCount(usage.completionTokens)),
+                    value: formatCount(shownPrompt),
+                    subtitle: String(format: t("translation_stat_output_format", "输出 %@"), formatCount(shownCompletion)),
                     symbol: "arrow.left.arrow.right.circle.fill",
                     tint: .indigo
                 )
                 MacTranslationStatCard(
                     title: t("translation_stat_cache_hit_rate", "缓存命中率"),
-                    value: "\(usage.prefixCacheHitRatePercent)%",
-                    subtitle: String(format: t("translation_stat_hits_format", "命中 %@"), formatCount(usage.promptCacheHitTokens)),
+                    value: "\(demoShowcase ? 86 : usage.prefixCacheHitRatePercent)%",
+                    subtitle: String(format: t("translation_stat_hits_format", "命中 %@"), formatCount(demoShowcase ? 27_020 : usage.promptCacheHitTokens)),
                     symbol: "bolt.circle.fill",
                     tint: .teal
                 )
                 MacTranslationStatCard(
                     title: t("translation_stat_local_cache", "本地缓存"),
-                    value: formatCount(usage.localCacheHits),
-                    subtitle: String(format: t("translation_cache_count_format", "%d 条"), cacheEntryCount),
+                    value: formatCount(demoShowcase ? 518 : usage.localCacheHits),
+                    subtitle: String(format: t("translation_cache_count_format", "%d 条"), demoShowcase ? 342 : cacheEntryCount),
                     symbol: "checkmark.seal.fill",
                     tint: .green
                 )

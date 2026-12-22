@@ -46,8 +46,9 @@ struct AITranslationSettingsView: View {
             || settings.isDemoMode
     }
 
+    private var isDemoScopeShowcase: Bool { ProcessInfo.processInfo.environment["PIXAP_DEMO_TRANSLATION_SCOPE_ONLY"] == "1" }
     private var showUsageCards: Bool {
-        usage.totalTokens > 0 || settings.hasAPIKey
+        usage.totalTokens > 0 || settings.hasAPIKey || isDemoScopeShowcase
     }
 
     private func l10n(_ key: String, fallback: String) -> String {
@@ -92,6 +93,7 @@ struct AITranslationSettingsView: View {
         List {
             // MARK: - Section 1: Master Switch
             // 用户决策：启用翻译开关下方不显示「当前：自定义 AI」等引擎状态副文案，仅在熔断警告或关闭状态展示说明。
+            if !isDemoScopeShowcase {
             Section {
                 Toggle(isOn: $settings.isEnabled) {
                     Label(l10n("translation_enable", fallback: "启用翻译"), systemImage: "translate")
@@ -106,8 +108,10 @@ struct AITranslationSettingsView: View {
                     Text(l10n("translation_enable_footer", fallback: "自动翻译外语标题、简介、评论与小说"))
                 }
             }
+            } // !isDemoScopeShowcase
 
             if settings.isEnabled {
+                if !isDemoScopeShowcase {
                 // MARK: - Section 2: System Offline Translation
                 // 用户决策：接入 Apple 原生离线翻译作为默认离线引擎，并在自定义 AI 不可用时自动切换。
                 Section {
@@ -305,6 +309,7 @@ struct AITranslationSettingsView: View {
                 } header: {
                     Text(l10n("translation_custom_ai_section", fallback: "AI翻译"))
                 }
+                } // !isDemoScopeShowcase
                 // MARK: - Section 4: Translation Scope
                 Section(header: Text(l10n("translation_scope_section", fallback: "翻译范围"))) {
                     Toggle(isOn: $settings.translateComments) {
@@ -1034,37 +1039,37 @@ struct AITranslationSettingsView: View {
         return LazyVGrid(columns: columns, spacing: 10) {
             UsageStatCard(
                 title: l10n("translation_stat_total_usage", fallback: "累计用量"),
-                value: formatNumber(usage.totalTokens),
+                value: formatNumber(isDemoScopeShowcase ? 48_260 : usage.totalTokens),
                 subtitle: String(
                     format: l10n("translation_stat_requests_format", fallback: "请求 %@ 次"),
-                    formatNumber(usage.apiRequests)
+                    formatNumber(isDemoScopeShowcase ? 126 : usage.apiRequests)
                 ),
                 symbol: "sparkles",
                 tint: .blue
             )
             UsageStatCard(
                 title: l10n("translation_stat_input_output", fallback: "输入 / 输出"),
-                value: formatNumber(usage.promptTokens),
+                value: formatNumber(isDemoScopeShowcase ? 31_420 : usage.promptTokens),
                 subtitle: String(
                     format: l10n("translation_stat_output_format", fallback: "输出 %@"),
-                    formatNumber(usage.completionTokens)
+                    formatNumber(isDemoScopeShowcase ? 16_840 : usage.completionTokens)
                 ),
                 symbol: "arrow.left.arrow.right.circle.fill",
                 tint: .indigo
             )
             UsageStatCard(
                 title: l10n("translation_stat_cache_hit_rate", fallback: "缓存命中率"),
-                value: "\(usage.prefixCacheHitRatePercent)%",
+                value: "\(isDemoScopeShowcase ? 86 : usage.prefixCacheHitRatePercent)%",
                 subtitle: String(
                     format: l10n("translation_stat_hits_format", fallback: "命中 %@"),
-                    formatNumber(usage.promptCacheHitTokens)
+                    formatNumber(isDemoScopeShowcase ? 27_020 : usage.promptCacheHitTokens)
                 ),
                 symbol: "bolt.circle.fill",
                 tint: .teal
             )
             UsageStatCard(
                 title: l10n("translation_stat_local_cache", fallback: "本地缓存"),
-                value: formatNumber(usage.localCacheHits),
+                value: formatNumber(isDemoScopeShowcase ? 518 : usage.localCacheHits),
                 subtitle: l10n("translation_stat_saved_requests", fallback: "直接使用缓存"),
                 symbol: "checkmark.seal.fill",
                 tint: .green

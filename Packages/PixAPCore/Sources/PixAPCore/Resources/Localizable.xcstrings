@@ -37512,31 +37512,31 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "R-18 Hidden"
+            "value": "Restricted Hidden"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "R-18 非表示"
+            "value": "特定コンテンツ非表示"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "R-18 숨김"
+            "value": "특정 콘텐츠 숨김"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已隐藏 R-18"
+            "value": "已隐藏特定内容"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "已隱藏 R-18"
+            "value": "已隱藏特定內容"
           }
         }
       }
@@ -37546,31 +37546,31 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "R-18 Included"
+            "value": "Restricted Included"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "R-18 を含む"
+            "value": "特定コンテンツを含む"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "R-18 포함"
+            "value": "특정 콘텐츠 포함"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "含 R-18"
+            "value": "含特定内容"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "含 R-18"
+            "value": "含特定內容"
           }
         }
       }

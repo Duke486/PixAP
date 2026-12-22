@@ -92,6 +92,11 @@ struct MacArtworkInspectorView: View {
         .onReceive(NotificationCenter.default.publisher(for: .pixapTranslationStateDidChange)) { _ in
             resetAndTriggerTranslations()
         }
+        #if DEBUG
+        .onChange(of: appState.debugDemoOpenComments) { _, shouldOpen in
+            if shouldOpen { showCommentsSheet = true } else { showCommentsSheet = false }
+        }
+        #endif
         .onDisappear { cancelTranslations() }
     }
 

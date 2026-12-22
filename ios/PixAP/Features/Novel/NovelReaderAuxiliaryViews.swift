@@ -326,8 +326,17 @@ final class NovelStatusClockMonitor: ObservableObject {
     private nonisolated(unsafe) var batteryStateObserver: NSObjectProtocol?
     #endif
 
+    private static func currentDisplayClockString() -> String {
+        #if targetEnvironment(simulator) || DEBUG
+        if let fixed = ProcessInfo.processInfo.environment["PIXAP_DEMO_FIXED_TIME"], !fixed.isEmpty {
+            return fixed
+        }
+        #endif
+        return clockFormatter.string(from: Date())
+    }
+
     private init() {
-        self.timeString = Self.clockFormatter.string(from: Date())
+        self.timeString = Self.currentDisplayClockString()
     }
 
     @discardableResult
@@ -350,7 +359,7 @@ final class NovelStatusClockMonitor: ObservableObject {
     }
 
     func refreshNow() {
-        let nextTime = Self.clockFormatter.string(from: Date())
+        let nextTime = Self.currentDisplayClockString()
         if nextTime != timeString {
             timeString = nextTime
         }

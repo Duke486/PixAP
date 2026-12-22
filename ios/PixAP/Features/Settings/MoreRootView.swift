@@ -1438,7 +1438,12 @@ struct MoreMenuListView: View {
                         .accessibilityIdentifier("settings-more-board")
                 }
 
-                if model.account != nil {
+                #if targetEnvironment(simulator) || DEBUG
+                let hideDemoLogout = ProcessInfo.processInfo.environment["PIXAP_DEMO_HIDE_LOGOUT"] == "1"
+                #else
+                let hideDemoLogout = false
+                #endif
+                if model.account != nil && !hideDemoLogout {
                     Button(role: .destructive) { model.logout() } label: {
                         HStack(spacing: PixAPPlatformCapabilities.isMacCatalyst ? 11 : 8) {
                             Image(systemName: "rectangle.portrait.and.arrow.right")

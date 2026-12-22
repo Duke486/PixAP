@@ -137,7 +137,14 @@ final class HistoryViewController: UIViewController,
     }
 
     private var isHistoryLockRequired: Bool {
-        PixAPRuntime.shared.settings.historyStatsLockEnabled
+        let rt = PixAPRuntime.shared
+        #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
+        if rt.isDemoMode, ProcessInfo.processInfo.environment["PIXAP_DEMO_PAGE"] == "history_locked" {
+            return true
+        }
+        #endif
+        if rt.isDemoMode { return false }
+        return rt.settings.historyStatsLockEnabled
     }
 
     @objc private func handleSettingsDidChange() {

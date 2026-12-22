@@ -75,7 +75,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     @MainActor
     var isAppLocked: Bool {
-        (PixAPRuntime.shared.settings.appLockEnabled && !isAppUnlockedForCurrentLaunch) || appLockWindow != nil
+        (!PixAPRuntime.shared.isDemoMode && PixAPRuntime.shared.settings.appLockEnabled && !isAppUnlockedForCurrentLaunch) || appLockWindow != nil
     }
 
     deinit {
@@ -115,7 +115,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         #else
         let isPreviewLaunch = false
         #endif
-        let shouldLockOnLaunch = PixAPRuntime.shared.settings.appLockEnabled && !isPreviewLaunch
+        let shouldLockOnLaunch = !PixAPRuntime.shared.isDemoMode && PixAPRuntime.shared.settings.appLockEnabled && !isPreviewLaunch
         isAppUnlockedForCurrentLaunch = !shouldLockOnLaunch
         hasAutoPromptedBiometricsForCurrentLock = false
 
