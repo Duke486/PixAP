@@ -209,7 +209,7 @@ Swift でネイティブ実装された Apple 専用アプリ。毎日の作品�
 | デバイス | 動作要件 | 導入方法 |
 | :--- | :--- | :--- |
 | **iPhone / iPad** | **iOS / iPadOS 26** 以降 | [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest) から未署名パッケージ `PixAP-iOS.ipa` をダウンロードして署名ツールでインストール、または上記のソース URL から購読 |
-| **Mac** | **macOS 26** 以降 | [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest) からベータ版イメージ `PixAP-macOS.dmg` をダウンロードし、アプリケーションフォルダへドラッグして利用 |
+| **Mac** | **macOS 26** 以降 | [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest) からネイティブデスクトップ版イメージ `PixAP-macOS.dmg` をダウンロードし、アプリケーションフォルダへドラッグして利用 |
 
 <details>
 <summary><b>🛠️ 開発者向け：ソースからビルド（Xcode のみ）</b></summary>

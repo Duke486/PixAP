@@ -209,7 +209,7 @@ PixAP 完全使用 Swift 原生编写，专为 Apple 设备打磨，追求轻快
 | 设备 | 系统要求 | 获取与安装 |
 | :--- | :--- | :--- |
 | **iPhone / iPad** | **iOS / iPadOS 26** 及以上 | 前往 [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest) 下载未签名安装包 `PixAP-iOS.ipa` 并自行签名安装，或使用上方源地址订阅更新 |
-| **Mac** | **macOS 26** 及以上 | 前往 [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest) 下载测试版镜像 `PixAP-macOS.dmg`，拖入应用程序文件夹即可使用 |
+| **Mac** | **macOS 26** 及以上 | 前往 [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest) 下载原生桌面版镜像 `PixAP-macOS.dmg`，拖入应用程序文件夹即可使用 |
 
 <details>
 <summary><b>🛠️ 开发者：从源码编译（仅需 Xcode）</b></summary>

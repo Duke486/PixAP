@@ -209,7 +209,7 @@ Built natively in Swift for Apple devices, PixAP focuses on making everyday brow
 | Device | Requirement | How to Install |
 | :--- | :--- | :--- |
 | **iPhone / iPad** | **iOS / iPadOS 26** or later | Download the unsigned `PixAP-iOS.ipa` from [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest) and install with your signing tool, or subscribe using the source URL above |
-| **Mac** | **macOS 26** or later | Download the beta `PixAP-macOS.dmg` from [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest) and drag PixAP into your Applications folder |
+| **Mac** | **macOS 26** or later | Download the native desktop `PixAP-macOS.dmg` from [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest) and drag PixAP into your Applications folder |
 
 <details>
 <summary><b>🛠️ For Developers: Build from Source (Xcode only)</b></summary>

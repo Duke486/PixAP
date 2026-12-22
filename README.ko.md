@@ -209,7 +209,7 @@ Apple 기기를 위해 순수 Swift로 다듬은 앱입니다. 매일 작품을 
 | 기기 | 요구 사양 | 설치 방법 |
 | :--- | :--- | :--- |
 | **iPhone / iPad** | **iOS / iPadOS 26** 이상 | [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest)에서 미서명 `PixAP-iOS.ipa`를 내려받아 개인 서명 도구로 설치하거나 위 소스 URL로 구독 |
-| **Mac** | **macOS 26** 이상 | [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest)에서 베타 이미지 `PixAP-macOS.dmg`를 내려받아 응용 프로그램 폴더로 끌어다 실행 |
+| **Mac** | **macOS 26** 이상 | [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest)에서 네이티브 데스크톱 이미지 `PixAP-macOS.dmg`를 내려받아 응용 프로그램 폴더로 끌어다 실행 |
 
 <details>
 <summary><b>🛠️ 개발자용: 소스에서 직접 빌드 (Xcode만 필요)</b></summary>
