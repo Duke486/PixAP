@@ -44,7 +44,7 @@
 </div>
 
 <p align="center">
-  <img src="docs/posters/v2-01-hero-home.jpg" alt="PixAP 三端首页与画廊" width="100%" />
+  <img src="docs/posters/v3-01-hero-home.jpg" alt="PixAP 三端首页与画廊" width="100%" />
 </p>
 
 > [!TIP]
@@ -104,7 +104,7 @@ PixAP 完全以 Swift 原生编写，为 iPhone、iPad 与 Mac 分别打磨布�
 ### 看图、动图与评论
 
 <p align="center">
-  <img src="docs/posters/v2-02-artwork-detail.jpg" alt="作品详情页与评论" width="100%" />
+  <img src="docs/posters/v3-02-artwork-detail.jpg" alt="作品详情页与评论" width="100%" />
 </p>
 
 - 详情页自动提取画作主色渲染氛围，支持三段式双击放大、动图进度拖拽与长漫画轻量浏览；桌面端提供独立检查器面板与全屏模式。
@@ -115,7 +115,7 @@ PixAP 完全以 Swift 原生编写，为 iPhone、iPad 与 Mac 分别打磨布�
 ### 搜索、榜单与以图搜图
 
 <p align="center">
-  <img src="docs/posters/v2-03-search-discovery.jpg" alt="搜索与榜单" width="100%" />
+  <img src="docs/posters/v3-03-search-discovery.jpg" alt="搜索与榜单" width="100%" />
 </p>
 
 - 独立搜索页内置插画、漫画、小说、画师切换，液态玻璃搜索历史与关键词联想实时浮现，支持多维度标签、AI 与收藏数筛选，粘贴 Pixiv 链接直达作品。
@@ -126,7 +126,7 @@ PixAP 完全以 Swift 原生编写，为 iPhone、iPad 与 Mac 分别打磨布�
 ### 特辑与画师专访
 
 <p align="center">
-  <img src="docs/posters/v2-04-spotlight-editorial.jpg" alt="Pixivision 特辑与画师专访" width="100%" />
+  <img src="docs/posters/v3-04-spotlight-editorial.jpg" alt="Pixivision 特辑与画师专访" width="100%" />
 </p>
 
 - 以画报排版阅读 Pixivision 特辑与画师专访，支持正文翻译，点击配图直达作品详情。
@@ -137,7 +137,7 @@ PixAP 完全以 Swift 原生编写，为 iPhone、iPad 与 Mac 分别打磨布�
 ### 轻小说阅读器
 
 <p align="center">
-  <img src="docs/posters/v2-05-novel-reader.jpg" alt="轻小说阅读器" width="100%" />
+  <img src="docs/posters/v3-05-novel-reader.jpg" alt="轻小说阅读器" width="100%" />
 </p>
 
 - 支持单栏、双栏与双语对照，提供纸张主题、字号字重与仿真卷页等多种翻页效果，调整设置实时预览。
@@ -148,11 +148,11 @@ PixAP 完全以 Swift 原生编写，为 iPhone、iPad 与 Mac 分别打磨布�
 ### 离线与 AI 翻译
 
 <p align="center">
-  <img src="docs/posters/v2-10-comic-translation.jpg" alt="漫画与图片 AI 翻译" width="100%" />
+  <img src="docs/posters/v3-10-comic-translation.jpg" alt="漫画与图片 AI 翻译" width="100%" />
 </p>
 
 <p align="center">
-  <img src="docs/posters/v2-06-translation.jpg" alt="离线与 AI 翻译设置" width="100%" />
+  <img src="docs/posters/v3-06-translation.jpg" alt="离线与 AI 翻译设置" width="100%" />
 </p>
 
 - 下载系统离线语言包即可免费翻译标题、简介、标签、评论与小说，也可一键切换内置预设或自定义 AI 服务商，并支持为特定内容单独配置路由。
@@ -163,7 +163,7 @@ PixAP 完全以 Swift 原生编写，为 iPhone、iPad 与 Mac 分别打磨布�
 ### 动态、收藏与画师主页
 
 <p align="center">
-  <img src="docs/posters/v2-07-quickview-artist.jpg" alt="动态收藏与画师主页" width="100%" />
+  <img src="docs/posters/v3-07-quickview-artist.jpg" alt="动态收藏与画师主页" width="100%" />
 </p>
 
 - 动态页整合插画与漫画、小说和连载追更，顶部画师头像条按新作实时排序并平滑切换，支持全部、公开、私密与好友直达筛选。
@@ -174,7 +174,7 @@ PixAP 完全以 Swift 原生编写，为 iPhone、iPad 与 Mac 分别打磨布�
 ### 内容过滤与隐私保护
 
 <p align="center">
-  <img src="docs/posters/v2-08-content-privacy.jpg" alt="内容过滤与隐私保护" width="100%" />
+  <img src="docs/posters/v3-08-content-privacy.jpg" alt="内容过滤与隐私保护" width="100%" />
 </p>
 
 - 可针对特定内容、剧透与 AI 生成作品分别设定隐藏、星尘遮罩或替换规则，桌面小组件策略独立控制。
@@ -185,7 +185,7 @@ PixAP 完全以 Swift 原生编写，为 iPhone、iPad 与 Mac 分别打磨布�
 ### 本地浏览统计
 
 <p align="center">
-  <img src="docs/posters/v2-11-local-stats.jpg" alt="本地浏览统计" width="100%" />
+  <img src="docs/posters/v3-11-local-stats.jpg" alt="本地浏览统计" width="100%" />
 </p>
 
 - 默认关闭，开启后所有记录按账号隔离仅存于本机数据库，不上传任何数据，支持开启历史与统计锁。
@@ -196,7 +196,7 @@ PixAP 完全以 Swift 原生编写，为 iPhone、iPad 与 Mac 分别打磨布�
 ### 我的与偏好设置
 
 <p align="center">
-  <img src="docs/posters/v2-09-more-preferences.jpg" alt="我的页面与偏好设置" width="100%" />
+  <img src="docs/posters/v3-09-more-preferences.jpg" alt="我的页面与偏好设置" width="100%" />
 </p>
 
 - 全新「我的」整合账号信息、我的关注以及收藏、历史、下载、统计四大入口；iPad 与 Mac 分别提供原生分栏与独立设置窗口。

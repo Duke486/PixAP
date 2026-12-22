@@ -44,7 +44,7 @@
 </div>
 
 <p align="center">
-  <img src="docs/posters/v2-01-hero-home.jpg" alt="PixAP ホームとギャラリー" width="100%" />
+  <img src="docs/posters/v3-01-hero-home.jpg" alt="PixAP ホームとギャラリー" width="100%" />
 </p>
 
 > [!TIP]
@@ -104,7 +104,7 @@
 ### 作品詳細・うごイラ・コメント
 
 <p align="center">
-  <img src="docs/posters/v2-02-artwork-detail.jpg" alt="作品詳細とコメント" width="100%" />
+  <img src="docs/posters/v3-02-artwork-detail.jpg" alt="作品詳細とコメント" width="100%" />
 </p>
 
 - イラストの主色に合わせて詳細画面を配色し、3 段階ダブルタップ拡大、うごイラのシーク再生、長編マンガの軽快な閲覧に対応します。Mac ではインスペクタパネルとフルスクリーン表示を備えます。
@@ -115,7 +115,7 @@
 ### 検索・ランキング・画像検索
 
 <p align="center">
-  <img src="docs/posters/v2-03-search-discovery.jpg" alt="検索とランキング" width="100%" />
+  <img src="docs/posters/v3-03-search-discovery.jpg" alt="検索とランキング" width="100%" />
 </p>
 
 - 独立した検索タブからイラスト・マンガ・小説・作家を切り替えられ、Liquid Glass の検索履歴と候補表示、多角的なタグ・AI・ブックマーク絞り込み、Pixiv リンク直行に対応します。
@@ -126,7 +126,7 @@
 ### 特集と作家インタビュー
 
 <p align="center">
-  <img src="docs/posters/v2-04-spotlight-editorial.jpg" alt="Pixivision 特集とインタビュー" width="100%" />
+  <img src="docs/posters/v3-04-spotlight-editorial.jpg" alt="Pixivision 特集とインタビュー" width="100%" />
 </p>
 
 - Pixivision の特集や作家インタビューを雑誌のような紙面と翻訳で楽しめ、掲載作品から詳細画面へそのまま移動できます。
@@ -137,7 +137,7 @@
 ### 軽小説リーダー
 
 <p align="center">
-  <img src="docs/posters/v2-05-novel-reader.jpg" alt="小説リーダー" width="100%" />
+  <img src="docs/posters/v3-05-novel-reader.jpg" alt="小説リーダー" width="100%" />
 </p>
 
 - 単段・2 段・対訳表示、紙面テーマ、文字サイズや太字設定、3D ページめくり演出をリアルタイムプレビューしながら調整できます。
@@ -148,11 +148,11 @@
 ### オフラインと AI 翻訳
 
 <p align="center">
-  <img src="docs/posters/v2-10-comic-translation.jpg" alt="マンガ・画像 AI 翻訳" width="100%" />
+  <img src="docs/posters/v3-10-comic-translation.jpg" alt="マンガ・画像 AI 翻訳" width="100%" />
 </p>
 
 <p align="center">
-  <img src="docs/posters/v2-06-translation.jpg" alt="オフライン翻訳と AI 設定" width="100%" />
+  <img src="docs/posters/v3-06-translation.jpg" alt="オフライン翻訳と AI 設定" width="100%" />
 </p>
 
 - Apple のオフライン言語パックだけでタイトル・キャプション・タグ・コメント・小説を無料翻訳でき、内蔵プリセットや独自エンドポイントの AI 接続、特定コンテンツ向けの別ルーティング設定も備えます。
@@ -163,7 +163,7 @@
 ### フォロー新着・ブックマーク・作家ページ
 
 <p align="center">
-  <img src="docs/posters/v2-07-quickview-artist.jpg" alt="フォロー新着と作家プロフィール" width="100%" />
+  <img src="docs/posters/v3-07-quickview-artist.jpg" alt="フォロー新着と作家プロフィール" width="100%" />
 </p>
 
 - フォロー新着はイラストとマンガ・小説・ウォッチリストをまとめ、最新作順に並ぶ上部アバターバーと、すべて・公開・非公開・マイピクの即時切替を備えます。
@@ -174,7 +174,7 @@
 ### コンテンツフィルタとプライバシー保護
 
 <p align="center">
-  <img src="docs/posters/v2-08-content-privacy.jpg" alt="コンテンツフィルタとプライバシー" width="100%" />
+  <img src="docs/posters/v3-08-content-privacy.jpg" alt="コンテンツフィルタとプライバシー" width="100%" />
 </p>
 
 - 特定コンテンツ・ネタバレ・AI 生成作品ごとに非表示・星屑ぼかし・置換を細かく指定でき、ホーム画面ウィジェットの方針も個別に設定できます。
@@ -185,7 +185,7 @@
 ### ローカル閲覧統計
 
 <p align="center">
-  <img src="docs/posters/v2-11-local-stats.jpg" alt="ローカル閲覧統計" width="100%" />
+  <img src="docs/posters/v3-11-local-stats.jpg" alt="ローカル閲覧統計" width="100%" />
 </p>
 
 - 既定オフ。オンにしても記録はアカウントごとに端末内の SQLite データベースのみに保存され、外部送信せず履歴・統計ロックで守れます。
@@ -196,7 +196,7 @@
 ### マイページと環境設定
 
 <p align="center">
-  <img src="docs/posters/v2-09-more-preferences.jpg" alt="マイページと環境設定" width="100%" />
+  <img src="docs/posters/v3-09-more-preferences.jpg" alt="マイページと環境設定" width="100%" />
 </p>
 
 - 新しいマイページはアカウント情報・フォロー中と、ブックマーク・履歴・ダウンロード・統計の 4 入口を集約。iPad では 2 ペイン設定、Mac では独立した設定ウィンドウを提供します。

@@ -15,7 +15,7 @@ BRAND_TINT_COLOR = "#42A5F5"
 FEDI_USERNAME = "pixap"
 APP_CATEGORY = "entertainment"
 ICON_IMAGE_FILE = "docs/posters/pixap-logo.png"
-HEADER_IMAGE_FILE = "docs/posters/v2-01-hero-home.jpg"
+HEADER_IMAGE_FILE = "docs/posters/v3-01-hero-home.jpg"
 
 IPHONE_SCREENSHOTS = [
     ("docs/screenshots/store/iphone-01-home.jpg", 945, 2052),

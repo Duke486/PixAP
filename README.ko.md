@@ -44,7 +44,7 @@
 </div>
 
 <p align="center">
-  <img src="docs/posters/v2-01-hero-home.jpg" alt="PixAP 홈과 갤러리" width="100%" />
+  <img src="docs/posters/v3-01-hero-home.jpg" alt="PixAP 홈과 갤러리" width="100%" />
 </p>
 
 > [!TIP]
@@ -104,7 +104,7 @@
 ### 작품 상세, 우고이라 및 댓글
 
 <p align="center">
-  <img src="docs/posters/v2-02-artwork-detail.jpg" alt="작품 상세 및 댓글" width="100%" />
+  <img src="docs/posters/v3-02-artwork-detail.jpg" alt="작품 상세 및 댓글" width="100%" />
 </p>
 
 - 작품의 대표 색상에 맞춰 상세 화면을 렌더링하며 3단계 더블탭 확대, 우고이라 탐색 재생, 장편 만화 경량 열람을 지원합니다. Mac에서는 전용 인스펙터 패널과 전체 화면 모드를 제공합니다.
@@ -115,7 +115,7 @@
 ### 검색, 랭킹 및 이미지 검색
 
 <p align="center">
-  <img src="docs/posters/v2-03-search-discovery.jpg" alt="검색 및 랭킹" width="100%" />
+  <img src="docs/posters/v3-03-search-discovery.jpg" alt="검색 및 랭킹" width="100%" />
 </p>
 
 - 독립 검색 탭에서 일러스트·만화·소설·작가를 바로 전환하고 Liquid Glass 검색 기록과 추천어, 다차원 태그·AI·북마크 필터, Pixiv 링크 바로 열기를 지원합니다.
@@ -126,7 +126,7 @@
 ### 특집과 작가 인터뷰
 
 <p align="center">
-  <img src="docs/posters/v2-04-spotlight-editorial.jpg" alt="Pixivision 특집 및 인터뷰" width="100%" />
+  <img src="docs/posters/v3-04-spotlight-editorial.jpg" alt="Pixivision 특집 및 인터뷰" width="100%" />
 </p>
 
 - Pixivision 특집과 작가 인터뷰를 매거진 레이아웃과 번역으로 감상하고, 본문 속 작품을 눌러 바로 상세 화면으로 이동합니다.
@@ -137,7 +137,7 @@
 ### 라이트노벨 리더
 
 <p align="center">
-  <img src="docs/posters/v2-05-novel-reader.jpg" alt="소설 리더" width="100%" />
+  <img src="docs/posters/v3-05-novel-reader.jpg" alt="소설 리더" width="100%" />
 </p>
 
 - 단단·2단·대조 번역 보기, 종이 테마, 글꼴 크기와 굵기, 3D 페이지 넘김 효과를 설정에서 실시간 미리 보기로 조절할 수 있습니다.
@@ -148,11 +148,11 @@
 ### 오프라인 및 AI 번역
 
 <p align="center">
-  <img src="docs/posters/v2-10-comic-translation.jpg" alt="만화 및 이미지 AI 번역" width="100%" />
+  <img src="docs/posters/v3-10-comic-translation.jpg" alt="만화 및 이미지 AI 번역" width="100%" />
 </p>
 
 <p align="center">
-  <img src="docs/posters/v2-06-translation.jpg" alt="오프라인 번역 및 AI 설정" width="100%" />
+  <img src="docs/posters/v3-06-translation.jpg" alt="오프라인 번역 및 AI 설정" width="100%" />
 </p>
 
 - Apple 오프라인 언어 팩으로 제목·소개·태그·댓글·소설을 무료 번역하거나, 내장 AI 프리셋과 사용자 지정 엔드포인트를 연결하고 특정 콘텐츠 전용 라우팅도 설정할 수 있습니다.
@@ -163,7 +163,7 @@
 ### 피드, 북마크 및 작가 프로필
 
 <p align="center">
-  <img src="docs/posters/v2-07-quickview-artist.jpg" alt="피드, 북마크 및 작가 프로필" width="100%" />
+  <img src="docs/posters/v3-07-quickview-artist.jpg" alt="피드, 북마크 및 작가 프로필" width="100%" />
 </p>
 
 - 피드는 일러스트·만화, 소설, 연재 구독을 한곳에 모으고 최신작 순으로 정렬되는 상단 작가 아바타 바와 전체·공개·비공개·친구 전환을 제공합니다.
@@ -174,7 +174,7 @@
 ### 콘텐츠 필터와 프라이버시 보호
 
 <p align="center">
-  <img src="docs/posters/v2-08-content-privacy.jpg" alt="콘텐츠 필터 및 프라이버시" width="100%" />
+  <img src="docs/posters/v3-08-content-privacy.jpg" alt="콘텐츠 필터 및 프라이버시" width="100%" />
 </p>
 
 - 특정 콘텐츠, 스포일러, AI 생성 작품별로 숨김·별빛 가림막·대체 규칙을 따로 지정할 수 있으며 홈 화면 위젯 정책도 별도로 관리합니다.
@@ -185,7 +185,7 @@
 ### 로컬 열람 통계
 
 <p align="center">
-  <img src="docs/posters/v2-11-local-stats.jpg" alt="로컬 열람 통계" width="100%" />
+  <img src="docs/posters/v3-11-local-stats.jpg" alt="로컬 열람 통계" width="100%" />
 </p>
 
 - 기본값은 꺼져 있으며 켜도 모든 기록은 계정별로 기기 내 SQLite 데이터베이스에만 저장되고 외부로 전송되지 않으며 기록 및 통계 잠금으로 보호할 수 있습니다.
@@ -196,7 +196,7 @@
 ### 마이페이지 및 환경설정
 
 <p align="center">
-  <img src="docs/posters/v2-09-more-preferences.jpg" alt="마이페이지 및 환경설정" width="100%" />
+  <img src="docs/posters/v3-09-more-preferences.jpg" alt="마이페이지 및 환경설정" width="100%" />
 </p>
 
 - 새로워진 마이페이지는 계정 카드, 팔로우 목록, 북마크·기록·다운로드·통계 네 가지 핵심 입구를 하나로 모았습니다. iPad 분할 설정과 Mac 전용 설정 창을 각각 제공합니다.

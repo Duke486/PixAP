@@ -44,7 +44,7 @@
 </div>
 
 <p align="center">
-  <img src="docs/posters/v2-01-hero-home.jpg" alt="PixAP Home and Gallery" width="100%" />
+  <img src="docs/posters/v3-01-hero-home.jpg" alt="PixAP Home and Gallery" width="100%" />
 </p>
 
 > [!TIP]
@@ -104,7 +104,7 @@ Written entirely in Swift, PixAP tailors layout and interaction for iPhone, iPad
 ### Artworks, Ugoira & Comments
 
 <p align="center">
-  <img src="docs/posters/v2-02-artwork-detail.jpg" alt="Artwork Detail and Comments" width="100%" />
+  <img src="docs/posters/v3-02-artwork-detail.jpg" alt="Artwork Detail and Comments" width="100%" />
 </p>
 
 - Detail pages softly match each illustration's dominant palette, supporting three-stage double-tap zoom, Ugoira scrubbing, and lightweight long-manga browsing, plus a dedicated Inspector panel and full-screen mode on Mac.
@@ -115,7 +115,7 @@ Written entirely in Swift, PixAP tailors layout and interaction for iPhone, iPad
 ### Search, Rankings & Reverse Image Search
 
 <p align="center">
-  <img src="docs/posters/v2-03-search-discovery.jpg" alt="Search and Rankings" width="100%" />
+  <img src="docs/posters/v3-03-search-discovery.jpg" alt="Search and Rankings" width="100%" />
 </p>
 
 - A dedicated Search tab switches directly among Illustrations, Manga, Novels, and Artists with Liquid Glass history and suggestions, multi-dimensional tag, AI, and bookmark filters, and direct Pixiv link jump.
@@ -126,7 +126,7 @@ Written entirely in Swift, PixAP tailors layout and interaction for iPhone, iPad
 ### Spotlights & Interviews
 
 <p align="center">
-  <img src="docs/posters/v2-04-spotlight-editorial.jpg" alt="Pixivision Spotlights and Interviews" width="100%" />
+  <img src="docs/posters/v3-04-spotlight-editorial.jpg" alt="Pixivision Spotlights and Interviews" width="100%" />
 </p>
 
 - Read Pixivision features and artist interviews in a clean editorial layout with built-in translation and direct artwork links.
@@ -137,7 +137,7 @@ Written entirely in Swift, PixAP tailors layout and interaction for iPhone, iPad
 ### Novel Reader
 
 <p align="center">
-  <img src="docs/posters/v2-05-novel-reader.jpg" alt="Novel Reader" width="100%" />
+  <img src="docs/posters/v3-05-novel-reader.jpg" alt="Novel Reader" width="100%" />
 </p>
 
 - Choose single-column, two-column, or bilingual reading with paper themes, typography controls, and page-turn animations previewed live in settings.
@@ -148,11 +148,11 @@ Written entirely in Swift, PixAP tailors layout and interaction for iPhone, iPad
 ### Offline & AI Translation
 
 <p align="center">
-  <img src="docs/posters/v2-10-comic-translation.jpg" alt="Comic and Image AI Translation" width="100%" />
+  <img src="docs/posters/v3-10-comic-translation.jpg" alt="Comic and Image AI Translation" width="100%" />
 </p>
 
 <p align="center">
-  <img src="docs/posters/v2-06-translation.jpg" alt="Offline and Custom AI Translation" width="100%" />
+  <img src="docs/posters/v3-06-translation.jpg" alt="Offline and Custom AI Translation" width="100%" />
 </p>
 
 - Translate titles, captions, tags, comments, and novels for free with Apple offline language packs, or select from built-in AI presets and custom endpoints with optional separate routing for specific content.
@@ -163,7 +163,7 @@ Written entirely in Swift, PixAP tailors layout and interaction for iPhone, iPad
 ### Feed, Bookmarks & Artist Profiles
 
 <p align="center">
-  <img src="docs/posters/v2-07-quickview-artist.jpg" alt="Feed, Bookmarks, and Artist Profile" width="100%" />
+  <img src="docs/posters/v3-07-quickview-artist.jpg" alt="Feed, Bookmarks, and Artist Profile" width="100%" />
 </p>
 
 - Feed brings Illustrations & Manga, Novels, and Watchlists together with a live-sorted top artist avatar strip and one-tap All, Public, Private, and Friends filters.
@@ -174,7 +174,7 @@ Written entirely in Swift, PixAP tailors layout and interaction for iPhone, iPad
 ### Content Filtering & Privacy
 
 <p align="center">
-  <img src="docs/posters/v2-08-content-privacy.jpg" alt="Content Filtering and Privacy" width="100%" />
+  <img src="docs/posters/v3-08-content-privacy.jpg" alt="Content Filtering and Privacy" width="100%" />
 </p>
 
 - Independently hide, starlight-blur, or replace specific content, spoilers, and AI-generated works, with separate policies for Home Screen Widgets.
@@ -185,7 +185,7 @@ Written entirely in Swift, PixAP tailors layout and interaction for iPhone, iPad
 ### Local Browsing Statistics
 
 <p align="center">
-  <img src="docs/posters/v2-11-local-stats.jpg" alt="Local Browsing Statistics" width="100%" />
+  <img src="docs/posters/v3-11-local-stats.jpg" alt="Local Browsing Statistics" width="100%" />
 </p>
 
 - Off by default; when enabled, all records stay strictly on your device per account in a local SQLite database and can be protected by History & Stats Lock.
@@ -196,7 +196,7 @@ Written entirely in Swift, PixAP tailors layout and interaction for iPhone, iPad
 ### Me & Preferences
 
 <p align="center">
-  <img src="docs/posters/v2-09-more-preferences.jpg" alt="Me Page and Preferences" width="100%" />
+  <img src="docs/posters/v3-09-more-preferences.jpg" alt="Me Page and Preferences" width="100%" />
 </p>
 
 - The redesigned Me tab combines your profile card, Following list, and four quick entries for Bookmarks, History, Downloads, and Stats, paired with native split settings on iPad and a dedicated Preferences window on Mac.
