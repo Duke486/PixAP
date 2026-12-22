@@ -275,7 +275,10 @@ public final class AppSettingsStore: @unchecked Sendable {
         "pad_mode",
         "pad_portrait_two_column",
         "allow_phone_landscape",
+        "welcome_launch_destination",
         "welcome_page_type",
+        "welcome_quick_view_tab",
+        "welcome_home_feed_mode",
         "welcome_page_num",
         "mode_list",
         "book_tag_list",
@@ -684,12 +687,7 @@ public final class AppSettingsStore: @unchecked Sendable {
     }
 
     public var welcomeTabIndex: Int {
-        switch welcomePageType {
-        case "rank": return 1
-        case "quick_view": return 2
-        case "search": return 3
-        default: return 0
-        }
+        welcomeLaunchDestination.phoneTabIndex
     }
 
     public var zoomQuality: Int {

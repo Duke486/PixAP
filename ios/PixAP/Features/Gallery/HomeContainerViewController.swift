@@ -77,6 +77,14 @@ final class HomeContainerViewController: UIViewController {
 
     init() {
         super.init(nibName: nil, bundle: nil)
+        if case let .home(section) = PixAPRuntime.shared.settings.welcomeLaunchDestination {
+            switch section {
+            case .illust: selectedCategory = .illust
+            case .manga: selectedCategory = .manga
+            case .novel: selectedCategory = .novel
+            case .artist: selectedCategory = .artists
+            }
+        }
     }
 
     @available(*, unavailable)
@@ -115,6 +123,7 @@ final class HomeContainerViewController: UIViewController {
         ])
 
         refreshTabTitles()
+        topTabBar.setSelectedIndex(selectedCategory.rawValue, animated: false)
         switchCategory(to: selectedCategory, animated: false)
 
         subTabSwipeCoordinator = SubTabHorizontalSwipeCoordinator(

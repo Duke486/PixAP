@@ -515,49 +515,88 @@ struct MacHistoryView: View {
         guard !isClearing else { return }
         isClearing = true
         let rt = appState.runtime
+        let activeScope = rt.auth.activeScopeSnapshot
         let language = lang
 
-        // Strictly await SQLite transaction commit on background worker before reporting success.
+        struct ClearOutcome: Sendable {
+            var illustDeleted = false
+            var novelDeleted = false
+            var firstErrorMessage: String?
+        }
+
+        // Strictly await SQLite transaction commit on background worker before clearing associated
+        // continue-reading caches and reporting success. If a dual clear partially succeeds,
+        // synchronize disk state back to UI so stale rows never remain displayed.
         Task {
-            let deleteTask = Task.detached(priority: .userInitiated) { () throws in
+            let outcome = await Task.detached(priority: .userInitiated) { () -> ClearOutcome in
+                var result = ClearOutcome()
                 switch scope {
                 case .illust:
-                    try rt.historyStore.deleteAll()
+                    do {
+                        try rt.historyStore.deleteAll()
+                        result.illustDeleted = true
+                    } catch {
+                        result.firstErrorMessage = error.localizedDescription
+                    }
                 case .novel:
-                    try rt.novelHistoryStore.deleteAll()
+                    do {
+                        try rt.novelHistoryStore.deleteAll()
+                        result.novelDeleted = true
+                    } catch {
+                        result.firstErrorMessage = error.localizedDescription
+                    }
                 case .all:
-                    try rt.historyStore.deleteAll()
-                    try rt.novelHistoryStore.deleteAll()
-                }
-            }
-
-            do {
-                try await deleteTask.value
-                await MainActor.run {
-                    isClearing = false
-                    switch scope {
-                    case .illust:
-                        illustRecords = []
-                        bookmarkStates = [:]
-                        appState.showToast(PixAPL10n.text("history_cleared_illust", language: language, fallback: "已清空插画历史"))
-                    case .novel:
-                        novelRecords = []
-                        appState.showToast(PixAPL10n.text("history_cleared_novel", language: language, fallback: "已清空小说历史"))
-                    case .all:
-                        illustRecords = []
-                        bookmarkStates = [:]
-                        novelRecords = []
-                        appState.showToast(PixAPL10n.text("history_cleared_all", language: language, fallback: "已清空全部历史"))
+                    do {
+                        try rt.historyStore.deleteAll()
+                        result.illustDeleted = true
+                    } catch {
+                        result.firstErrorMessage = error.localizedDescription
+                    }
+                    do {
+                        try rt.novelHistoryStore.deleteAll()
+                        result.novelDeleted = true
+                    } catch {
+                        if result.firstErrorMessage == nil {
+                            result.firstErrorMessage = error.localizedDescription
+                        }
                     }
                 }
-            } catch {
-                await MainActor.run {
-                    isClearing = false
+                return result
+            }.value
+
+            await MainActor.run {
+                isClearing = false
+                if outcome.illustDeleted {
+                    // Increment clearEpoch after SQLite delete commits so still-open manga windows
+                    // cannot write stale progress back into Continue Reading.
+                    rt.mangaContinueReadingStore.clearAll(for: activeScope)
+                    illustRecords = []
+                    bookmarkStates = [:]
+                }
+                if outcome.novelDeleted {
+                    NovelSeriesResumeStore.shared.clearAll(for: activeScope)
+                    novelRecords = []
+                }
+                if outcome.illustDeleted || outcome.novelDeleted {
+                    NotificationCenter.default.post(name: .pixapHistoryDidClear, object: nil)
+                }
+
+                if let errMsg = outcome.firstErrorMessage {
+                    // Reload from disk to guarantee UI reflects the exact persisted state.
+                    reloadHistory()
                     appState.showToast(
-                        PixAPL10n.text("history_clear_failed", language: language, fallback: "清空历史失败：")
-                            + error.localizedDescription,
+                        PixAPL10n.text("history_clear_failed", language: language, fallback: "清空历史失败：") + errMsg,
                         isError: true
                     )
+                } else {
+                    switch scope {
+                    case .illust:
+                        appState.showToast(PixAPL10n.text("history_cleared_illust", language: language, fallback: "已清空插画历史"))
+                    case .novel:
+                        appState.showToast(PixAPL10n.text("history_cleared_novel", language: language, fallback: "已清空小说历史"))
+                    case .all:
+                        appState.showToast(PixAPL10n.text("history_cleared_all", language: language, fallback: "已清空全部历史"))
+                    }
                 }
             }
         }

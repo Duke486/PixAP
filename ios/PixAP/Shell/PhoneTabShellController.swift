@@ -59,6 +59,7 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
     }()
     var destinations: [UITab] = []
     private var didCheckStartupUpdate = false
+    var didApplyInitialLaunchSubroute = false
     private var navObservers: [NSObjectProtocol] = []
     #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
     var reportedStartup = false
@@ -150,6 +151,7 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
         runSimulatorDemoPreviewIfNeeded()
         #endif
         // 用户决策：首次启动 OOBE 由 SceneDelegate 直接作为根控制器展示，壳层不再在首页出现后延迟弹出 OOBE。
+        applyInitialLaunchSubrouteIfNeeded()
         checkForStartupUpdateIfNeeded()
     }
 

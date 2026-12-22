@@ -77,24 +77,14 @@ struct MacGeneralSettingsTab: View {
         .init(argb: 0xFF43A047, en: "Green", zhCN: "绿色", zhTW: "綠色", ja: "グリーン", ko: "그린"),
     ]
 
-    private var welcomePageSelection: Binding<String> {
+    private var welcomePageSelection: Binding<WelcomeLaunchDestination> {
         Binding(
             get: {
-                switch settings.welcomePageType {
-                case "rank": return "rank"
-                case "quick_view": return settings.welcomeQuickViewTab == "activity" ? "feed" : "bookmarks"
-                case "search": return "search"
-                default: return "home"
-                }
+                let current = settings.welcomeLaunchDestination
+                return current == .me ? .bookmarks : current
             },
             set: { value in
-                switch value {
-                case "rank": settings.welcomePageType = "rank"
-                case "feed": settings.welcomePageType = "quick_view"; settings.welcomeQuickViewTab = "activity"
-                case "bookmarks": settings.welcomePageType = "quick_view"; settings.welcomeQuickViewTab = "bookmark"
-                case "search": settings.welcomePageType = "search"
-                default: settings.welcomePageType = "home"
-                }
+                settings.welcomeLaunchDestination = value
                 bump()
             }
         )
@@ -147,11 +137,21 @@ struct MacGeneralSettingsTab: View {
             }
 
             Picker(t("welcome_page", "启动时打开"), selection: welcomePageSelection) {
-                Text(t("home", "首页")).tag("home")
-                Text(t("tab_ranking", "榜单")).tag("rank")
-                Text(t("tab_feed", "动态")).tag("feed")
-                Text(t("bookmark", "收藏")).tag("bookmarks")
-                Text(t("search", "搜索")).tag("search")
+                Text("\(t("home", "首页")) · \(t("home_tab_illust", "插画"))").tag(WelcomeLaunchDestination.home(.illust))
+                Text("\(t("home", "首页")) · \(t("home_tab_manga", "漫画"))").tag(WelcomeLaunchDestination.home(.manga))
+                Text("\(t("home", "首页")) · \(t("home_tab_novel", "小说"))").tag(WelcomeLaunchDestination.home(.novel))
+                Text("\(t("home", "首页")) · \(t("home_tab_artist", "画师"))").tag(WelcomeLaunchDestination.home(.artist))
+                Divider()
+                Text(t("tab_ranking", "榜单")).tag(WelcomeLaunchDestination.ranking)
+                Divider()
+                Text("\(t("tab_feed", "动态")) · \(t("feed_tab_illust_manga", "插画·漫画"))").tag(WelcomeLaunchDestination.feed(.illustManga))
+                Text("\(t("tab_feed", "动态")) · \(t("home_tab_novel", "小说"))").tag(WelcomeLaunchDestination.feed(.novel))
+                Text("\(t("tab_feed", "动态")) · \(t("quick_view_watchlist", "追更"))").tag(WelcomeLaunchDestination.feed(.watchlist))
+                Text("\(t("tab_feed", "动态")) · \(t("feed_filter_friends", "好友"))").tag(WelcomeLaunchDestination.feed(.friends))
+                Divider()
+                Text(t("bookmark", "收藏")).tag(WelcomeLaunchDestination.bookmarks)
+                Text(t("quick_view_following", "关注")).tag(WelcomeLaunchDestination.following)
+                Text(t("search", "搜索")).tag(WelcomeLaunchDestination.search)
             }
 
             Picker(t("update_check_frequency", "检查更新"), selection: Binding(get: { settings.updateCheckFrequency }, set: { settings.updateCheckFrequency = $0; bump() })) {

@@ -25,7 +25,12 @@ struct MacFeedView: View {
     @State private var mountedTabs: Set<MacFeedTab> = []
 
     // Illust / Manga feed state
-    @State private var illustScope: MacFeedScopeFilter = .all
+    @State private var illustScope: MacFeedScopeFilter = {
+        if case .feed(.friends) = PixAPRuntime.shared.settings.welcomeLaunchDestination {
+            return .friends
+        }
+        return .all
+    }()
     @State private var selectedIllustArtist: CachedFeedArtist?
     @State private var illusts: [PixivIllust] = []
     @State private var illustNextURL: String?

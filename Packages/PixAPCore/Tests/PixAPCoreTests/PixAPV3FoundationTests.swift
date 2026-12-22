@@ -595,4 +595,119 @@ final class PixAPV3FoundationTests: XCTestCase {
         XCTAssertFalse(BookmarkTagFilterEngine.matches(workTags: ["C", "B"], included: ["A", "C"], excluded: ["B"], matchAll: false))
         XCTAssertTrue(BookmarkTagFilterEngine.matches(workTags: ["C", "D"], included: [], excluded: ["B"], matchAll: false))
     }
+
+    // MARK: - 7. Codex Audit Regression Tests (Tombstone, 0-Tags, 3.0 Welcome Routing, Ad-Hoc Vault)
+
+    func testBookmarkTagIndexTombstoneAndZeroTagsPreventBackupResurrection() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pixap_bm_tombstone_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = LocalBookmarkTagIndexStore(path: dir.appendingPathComponent("index.sqlite").path)
+        defer { store.close() }
+
+        // 1) Bookmark work 101 (tag X) and work 102 (tag Y), then export snapshot.
+        try store.indexWorkTags(accountKey: "u1", mediaType: .illustManga, workId: 101, tags: [.init(jp: "X", translated: "X译")])
+        try store.indexWorkTags(accountKey: "u1", mediaType: .illustManga, workId: 102, tags: [.init(jp: "Y", translated: "Y译")])
+        let oldBackup = try store.exportJSON()
+
+        // 2) Live unbookmark work 101 (tombstone deleted=1) and live update work 102 to 0 tags (deleted=0).
+        try store.removeWork(accountKey: "u1", mediaType: .illustManga, workId: 101)
+        try store.indexWorkTags(accountKey: "u1", mediaType: .illustManga, workId: 102, tags: [])
+        XCTAssertTrue(try store.indexedWorkTagSets(accountKey: "u1", mediaType: .illustManga).isEmpty)
+
+        // 3) Re-importing the older backup MUST NOT resurrect work 101 or work 102!
+        try store.importJSON(oldBackup)
+        let afterImport = try store.indexedWorkTagSets(accountKey: "u1", mediaType: .illustManga)
+        XCTAssertNil(afterImport[101], "Unbookmarked work must not resurrect from older backup")
+        XCTAssertNil(afterImport[102], "Live zero-tag work must not recover stale tags from older backup")
+    }
+
+    func testWelcomeLaunchDestinationLegacyMigrationAndRoundTrip() {
+        let cases: [(page: String?, qv: String?, homeMode: String?, expected: WelcomeLaunchDestination, expectedPhoneTab: Int)] = [
+            ("home", nil, "recommended", .home(.illust), 0),
+            ("home", nil, "newest_illust", .home(.illust), 0),
+            ("home", nil, "newest_manga", .home(.manga), 0),
+            ("home", nil, "mypixiv", .feed(.friends), 2),
+            ("rank", nil, nil, .ranking, 1),
+            ("quick_view", "bookmark", nil, .bookmarks, 4),
+            ("quick_view", "activity", nil, .feed(.illustManga), 2),
+            ("quick_view", "watchlist", nil, .feed(.watchlist), 2),
+            ("quick_view", "following", nil, .following, 4),
+            ("search", nil, nil, .search, 3),
+            ("me", nil, nil, .me, 4),
+        ]
+
+        for entry in cases {
+            let defaults = makeIsolatedDefaults()
+            if let page = entry.page { defaults.set(page, forKey: "pixap.welcome_page_type") }
+            if let qv = entry.qv { defaults.set(qv, forKey: "pixap.welcome_quick_view_tab") }
+            if let hm = entry.homeMode { defaults.set(hm, forKey: "pixap.welcome_home_feed_mode") }
+
+            let settings = AppSettingsStore(defaults: defaults, appGroupDefaults: nil, isDemoMode: false)
+            XCTAssertEqual(settings.welcomeLaunchDestination, entry.expected)
+            XCTAssertEqual(settings.welcomeTabIndex, entry.expectedPhoneTab)
+            // Legacy key must remain untouched on read.
+            if let page = entry.page {
+                XCTAssertEqual(defaults.string(forKey: "pixap.welcome_page_type"), page)
+            }
+        }
+
+        // Direct 3.0 write round-trip
+        let d = makeIsolatedDefaults()
+        let s = AppSettingsStore(defaults: d, appGroupDefaults: nil, isDemoMode: false)
+        for dest: WelcomeLaunchDestination in [
+            .home(.illust), .home(.manga), .home(.novel), .home(.artist),
+            .ranking, .feed(.illustManga), .feed(.novel), .feed(.watchlist), .feed(.friends),
+            .me, .bookmarks, .following, .search,
+        ] {
+            s.welcomeLaunchDestination = dest
+            XCTAssertEqual(s.welcomeLaunchDestination, dest)
+        }
+    }
+
+    func testAdHocMacKeychainRoutesDirectlyToSandboxVault() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pixap_adhoc_vault_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let vault = MacCatalystSandboxVault(rootDirectoryURL: dir, bundleSalt: "test.salt")
+        let payload = Data("secret-oauth-token".utf8)
+        XCTAssertTrue(
+            PixAPKeychainSupport.writeData(
+                payload,
+                service: "com.duke486.pixap.test",
+                account: "acc1",
+                fallbackVault: vault,
+                useSandboxVaultDirectly: true
+            )
+        )
+        XCTAssertEqual(
+            PixAPKeychainSupport.readDataOutcome(
+                service: "com.duke486.pixap.test",
+                account: "acc1",
+                fallbackVault: vault,
+                useSandboxVaultDirectly: true
+            ),
+            .data(payload)
+        )
+        XCTAssertTrue(
+            PixAPKeychainSupport.deleteData(
+                service: "com.duke486.pixap.test",
+                account: "acc1",
+                fallbackVault: vault,
+                useSandboxVaultDirectly: true
+            )
+        )
+        XCTAssertEqual(
+            PixAPKeychainSupport.readDataOutcome(
+                service: "com.duke486.pixap.test",
+                account: "acc1",
+                fallbackVault: vault,
+                useSandboxVaultDirectly: true
+            ),
+            .notFound
+        )
+    }
 }

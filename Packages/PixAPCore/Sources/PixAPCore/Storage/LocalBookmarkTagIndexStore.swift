@@ -119,6 +119,17 @@ public final class LocalBookmarkTagIndexStore: @unchecked Sendable {
                     PRIMARY KEY (account_key, media_type, work_id, tag_jp)
                 );
             """)
+            try db.execute("""
+                CREATE TABLE IF NOT EXISTS bookmark_index_work_state (
+                    account_key TEXT NOT NULL,
+                    media_type TEXT NOT NULL,
+                    work_id INTEGER NOT NULL,
+                    source INTEGER NOT NULL DEFAULT 1,
+                    deleted INTEGER NOT NULL DEFAULT 0,
+                    updated_at_ms INTEGER NOT NULL,
+                    PRIMARY KEY (account_key, media_type, work_id)
+                );
+            """)
             let lexCols = Set(try db.query("PRAGMA table_info(bookmark_tag_lexicon);").compactMap { $0.string("name") })
             if !lexCols.contains("source") {
                 try db.execute("ALTER TABLE bookmark_tag_lexicon ADD COLUMN source INTEGER NOT NULL DEFAULT 1;")
@@ -182,6 +193,19 @@ public final class LocalBookmarkTagIndexStore: @unchecked Sendable {
                     "DELETE FROM bookmark_tag_work_map WHERE account_key = ? AND media_type = ? AND work_id = ?;",
                     params: [.text(safeAccount), .text(mediaType.rawValue), .int(workId)]
                 )
+                // Record authoritative live state even when the work currently has 0 tags so an
+                // older imported backup can never resurrect stale tags for this work.
+                try db.execute(
+                    """
+                    INSERT INTO bookmark_index_work_state (account_key, media_type, work_id, source, deleted, updated_at_ms)
+                    VALUES (?, ?, ?, 1, 0, ?)
+                    ON CONFLICT(account_key, media_type, work_id) DO UPDATE SET
+                        source = 1,
+                        deleted = 0,
+                        updated_at_ms = excluded.updated_at_ms;
+                    """,
+                    params: [.text(safeAccount), .text(mediaType.rawValue), .int(workId), .int(updatedAtMs)]
+                )
                 for jp in normalizedOrder {
                     let translated = translationByJP[jp] ?? ""
                     // 用户决策：收藏数据出现冲突时，联网获取的新数据（source = 1）无条件覆盖导入/旧本地数据。
@@ -226,7 +250,8 @@ public final class LocalBookmarkTagIndexStore: @unchecked Sendable {
     public func removeWork(
         accountKey: String,
         mediaType: BookmarkIndexMediaType,
-        workId: Int
+        workId: Int,
+        updatedAtMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
     ) throws {
         let safeAccount = accountKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !safeAccount.isEmpty, workId > 0 else { return }
@@ -236,6 +261,19 @@ public final class LocalBookmarkTagIndexStore: @unchecked Sendable {
                 try db.execute(
                     "DELETE FROM bookmark_tag_work_map WHERE account_key = ? AND media_type = ? AND work_id = ?;",
                     params: [.text(safeAccount), .text(mediaType.rawValue), .int(workId)]
+                )
+                // Persist a live deletion tombstone so importing an older backup cannot resurrect
+                // local tag mappings for a work that was already unbookmarked online.
+                try db.execute(
+                    """
+                    INSERT INTO bookmark_index_work_state (account_key, media_type, work_id, source, deleted, updated_at_ms)
+                    VALUES (?, ?, ?, 1, 1, ?)
+                    ON CONFLICT(account_key, media_type, work_id) DO UPDATE SET
+                        source = 1,
+                        deleted = 1,
+                        updated_at_ms = excluded.updated_at_ms;
+                    """,
+                    params: [.text(safeAccount), .text(mediaType.rawValue), .int(workId), .int(updatedAtMs)]
                 )
                 try db.execute(
                     """
@@ -352,6 +390,10 @@ public final class LocalBookmarkTagIndexStore: @unchecked Sendable {
                     "DELETE FROM bookmark_tag_lexicon WHERE account_key = ?;",
                     params: [.text(safeAccount)]
                 )
+                try db.execute(
+                    "DELETE FROM bookmark_index_work_state WHERE account_key = ?;",
+                    params: [.text(safeAccount)]
+                )
             }
         }
     }
@@ -434,7 +476,11 @@ public final class LocalBookmarkTagIndexStore: @unchecked Sendable {
                     )
                 }
                 let liveWorkRows = try db.query(
-                    "SELECT DISTINCT account_key, media_type, work_id FROM bookmark_tag_work_map WHERE source = 1;"
+                    """
+                    SELECT DISTINCT account_key, media_type, work_id FROM bookmark_tag_work_map WHERE source = 1
+                    UNION
+                    SELECT account_key, media_type, work_id FROM bookmark_index_work_state WHERE source = 1;
+                    """
                 )
                 var liveWorkKeys = Set<String>()
                 for row in liveWorkRows {

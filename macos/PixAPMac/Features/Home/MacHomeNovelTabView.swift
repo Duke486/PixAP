@@ -102,6 +102,11 @@ struct MacHomeNovelTabView: View {
             reloadContinueReading(preserveOrder: false, animated: false)
             loadNovels(reset: true)
         }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapHistoryDidClear)) { _ in
+            hasLoadedContinue = false
+            hasPendingContinueReorder = false
+            reloadContinueReading(preserveOrder: false, animated: false)
+        }
         .onReceive(NotificationCenter.default.publisher(for: .pixapMuteDidChange)) { _ in
             novels = MacHomeNovelFilter.filterNovels(novels, allowAI: false, runtime: appState.runtime)
         }

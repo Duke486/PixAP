@@ -537,15 +537,30 @@ final class MacAppState: ObservableObject {
     }
 
     private func applyInitialWelcomeSection() {
-        switch runtime.settings.welcomePageType {
-        case "rank":
-            selectedSection = .ranking
-        case "quick_view":
-            selectedSection = runtime.settings.welcomeQuickViewTab == "activity" ? .feed : .bookmarks
-        case "search":
-            selectedSection = .search
-        default:
+        switch runtime.settings.welcomeLaunchDestination {
+        case .home(let section):
             selectedSection = .home
+            switch section {
+            case .illust: homeTab = .illust
+            case .manga: homeTab = .manga
+            case .novel: homeTab = .novel
+            case .artist: homeTab = .artist
+            }
+        case .ranking:
+            selectedSection = .ranking
+        case .feed(let section):
+            selectedSection = .feed
+            switch section {
+            case .illustManga, .friends: feedTab = .illustManga
+            case .novel: feedTab = .novel
+            case .watchlist: feedTab = .watchlist
+            }
+        case .bookmarks, .me:
+            selectedSection = .bookmarks
+        case .following:
+            selectedSection = .following
+        case .search:
+            selectedSection = .search
         }
     }
 }

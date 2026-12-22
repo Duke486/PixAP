@@ -1,3 +1,4 @@
+import PixAPCore
 import UIKit
 
 enum AppRootCoordinator {
@@ -20,5 +21,41 @@ enum AppRootCoordinator {
             return visibleViewController(from: tabBarController.selectedViewController)
         }
         return viewController
+    }
+}
+
+extension PhoneTabShellController {
+    func applyInitialLaunchSubrouteIfNeeded() {
+        guard !didApplyInitialLaunchSubroute else { return }
+        didApplyInitialLaunchSubroute = true
+        switch PixAPRuntime.shared.settings.welcomeLaunchDestination {
+        case .bookmarks:
+            if UIDevice.current.isNativePadOrMac || usesFloatingRail {
+                moreModel.selected = SettingsDestination.bookmarks.rawValue
+            } else {
+                moreModel.path = [SettingsDestination.bookmarks.rawValue]
+            }
+        case .following:
+            Task { @MainActor [weak self] in
+                guard let self,
+                      let account = await PixAPRuntime.shared.auth.activeAccount(),
+                      let uid = Int(account.userId), uid > 0 else { return }
+                let vc = UserFollowingListViewController(
+                    userId: uid,
+                    userName: account.name.isEmpty ? account.account : account.name,
+                    isMe: true,
+                    mode: .following
+                )
+                let nav = UINavigationController(rootViewController: vc)
+                nav.setNavigationBarHidden(true, animated: false)
+                nav.modalPresentationStyle = .fullScreen
+                nav.enableSystemEdgeSwipeBack()
+                var presenter: UIViewController = self
+                while let next = presenter.presentedViewController { presenter = next }
+                presenter.present(nav, animated: false)
+            }
+        default:
+            break
+        }
     }
 }

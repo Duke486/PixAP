@@ -300,3 +300,9 @@ public final class MangaContinueReadingStore: @unchecked Sendable {
         }
     }
 }
+
+public extension Notification.Name {
+    /// Posted whenever illust or novel browsing history is cleared so mounted Continue Reading
+    /// shelves immediately flush removed items.
+    static let pixapHistoryDidClear = Notification.Name("pixapHistoryDidClear")
+}

@@ -641,9 +641,9 @@ struct MacNovelReaderView: View {
         }
     }
 
-    /// Computes a strictly bounded viewport slice (`[minVisible - 1 ... maxVisible + 2]`,
-    /// capped at `maxWindowBlocks` grouped scene blocks) so scrolling never runs away
-    /// translating to the bottom of the novel.
+    /// Computes a strictly bounded viewport slice that prioritizes ALL currently visible prose
+    /// blocks first, then allocates any remaining budget to look-ahead and look-behind blocks so
+    /// visible prose is never evicted by pre-fetching and scrolling never translates to the bottom.
     private func targetViewportProseWindow() -> [(id: Int, text: String)] {
         let allProse = document.translatableParagraphs
         guard !allProse.isEmpty else { return [] }
@@ -660,16 +660,39 @@ struct MacNovelReaderView: View {
         } else if let anchor = allProse.firstIndex(where: { $0.id >= currentBlockId }) {
             minVisIdx = anchor
             maxVisIdx = anchor
+        } else if let lastProse = allProse.last, currentBlockId > lastProse.id {
+            // Anchor past the final prose block (e.g. footer / trailing images) falls back to the last block, never index 0.
+            let lastIdx = allProse.count - 1
+            minVisIdx = lastIdx
+            maxVisIdx = lastIdx
         } else {
             minVisIdx = 0
             maxVisIdx = 0
         }
 
-        let startIdx = max(0, minVisIdx - Self.lookBehindBlocks)
-        let rawEndIdx = min(allProse.count - 1, maxVisIdx + Self.lookAheadBlocks)
-        let cappedEndIdx = min(rawEndIdx, startIdx + Self.maxWindowBlocks - 1)
-        guard startIdx <= cappedEndIdx else { return [] }
-        return Array(allProse[startIdx...cappedEndIdx])
+        var startIdx = minVisIdx
+        var endIdx = min(allProse.count - 1, maxVisIdx)
+        // Ensure visible blocks take priority within the window budget.
+        if endIdx - startIdx + 1 > Self.maxWindowBlocks {
+            endIdx = startIdx + Self.maxWindowBlocks - 1
+        }
+        var remainingBudget = max(0, Self.maxWindowBlocks - (endIdx - startIdx + 1))
+
+        // Allocate remaining budget to look-ahead first, then look-behind.
+        if remainingBudget > 0 {
+            let aheadRoom = min(Self.lookAheadBlocks, (allProse.count - 1) - endIdx)
+            let aheadTake = min(remainingBudget, max(0, aheadRoom))
+            endIdx += aheadTake
+            remainingBudget -= aheadTake
+        }
+        if remainingBudget > 0 {
+            let behindRoom = min(Self.lookBehindBlocks, startIdx)
+            let behindTake = min(remainingBudget, max(0, behindRoom))
+            startIdx -= behindTake
+        }
+
+        guard startIdx <= endIdx else { return [] }
+        return Array(allProse[startIdx...endIdx])
     }
 
     private func translateVisibleWindowIfNeeded(forceRefresh: Bool) {
@@ -734,6 +757,7 @@ struct MacNovelReaderView: View {
         isTranslating = true
 
         let meta = makeTranslationMetadata(for: novel)
+        let originalByID = Dictionary(uniqueKeysWithValues: remainingProse.map { ($0.id, $0.text) })
         var completedInBatch = Set<Int>()
         var finishedSync = false
 
@@ -744,7 +768,8 @@ struct MacNovelReaderView: View {
             onBlockUpdate: { blockID, text, isFinal in
                 // 用户决策：彻底关闭小说流式渲染更新，仅在整段/整块完成 (`isFinal == true`) 时一次性提交，杜绝 UI 掉帧卡死。
                 guard isFinal, activeNovelId == targetId, translationGeneration == gen else { return }
-                let cleaned = OpenAICompatibleClient.sanitizeTranslatedOutput(text, original: "")
+                let orig = originalByID[blockID] ?? ""
+                let cleaned = OpenAICompatibleClient.sanitizeTranslatedOutput(text, original: orig)
                 guard !cleaned.isEmpty else { return }
                 translatedBlocks[blockID] = cleaned
                 completedBlockIDs.insert(blockID)
@@ -768,6 +793,20 @@ struct MacNovelReaderView: View {
                     let loaded = await NovelMemoryStore.shared.load(scopeKey: scopeKey, retentionDays: config.novelMemoryRetentionDays)
                     guard activeNovelId == targetId else { return }
                     storyBible = loaded
+                }
+
+                // If the viewport shifted while this batch was in flight (and overlapped the active
+                // batch so we deferred cancelling it), run one bounded follow-up pass for any
+                // remaining untranslated blocks currently in the viewport window.
+                guard !completedInBatch.isEmpty, showTranslation, scrollTranslateDebounceTask == nil else { return }
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 30_000_000)
+                    guard !Task.isCancelled,
+                          activeNovelId == targetId,
+                          translationGeneration == gen,
+                          showTranslation,
+                          scrollTranslateDebounceTask == nil else { return }
+                    translateVisibleWindowIfNeeded(forceRefresh: false)
                 }
             }
         )

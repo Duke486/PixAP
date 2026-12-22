@@ -95,6 +95,11 @@ struct MacHomeMangaTabView: View {
             reloadContinueReading(preserveOrder: true, animated: false)
             refilterCachedIllusts()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapHistoryDidClear)) { _ in
+            hasLoadedContinue = false
+            hasPendingContinueReorder = false
+            reloadContinueReading(preserveOrder: false, animated: false)
+        }
     }
 
     private var mangaHeaderView: some View {

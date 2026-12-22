@@ -173,7 +173,22 @@ final class UnifiedFeedViewController: UIViewController {
         }
     }
 
-    init() { super.init(nibName: nil, bundle: nil) }
+    init() {
+        super.init(nibName: nil, bundle: nil)
+        if case let .feed(section) = PixAPRuntime.shared.settings.welcomeLaunchDestination {
+            switch section {
+            case .illustManga:
+                selectedTab = .illustManga
+            case .novel:
+                selectedTab = .novel
+            case .watchlist:
+                selectedTab = .watchlist
+            case .friends:
+                selectedTab = .illustManga
+                illustFilter = .friends
+            }
+        }
+    }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("Use init()") }

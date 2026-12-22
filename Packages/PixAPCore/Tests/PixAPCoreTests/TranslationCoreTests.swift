@@ -306,9 +306,7 @@ final class TranslationCoreTests: XCTestCase {
     func testNovelTextMetadataHelperCleanSynopsis() {
         XCTAssertEqual(NovelTextMetadataHelper.cleanSynopsis(from: ""), "")
 
-        let raw = """
-          <p>First&nbsp;line<br>Second <strong>bold</strong> &amp; &lt;tag&gt; &quot;quoted&quot; &#39;a&#x27;</p><br/>\r\n\r\n\r\n<br />Third line  
-        """
+        let raw = "  <p>First&nbsp;line<br>Second <strong>bold</strong> &amp; &lt;tag&gt; &quot;quoted&quot; &#39;a&#x27;</p><br/>\r\n\r\n\r\n<br />Third line\u{20}\u{20}"
         let cleaned = NovelTextMetadataHelper.cleanSynopsis(from: raw)
         XCTAssertEqual(
             cleaned,

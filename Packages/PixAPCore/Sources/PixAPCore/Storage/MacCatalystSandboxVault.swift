@@ -206,11 +206,56 @@ public final class MacCatalystSandboxVault: @unchecked Sendable {
 /// - On Mac Catalyst: tries system Apple Keychain first, and falls back transparently to
 ///   `MacCatalystSandboxVault` only when Keychain lacks entitlements (e.g. `-34018` on local/CI builds).
 public enum PixAPKeychainSupport {
+    /// On native macOS (`!macCatalyst`), ad-hoc signed builds (`codesign --sign -`, no Apple
+    /// Developer ID Team Identifier) cause macOS's legacy Login Keychain to bind ACLs to the exact
+    /// binary CDHash—triggering repeated system password prompts on every rebuild or version update.
+    /// When no Team Identifier is present, route directly to `MacCatalystSandboxVault` (AES-256-GCM,
+    /// `0600` user-only permissions, excluded from backups) so upgrades and cold launches stay 100%
+    /// prompt-free. Official Developer ID signed builds automatically use Apple Keychain.
+    public static let prefersSandboxVaultOnNativeMacOS: Bool = {
+        #if os(macOS) && !targetEnvironment(macCatalyst) && canImport(Security)
+        var selfCode: SecCode?
+        guard SecCodeCopySelf(SecCSFlags(), &selfCode) == errSecSuccess,
+              let code = selfCode else {
+            return true
+        }
+        var staticCode: SecStaticCode?
+        guard SecCodeCopyStaticCode(code, SecCSFlags(), &staticCode) == errSecSuccess,
+              let sCode = staticCode else {
+            return true
+        }
+        var infoCF: CFDictionary?
+        let status = SecCodeCopySigningInformation(
+            sCode,
+            SecCSFlags(rawValue: kSecCSSigningInformation),
+            &infoCF
+        )
+        guard status == errSecSuccess,
+              let info = infoCF as? [String: Any],
+              let teamID = info[kSecCodeInfoTeamIdentifier as String] as? String,
+              !teamID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return true
+        }
+        return false
+        #else
+        return false
+        #endif
+    }()
+
     public static func readDataOutcome(
         service: String,
         account: String,
-        fallbackVault: MacCatalystSandboxVault = .shared
+        fallbackVault: MacCatalystSandboxVault = .shared,
+        useSandboxVaultDirectly: Bool? = nil
     ) -> PixAPKeychainReadResult {
+        #if os(macOS) && !targetEnvironment(macCatalyst)
+        if useSandboxVaultDirectly ?? prefersSandboxVaultOnNativeMacOS {
+            if let data = fallbackVault.readData(service: service, account: account) {
+                return .data(data)
+            }
+            return .notFound
+        }
+        #endif
         #if canImport(Security)
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -259,8 +304,14 @@ public enum PixAPKeychainSupport {
         _ data: Data,
         service: String,
         account: String,
-        fallbackVault: MacCatalystSandboxVault = .shared
+        fallbackVault: MacCatalystSandboxVault = .shared,
+        useSandboxVaultDirectly: Bool? = nil
     ) -> Bool {
+        #if os(macOS) && !targetEnvironment(macCatalyst)
+        if useSandboxVaultDirectly ?? prefersSandboxVaultOnNativeMacOS {
+            return fallbackVault.writeData(data, service: service, account: account)
+        }
+        #endif
         #if canImport(Security)
         let status = writeKeychainDirect(data, service: service, account: account)
         if status == errSecSuccess {
@@ -284,8 +335,15 @@ public enum PixAPKeychainSupport {
     public static func deleteData(
         service: String,
         account: String,
-        fallbackVault: MacCatalystSandboxVault = .shared
+        fallbackVault: MacCatalystSandboxVault = .shared,
+        useSandboxVaultDirectly: Bool? = nil
     ) -> Bool {
+        #if os(macOS) && !targetEnvironment(macCatalyst)
+        if useSandboxVaultDirectly ?? prefersSandboxVaultOnNativeMacOS {
+            fallbackVault.deleteData(service: service, account: account)
+            return true
+        }
+        #endif
         #if canImport(Security)
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -307,8 +365,15 @@ public enum PixAPKeychainSupport {
 
     public static func deleteAllData(
         service: String,
-        fallbackVault: MacCatalystSandboxVault = .shared
+        fallbackVault: MacCatalystSandboxVault = .shared,
+        useSandboxVaultDirectly: Bool? = nil
     ) {
+        #if os(macOS) && !targetEnvironment(macCatalyst)
+        if useSandboxVaultDirectly ?? prefersSandboxVaultOnNativeMacOS {
+            fallbackVault.deleteAllData(service: service)
+            return
+        }
+        #endif
         #if canImport(Security)
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,

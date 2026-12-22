@@ -315,86 +315,102 @@ struct QualitySettingsView: View {
         }
     }
 
-    // 用户决策：「启动时打开」使用单个多层级下拉菜单直接覆盖一级页签及首页/速览二级子页，不额外拆分两个设置项。
+    // 用户决策：「启动时打开」使用单个多层级下拉菜单直接覆盖 3.0 一级入口与子页，不额外拆分多个设置项。
     private func welcomePageMenuRow(s: AppSettingsStore) -> some View {
-        let homeModes: [(code: String, title: String)] = [
-            ("recommended", model.l10n("recommend_for_you", fallback: "为你推荐")),
-            ("newest_illust", model.l10n("home_mode_newest_illust", fallback: "全站最新插画")),
-            ("newest_manga", model.l10n("home_mode_newest_manga", fallback: "全站最新漫画")),
-            ("mypixiv", model.l10n("home_mode_mypixiv", fallback: "好 P 友")),
+        let dest = s.welcomeLaunchDestination
+
+        let homeOptions: [(section: WelcomeHomeSection, title: String)] = [
+            (.illust, model.l10n("home_tab_illust", fallback: "插画")),
+            (.manga, model.l10n("home_tab_manga", fallback: "漫画")),
+            (.novel, model.l10n("home_tab_novel", fallback: "小说")),
+            (.artist, model.l10n("home_tab_artist", fallback: "画师")),
         ]
-        let quickViewTabs: [(code: String, title: String)] = [
-            ("bookmark", model.l10n("bookmark", fallback: "收藏")),
-            ("activity", model.l10n("news", fallback: "动态")),
-            ("watchlist", model.l10n("quick_view_watchlist", fallback: "追更")),
-            ("following", model.l10n("quick_view_following", fallback: "关注")),
+        let feedOptions: [(section: WelcomeFeedSection, title: String)] = [
+            (.illustManga, model.l10n("feed_tab_illust_manga", fallback: "插画·漫画")),
+            (.novel, model.l10n("home_tab_novel", fallback: "小说")),
+            (.watchlist, model.l10n("quick_view_watchlist", fallback: "追更")),
+            (.friends, model.l10n("feed_filter_friends", fallback: "好友")),
+        ]
+        let meOptions: [(dest: WelcomeLaunchDestination, title: String)] = [
+            (.me, model.l10n("tab_me", fallback: "我的")),
+            (.bookmarks, model.l10n("bookmark", fallback: "收藏")),
+            (.following, model.l10n("me_my_following", fallback: "我的关注")),
         ]
 
-        let pageType = s.welcomePageType
-        let isHome = pageType == "home"
-        let isRank = pageType == "rank"
-        let isQuickView = pageType == "quick_view"
-        let isSearch = pageType == "search"
+        let isHome: Bool = { if case .home = dest { return true }; return false }()
+        let isFeed: Bool = { if case .feed = dest { return true }; return false }()
+        let isMeGroup: Bool = (dest == .me || dest == .bookmarks || dest == .following)
 
         let currentTitle: String = {
-            switch pageType {
-            case "home":
-                let sub = homeModes.first(where: { $0.code == s.welcomeHomeFeedMode })?.title
-                    ?? homeModes[0].title
+            switch dest {
+            case .home(let sec):
+                let sub = homeOptions.first(where: { $0.section == sec })?.title ?? homeOptions[0].title
                 return "\(model.l10n("home")) · \(sub)"
-            case "rank":
-                return model.l10n("rank")
-            case "quick_view":
-                let sub = quickViewTabs.first(where: { $0.code == s.welcomeQuickViewTab })?.title
-                    ?? quickViewTabs[0].title
-                return "\(model.l10n("quick_view")) · \(sub)"
-            case "search":
+            case .ranking:
+                return model.l10n("tab_ranking", fallback: model.l10n("rank"))
+            case .feed(let sec):
+                let sub = feedOptions.first(where: { $0.section == sec })?.title ?? feedOptions[0].title
+                return "\(model.l10n("tab_feed", fallback: "动态")) · \(sub)"
+            case .me:
+                return model.l10n("tab_me", fallback: "我的")
+            case .bookmarks:
+                return "\(model.l10n("tab_me", fallback: "我的")) · \(model.l10n("bookmark", fallback: "收藏"))"
+            case .following:
+                return "\(model.l10n("tab_me", fallback: "我的")) · \(model.l10n("me_my_following", fallback: "我的关注"))"
+            case .search:
                 return model.l10n("search")
-            default:
-                return model.l10n("home")
             }
         }()
 
         return Menu {
             Menu {
-                ForEach(homeModes, id: \.code) { mode in
-                    hostMenuButton(title: mode.title, selected: isHome && s.welcomeHomeFeedMode == mode.code) {
-                        s.welcomePageType = "home"
-                        s.welcomeHomeFeedMode = mode.code
+                ForEach(homeOptions, id: \.section) { item in
+                    hostMenuButton(title: item.title, selected: dest == .home(item.section)) {
+                        s.welcomeLaunchDestination = .home(item.section)
                         model.bumpRevision()
                     }
                 }
             } label: {
-                if isHome {
-                    Label(model.l10n("home"), systemImage: "checkmark")
-                } else {
-                    Text(model.l10n("home"))
-                }
+                if isHome { Label(model.l10n("home"), systemImage: "checkmark") } else { Text(model.l10n("home")) }
             }
 
-            hostMenuButton(title: model.l10n("rank"), selected: isRank) {
-                s.welcomePageType = "rank"
+            hostMenuButton(title: model.l10n("tab_ranking", fallback: model.l10n("rank")), selected: dest == .ranking) {
+                s.welcomeLaunchDestination = .ranking
                 model.bumpRevision()
             }
 
             Menu {
-                ForEach(quickViewTabs, id: \.code) { tab in
-                    hostMenuButton(title: tab.title, selected: isQuickView && s.welcomeQuickViewTab == tab.code) {
-                        s.welcomePageType = "quick_view"
-                        s.welcomeQuickViewTab = tab.code
+                ForEach(feedOptions, id: \.section) { item in
+                    hostMenuButton(title: item.title, selected: dest == .feed(item.section)) {
+                        s.welcomeLaunchDestination = .feed(item.section)
                         model.bumpRevision()
                     }
                 }
             } label: {
-                if isQuickView {
-                    Label(model.l10n("quick_view"), systemImage: "checkmark")
+                if isFeed {
+                    Label(model.l10n("tab_feed", fallback: "动态"), systemImage: "checkmark")
                 } else {
-                    Text(model.l10n("quick_view"))
+                    Text(model.l10n("tab_feed", fallback: "动态"))
                 }
             }
 
-            hostMenuButton(title: model.l10n("search"), selected: isSearch) {
-                s.welcomePageType = "search"
+            Menu {
+                ForEach(meOptions, id: \.dest) { item in
+                    hostMenuButton(title: item.title, selected: dest == item.dest) {
+                        s.welcomeLaunchDestination = item.dest
+                        model.bumpRevision()
+                    }
+                }
+            } label: {
+                if isMeGroup {
+                    Label(model.l10n("tab_me", fallback: "我的"), systemImage: "checkmark")
+                } else {
+                    Text(model.l10n("tab_me", fallback: "我的"))
+                }
+            }
+
+            hostMenuButton(title: model.l10n("search"), selected: dest == .search) {
+                s.welcomeLaunchDestination = .search
                 model.bumpRevision()
             }
         } label: {
