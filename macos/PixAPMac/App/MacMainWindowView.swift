@@ -884,8 +884,8 @@ struct MacMainWindowView: View {
             try? await Task.sleep(nanoseconds: 2_600_000_000)
             saveWindow(mainWin, name: "mac-06-live-translate.png")
 
-            // 3. Artist Profile (Light Mode, userId 2 小鳥遊みお -> real ✓ 已关注 button + crisp 4-tab capsule)
-            columnVisibility = .detailOnly
+            // 3. Artist Profile (Light Mode, sidebar expanded + userId 2 小鳥遊みお -> real ✓ 已关注 button + crisp 4-tab capsule)
+            columnVisibility = .all
             appState.navigationPath = NavigationPath()
             appState.selectedSection = .following
             appState.navigationPath.append(MacNavigationDestination.artist(userId: 2, name: "小鳥遊みお"))
@@ -919,8 +919,8 @@ struct MacMainWindowView: View {
             NSApp.appearance = NSAppearance(named: .darkAqua)
             mainWin?.appearance = NSAppearance(named: .darkAqua)
 
-            // 5a. Dark Mode Search Page (sidebar collapsed -> huge 4-col glowing trend tag wall!)
-            columnVisibility = .detailOnly
+            // 5a. Dark Mode Search Page (sidebar expanded for native macOS identity + glowing trend tag grid)
+            columnVisibility = .all
             appState.navigationPath = NavigationPath()
             appState.selectedSection = .search
             mainWin?.title = "搜索"
@@ -928,10 +928,10 @@ struct MacMainWindowView: View {
             mainWin?.title = "搜索"
             saveWindow(mainWin, name: "mac-03-search-dark.png")
 
-            // 5b. Dark Mode Local Stats Dashboard (re-seeded right before capture, glowing blue charts on OLED black!)
+            // 5b. Dark Mode Local Stats Dashboard (sidebar expanded, re-seeded right before capture, glowing blue charts on OLED black!)
             try? rt.browsingStatsStore.clearAll()
             rt.browsingStatsStore.seedDemoStatsIfNeeded()
-            columnVisibility = .detailOnly
+            columnVisibility = .all
             appState.navigationPath = NavigationPath()
             appState.selectedSection = .stats
             appState.settingsRevision &+= 1
