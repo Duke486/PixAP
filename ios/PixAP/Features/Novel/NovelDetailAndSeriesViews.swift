@@ -51,7 +51,10 @@ struct NovelBookDetailSurfaceView<TagsContent: View, SeriesNavContent: View>: Vi
                 portraitBody(coverMaskMode: maskMode)
             }
         }
-        .onAppear { resetCoverTint(maskMode: maskMode) }
+        .onAppear {
+            onOverviewScrollTopChanged?(true)
+            resetCoverTint(maskMode: maskMode)
+        }
         .onChange(of: novel.id) { _, _ in resetCoverTint(maskMode: NovelContentFilter.coverMaskMode(for: novel, allowAI: allowAI)) }
         .onChange(of: maskMode) { _, nextMask in resetCoverTint(maskMode: nextMask) }
         .onDisappear { coverTintToken &+= 1 }

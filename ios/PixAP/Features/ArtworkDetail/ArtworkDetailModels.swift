@@ -484,28 +484,43 @@ enum PixAPNovelZoomPresenter {
     ) -> UIViewController.Transition.ZoomOptions {
         let options = UIViewController.Transition.ZoomOptions()
         options.interactiveDismissShouldBegin = { [weak reader, weak nav] context in
-            if let nav, nav.viewControllers.count > 1 { return false }
-            guard let reader, !reader.viewModel.isReadingModeActive else { return false }
+            if let nav {
+                if nav.viewControllers.count > 1 || nav.presentedViewController != nil { return false }
+            }
+            // Resolve live top reader so `switchToNovel` episode replacement keeps `.zoom` dismiss intact.
+            guard let activeReader = (nav?.topViewController as? NovelReaderViewController) ?? reader else {
+                return false
+            }
+            guard !activeReader.viewModel.isReadingModeActive,
+                  !activeReader.readingEdgeExitState.hasPresentedSheet,
+                  activeReader.presentedViewController == nil else {
+                return false
+            }
+            // Never steal touches on the top floating chrome bar (back/bookmark/share buttons).
+            if context.location.y <= activeReader.view.safeAreaInsets.top + 64 {
+                return false
+            }
             let dx = context.velocity.dx
             let dy = context.velocity.dy
             let absDx = abs(dx)
             let absDy = abs(dy)
             let nativeLeftWidth = PixAPZoomEdgeHotZoneGateGesture.nativeSystemLeftEdgeWidth
 
-            if reader.zoomEdgeGate?.activeEdge == .right || (dx < 0 && absDx >= absDy * 0.6) {
+            if activeReader.zoomEdgeGate?.activeEdge == .right || (dx < 0 && absDx >= absDy * 0.6) {
                 return false
             }
-            let isNativeLeftEdge = (reader.zoomEdgeGate?.activeEdge == .left
-                && (reader.zoomEdgeGate?.touchDownLocation.x ?? 999) <= nativeLeftWidth)
+            let isNativeLeftEdge = (activeReader.zoomEdgeGate?.activeEdge == .left
+                && (activeReader.zoomEdgeGate?.touchDownLocation.x ?? 999) <= nativeLeftWidth)
                 || context.location.x <= nativeLeftWidth
             if isNativeLeftEdge && ((dx > 0 && dx >= absDy * 0.6) || (context.willBegin && dx >= 0 && absDy < 1)) {
                 return true
             }
-            if reader.zoomEdgeGate?.activeEdge == .left {
+            if activeReader.zoomEdgeGate?.activeEdge == .left {
                 return false
             }
             guard context.willBegin else { return false }
-            return dy > 0 && dy >= absDx && reader.isOverviewScrolledToTop
+            let isDownward = (dy > 0 && dy >= absDx * 0.5) || (dy >= 0 && absDx < 1)
+            return isDownward && activeReader.isOverviewCurrentlyScrolledToTop(at: context.location)
         }
         return options
     }
@@ -523,7 +538,7 @@ extension NovelReaderViewController {
         }
         gate.isLocationBlocked = { [weak self] loc in
             guard let self else { return false }
-            return loc.y <= self.view.safeAreaInsets.top + 60
+            return loc.y <= self.view.safeAreaInsets.top + 64
         }
         view.addGestureRecognizer(gate)
         zoomEdgeGate = gate
@@ -531,15 +546,120 @@ extension NovelReaderViewController {
 
     func canUseOverviewZoomEdgeDismiss() -> Bool {
         guard let nav = navigationController, nav.preferredTransition != nil, nav.viewControllers.count <= 1 else { return false }
+        guard nav.presentedViewController == nil, !zoomEdgeDismissDriver.isTransitioning else { return false }
         return !viewModel.isReadingModeActive && !readingEdgeExitState.hasPresentedSheet && presentedViewController == nil
     }
 
+    /// Queries the live SwiftUI `ScrollView`'s underlying `UIScrollView` so pull-down dismiss
+    /// never stalls on stale SwiftUI state after returning from reading mode.
+    func isOverviewCurrentlyScrolledToTop(at pointInView: CGPoint? = nil) -> Bool {
+        var verticalScrollViews: [UIScrollView] = []
+        func collect(from root: UIView) {
+            for sub in root.subviews {
+                guard !sub.isHidden, sub.alpha > 0.01 else { continue }
+                if let sv = sub as? UIScrollView,
+                   sv.isScrollEnabled,
+                   sv.bounds.height > 100,
+                   sv.contentSize.height > sv.bounds.height + 1 {
+                    verticalScrollViews.append(sv)
+                }
+                collect(from: sub)
+            }
+        }
+        collect(from: view)
+        guard !verticalScrollViews.isEmpty else {
+            return true
+        }
+        if let point = pointInView {
+            for sv in verticalScrollViews.reversed() {
+                let pt = sv.convert(point, from: view)
+                if sv.bounds.contains(pt) {
+                    return (sv.contentOffset.y + sv.adjustedContentInset.top) <= 6
+                }
+            }
+        }
+        return verticalScrollViews.allSatisfy { ($0.contentOffset.y + $0.adjustedContentInset.top) <= 6 }
+    }
+
     @objc func handleOverviewZoomEdgeGate(_ gate: PixAPZoomEdgeHotZoneGateGesture) {
-        guard let host = navigationController, host.preferredTransition != nil else { return }
+        guard let host = navigationController else { return }
+        // `zoomEdgeDismissDriver.handleGate` clears `host.preferredTransition` during `.began`
+        // to run the interactive dismissal; `.changed`/`.ended`/`.cancelled` MUST still reach it.
+        guard host.preferredTransition != nil || zoomEdgeDismissDriver.isTransitioning else { return }
         zoomEdgeDismissDriver.handleGate(
             gate, in: host, heroAlignment: .top,
             sourceViewProvider: { [weak self] in self?.zoomSourceProvider?() }
         )
+    }
+
+    func installFloatingBackButton() {
+        var config = UIButton.Configuration.glass()
+        config.cornerStyle = .capsule
+        config.image = UIImage(
+            systemName: "chevron.backward",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+        )
+        config.baseForegroundColor = .label
+        config.contentInsets = .zero
+        floatingBackButton.configuration = config
+        floatingBackButton.applyLiquidGlassButtonStyle()
+        floatingBackButton.translatesAutoresizingMaskIntoConstraints = false
+        floatingBackButton.accessibilityLabel = PixAPL10n.text("back", language: PixAPRuntime.shared.settings.language, fallback: "返回")
+        floatingBackButton.addTarget(self, action: #selector(handleFloatingBackTapped), for: .touchUpInside)
+        view.addSubview(floatingBackButton)
+        NSLayoutConstraint.activate([
+            floatingBackButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
+            floatingBackButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 10),
+            floatingBackButton.widthAnchor.constraint(equalToConstant: 40),
+            floatingBackButton.heightAnchor.constraint(equalToConstant: 40),
+        ])
+        syncFloatingBackButton(chromeHidden: startWithChromeHidden, animated: false)
+    }
+
+    func syncFloatingBackButton(chromeHidden: Bool, animated: Bool) {
+        isReaderChromeHidden = chromeHidden
+        let shouldShow = !viewModel.isReadingModeActive || !chromeHidden
+        let targetStyle: UIUserInterfaceStyle = viewModel.isReadingModeActive
+            ? viewModel.readerTheme.uiUserInterfaceStyle
+            : .unspecified
+        if floatingBackButton.overrideUserInterfaceStyle != targetStyle {
+            floatingBackButton.overrideUserInterfaceStyle = targetStyle
+        }
+        let dragOffsetX: CGFloat = (viewModel.isReadingModeActive && readingEdgeExitState.isDragging)
+            ? readingEdgeExitState.offsetX
+            : 0
+        let targetTransform: CGAffineTransform = shouldShow
+            ? (dragOffsetX > 0 ? CGAffineTransform(translationX: dragOffsetX, y: 0) : .identity)
+            : CGAffineTransform(translationX: dragOffsetX, y: -24)
+        floatingBackButton.isUserInteractionEnabled = shouldShow
+        if animated && !UIAccessibility.isReduceMotionEnabled {
+            UIView.animate(withDuration: 0.2, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+                self.floatingBackButton.alpha = shouldShow ? 1 : 0
+                self.floatingBackButton.transform = targetTransform
+            }
+        } else {
+            floatingBackButton.alpha = shouldShow ? 1 : 0
+            floatingBackButton.transform = targetTransform
+        }
+    }
+
+    @objc func handleFloatingBackTapped() {
+        if viewModel.isReadingModeActive {
+            isOverviewScrolledToTop = true
+            readingEdgeExitState.exitCommitTick &+= 1
+            syncFloatingBackButton(chromeHidden: false, animated: true)
+        } else {
+            handleClose()
+        }
+    }
+
+    func isTouchInsideControl(_ touch: UITouch) -> Bool {
+        var cursor = touch.view
+        while let current = cursor {
+            if current is UIControl { return true }
+            cursor = current.superview
+        }
+        return false
     }
 }
 
@@ -651,6 +771,7 @@ final class PixAPInteractiveZoomModalBridge: NSObject, UIGestureRecognizerDelega
         let options = UIViewController.Transition.ZoomOptions()
         options.interactiveDismissShouldBegin = { [weak bridge, weak nav] context in
             guard let bridge, let nav, nav.viewControllers.count <= 1, nav.presentedViewController == nil else { return false }
+            if context.location.y <= nav.view.safeAreaInsets.top + 56 { return false }
             let dx = context.velocity.dx, dy = context.velocity.dy
             let absDx = abs(dx), absDy = abs(dy)
             let nativeLeft = PixAPZoomEdgeHotZoneGateGesture.nativeSystemLeftEdgeWidth

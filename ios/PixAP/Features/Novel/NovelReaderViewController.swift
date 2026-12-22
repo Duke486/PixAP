@@ -4568,7 +4568,7 @@ final class NovelReaderViewController: UIViewController,
     PixAPEdgeSwipeBackControlling {
     let viewModel: NovelReaderViewModel
     private let startWithSettingsSheet: Bool
-    private let startWithChromeHidden: Bool
+    let startWithChromeHidden: Bool
     private var hostingController: UIHostingController<NovelReaderRootView>?
     private var commentsTransition: PadBottomGlassSheetTransition?
     let readingEdgeExitState = NovelReadingEdgeExitState()
@@ -4578,6 +4578,8 @@ final class NovelReaderViewController: UIViewController,
     let zoomEdgeDismissDriver = PixAPZoomEdgeDismissDriver()
     private var readingExitEdgePan: UIScreenEdgePanGestureRecognizer?
     private var readingExitSettleTask: Task<Void, Never>?
+    let floatingBackButton = UIButton(type: .system)
+    var isReaderChromeHidden = false
     // 用户决策：阅读器状态栏时钟与电量监听统一绑定 VC 生命周期并由 NovelStatusClockLease.deinit 兜底关闭，消除后台离屏页多余定时唤醒与电池监听泄漏。
     private let statusClockLease = NovelStatusClockLease()
 
@@ -4638,7 +4640,10 @@ final class NovelReaderViewController: UIViewController,
                 guard let self, self.viewIfLoaded?.window != nil else { return }
                 self.statusClockLease.setActive(enabled)
             },
-            onOverviewScrollTopChanged: { [weak self] in self?.isOverviewScrolledToTop = $0 }
+            onOverviewScrollTopChanged: { [weak self] in self?.isOverviewScrolledToTop = $0 },
+            onChromeVisualStateChanged: { [weak self] chromeHidden in
+                self?.syncFloatingBackButton(chromeHidden: chromeHidden, animated: true)
+            }
         )
         let host = UIHostingController(rootView: rootView)
         addChild(host)
@@ -4653,6 +4658,7 @@ final class NovelReaderViewController: UIViewController,
         ])
         host.didMove(toParent: self)
         self.hostingController = host
+        installFloatingBackButton()
         installReadingExitEdgePan()
         installOverviewZoomEdgeGateIfNeeded()
     }
@@ -4678,8 +4684,14 @@ final class NovelReaderViewController: UIViewController,
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        if gestureRecognizer === zoomEdgeGate, let gate = gestureRecognizer as? PixAPZoomEdgeHotZoneGateGesture { return gate.evaluateTouch(touch) }
-        return gestureRecognizer === readingExitEdgePan ? canBeginReadingExitEdgePan() : true
+        if isTouchInsideControl(touch) { return false }
+        if gestureRecognizer === zoomEdgeGate, let gate = gestureRecognizer as? PixAPZoomEdgeHotZoneGateGesture {
+            return gate.evaluateTouch(touch)
+        }
+        if gestureRecognizer === readingExitEdgePan {
+            return canBeginReadingExitEdgePan() && touch.location(in: view).y > view.safeAreaInsets.top + 64
+        }
+        return true
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -4711,50 +4723,45 @@ final class NovelReaderViewController: UIViewController,
 
         switch pan.state {
         case .began:
-            readingExitSettleTask?.cancel()
-            readingExitSettleTask = nil
-            readingEdgeExitState.containerWidth = width
-            readingEdgeExitState.isDragging = true
-            readingEdgeExitState.offsetX = min(width, dx)
-
+            readingExitSettleTask?.cancel(); readingExitSettleTask = nil
+            readingEdgeExitState.containerWidth = width; readingEdgeExitState.isDragging = true; readingEdgeExitState.offsetX = min(width, dx)
+            floatingBackButton.transform = CGAffineTransform(translationX: readingEdgeExitState.offsetX, y: 0)
         case .changed:
-            readingEdgeExitState.containerWidth = width
-            readingEdgeExitState.offsetX = min(width, dx)
+            readingEdgeExitState.containerWidth = width; readingEdgeExitState.offsetX = min(width, dx)
+            floatingBackButton.transform = CGAffineTransform(translationX: readingEdgeExitState.offsetX, y: 0)
 
         case .ended, .cancelled, .failed:
             let shouldCommit = pan.state == .ended && (dx > width * 0.28 || vx > 650)
             readingExitSettleTask?.cancel()
             if shouldCommit {
+                isOverviewScrolledToTop = true
                 if UIAccessibility.isReduceMotionEnabled {
-                    readingEdgeExitState.exitCommitTick &+= 1
-                    readingEdgeExitState.isDragging = false
-                    readingEdgeExitState.offsetX = 0
+                    readingEdgeExitState.exitCommitTick &+= 1; readingEdgeExitState.isDragging = false; readingEdgeExitState.offsetX = 0
+                    syncFloatingBackButton(chromeHidden: false, animated: false)
                 } else {
-                    withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.22)) {
-                        readingEdgeExitState.offsetX = width
-                    }
+                    withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.22)) { readingEdgeExitState.offsetX = width }
+                    UIView.animate(withDuration: 0.22) { self.floatingBackButton.transform = CGAffineTransform(translationX: width, y: 0) }
                     readingExitSettleTask = Task { @MainActor [weak self] in
                         try? await Task.sleep(nanoseconds: 230_000_000)
                         guard let self, !Task.isCancelled else { return }
-                        self.readingEdgeExitState.exitCommitTick &+= 1
-                        self.readingEdgeExitState.isDragging = false
-                        self.readingEdgeExitState.offsetX = 0
-                        self.readingExitSettleTask = nil
+                        self.readingEdgeExitState.exitCommitTick &+= 1; self.readingEdgeExitState.isDragging = false; self.readingEdgeExitState.offsetX = 0
+                        self.syncFloatingBackButton(chromeHidden: false, animated: false); self.readingExitSettleTask = nil
                     }
                 }
             } else {
                 if UIAccessibility.isReduceMotionEnabled {
-                    readingEdgeExitState.offsetX = 0
-                    readingEdgeExitState.isDragging = false
+                    readingEdgeExitState.offsetX = 0; readingEdgeExitState.isDragging = false
+                    syncFloatingBackButton(chromeHidden: isReaderChromeHidden, animated: false)
                 } else {
-                    withAnimation(.spring(duration: 0.28, bounce: 0.08)) {
-                        readingEdgeExitState.offsetX = 0
+                    withAnimation(.spring(duration: 0.28, bounce: 0.08)) { readingEdgeExitState.offsetX = 0 }
+                    UIView.animate(withDuration: 0.28) {
+                        self.floatingBackButton.transform = self.isReaderChromeHidden ? CGAffineTransform(translationX: 0, y: -24) : .identity
                     }
                     readingExitSettleTask = Task { @MainActor [weak self] in
                         try? await Task.sleep(nanoseconds: 290_000_000)
                         guard let self, !Task.isCancelled else { return }
                         if self.readingEdgeExitState.offsetX <= 0.5 {
-                            self.readingEdgeExitState.isDragging = false
+                            self.readingEdgeExitState.isDragging = false; self.syncFloatingBackButton(chromeHidden: self.isReaderChromeHidden, animated: false)
                         }
                         self.readingExitSettleTask = nil
                     }
@@ -4944,6 +4951,7 @@ final class NovelReaderViewController: UIViewController,
                 allowAI: self.viewModel.allowAI,
                 ephemeralSample: debugSample
             )
+            vc.zoomSourceProvider = self.zoomSourceProvider
             // 用户决策：上下话及目录同级切话为原地替换而非新增导航层级，禁止播放侧入推栈动画，改用轻量原地淡入过渡。
             var stack = nav.viewControllers
             if !stack.isEmpty { stack.removeLast() }
@@ -5166,6 +5174,7 @@ private struct NovelReaderRootView: View {
     let onShare: () -> Void
     let onImmersiveStatusBarChanged: (Bool) -> Void
     var onOverviewScrollTopChanged: ((Bool) -> Void)? = nil
+    var onChromeVisualStateChanged: ((Bool) -> Void)? = nil
 
     @State private var showSettingsSheet = false
     @State private var showTOCSheet = false
@@ -5421,12 +5430,13 @@ private struct NovelReaderRootView: View {
             edgeExitState.hasPresentedSheet = showSettingsSheet || showTOCSheet || showSearchSheet
         }
         .onChange(of: edgeExitState.exitCommitTick) { _, _ in
-            showSettingsSheet = false
-            showTOCSheet = false
-            showSearchSheet = false
-            chromeHidden = false
-            viewModel.exitReadingToDetail()
+            showSettingsSheet = false; showTOCSheet = false; showSearchSheet = false; chromeHidden = false
+            onOverviewScrollTopChanged?(true)
+            withAnimation(.easeInOut(duration: 0.2)) { viewModel.exitReadingToDetail() }
+            onChromeVisualStateChanged?(false)
         }
+        .onChange(of: chromeHidden) { _, nextHidden in onChromeVisualStateChanged?(nextHidden) }
+        .onChange(of: viewModel.readerTheme) { _, _ in onChromeVisualStateChanged?(chromeHidden) }
         .onChange(of: showSettingsSheet) { _, _ in
             edgeExitState.hasPresentedSheet = showSettingsSheet || showTOCSheet || showSearchSheet
         }
@@ -5456,7 +5466,9 @@ private struct NovelReaderRootView: View {
                 showTOCSheet = false
                 pendingTOCOpenNovelId = nil
                 showSearchSheet = false
+                onOverviewScrollTopChanged?(true)
             }
+            onChromeVisualStateChanged?(chromeHidden)
         }
         .onDisappear {
             // 用户决策：翻译与预载任务生命周期统一由 NovelReaderViewController.viewWillDisappear（区分永久退出与临时遮挡）及 deinit 管理，避免看图/点标签返回后清空已译状态。
@@ -5525,28 +5537,11 @@ private struct NovelReaderRootView: View {
     private var topFloatingChrome: some View {
         let isWide = UIDevice.current.isPadOrMac
         return HStack(spacing: 8) {
-            Button {
-                showSettingsSheet = false
-                showTOCSheet = false
-                showSearchSheet = false
-                if viewModel.isReadingModeActive {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        chromeHidden = false
-                        viewModel.exitReadingToDetail()
-                    }
-                } else {
-                    onClose()
-                }
-            } label: {
-                Image(systemName: "chevron.backward")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .frame(width: 40, height: 40)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .contentShape(Circle())
-            .glassEffect(.regular.interactive(), in: .circle)
+            // Leading slot reserved for NovelReaderViewController's native UIKit glass back UIButton
+            // so taps are never dropped by SwiftUI re-renders, UIPageViewController, or edge-pan gestures.
+            Color.clear
+                .frame(width: 40, height: 40)
+                .allowsHitTesting(false)
 
             if viewModel.isReadingModeActive, let novel = viewModel.novel {
                 let scrollActive = (!viewModel.isPagedMode ? viewModel.activeScrollNovelTitle : nil)
