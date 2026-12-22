@@ -41,6 +41,7 @@ final class HomeNovelFeedViewController: UIViewController {
     private var fetchGeneration = 0
     private var activeFetchTask: Task<Void, Never>?
     private var pendingRefetch = false
+    private var hasLoadedContinueSession = false
     private var lastScrollOffsetPastTop: CGFloat = 0
     private var measuredSwitcherRestY: CGFloat?
 
@@ -71,14 +72,14 @@ final class HomeNovelFeedViewController: UIViewController {
         additionalSafeAreaInsets.left = railInset
         buildHierarchy()
         observeNotifications()
-        reloadContinueReading()
+        reloadContinueReading(preserveSessionOrder: false)
         applyInsets()
         fetchNovels(reset: true)
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        reloadContinueReading()
+        reloadContinueReading(preserveSessionOrder: true)
         if pendingRefetch {
             pendingRefetch = false
             fetchNovels(reset: true)
@@ -117,7 +118,8 @@ final class HomeNovelFeedViewController: UIViewController {
         guard isViewLoaded else { return }
         cachedNovelsByMode.removeAll()
         nextURLByMode.removeAll()
-        reloadContinueReading()
+        hasLoadedContinueSession = false
+        reloadContinueReading(preserveSessionOrder: false)
         fetchNovels(reset: true)
     }
 
@@ -126,9 +128,9 @@ final class HomeNovelFeedViewController: UIViewController {
     private func buildHierarchy() {
         let root = HomeNovelScrollRootView(
             model: model,
-            onTapContinueCard: { [weak self] card in self?.openNovel(novelId: card.id, preloaded: nil, startInReader: false) },
-            onStartContinueCard: { [weak self] card in self?.openNovel(novelId: card.id, preloaded: nil, startInReader: true) },
-            onTapNovel: { [weak self] novel in self?.openNovel(novelId: novel.id, preloaded: novel, startInReader: false) },
+            onTapContinueCard: { [weak self] card in self?.openNovel(novelId: card.id, preloaded: nil, startInReader: false, sourceGroup: "home_novel_continue") },
+            onStartContinueCard: { [weak self] card in self?.openNovel(novelId: card.id, preloaded: nil, startInReader: true, sourceGroup: "home_novel_continue") },
+            onTapNovel: { [weak self] novel in self?.openNovel(novelId: novel.id, preloaded: novel, startInReader: false, sourceGroup: "home_novel_feed") },
             onTapAuthor: { [weak self] novel in self?.openAuthor(user: novel.user) },
             onTapSeries: { [weak self] sid in self?.openSeries(seriesId: sid) },
             onToggleBookmark: { [weak self] novel, isPrivate in self?.toggleNovelBookmark(novel: novel, isPrivate: isPrivate) },
@@ -228,10 +230,11 @@ final class HomeNovelFeedViewController: UIViewController {
 
     // MARK: - Continue Reading Shelf
 
-    private func reloadContinueReading() {
+    // 用户决策：小说继续阅读卡片顺序在当前页面存续期间保持稳定不瞬移；仅在首次加载、下拉刷新或切号时按最新重排，阅读返回时仅原地更新进度。
+    private func reloadContinueReading(preserveSessionOrder: Bool = false) {
         let rt = PixAPRuntime.shared
         let recent = Array(((try? rt.novelHistoryStore.all()) ?? []).prefix(10))
-        let cards: [InfuseNovelShelfCard] = recent.map { item in
+        let fresh: [InfuseNovelShelfCard] = recent.map { item in
             let savedRatio = NovelReadingProgressRatioStore.progress(forNovelId: item.novelId)
             let fallbackProgress: Double? = {
                 if let r = savedRatio { return r }
@@ -250,8 +253,16 @@ final class HomeNovelFeedViewController: UIViewController {
                 isNsfw: false
             )
         }
-        if cards != model.continueCards {
-            model.continueCards = cards
+        let resolved: [InfuseNovelShelfCard]
+        if preserveSessionOrder && hasLoadedContinueSession {
+            let freshByID = Dictionary(uniqueKeysWithValues: fresh.map { ($0.id, $0) })
+            resolved = model.continueCards.compactMap { freshByID[$0.id] }
+        } else {
+            hasLoadedContinueSession = true
+            resolved = fresh
+        }
+        if resolved != model.continueCards {
+            model.continueCards = resolved
             applyInsets()
         }
     }
@@ -259,7 +270,8 @@ final class HomeNovelFeedViewController: UIViewController {
     // MARK: - Data Fetching
 
     private func handlePullToRefresh() async {
-        reloadContinueReading()
+        hasLoadedContinueSession = false
+        reloadContinueReading(preserveSessionOrder: false)
         fetchNovels(reset: true)
         await activeFetchTask?.value
     }
@@ -295,14 +307,15 @@ final class HomeNovelFeedViewController: UIViewController {
             let cat = AppSettingsStore.changeCategory(from: note)
             if cat.contains(.language) {
                 refreshSwitcherTitles()
-                reloadContinueReading()
+                reloadContinueReading(preserveSessionOrder: true)
                 model.revision &+= 1
             }
             guard cat.requiresFeedRefetch else { return }
         }
         cachedNovelsByMode.removeAll()
         nextURLByMode.removeAll()
-        reloadContinueReading()
+        hasLoadedContinueSession = false
+        reloadContinueReading(preserveSessionOrder: false)
         if view.window != nil {
             fetchNovels(reset: true)
         } else {
@@ -368,12 +381,13 @@ final class HomeNovelFeedViewController: UIViewController {
 
     // MARK: - Actions & Navigation
 
-    private func openNovel(novelId: Int, preloaded: PixivNovel?, startInReader: Bool = false) {
+    private func openNovel(novelId: Int, preloaded: PixivNovel?, startInReader: Bool = false, sourceGroup: String? = nil) {
         PixAPNovelZoomPresenter.present(
             novelId: novelId,
             preloadedNovel: preloaded,
             startInReader: startInReader,
-            from: self
+            from: self,
+            sourceGroup: sourceGroup
         )
     }
 
@@ -384,22 +398,12 @@ final class HomeNovelFeedViewController: UIViewController {
             userId: user.id, initialName: user.name,
             initialAvatarPath: p, initialAvatarUrl: u, initialFollowed: user.isFollowed
         )
-        let nav = UINavigationController(rootViewController: profile)
-        nav.setNavigationBarHidden(true, animated: false)
-        nav.modalPresentationStyle = .overFullScreen
-        nav.modalPresentationCapturesStatusBarAppearance = true
-        nav.enableSystemEdgeSwipeBack()
-        present(nav, animated: true)
+        PixAPProfileZoomPresenter.present(profile, userId: user.id, from: self)
     }
 
     private func openSeries(seriesId: Int) {
         guard seriesId > 0 else { return }
-        let vc = NovelSeriesViewController(seriesId: seriesId)
-        let nav = UINavigationController(rootViewController: vc)
-        nav.setNavigationBarHidden(true, animated: false)
-        nav.modalPresentationStyle = .fullScreen
-        nav.enableSystemEdgeSwipeBack()
-        present(nav, animated: true)
+        PixAPSeriesZoomPresenter.presentNovelSeries(seriesId: seriesId, from: self)
     }
 
     private func toggleNovelBookmark(novel: PixivNovel, isPrivate: Bool) {
@@ -544,6 +548,7 @@ private struct HomeNovelScrollRootView: View {
                                         novel: novel,
                                         allowAI: false,
                                         isLargeCover: model.isWideLayout,
+                                        zoomSourceGroup: "home_novel_feed",
                                         onTap: { onTapNovel(novel) },
                                         onTapAuthor: { onTapAuthor(novel) },
                                         onTapSeries: onTapSeries,
@@ -596,7 +601,7 @@ private struct HomeContinueNovelCardView: View {
                     NovelAsyncImageView(source: card.coverPath ?? card.coverURL, contentMode: .fill)
                         .frame(width: 132, height: 152)
                         .clipped()
-                        .novelZoomSource(id: card.id)
+                        .novelZoomSource(id: card.id, group: "home_novel_continue")
 
                     if let badge = card.badgeText, !badge.isEmpty {
                         Text(badge)
@@ -666,7 +671,7 @@ private struct HomeContinueNovelPadCardView: View {
             NovelAsyncImageView(source: card.coverPath ?? card.coverURL, contentMode: .fill)
                 .frame(width: 88, height: 124)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .novelZoomSource(id: card.id)
+                .novelZoomSource(id: card.id, group: "home_novel_continue")
 
             VStack(alignment: .leading, spacing: 5) {
                 Text(card.title)

@@ -195,6 +195,7 @@ final class UnifiedFeedViewController: UIViewController {
         buildTopAndFilterBars()
 
         refreshLocalizedChrome()
+        hydrateCachedAvatarStrips()
         restoreIllustDiskSnapshotIfAvailable()
         updateVisibleCanvas()
         applyInsets()
@@ -306,8 +307,23 @@ final class UnifiedFeedViewController: UIViewController {
         watchlistMangaNextURL = nil
         watchlistNovelNextURL = nil
         watchlistEpisodeStates.removeAll()
+        hydrateCachedAvatarStrips()
         restoreIllustDiskSnapshotIfAvailable()
         refreshActiveTab(reset: true)
+    }
+
+    // 用户决策：动态页插画/小说顶部头像条启动即从本地缓存同步水合，消除空白到出现的闪烁。
+    func hydrateCachedAvatarStrips() {
+        let scopeKey = activeScopeKey()
+        let limit = avatarLimit()
+        let store = PixAPRuntime.shared.feedArtistCacheStore
+        illustArtists = store.resolvedAvatars(liveFeedArtists: [], scopeKey: scopeKey, media: .illustManga, limit: limit)
+        novelArtists = store.resolvedAvatars(liveFeedArtists: [], scopeKey: scopeKey, media: .novel, limit: limit)
+        novelAvatarStrip.configure(
+            artists: novelArtists,
+            selectedArtistId: selectedNovelArtist?.userId,
+            language: PixAPRuntime.shared.settings.language
+        )
     }
 
     func selectDemoSubTab(_ index: Int) {
@@ -639,7 +655,7 @@ final class UnifiedFeedViewController: UIViewController {
         if abs(novelModel.horizontalLeadingInset - leadPad) > 0.5 { novelModel.horizontalLeadingInset = leadPad }
         if abs(novelModel.horizontalTrailingInset - trailPad) > 0.5 { novelModel.horizontalTrailingInset = trailPad }
         if novelModel.isWideLayout != wideNovel { novelModel.isWideLayout = wideNovel }
-        let sec = UIEdgeInsets(top: 2, left: leadPad, bottom: 6, right: trailPad)
+        let sec = UIEdgeInsets(top: 0, left: leadPad, bottom: 8, right: trailPad)
         if waterfallLayout.sectionInsets != sec || waterfallLayout.columnSpacing != spacing {
             waterfallLayout.columnSpacing = spacing
             waterfallLayout.rowSpacing = spacing

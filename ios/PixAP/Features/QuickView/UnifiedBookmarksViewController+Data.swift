@@ -922,7 +922,7 @@ extension UnifiedBookmarksViewController {
     // MARK: - Navigation Helpers
 
     func openNovel(novelId: Int, preloaded: PixivNovel?) {
-        PixAPNovelZoomPresenter.present(novelId: novelId, preloadedNovel: preloaded, from: self)
+        PixAPNovelZoomPresenter.present(novelId: novelId, preloadedNovel: preloaded, from: self, sourceGroup: "bookmarks_novel")
     }
 
     func openAuthor(user: PixivUser) {
@@ -932,29 +932,15 @@ extension UnifiedBookmarksViewController {
             userId: user.id, initialName: user.name, initialAvatarPath: p,
             initialAvatarUrl: u, initialFollowed: user.isFollowed
         )
-        let nav = UINavigationController(rootViewController: vc)
-        nav.setNavigationBarHidden(true, animated: false)
-        nav.modalPresentationStyle = .overFullScreen
-        nav.modalPresentationCapturesStatusBarAppearance = true
-        nav.enableSystemEdgeSwipeBack()
-        present(nav, animated: true)
+        PixAPProfileZoomPresenter.present(vc, userId: user.id, from: self)
     }
 
     func openNovelSeries(_ seriesId: Int) {
-        let vc = NovelSeriesViewController(seriesId: seriesId)
-        let nav = UINavigationController(rootViewController: vc)
-        nav.setNavigationBarHidden(true, animated: false)
-        nav.modalPresentationStyle = .fullScreen
-        nav.enableSystemEdgeSwipeBack()
-        present(nav, animated: true)
+        PixAPSeriesZoomPresenter.presentNovelSeries(seriesId: seriesId, from: self)
     }
 
     func openMangaSeries(seriesId: Int, title: String) {
-        let vc = NativeSeriesDetailViewController(seriesId: seriesId, initialTitle: title, initialWatchlisted: true)
-        let nav = UINavigationController(rootViewController: vc)
-        nav.modalPresentationStyle = .fullScreen
-        nav.enableSystemEdgeSwipeBack()
-        present(nav, animated: true)
+        PixAPSeriesZoomPresenter.presentMangaSeries(seriesId: seriesId, title: title, initialWatchlisted: true, from: self)
     }
 
     func toggleNovelBookmark(novel: PixivNovel, isPrivate: Bool) {

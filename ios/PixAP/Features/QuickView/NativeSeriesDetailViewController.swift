@@ -53,6 +53,10 @@ final class NativeSeriesDetailViewController: UIViewController,
         NotificationCenter.default.removeObserver(self)
     }
 
+    var isScrolledToTopForZoomDismiss: Bool {
+        !isViewLoaded || collectionView.contentOffset.y <= -collectionView.adjustedContentInset.top + 2
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .pixapGroupedBackground
@@ -64,7 +68,7 @@ final class NativeSeriesDetailViewController: UIViewController,
                 action: #selector(handleClose)
             )
         }
-        navigationController?.enableSystemEdgeSwipeBack()
+        navigationController?.enableSystemEdgeSwipeBack(allowModalRootEdgeDismiss: navigationController?.preferredTransition == nil)
         updateWatchlistButton()
 
         waterfall.delegate = self
@@ -141,7 +145,7 @@ final class NativeSeriesDetailViewController: UIViewController,
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        navigationController?.enableSystemEdgeSwipeBack()
+        navigationController?.enableSystemEdgeSwipeBack(allowModalRootEdgeDismiss: navigationController?.preferredTransition == nil)
         if pendingCoreRefetch {
             pendingCoreRefetch = false
             updateWatchlistButton()

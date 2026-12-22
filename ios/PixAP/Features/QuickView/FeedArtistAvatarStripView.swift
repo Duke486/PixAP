@@ -53,10 +53,18 @@ final class FeedArtistAvatarStripView: UIView, UICollectionViewDataSource, UICol
 
     func updateHorizontalInset(_ leading: CGFloat) {
         let pad = max(12, leading)
-        if abs(layout.sectionInset.left - pad) > 0.5 {
-            layout.sectionInset = UIEdgeInsets(top: 4, left: pad, bottom: 4, right: 14)
+        if abs(layout.sectionInset.left - pad) > 0.5 || abs(layout.sectionInset.top - 2) > 0.5 {
+            layout.sectionInset = UIEdgeInsets(top: 2, left: pad, bottom: 2, right: 14)
             layout.invalidateLayout()
         }
+    }
+
+    func sourceAvatarView(forUserId userId: Int) -> UIView? {
+        guard let idx = items.firstIndex(where: {
+            if case .artist(let a) = $0 { return a.userId == userId }
+            return false
+        }) else { return nil }
+        return collectionView.cellForItem(at: IndexPath(item: idx, section: 0))?.contentView
     }
 
     func configure(

@@ -2292,6 +2292,7 @@ struct NovelCardRowView: View {
     let novel: PixivNovel
     var allowAI: Bool = false
     var isLargeCover: Bool = false
+    var zoomSourceGroup: String = "default"
     let onTap: () -> Void
     let onTapAuthor: () -> Void
     let onTapSeries: (Int) -> Void
@@ -2357,6 +2358,7 @@ struct NovelCardRowView: View {
             novel: novel,
             coverMaskMode: coverMaskMode,
             isLargeCover: isLargeCover,
+            zoomSourceGroup: zoomSourceGroup,
             displayTitle: resolvedTitle,
             displaySeriesTitle: resolvedSeries,
             displayExcerpt: resolvedExcerpt,

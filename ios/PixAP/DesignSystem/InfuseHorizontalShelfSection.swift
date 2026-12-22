@@ -242,15 +242,9 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
     func cancelInFlightImageLoads() {
         headerTitleTranslationHandle?.cancel(); headerTitleTranslationHandle = nil
         headerSubtitleTranslationHandle?.cancel(); headerSubtitleTranslationHandle = nil
-        for cell in collectionView.visibleCells {
-            (cell as? ArtworkGridCell)?.cancelTranslation()
-            (cell as? InfuseNovelTileCell)?.cancelTranslation()
-        }
+        for cell in collectionView.visibleCells { (cell as? ArtworkGridCell)?.cancelTranslation(); (cell as? InfuseNovelTileCell)?.cancelTranslation() }
     }
-
-    func resetScrollPosition() {
-        collectionView.setContentOffset(CGPoint(x: -collectionView.adjustedContentInset.left, y: 0), animated: false)
-    }
+    func resetScrollPosition() { collectionView.setContentOffset(CGPoint(x: -collectionView.adjustedContentInset.left, y: 0), animated: false) }
 
     func prepareForReuse() {
         avatarGen += 1
@@ -275,6 +269,9 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
     }
 
     /// Returns the live transition media container for native `.zoom` 一镜到底 dismissal/presentation.
+    var avatarTransitionView: UIView { avatarView }
+    var headerTransitionView: UIView { headerContainer }
+
     func sourceImageView(forArtworkID id: Int) -> UIView? {
         guard let idx = items.firstIndex(where: { $0.artworkItem?.id == id }) else { return nil }
         return (collectionView.cellForItem(at: IndexPath(item: idx, section: 0)) as? ArtworkGridCell)?.transitionImageView

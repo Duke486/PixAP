@@ -245,17 +245,18 @@ final class NovelZoomSourceRegistry {
 
     private final class WeakViewBox {
         weak var view: UIView?
-        init(_ view: UIView) { self.view = view }
+        let group: String
+        init(_ view: UIView, group: String) { self.view = view; self.group = group }
     }
 
     private var anchors: [Int: [WeakViewBox]] = [:]
 
     private init() {}
 
-    func register(_ view: UIView, forNovelID id: Int) {
+    func register(_ view: UIView, forNovelID id: Int, group: String = "default") {
         guard id > 0 else { return }
         var list = (anchors[id] ?? []).filter { $0.view != nil && $0.view !== view }
-        list.append(WeakViewBox(view))
+        list.append(WeakViewBox(view, group: group))
         anchors[id] = list
     }
 
@@ -272,30 +273,40 @@ final class NovelZoomSourceRegistry {
     func validSourceView(
         forNovelID id: Int,
         in window: UIWindow,
-        preferredContainer: UIView? = nil
+        preferredContainer: UIView? = nil,
+        preferredGroup: String? = nil
     ) -> UIView? {
         guard var list = anchors[id] else { return nil }
         list.removeAll { $0.view == nil }
         anchors[id] = list.isEmpty ? nil : list
 
-        var fallback: UIView?
-        for box in list.reversed() {
-            guard let candidate = PixAPZoomTransitionValidator.validSourceView(box.view, in: window) else {
-                continue
+        func pick(matchingGroup targetGroup: String?) -> UIView? {
+            var fallback: UIView?
+            for box in list.reversed() {
+                if let targetGroup, box.group != targetGroup { continue }
+                guard let candidate = PixAPZoomTransitionValidator.validSourceView(box.view, in: window) else {
+                    continue
+                }
+                let frameInWindow = candidate.convert(candidate.bounds, to: window)
+                guard frameInWindow.intersects(window.bounds) else { continue }
+                if let container = preferredContainer, candidate.isDescendant(of: container) {
+                    return candidate
+                }
+                if fallback == nil { fallback = candidate }
             }
-            let frameInWindow = candidate.convert(candidate.bounds, to: window)
-            guard frameInWindow.intersects(window.bounds) else { continue }
-            if let container = preferredContainer, candidate.isDescendant(of: container) {
-                return candidate
-            }
-            if fallback == nil { fallback = candidate }
+            return fallback
         }
-        return fallback
+
+        if let preferredGroup, let exact = pick(matchingGroup: preferredGroup) {
+            return exact
+        }
+        return pick(matchingGroup: nil)
     }
 }
 
 private final class NovelZoomAnchorUIView: UIView {
     var registeredNovelID: Int = 0
+    var registeredGroup: String = "default"
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -306,10 +317,10 @@ private final class NovelZoomAnchorUIView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func bind(novelID: Int) {
-        guard registeredNovelID != novelID else {
+    func bind(novelID: Int, group: String) {
+        guard registeredNovelID != novelID || registeredGroup != group else {
             if window != nil && novelID > 0 {
-                NovelZoomSourceRegistry.shared.register(self, forNovelID: novelID)
+                NovelZoomSourceRegistry.shared.register(self, forNovelID: novelID, group: group)
             }
             return
         }
@@ -317,8 +328,9 @@ private final class NovelZoomAnchorUIView: UIView {
             NovelZoomSourceRegistry.shared.unregister(self, forNovelID: registeredNovelID)
         }
         registeredNovelID = novelID
+        registeredGroup = group
         if window != nil && novelID > 0 {
-            NovelZoomSourceRegistry.shared.register(self, forNovelID: novelID)
+            NovelZoomSourceRegistry.shared.register(self, forNovelID: novelID, group: group)
         }
     }
 
@@ -326,7 +338,7 @@ private final class NovelZoomAnchorUIView: UIView {
         super.didMoveToWindow()
         guard registeredNovelID > 0 else { return }
         if window != nil {
-            NovelZoomSourceRegistry.shared.register(self, forNovelID: registeredNovelID)
+            NovelZoomSourceRegistry.shared.register(self, forNovelID: registeredNovelID, group: registeredGroup)
         } else {
             NovelZoomSourceRegistry.shared.unregister(self, forNovelID: registeredNovelID)
         }
@@ -335,15 +347,16 @@ private final class NovelZoomAnchorUIView: UIView {
 
 private struct NovelZoomAnchorRepresentable: UIViewRepresentable {
     let novelID: Int
+    let group: String
 
     func makeUIView(context: Context) -> NovelZoomAnchorUIView {
         let view = NovelZoomAnchorUIView()
-        view.bind(novelID: novelID)
+        view.bind(novelID: novelID, group: group)
         return view
     }
 
     func updateUIView(_ uiView: NovelZoomAnchorUIView, context: Context) {
-        uiView.bind(novelID: novelID)
+        uiView.bind(novelID: novelID, group: group)
     }
 
     static func dismantleUIView(_ uiView: NovelZoomAnchorUIView, coordinator: ()) {
@@ -355,9 +368,14 @@ private struct NovelZoomAnchorRepresentable: UIViewRepresentable {
 }
 
 extension View {
-    /// Registers this SwiftUI novel card's bounds as a live `.zoom` 一镜到底 transition anchor.
-    func novelZoomSource(id: Int) -> some View {
-        background(NovelZoomAnchorRepresentable(novelID: id))
+    /// Registers this SwiftUI novel cover's bounds as a live `.zoom` 一镜到底 transition anchor.
+    func novelZoomSource(id: Int, group: String = "default") -> some View {
+        background(NovelZoomAnchorRepresentable(novelID: id, group: group))
+    }
+
+    /// Registers this SwiftUI author avatar's bounds as a live `.zoom` 一镜到底 anchor for `UserProfileViewController`.
+    func profileZoomSource(userId: Int) -> some View {
+        background(ProfileZoomAnchorRepresentable(userId: userId))
     }
 }
 
@@ -404,6 +422,7 @@ enum PixAPNovelZoomPresenter {
         allowAI: Bool = false,
         from presenter: UIViewController,
         preferNavigationPush: Bool = false,
+        sourceGroup: String? = nil,
         explicitSourceProvider: (() -> UIView?)? = nil
     ) {
         let now = ProcessInfo.processInfo.systemUptime
@@ -431,7 +450,8 @@ enum PixAPNovelZoomPresenter {
             return NovelZoomSourceRegistry.shared.validSourceView(
                 forNovelID: novelId,
                 in: win,
-                preferredContainer: presenter.viewIfLoaded
+                preferredContainer: presenter.viewIfLoaded,
+                preferredGroup: sourceGroup
             )
         }
         reader.zoomSourceProvider = resolveSource
@@ -517,5 +537,281 @@ extension NovelReaderViewController {
             gate, in: host, heroAlignment: .top,
             sourceViewProvider: { [weak self] in self?.zoomSourceProvider?() }
         )
+    }
+}
+
+// MARK: - Profile & Series `.zoom` 一镜到底 + Left/Right/Pull-Down Interactive Dismiss
+
+@MainActor
+final class ProfileZoomSourceRegistry {
+    static let shared = ProfileZoomSourceRegistry()
+    private final class Box { weak var view: UIView?; init(_ v: UIView) { view = v } }
+    private var anchors: [Int: [Box]] = [:]
+    private init() {}
+
+    func register(_ view: UIView, forUserId id: Int) {
+        guard id > 0 else { return }
+        var list = (anchors[id] ?? []).filter { $0.view != nil && $0.view !== view }
+        list.append(Box(view))
+        anchors[id] = list
+    }
+
+    func unregister(_ view: UIView, forUserId id: Int) {
+        guard var list = anchors[id] else { return }
+        list.removeAll { $0.view == nil || $0.view === view }
+        anchors[id] = list.isEmpty ? nil : list
+    }
+
+    func validSourceView(forUserId id: Int, in window: UIWindow, preferredContainer: UIView? = nil) -> UIView? {
+        guard var list = anchors[id] else { return nil }
+        list.removeAll { $0.view == nil }
+        anchors[id] = list.isEmpty ? nil : list
+        var fallback: UIView?
+        for box in list.reversed() {
+            guard let v = PixAPZoomTransitionValidator.validSourceView(box.view, in: window) else { continue }
+            guard v.convert(v.bounds, to: window).intersects(window.bounds) else { continue }
+            if let container = preferredContainer, v.isDescendant(of: container) { return v }
+            if fallback == nil { fallback = v }
+        }
+        return fallback
+    }
+}
+
+private final class ProfileZoomAnchorUIView: UIView {
+    var userId: Int = 0
+    override init(frame: CGRect) { super.init(frame: frame); backgroundColor = .clear; isUserInteractionEnabled = false }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+    func bind(userId id: Int) {
+        guard userId != id else { if window != nil && id > 0 { ProfileZoomSourceRegistry.shared.register(self, forUserId: id) }; return }
+        if userId > 0 { ProfileZoomSourceRegistry.shared.unregister(self, forUserId: userId) }
+        userId = id
+        if window != nil && id > 0 { ProfileZoomSourceRegistry.shared.register(self, forUserId: id) }
+    }
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard userId > 0 else { return }
+        if window != nil { ProfileZoomSourceRegistry.shared.register(self, forUserId: userId) }
+        else { ProfileZoomSourceRegistry.shared.unregister(self, forUserId: userId) }
+    }
+}
+
+private struct ProfileZoomAnchorRepresentable: UIViewRepresentable {
+    let userId: Int
+    func makeUIView(context: Context) -> ProfileZoomAnchorUIView { let v = ProfileZoomAnchorUIView(); v.bind(userId: userId); return v }
+    func updateUIView(_ uiView: ProfileZoomAnchorUIView, context: Context) { uiView.bind(userId: userId) }
+    static func dismantleUIView(_ uiView: ProfileZoomAnchorUIView, coordinator: ()) {
+        if uiView.userId > 0 { ProfileZoomSourceRegistry.shared.unregister(uiView, forUserId: uiView.userId); uiView.userId = 0 }
+    }
+}
+
+private enum PixAPModalZoomBridgeKey { nonisolated(unsafe) static var key: UInt8 = 0 }
+
+/// Reusable `.zoom` interactive dismiss bridge for modal `UINavigationController`s (Author Profiles,
+/// Manga Series, Novel Series): supports top-of-scroll pull-down, native left-edge, wide left-edge,
+/// and right-edge swipe-back matching `ArtworkPagerViewController`.
+// 用户决策：作者主页与追更系列详情页统一采用原生 `.zoom` 一镜到底转场，并支持与作品详情页一致的到顶下拉返回及左右边缘滑返。
+@MainActor
+final class PixAPInteractiveZoomModalBridge: NSObject, UIGestureRecognizerDelegate {
+    private weak var nav: UINavigationController?
+    private let isScrolledToTop: () -> Bool
+    private let sourceProvider: () -> UIView?
+    private let gate: PixAPZoomEdgeHotZoneGateGesture
+    private let driver = PixAPZoomEdgeDismissDriver()
+
+    private init(nav: UINavigationController, isScrolledToTop: @escaping () -> Bool, sourceProvider: @escaping () -> UIView?) {
+        self.nav = nav
+        self.isScrolledToTop = isScrolledToTop
+        self.sourceProvider = sourceProvider
+        self.gate = PixAPZoomEdgeHotZoneGateGesture()
+        super.init()
+        gate.addTarget(self, action: #selector(handleGate(_:)))
+        gate.delegate = self
+        gate.isLeftEdgeEnabled = { [weak self] in self?.canEdgeDismiss() == true }
+        gate.isRightEdgeEnabled = { [weak self] in
+            guard let self, self.canEdgeDismiss() else { return false }
+            return PixAPRuntime.shared.settings.artworkRightEdgeBack
+        }
+        gate.isLocationBlocked = { [weak nav] loc in
+            guard let nav else { return false }
+            return loc.y <= nav.view.safeAreaInsets.top + 56
+        }
+        nav.view.addGestureRecognizer(gate)
+    }
+
+    static func attach(
+        to nav: UINavigationController,
+        isScrolledToTop: @escaping () -> Bool,
+        sourceProvider: @escaping () -> UIView?
+    ) -> UIViewController.Transition.ZoomOptions {
+        let bridge = PixAPInteractiveZoomModalBridge(nav: nav, isScrolledToTop: isScrolledToTop, sourceProvider: sourceProvider)
+        objc_setAssociatedObject(nav, &PixAPModalZoomBridgeKey.key, bridge, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        let options = UIViewController.Transition.ZoomOptions()
+        options.interactiveDismissShouldBegin = { [weak bridge, weak nav] context in
+            guard let bridge, let nav, nav.viewControllers.count <= 1, nav.presentedViewController == nil else { return false }
+            let dx = context.velocity.dx, dy = context.velocity.dy
+            let absDx = abs(dx), absDy = abs(dy)
+            let nativeLeft = PixAPZoomEdgeHotZoneGateGesture.nativeSystemLeftEdgeWidth
+            if bridge.gate.activeEdge == .right || (dx < 0 && absDx >= absDy * 0.6) { return false }
+            let isNativeLeft = (bridge.gate.activeEdge == .left && bridge.gate.touchDownLocation.x <= nativeLeft) || context.location.x <= nativeLeft
+            if isNativeLeft && ((dx > 0 && dx >= absDy * 0.6) || (context.willBegin && dx >= 0 && absDy < 1)) { return true }
+            if bridge.gate.activeEdge == .left { return false }
+            guard context.willBegin else { return false }
+            return dy > 0 && dy >= absDx && bridge.isScrolledToTop()
+        }
+        return options
+    }
+
+    private func canEdgeDismiss() -> Bool {
+        guard let nav, nav.viewControllers.count <= 1, nav.presentedViewController == nil else { return false }
+        return true
+    }
+
+    @objc private func handleGate(_ gesture: PixAPZoomEdgeHotZoneGateGesture) {
+        guard let nav else { return }
+        driver.handleGate(gesture, in: nav, heroAlignment: .top, sourceViewProvider: sourceProvider)
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        gestureRecognizer === gate ? gate.evaluateTouch(touch) : true
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === gate, let v = nav?.view else { return true }
+        return gate.matchesInwardDirection(in: v)
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        gestureRecognizer === gate
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === gate, other !== gate, let nav, other.view?.isDescendant(of: nav.view) == true else { return false }
+        return other is UIPanGestureRecognizer
+    }
+}
+
+@MainActor
+enum PixAPProfileZoomPresenter {
+    private static var lastPresentUptime: TimeInterval = 0
+
+    static func present(
+        _ profileVC: UserProfileViewController,
+        userId: Int,
+        from presenter: UIViewController,
+        preferNavigationPush: Bool = false,
+        explicitSourceProvider: (() -> UIView?)? = nil
+    ) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastPresentUptime >= 0.35 else { return }
+        if !preferNavigationPush {
+            guard presenter.presentedViewController == nil, !presenter.isBeingDismissed, presenter.transitionCoordinator == nil else { return }
+        }
+        lastPresentUptime = now
+
+        let resolveSource: () -> UIView? = { [weak presenter] in
+            guard let presenter, let win = presenter.viewIfLoaded?.window else { return nil }
+            if let explicit = explicitSourceProvider?(),
+               let valid = PixAPZoomTransitionValidator.validSourceView(explicit, in: win),
+               valid.convert(valid.bounds, to: win).intersects(win.bounds) {
+                return valid
+            }
+            return ProfileZoomSourceRegistry.shared.validSourceView(
+                forUserId: userId, in: win, preferredContainer: presenter.viewIfLoaded
+            )
+        }
+
+        if preferNavigationPush, let nav = presenter.navigationController {
+            let options = UIViewController.Transition.ZoomOptions()
+            options.interactiveDismissShouldBegin = { [weak profileVC] ctx in
+                guard ctx.willBegin, let profileVC else { return false }
+                let dx = ctx.velocity.dx, dy = ctx.velocity.dy
+                if ctx.location.x <= 44 && dx > 0 && dx >= abs(dy) * 0.6 { return true }
+                return dy > 0 && dy >= abs(dx) && profileVC.isScrolledToTopForZoomDismiss
+            }
+            profileVC.preferredTransition = .zoom(options: options) { _ in resolveSource() }
+            nav.enableSystemEdgeSwipeBack()
+            nav.pushViewController(profileVC, animated: true)
+            return
+        }
+
+        let nav = UINavigationController(rootViewController: profileVC)
+        nav.setNavigationBarHidden(true, animated: false)
+        nav.modalPresentationStyle = .fullScreen
+        nav.modalPresentationCapturesStatusBarAppearance = true
+        nav.enableSystemEdgeSwipeBack(allowModalRootEdgeDismiss: false)
+        let options = PixAPInteractiveZoomModalBridge.attach(
+            to: nav,
+            isScrolledToTop: { [weak profileVC] in profileVC?.isScrolledToTopForZoomDismiss ?? true },
+            sourceProvider: resolveSource
+        )
+        nav.preferredTransition = .zoom(options: options) { _ in resolveSource() }
+        presenter.present(nav, animated: true)
+    }
+}
+
+@MainActor
+enum PixAPSeriesZoomPresenter {
+    private static var lastPresentUptime: TimeInterval = 0
+
+    static func presentMangaSeries(
+        seriesId: Int,
+        title: String,
+        initialWatchlisted: Bool? = nil,
+        from presenter: UIViewController,
+        sourceViewProvider: (() -> UIView?)? = nil
+    ) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastPresentUptime >= 0.35,
+              presenter.presentedViewController == nil, !presenter.isBeingDismissed, presenter.transitionCoordinator == nil else { return }
+        lastPresentUptime = now
+
+        let vc = NativeSeriesDetailViewController(seriesId: seriesId, initialTitle: title, initialWatchlisted: initialWatchlisted)
+        let nav = UINavigationController(rootViewController: vc)
+        nav.modalPresentationStyle = .fullScreen
+        nav.enableSystemEdgeSwipeBack(allowModalRootEdgeDismiss: false)
+        let resolveSource: () -> UIView? = { [weak presenter] in
+            guard let presenter, let win = presenter.viewIfLoaded?.window, let v = sourceViewProvider?() else { return nil }
+            guard let valid = PixAPZoomTransitionValidator.validSourceView(v, in: win),
+                  valid.convert(valid.bounds, to: win).intersects(win.bounds) else { return nil }
+            return valid
+        }
+        let options = PixAPInteractiveZoomModalBridge.attach(
+            to: nav,
+            isScrolledToTop: { [weak vc] in vc?.isScrolledToTopForZoomDismiss ?? true },
+            sourceProvider: resolveSource
+        )
+        nav.preferredTransition = .zoom(options: options) { _ in resolveSource() }
+        presenter.present(nav, animated: true)
+    }
+
+    static func presentNovelSeries(
+        seriesId: Int,
+        allowAI: Bool = false,
+        from presenter: UIViewController,
+        sourceViewProvider: (() -> UIView?)? = nil
+    ) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastPresentUptime >= 0.35,
+              presenter.presentedViewController == nil, !presenter.isBeingDismissed, presenter.transitionCoordinator == nil else { return }
+        lastPresentUptime = now
+
+        let vc = NovelSeriesViewController(seriesId: seriesId, allowAI: allowAI)
+        let nav = UINavigationController(rootViewController: vc)
+        nav.setNavigationBarHidden(true, animated: false)
+        nav.modalPresentationStyle = .fullScreen
+        nav.enableSystemEdgeSwipeBack(allowModalRootEdgeDismiss: false)
+        let resolveSource: () -> UIView? = { [weak presenter] in
+            guard let presenter, let win = presenter.viewIfLoaded?.window, let v = sourceViewProvider?() else { return nil }
+            guard let valid = PixAPZoomTransitionValidator.validSourceView(v, in: win),
+                  valid.convert(valid.bounds, to: win).intersects(win.bounds) else { return nil }
+            return valid
+        }
+        let options = PixAPInteractiveZoomModalBridge.attach(
+            to: nav,
+            isScrolledToTop: { [weak vc] in vc?.isScrolledToTopForZoomDismiss ?? true },
+            sourceProvider: resolveSource
+        )
+        nav.preferredTransition = .zoom(options: options) { _ in resolveSource() }
+        presenter.present(nav, animated: true)
     }
 }

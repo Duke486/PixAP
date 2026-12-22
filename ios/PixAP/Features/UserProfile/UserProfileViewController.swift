@@ -390,13 +390,13 @@ final class UserProfileViewController: UIViewController,
         collectionView.reloadData()
     }
 
+    var isScrolledToTopForZoomDismiss: Bool { !isViewLoaded || collectionView.contentOffset.y <= -collectionView.adjustedContentInset.top + 2 }
+
     private func configureEdgeSwipeBack() {
         if let nav = navigationController {
             nav.setNavigationBarHidden(true, animated: false)
-            nav.enableSystemEdgeSwipeBack()
-        } else {
-            enableModalEdgeSwipeBack()
-        }
+            nav.enableSystemEdgeSwipeBack(allowModalRootEdgeDismiss: nav.preferredTransition == nil && preferredTransition == nil)
+        } else if preferredTransition == nil { enableModalEdgeSwipeBack() }
     }
 
     private func buildCollectionView() {

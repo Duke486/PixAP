@@ -89,6 +89,7 @@ struct MeHeroCardAndTilesView: View {
                 model.openProfile()
             } label: {
                 avatarView
+                    .profileZoomSource(userId: Int(account.userId) ?? 0)
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("settings-more-profile")
@@ -141,7 +142,8 @@ struct MeHeroCardAndTilesView: View {
                 } label: {
                     HStack(spacing: 3) {
                         let label = model.l10n("me_my_following", fallback: "我的关注")
-                        let count = (model.followingCountUserId == account.userId) ? model.followingCount : nil
+                        let count: Int? = (model.followingCountUserId == account.userId ? model.followingCount : nil)
+                            ?? model.cachedFollowingCount(forUserId: account.userId)
                         Text(count.map { "\(label) · \($0)" } ?? label)
                             .font(.system(size: 13, weight: .semibold).monospacedDigit())
                             .foregroundStyle(Color.accentColor)
@@ -287,8 +289,8 @@ struct MeHeroCardAndTilesView: View {
             return
         }
         if model.followingCountUserId != uidStr {
-            model.followingCount = nil
             model.followingCountUserId = uidStr
+            model.followingCount = model.cachedFollowingCount(forUserId: uidStr)
         }
         let rt = PixAPRuntime.shared
         let expectedScope = rt.auth.activeScopeSnapshot
@@ -300,8 +302,7 @@ struct MeHeroCardAndTilesView: View {
             }
             await MainActor.run {
                 guard self.model.account?.userId == uidStr else { return }
-                self.model.followingCountUserId = uidStr
-                self.model.followingCount = detail.profile.totalFollowUsers
+                self.model.storeFollowingCount(detail.profile.totalFollowUsers, forUserId: uidStr)
             }
         }
     }

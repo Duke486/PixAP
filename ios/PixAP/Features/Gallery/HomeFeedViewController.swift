@@ -1078,10 +1078,7 @@ final class HomeFeedViewController: UIViewController,
             cell.onSelectUser = { [weak self] user in
                 guard let self else { return }
                 let profileVC = UserProfileViewController(userId: user.id, initialName: user.name, initialAvatarPath: user.avatarPath, initialAvatarUrl: user.avatarUrl)
-                let nav = UINavigationController(rootViewController: profileVC)
-                nav.setNavigationBarHidden(true, animated: false); nav.modalPresentationStyle = .overFullScreen
-                nav.modalPresentationCapturesStatusBarAppearance = true; nav.enableSystemEdgeSwipeBack()
-                self.present(nav, animated: true)
+                PixAPProfileZoomPresenter.present(profileVC, userId: user.id, from: self)
             }
             return cell
         }

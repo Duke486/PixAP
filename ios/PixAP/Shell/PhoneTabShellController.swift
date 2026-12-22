@@ -276,12 +276,7 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
                     initialAvatarUrl: avatarUrl,
                     initialFollowed: isFollowed
                 )
-                let nav = UINavigationController(rootViewController: profileVC)
-                nav.setNavigationBarHidden(true, animated: false)
-                nav.modalPresentationStyle = .overFullScreen
-                nav.modalPresentationCapturesStatusBarAppearance = true
-                nav.enableSystemEdgeSwipeBack()
-                presenter.present(nav, animated: true)
+                PixAPProfileZoomPresenter.present(profileVC, userId: userId, from: presenter)
             }
 
         case .artwork(let artworkId, let title, let authorName, let authorId):

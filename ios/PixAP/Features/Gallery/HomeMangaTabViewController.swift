@@ -53,9 +53,9 @@ final class HomeMangaTabViewController: UIViewController,
     private var mode: FeedMode = .recommended
     private var artworks: [ArtworkCardItem] = []
     private var continueRecords: [ContinueShelfRecord] = []
+    private var hasLoadedContinueSession = false
     private var activeZoomOrigin: ZoomOrigin = .waterfall
     private var activeZoomInitialArtworkID: Int?
-    private weak var activeContinueZoomSourceView: UIView?
     private var nextURL: String?
     private var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
     private var isLoading = false
@@ -277,7 +277,8 @@ final class HomeMangaTabViewController: UIViewController,
     func refreshForAccountChange() {
         guard isViewLoaded else { return }
         tabCache.clear()
-        reloadContinueReading()
+        hasLoadedContinueSession = false
+        reloadContinueReading(preserveSessionOrder: false)
         fetchFeed(reset: true)
     }
 
@@ -308,7 +309,8 @@ final class HomeMangaTabViewController: UIViewController,
         }
     }
 
-    private func reloadContinueReading() {
+    // 用户决策：漫画继续阅读卡片顺序在当前页面存续期间保持稳定不瞬移；仅在首次加载、下拉刷新或切号时按最新重排，返回页面时原地刷新进度。
+    private func reloadContinueReading(preserveSessionOrder: Bool = false) {
         let scope = PixAPRuntime.shared.auth.activeScopeSnapshot
         let raw = PixAPRuntime.shared.mangaContinueReadingStore.recentEntries(for: scope, limit: 12)
         let core = NativeCoreService.shared
@@ -346,9 +348,18 @@ final class HomeMangaTabViewController: UIViewController,
             guard let entry = entryByID[card.id] else { return nil }
             return ContinueShelfRecord(entry: entry, card: card)
         }
-        if fresh != continueRecords {
-            continueRecords = fresh
-            if isViewLoaded {
+        let resolved: [ContinueShelfRecord]
+        if preserveSessionOrder && hasLoadedContinueSession {
+            // Preserve exact session order & membership while the page lives so zooming back never jumps to a shifted slot.
+            let freshByID = Dictionary(uniqueKeysWithValues: fresh.map { ($0.entry.illustId, $0) })
+            resolved = continueRecords.compactMap { freshByID[$0.entry.illustId] }
+        } else {
+            hasLoadedContinueSession = true
+            resolved = fresh
+        }
+        if resolved != continueRecords {
+            continueRecords = resolved
+            if isViewLoaded && presentedViewController == nil {
                 waterfall.invalidateLayout()
                 collectionView.reloadData()
             }
@@ -357,11 +368,12 @@ final class HomeMangaTabViewController: UIViewController,
 
     @objc private func handleContinueReadingChanged() {
         guard isViewLoaded else { return }
-        reloadContinueReading()
+        reloadContinueReading(preserveSessionOrder: true)
     }
 
     @objc private func handleRefresh() {
-        reloadContinueReading()
+        hasLoadedContinueSession = false
+        reloadContinueReading(preserveSessionOrder: false)
         fetchFeed(reset: true)
     }
 
@@ -583,12 +595,11 @@ final class HomeMangaTabViewController: UIViewController,
                     pureImageMode: config.pureImageMode,
                     hasMore: false
                 )
-                cell.shelfView.onSelectArtwork = { [weak self, weak cell] art, _ in
+                cell.shelfView.onSelectArtwork = { [weak self] art, _ in
                     guard let self else { return }
                     let savedPage = self.continueRecords.first(where: { $0.entry.illustId == art.id })?.entry.pageIndex ?? 0
                     self.activeZoomOrigin = .continueReading
                     self.activeZoomInitialArtworkID = art.id
-                    self.activeContinueZoomSourceView = cell?.shelfView.sourceImageView(forArtworkID: art.id)
                     let pager = ArtworkPagerViewController(
                         items: [art], initialIndex: 0,
                         nsfwMode: self.config.effectiveNsfwMode, zoomSource: self,
@@ -636,7 +647,6 @@ final class HomeMangaTabViewController: UIViewController,
         let selected = artworks[indexPath.item]
         activeZoomOrigin = .waterfall
         activeZoomInitialArtworkID = selected.id
-        activeContinueZoomSourceView = nil
         let pager = ArtworkPagerViewController(
             items: artworks, initialIndex: indexPath.item,
             nsfwMode: config.effectiveNsfwMode, zoomSource: self
@@ -716,10 +726,6 @@ final class HomeMangaTabViewController: UIViewController,
             return nil
         }
         func findInContinueShelf() -> UIView? {
-            if id == activeZoomInitialArtworkID,
-               let direct = PixAPZoomTransitionValidator.validSourceView(activeContinueZoomSourceView, in: win) {
-                return direct
-            }
             for cell in collectionView.visibleCells {
                 if let shelfCell = cell as? InfuseHorizontalShelfCollectionCell,
                    let target = PixAPZoomTransitionValidator.validSourceView(
@@ -734,9 +740,9 @@ final class HomeMangaTabViewController: UIViewController,
 
         switch activeZoomOrigin {
         case .continueReading:
-            return findInContinueShelf() ?? findInWaterfall()
+            return findInContinueShelf()
         case .waterfall:
-            return findInWaterfall() ?? findInContinueShelf()
+            return findInWaterfall()
         }
     }
 

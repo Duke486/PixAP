@@ -2646,18 +2646,17 @@ final class SearchResultViewController: UIViewController,
     }
 
     func openArtistProfile(_ artist: UserPreviewItem) {
+        let artistId = artist.id
         let profileVC = UserProfileViewController(
-            userId: artist.id,
+            userId: artistId,
             initialName: artist.name,
             initialAvatarPath: artist.avatarPath,
             initialAvatarUrl: artist.avatarUrl
         )
-        let nav = UINavigationController(rootViewController: profileVC)
-        nav.setNavigationBarHidden(true, animated: false)
-        nav.modalPresentationStyle = .overFullScreen
-        nav.modalPresentationCapturesStatusBarAppearance = true
-        nav.enableSystemEdgeSwipeBack()
-        present(nav, animated: true)
+        PixAPProfileZoomPresenter.present(profileVC, userId: artistId, from: self) { [weak self] in
+            guard let self, let idx = self.artists.firstIndex(where: { $0.id == artistId }) else { return nil }
+            return self.artistCollectionView.cellForItem(at: IndexPath(item: idx, section: 0))?.contentView
+        }
     }
 
     #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)

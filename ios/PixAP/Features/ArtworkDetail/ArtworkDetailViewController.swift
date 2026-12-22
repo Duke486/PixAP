@@ -2664,12 +2664,9 @@ final class ArtworkDetailViewController: UIViewController,
             initialAvatarUrl: detail.authorAvatarUrl,
             initialFollowed: detail.isFollowed
         )
-        let nav = UINavigationController(rootViewController: profileVC)
-        nav.setNavigationBarHidden(true, animated: false)
-        nav.enableSystemEdgeSwipeBack()
-        nav.modalPresentationStyle = .overFullScreen
-        nav.modalPresentationCapturesStatusBarAppearance = true
-        present(nav, animated: true)
+        PixAPProfileZoomPresenter.present(profileVC, userId: detail.authorId, from: self) { [weak self] in
+            self?.authorAvatar
+        }
     }
 
     @objc private func handleToggleFollow() {

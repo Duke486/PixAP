@@ -325,7 +325,7 @@ struct RankingNovelListHostView: View {
                         LazyVGrid(columns: gridCols, spacing: isWide ? 12 : 10) {
                             ForEach(model.novels, id: \.id) { novel in
                                 NovelCardRowView(
-                                    novel: novel, allowAI: true, isLargeCover: isWide,
+                                    novel: novel, allowAI: true, isLargeCover: isWide, zoomSourceGroup: "ranking_novel",
                                     onTap: { onTapNovel(novel) },
                                     onTapAuthor: { onTapAuthor(novel) },
                                     onTapSeries: onTapSeries,

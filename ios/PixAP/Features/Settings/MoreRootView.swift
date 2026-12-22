@@ -192,6 +192,25 @@ final class MoreSettingsModel: ObservableObject {
 
     private var avatarRefreshTask: Task<Void, Never>?
 
+    private static let followingCountCachePrefix = "pixap.me_following_count."
+
+    func cachedFollowingCount(forUserId userId: String) -> Int? {
+        let s = runtime.auth.activeScopeSnapshot
+        let key = "\(Self.followingCountCachePrefix)\(s.isDemoMode ? "demo" : "live").\(userId)"
+        guard UserDefaults.standard.object(forKey: key) != nil else { return nil }
+        return UserDefaults.standard.integer(forKey: key)
+    }
+
+    func storeFollowingCount(_ count: Int, forUserId userId: String) {
+        let s = runtime.auth.activeScopeSnapshot
+        let key = "\(Self.followingCountCachePrefix)\(s.isDemoMode ? "demo" : "live").\(userId)"
+        UserDefaults.standard.set(count, forKey: key)
+        if account?.userId == userId {
+            followingCountUserId = userId
+            if followingCount != count { followingCount = count }
+        }
+    }
+
     func reload() {
         settingsRevision &+= 1
         avatarRefreshTask?.cancel()
@@ -200,11 +219,18 @@ final class MoreSettingsModel: ObservableObject {
             let activeAccount = await self.runtime.auth.activeAccount()
             guard !Task.isCancelled else { return }
             self.account = activeAccount
-            if let activeAccount,
-               let cachedPath = AccountAvatarLoader.cachedAvatarPathSync(for: activeAccount) {
-                self.avatar = cachedPath
-            } else if activeAccount == nil {
+            if let activeAccount {
+                if self.followingCountUserId != activeAccount.userId {
+                    self.followingCountUserId = activeAccount.userId
+                    self.followingCount = self.cachedFollowingCount(forUserId: activeAccount.userId)
+                }
+                if let cachedPath = AccountAvatarLoader.cachedAvatarPathSync(for: activeAccount) {
+                    self.avatar = cachedPath
+                }
+            } else {
                 self.avatar = nil
+                self.followingCount = nil
+                self.followingCountUserId = nil
             }
             self.settingsRevision &+= 1
 

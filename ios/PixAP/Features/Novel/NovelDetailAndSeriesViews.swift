@@ -259,6 +259,7 @@ struct NovelBookDetailSurfaceView<TagsContent: View, SeriesNavContent: View>: Vi
                     NovelAsyncImageView(source: novel.user.profileImageUrls.medium, contentMode: .fill)
                         .frame(width: 24, height: 24)
                         .clipShape(Circle())
+                        .profileZoomSource(userId: novel.user.id)
                     Text(novel.user.name)
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.primary)
@@ -662,6 +663,7 @@ final class NovelSeriesViewController: UIViewController {
     private let seriesId: Int
     private let allowAI: Bool
     private let refreshCoordinator = NovelSeriesRefreshCoordinator()
+    var isScrolledToTopForZoomDismiss = true
 
     init(seriesId: Int, allowAI: Bool = false) {
         self.seriesId = seriesId
@@ -677,7 +679,7 @@ final class NovelSeriesViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .pixapGroupedBackground
-        navigationController?.enableSystemEdgeSwipeBack()
+        navigationController?.enableSystemEdgeSwipeBack(allowModalRootEdgeDismiss: navigationController?.preferredTransition == nil)
 
         let root = NovelSeriesRootView(
             seriesId: seriesId,
@@ -688,17 +690,12 @@ final class NovelSeriesViewController: UIViewController {
                 if let nav = self.navigationController, nav.viewControllers.count > 1 {
                     nav.popViewController(animated: true)
                 } else {
-                    self.dismiss(animated: true)
+                    (self.navigationController ?? self).dismiss(animated: true)
                 }
             },
             onOpenAuthor: { [weak self] uid in
                 guard let self else { return }
-                let nav = UINavigationController(rootViewController: UserProfileViewController(userId: uid))
-                nav.setNavigationBarHidden(true, animated: false)
-                nav.modalPresentationStyle = .overFullScreen
-                nav.modalPresentationCapturesStatusBarAppearance = true
-                nav.enableSystemEdgeSwipeBack()
-                self.present(nav, animated: true)
+                PixAPProfileZoomPresenter.present(UserProfileViewController(userId: uid), userId: uid, from: self)
             },
             onOpenNovel: { [weak self] novel, startInReader in
                 guard let self else { return }
@@ -720,6 +717,9 @@ final class NovelSeriesViewController: UIViewController {
                     pop.sourceRect = CGRect(x: self.view.bounds.midX, y: 72, width: 1, height: 1)
                 }
                 self.present(av, animated: true)
+            },
+            onScrollTopChanged: { [weak self] atTop in
+                self?.isScrolledToTopForZoomDismiss = atTop
             }
         )
         let host = UIHostingController(rootView: root)

@@ -342,6 +342,7 @@ struct NovelEditorialCardContent: View {
     let novel: PixivNovel
     let coverMaskMode: String
     var isLargeCover: Bool = false
+    var zoomSourceGroup: String = "default"
     let displayTitle: String
     let displaySeriesTitle: String?
     let displayExcerpt: String
@@ -373,7 +374,7 @@ struct NovelEditorialCardContent: View {
                 showBadges: true,
                 showShadow: true
             )
-            .novelZoomSource(id: novel.id)
+            .novelZoomSource(id: novel.id, group: zoomSourceGroup)
 
             VStack(alignment: .leading, spacing: 5) {
                 // 1) Character-like inline bubbleless 文A toggle (no background, line 2 starts flush-left at x=0) + Heart
@@ -450,6 +451,7 @@ struct NovelEditorialCardContent: View {
                             NovelAsyncImageView(source: novel.user.profileImageUrls.medium, contentMode: .fill)
                                 .frame(width: 17, height: 17)
                                 .clipShape(Circle())
+                                .profileZoomSource(userId: novel.user.id)
                             Text(novel.user.name)
                                 .font(.system(size: 12.5, weight: .medium))
                                 .foregroundStyle(.secondary)

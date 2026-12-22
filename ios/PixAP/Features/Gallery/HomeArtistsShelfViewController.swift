@@ -494,8 +494,8 @@ final class HomeArtistsShelfViewController: UIViewController,
             isLoadingMore: row.isLoadingMoreWorks,
             maxItems: InfuseHorizontalShelfView.defaultMaxItems
         )
-        cell.shelfView.onTapHeader = { [weak self] in
-            self?.openUserProfile(row: row)
+        cell.shelfView.onTapHeader = { [weak self, weak cell] in
+            self?.openUserProfile(row: row, sourceViewProvider: { cell?.shelfView.avatarTransitionView })
         }
         cell.shelfView.onTapAction = { [weak self] in
             self?.toggleFollow(userId: row.userId, isPrivate: false)
@@ -517,7 +517,7 @@ final class HomeArtistsShelfViewController: UIViewController,
         }
     }
 
-    private func openUserProfile(row: ArtistShelfRow) {
+    private func openUserProfile(row: ArtistShelfRow, sourceViewProvider: (() -> UIView?)? = nil) {
         let profileVC = UserProfileViewController(
             userId: row.userId,
             initialName: row.name,
@@ -525,12 +525,7 @@ final class HomeArtistsShelfViewController: UIViewController,
             initialAvatarUrl: row.avatarURL,
             initialFollowed: row.isFollowed
         )
-        let nav = UINavigationController(rootViewController: profileVC)
-        nav.setNavigationBarHidden(true, animated: false)
-        nav.modalPresentationStyle = .overFullScreen
-        nav.modalPresentationCapturesStatusBarAppearance = true
-        nav.enableSystemEdgeSwipeBack()
-        present(nav, animated: true)
+        PixAPProfileZoomPresenter.present(profileVC, userId: row.userId, from: self, explicitSourceProvider: sourceViewProvider)
     }
 
     private func presentArtwork(userId: Int, initialIndex: Int) {

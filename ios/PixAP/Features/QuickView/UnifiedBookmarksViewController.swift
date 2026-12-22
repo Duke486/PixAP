@@ -744,7 +744,7 @@ struct UnifiedBookmarksNovelView: View {
                             LazyVGrid(columns: gridCols, spacing: isWide ? 12 : 10) {
                                 ForEach(model.markedNovels, id: \.novel.id) { item in
                                     NovelCardRowView(
-                                        novel: item.novel, allowAI: true, isLargeCover: isWide,
+                                        novel: item.novel, allowAI: true, isLargeCover: isWide, zoomSourceGroup: "bookmarks_novel",
                                         onTap: { onTapMarker(item) },
                                         onTapAuthor: { onTapAuthor(item.novel.user) },
                                         onTapSeries: onTapSeries,
@@ -776,7 +776,7 @@ struct UnifiedBookmarksNovelView: View {
                             LazyVGrid(columns: gridCols, spacing: isWide ? 12 : 10) {
                                 ForEach(model.novels, id: \.id) { novel in
                                     NovelCardRowView(
-                                        novel: novel, allowAI: true, isLargeCover: isWide,
+                                        novel: novel, allowAI: true, isLargeCover: isWide, zoomSourceGroup: "bookmarks_novel",
                                         onTap: { onTapNovel(novel) },
                                         onTapAuthor: { onTapAuthor(novel.user) },
                                         onTapSeries: onTapSeries,

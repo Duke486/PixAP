@@ -388,7 +388,8 @@ final class RankingContainerViewController: UIViewController,
                     novelId: novel.id,
                     preloadedNovel: novel,
                     allowAI: true,
-                    from: self
+                    from: self,
+                    sourceGroup: "ranking_novel"
                 )
             },
             onTapAuthor: { [weak self] novel in
@@ -398,21 +399,11 @@ final class RankingContainerViewController: UIViewController,
                     userId: novel.user.id, initialName: novel.user.name,
                     initialAvatarPath: p, initialAvatarUrl: u, initialFollowed: novel.user.isFollowed
                 )
-                let nav = UINavigationController(rootViewController: profile)
-                nav.setNavigationBarHidden(true, animated: false)
-                nav.modalPresentationStyle = .overFullScreen
-                nav.modalPresentationCapturesStatusBarAppearance = true
-                nav.enableSystemEdgeSwipeBack()
-                self.present(nav, animated: true)
+                PixAPProfileZoomPresenter.present(profile, userId: novel.user.id, from: self)
             },
             onTapSeries: { [weak self] seriesId in
                 guard let self, seriesId > 0 else { return }
-                let vc = NovelSeriesViewController(seriesId: seriesId)
-                let nav = UINavigationController(rootViewController: vc)
-                nav.setNavigationBarHidden(true, animated: false)
-                nav.modalPresentationStyle = .fullScreen
-                nav.enableSystemEdgeSwipeBack()
-                self.present(nav, animated: true)
+                PixAPSeriesZoomPresenter.presentNovelSeries(seriesId: seriesId, allowAI: true, from: self)
             },
             onToggleBookmark: { [weak self] novel, isPrivate in
                 self?.toggleNovelBookmark(novel: novel, isPrivate: isPrivate)

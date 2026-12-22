@@ -416,8 +416,10 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                 self.fetchNovelFeed(reset: true)
             }
         }
-        strip.onOpenArtistProfile = { [weak self] artist in
-            self?.openAuthorProfile(userId: artist.userId, name: artist.name, avatarRef: artist.avatarURL)
+        strip.onOpenArtistProfile = { [weak self, weak strip] artist in
+            self?.openAuthorProfile(userId: artist.userId, name: artist.name, avatarRef: artist.avatarURL) {
+                strip?.sourceAvatarView(forUserId: artist.userId)
+            }
         }
         strip.onTapAllFollowing = { [weak self] in
             self?.openAllFollowing()
@@ -441,42 +443,30 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
         }
     }
 
-    func openAuthor(user: PixivUser) {
-        openAuthorProfile(userId: user.id, name: user.name, avatarRef: user.profileImageUrls.medium)
+    func openAuthor(user: PixivUser, sourceProvider: (() -> UIView?)? = nil) {
+        openAuthorProfile(userId: user.id, name: user.name, avatarRef: user.profileImageUrls.medium, sourceProvider: sourceProvider)
     }
 
-    private func openAuthorProfile(userId: Int, name: String, avatarRef: String?) {
+    private func openAuthorProfile(userId: Int, name: String, avatarRef: String?, sourceProvider: (() -> UIView?)? = nil) {
         guard userId > 0 else { return }
         let (p, u) = NativeCoreService.shared.resolveLocalOrRemote(avatarRef)
         let vc = UserProfileViewController(userId: userId, initialName: name, initialAvatarPath: p, initialAvatarUrl: u, initialFollowed: true)
-        let nav = UINavigationController(rootViewController: vc)
-        nav.setNavigationBarHidden(true, animated: false)
-        nav.modalPresentationStyle = .overFullScreen
-        nav.modalPresentationCapturesStatusBarAppearance = true
-        nav.enableSystemEdgeSwipeBack()
-        present(nav, animated: true)
+        PixAPProfileZoomPresenter.present(vc, userId: userId, from: self, explicitSourceProvider: sourceProvider)
     }
 
     func openNovel(_ novel: PixivNovel) {
-        PixAPNovelZoomPresenter.present(novelId: novel.id, preloadedNovel: novel, from: self)
+        PixAPNovelZoomPresenter.present(novelId: novel.id, preloadedNovel: novel, from: self, sourceGroup: "feed_novel")
     }
 
-    func openNovelSeries(_ seriesId: Int) {
+    func openNovelSeries(_ seriesId: Int, sourceProvider: (() -> UIView?)? = nil) {
         guard seriesId > 0 else { return }
-        let vc = NovelSeriesViewController(seriesId: seriesId)
-        let nav = UINavigationController(rootViewController: vc)
-        nav.setNavigationBarHidden(true, animated: false)
-        nav.modalPresentationStyle = .fullScreen
-        nav.enableSystemEdgeSwipeBack()
-        present(nav, animated: true)
+        PixAPSeriesZoomPresenter.presentNovelSeries(seriesId: seriesId, from: self, sourceViewProvider: sourceProvider)
     }
 
-    private func openMangaSeries(seriesId: Int, title: String) {
-        let vc = NativeSeriesDetailViewController(seriesId: seriesId, initialTitle: title, initialWatchlisted: true)
-        let nav = UINavigationController(rootViewController: vc)
-        nav.modalPresentationStyle = .fullScreen
-        nav.enableSystemEdgeSwipeBack()
-        present(nav, animated: true)
+    private func openMangaSeries(seriesId: Int, title: String, sourceProvider: (() -> UIView?)? = nil) {
+        PixAPSeriesZoomPresenter.presentMangaSeries(
+            seriesId: seriesId, title: title, initialWatchlisted: true, from: self, sourceViewProvider: sourceProvider
+        )
     }
 
     func updateEmptyState() {
@@ -649,8 +639,12 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                     hideCardAuthorName: true,
                     hasMore: episodes.isEmpty, isLoadingMore: loading
                 )
-                cell.shelfView.onTapHeader = { [weak self] in self?.openMangaSeries(seriesId: series.id, title: series.title) }
-                cell.shelfView.onTapAvatar = { [weak self] in self?.openAuthor(user: series.user) }
+                cell.shelfView.onTapHeader = { [weak self, weak cell] in
+                    self?.openMangaSeries(seriesId: series.id, title: series.title) { cell?.shelfView.headerTransitionView }
+                }
+                cell.shelfView.onTapAvatar = { [weak self, weak cell] in
+                    self?.openAuthor(user: series.user) { cell?.shelfView.avatarTransitionView }
+                }
                 cell.shelfView.onToggleArtworkBookmark = { [weak self] art in
                     self?.toggleWatchlistArtworkBookmark(id: art.id)
                 }
@@ -688,9 +682,13 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                     hideCardAuthorName: true,
                     hasMore: episodes.isEmpty, isLoadingMore: loading
                 )
-                cell.shelfView.onTapHeader = { [weak self] in self?.openNovelSeries(series.id) }
+                cell.shelfView.onTapHeader = { [weak self, weak cell] in
+                    self?.openNovelSeries(series.id) { cell?.shelfView.headerTransitionView }
+                }
                 if let user = series.user {
-                    cell.shelfView.onTapAvatar = { [weak self] in self?.openAuthor(user: user) }
+                    cell.shelfView.onTapAvatar = { [weak self, weak cell] in
+                        self?.openAuthor(user: user) { cell?.shelfView.avatarTransitionView }
+                    }
                 }
                 cell.shelfView.onSelectNovel = { [weak self] card, _ in
                     guard let self else { return }
@@ -711,7 +709,7 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
             let cell = collectionView.dequeueReusableCell(
                 withReuseIdentifier: FeedArtistAvatarStripCollectionCell.reuseID, for: indexPath
             ) as! FeedArtistAvatarStripCollectionCell
-            cell.stripView.updateHorizontalInset(max(14, waterfallLayout.sectionInsets.left))
+            cell.stripView.updateHorizontalInset(waterfallLayout.sectionInsets.left)
             cell.stripView.configure(
                 artists: illustArtists,
                 selectedArtistId: selectedIllustArtist?.userId,
@@ -954,7 +952,7 @@ struct UnifiedNovelFeedListView: View {
                             LazyVGrid(columns: cols, spacing: model.isWideLayout ? 12 : 10) {
                                 ForEach(model.novels, id: \.id) { novel in
                                     NovelCardRowView(
-                                        novel: novel, allowAI: false, isLargeCover: model.isWideLayout,
+                                        novel: novel, allowAI: false, isLargeCover: model.isWideLayout, zoomSourceGroup: "feed_novel",
                                         onTap: { onTapNovel(novel) }, onTapAuthor: { onTapAuthor(novel) },
                                         onTapSeries: onTapSeries, onToggleBookmark: { onToggleBookmark(novel, $0) }
                                     )

@@ -544,22 +544,22 @@ final class UserFollowingListViewController: UIViewController,
     // MARK: - Actions & Zoom
 
     private func openArtistProfile(_ artist: UserPreviewItem) {
+        let artistId = artist.id
         let vc = UserProfileViewController(
-            userId: artist.id,
+            userId: artistId,
             initialName: artist.name,
             initialAvatarPath: artist.avatarPath,
             initialAvatarUrl: artist.avatarUrl,
             initialFollowed: artist.isFollowed
         )
-        if let nav = navigationController {
-            nav.pushViewController(vc, animated: true)
-        } else {
-            let nav = UINavigationController(rootViewController: vc)
-            nav.setNavigationBarHidden(true, animated: false)
-            nav.modalPresentationStyle = .overFullScreen
-            nav.modalPresentationCapturesStatusBarAppearance = true
-            nav.enableSystemEdgeSwipeBack()
-            present(nav, animated: true)
+        PixAPProfileZoomPresenter.present(
+            vc,
+            userId: artistId,
+            from: self,
+            preferNavigationPush: navigationController != nil
+        ) { [weak self] in
+            guard let self, let idx = self.users.firstIndex(where: { $0.id == artistId }) else { return nil }
+            return self.collectionView.cellForItem(at: IndexPath(item: idx, section: 0))?.contentView
         }
     }
 

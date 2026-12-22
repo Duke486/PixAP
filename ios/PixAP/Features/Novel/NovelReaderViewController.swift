@@ -4914,12 +4914,7 @@ final class NovelReaderViewController: UIViewController,
             NativeHUD.showInfo(novelReaderL10n("novel_debug_sample_preview_only", fallback: "调试示例仅用于本地阅读预览"))
             return
         }
-        let vc = UserProfileViewController(userId: userId)
-        let nav = UINavigationController(rootViewController: vc)
-        nav.setNavigationBarHidden(true, animated: false)
-        nav.enableSystemEdgeSwipeBack()
-        nav.modalPresentationStyle = .overFullScreen
-        present(nav, animated: true)
+        PixAPProfileZoomPresenter.present(UserProfileViewController(userId: userId), userId: userId, from: self)
     }
 
     private func openSeries(_ seriesId: Int) {

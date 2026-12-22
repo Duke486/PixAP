@@ -526,6 +526,7 @@ struct NovelSeriesRootView: View {
     let onOpenAuthor: (Int) -> Void
     let onOpenNovel: (PixivNovel, Bool) -> Void
     let onShare: (String) -> Void
+    var onScrollTopChanged: ((Bool) -> Void)? = nil
 
     @State private var detail: PixivNovelSeriesDetail?
     @State private var rawNovels: [PixivNovel] = []
@@ -614,6 +615,11 @@ struct NovelSeriesRootView: View {
                 .frame(maxWidth: 700).frame(maxWidth: .infinity)
             }
             .safeAreaPadding(.top, 58)
+            .onScrollGeometryChange(for: Bool.self) { geo in
+                (geo.contentOffset.y + geo.contentInsets.top) <= 4
+            } action: { _, atTop in
+                onScrollTopChanged?(atTop)
+            }
 
             ZStack(alignment: .top) {
                 NovelFloatingTopScrim(height: 64)
