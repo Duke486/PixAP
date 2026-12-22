@@ -68,25 +68,61 @@ struct MacFeedPillButton: View {
     }
 }
 
-/// Horizontal followed-artist avatar strip shared across Illust/Manga and Novel feed tabs.
-/// Maintains a fixed uniform height (`88pt`) so switching feed tabs never causes layout jumps.
-///
-/// - NO unread green dots.
-/// - Displays circular `48pt` avatars + single-line names + trailing borderless「全部关注」button.
-/// - Smooth `0.28s` opacity cross-fade whenever tab or scope filter changes.
-// 用户决策：动态页顶部画师头像条不加绿点，按当前分栏新作最新排序（区分插画与小说，支持单画师刷屏缓存补齐），切换作品类型或筛选器时采用 0.28s 淡入淡出过渡，末尾无边框「全部关注」按钮。
+/// Compact banner pill shown when filtering the feed by a specific artist from the avatar strip.
+struct MacFeedSelectedArtistBanner: View {
+    let artist: CachedFeedArtist
+    let language: AppLanguage
+    let onOpenProfile: () -> Void
+    let onClear: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Button(action: onOpenProfile) {
+                HStack(spacing: 5) {
+                    Text(PixAPL10n.text("feed_view_artist_profile", language: language, fallback: "查看画师主页"))
+                        .font(.caption.weight(.semibold))
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9.5, weight: .bold))
+                }
+                .foregroundStyle(Color.accentColor)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Color.accentColor.opacity(0.13), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .help(artist.name)
+
+            Button(action: onClear) {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 14))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help(PixAPL10n.text("feed_all_updates", language: language, fallback: "全部动态"))
+        }
+    }
+}
+
+/// Horizontal followed-artist avatar strip matching mobile 1:1:
+/// - Order: `全部动态` -> followed artists (newest work first + `FeedArtistCacheStore` fallback) -> borderless `全部关注`.
+/// - Activation: click `全部动态` to clear filter; click unselected artist to filter feed inline; click selected artist again to open profile.
+/// - Compact `84pt` height, `48pt` avatars in `54pt` ring frame, `64pt` item width, `6pt` spacing, `16pt` horizontal padding, NO green dots, `0.28s` opacity cross-fade.
+// 用户决策：动态页顶部画师头像条不加绿点，首位「全部动态」，按当前分栏新作最新排序（区分插画与小说，支持单画师刷屏缓存补齐），点击未选中画师筛选动态、再次点击进主页，末尾无边框「全部关注」按钮推入关注列表支持返回。
 struct MacFeedArtistStripView: View {
     @EnvironmentObject private var appState: MacAppState
     @Environment(\.colorScheme) private var colorScheme
 
-    static let stripHeight: CGFloat = 88
+    static let stripHeight: CGFloat = 84
 
     let artists: [CachedFeedArtist]
+    let selectedArtistId: Int?
     let transitionKey: String
-    let onTapArtist: (CachedFeedArtist) -> Void
+    let onSelectAllFeed: () -> Void
+    let onSelectArtist: (CachedFeedArtist) -> Void
+    let onOpenArtistProfile: (CachedFeedArtist) -> Void
+    let onTapAllFollowing: () -> Void
 
-    @State private var hoveredArtistId: Int?
-    @State private var isHoveringAllFollowing = false
+    @State private var hoveredKey: String?
 
     private var lang: AppLanguage {
         _ = appState.settingsRevision
@@ -96,14 +132,15 @@ struct MacFeedArtistStripView: View {
     var body: some View {
         ZStack(alignment: .leading) {
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 10) {
+                LazyHStack(spacing: 6) {
+                    allFeedButton
                     ForEach(artists) { artist in
                         artistAvatarButton(artist)
                     }
                     allFollowingButton
                 }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 6)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 4)
             }
             .frame(height: Self.stripHeight)
             .id(transitionKey)
@@ -113,75 +150,258 @@ struct MacFeedArtistStripView: View {
         .frame(maxWidth: .infinity, minHeight: Self.stripHeight, maxHeight: Self.stripHeight, alignment: .leading)
     }
 
+    private var allFeedButton: some View {
+        let isSelected = selectedArtistId == nil
+        let isHovered = hoveredKey == "all_feed"
+        return Button(action: onSelectAllFeed) {
+            VStack(spacing: 4) {
+                ZStack {
+                    Circle()
+                        .fill(
+                            isSelected
+                                ? Color.accentColor.opacity(colorScheme == .dark ? 0.22 : 0.14)
+                                : (colorScheme == .dark ? Color.white.opacity(0.08) : Color.primary.opacity(0.06))
+                        )
+                        .frame(width: 48, height: 48)
+                    Image(systemName: "person.2.fill")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                }
+                .frame(width: 54, height: 54)
+                .overlay(
+                    Circle().strokeBorder(
+                        isSelected
+                            ? Color.accentColor
+                            : (isHovered ? Color.accentColor.opacity(0.55) : Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08)),
+                        lineWidth: isSelected ? 2 : 1
+                    )
+                )
+                .scaleEffect(isHovered ? 1.04 : 1.0)
+                .animation(.easeOut(duration: 0.14), value: isHovered)
+
+                Text(PixAPL10n.text("feed_all_updates", language: lang, fallback: "全部动态"))
+                    .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(isSelected ? Color.accentColor : (isHovered ? .primary : .secondary))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(width: 62)
+            }
+            .frame(width: 64, height: 74)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            if hovering { hoveredKey = "all_feed" }
+            else if hoveredKey == "all_feed" { hoveredKey = nil }
+        }
+    }
+
     private func artistAvatarButton(_ artist: CachedFeedArtist) -> some View {
-        let isHovered = hoveredArtistId == artist.userId
+        let isSelected = selectedArtistId == artist.userId
+        let key = "artist_\(artist.userId)"
+        let isHovered = hoveredKey == key
         return Button {
-            onTapArtist(artist)
+            if isSelected {
+                onOpenArtistProfile(artist)
+            } else {
+                onSelectArtist(artist)
+            }
         } label: {
-            VStack(spacing: 5) {
+            VStack(spacing: 4) {
                 ZStack {
                     Circle().fill(colorScheme == .dark ? Color.white.opacity(0.08) : Color.primary.opacity(0.06))
                     MacAsyncImageView(urlString: artist.avatarURL, maxPixelSize: 160, contentMode: .fill)
                         .clipShape(Circle())
                 }
                 .frame(width: 48, height: 48)
+                .frame(width: 54, height: 54)
                 .overlay(
                     Circle().strokeBorder(
-                        isHovered ? Color.accentColor.opacity(0.85) : Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.10),
-                        lineWidth: isHovered ? 1.8 : 0.75
+                        isSelected
+                            ? Color.accentColor
+                            : (isHovered ? Color.accentColor.opacity(0.65) : Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.10)),
+                        lineWidth: isSelected ? 2 : (isHovered ? 1.5 : 0.75)
                     )
                 )
                 .scaleEffect(isHovered ? 1.04 : 1.0)
                 .animation(.easeOut(duration: 0.14), value: isHovered)
 
                 Text(artist.name.isEmpty ? "#\(artist.userId)" : artist.name)
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(isHovered ? .primary : .secondary)
+                    .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(isSelected ? Color.accentColor : (isHovered ? .primary : .secondary))
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .frame(width: 64)
+                    .frame(width: 62)
             }
-            .frame(width: 68, height: 74)
+            .frame(width: 64, height: 74)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(artist.name)
+        .help(
+            isSelected
+                ? "\(artist.name) · " + PixAPL10n.text("feed_tap_again_open_profile", language: lang, fallback: "再次点击进入画师主页")
+                : artist.name
+        )
         .onHover { hovering in
-            if hovering {
-                hoveredArtistId = artist.userId
-            } else if hoveredArtistId == artist.userId {
-                hoveredArtistId = nil
-            }
+            if hovering { hoveredKey = key }
+            else if hoveredKey == key { hoveredKey = nil }
         }
     }
 
     private var allFollowingButton: some View {
-        Button {
-            appState.selectedSection = .following
-        } label: {
-            VStack(spacing: 5) {
+        let isHovered = hoveredKey == "all_following"
+        return Button(action: onTapAllFollowing) {
+            VStack(spacing: 4) {
                 ZStack {
                     Circle().fill(
-                        isHoveringAllFollowing
-                            ? Color.accentColor.opacity(colorScheme == .dark ? 0.22 : 0.14)
+                        isHovered
+                            ? Color.accentColor.opacity(colorScheme == .dark ? 0.20 : 0.12)
                             : Color.clear
                     )
-                    Image(systemName: "person.2")
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(isHoveringAllFollowing ? Color.accentColor : Color.secondary)
+                    .frame(width: 48, height: 48)
+                    Image(systemName: "chevron.right.circle")
+                        .font(.system(size: 21, weight: .regular))
+                        .foregroundStyle(isHovered ? Color.accentColor : Color.secondary)
                 }
-                .frame(width: 48, height: 48)
+                .frame(width: 54, height: 54)
 
                 Text(PixAPL10n.text("feed_all_following", language: lang, fallback: "全部关注"))
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(isHoveringAllFollowing ? Color.accentColor : Color.secondary)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(isHovered ? Color.accentColor : Color.secondary)
                     .lineLimit(1)
-                    .frame(width: 64)
+                    .truncationMode(.tail)
+                    .frame(width: 62)
             }
-            .frame(width: 68, height: 74)
+            .frame(width: 64, height: 74)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { isHoveringAllFollowing = $0 }
+        .onHover { hovering in
+            if hovering { hoveredKey = "all_following" }
+            else if hoveredKey == "all_following" { hoveredKey = nil }
+        }
+    }
+}
+
+// MARK: - Watchlist Subviews (Shared with MacFeedView)
+
+struct MacFeedWatchlistHeaderView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let user: PixivUser?
+    let title: String
+    let updated: String
+    let badge: String
+    let onOpenArtist: (Int, String) -> Void
+    let onOpenSeries: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if let user, user.id > 0 {
+                Button { onOpenArtist(user.id, user.name) } label: {
+                    MacAsyncImageView(urlString: user.profileImageUrls.medium, maxPixelSize: 120, contentMode: .fill)
+                        .frame(width: 34, height: 34)
+                        .clipShape(Circle())
+                        .overlay(Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
+                }
+                .buttonStyle(.plain)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Button(action: onOpenSeries) {
+                    HStack(spacing: 6) {
+                        Text(title).font(.headline).foregroundStyle(.primary).lineLimit(1)
+                        Text(badge).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06), in: Capsule())
+                    }
+                }
+                .buttonStyle(.plain)
+                HStack(spacing: 8) {
+                    if let user, !user.name.isEmpty {
+                        Button { onOpenArtist(user.id, user.name) } label: {
+                            Text(user.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }.buttonStyle(.plain)
+                    }
+                    if !updated.isEmpty { Text(updated).font(.caption2).foregroundStyle(.tertiary) }
+                }
+            }
+            Spacer(minLength: 8)
+            Button(action: onOpenSeries) {
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(6)
+            }.buttonStyle(.plain)
+        }
+    }
+}
+
+struct MacFeedWatchlistNovelCard: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let novel: PixivNovel
+    let onOpen: () -> Void
+
+    var body: some View {
+        Button(action: onOpen) {
+            HStack(spacing: 10) {
+                MacAsyncImageView(urlString: novel.imageUrls.medium, maxPixelSize: 280, contentMode: .fill)
+                    .frame(width: 72, height: 96)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(novel.title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(2)
+                    if !novel.tags.isEmpty {
+                        Text(novel.tags.prefix(3).map { "#\($0.translatedName ?? $0.name)" }.joined(separator: " "))
+                            .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 2)
+                    HStack(spacing: 10) {
+                        if novel.textLength > 0 { Label("\(novel.textLength)", systemImage: "doc.text") }
+                        if novel.totalBookmarks > 0 {
+                            Label("\(novel.totalBookmarks)", systemImage: novel.isBookmarked ? "heart.fill" : "heart")
+                                .foregroundStyle(novel.isBookmarked ? Color.pink : Color.secondary)
+                        }
+                    }
+                    .font(.caption2).foregroundStyle(.secondary)
+                }
+                .frame(width: 174, alignment: .leading)
+            }
+            .padding(10)
+            .background(colorScheme == .dark ? Color.white.opacity(0.05) : Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct MacFeedWatchlistSkeletonShelf: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let height: CGFloat
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ForEach(0..<4, id: \.self) { _ in
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.05))
+                    .frame(width: 150, height: height)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+struct MacFeedWatchlistFallbackRow: View {
+    let url: String
+    let language: AppLanguage
+    let onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: 12) {
+                if !url.isEmpty {
+                    MacAsyncImageView(urlString: url, maxPixelSize: 320, contentMode: .fill)
+                        .frame(width: 80, height: 104).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                Text(PixAPL10n.text("view_series", language: language, fallback: "查看系列详情"))
+                    .font(.subheadline.weight(.medium)).foregroundStyle(Color.accentColor)
+                Spacer()
+            }
+            .padding(6)
+        }
+        .buttonStyle(.plain)
     }
 }

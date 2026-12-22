@@ -166,7 +166,7 @@ struct MacArtworkInspectorView: View {
                     .foregroundStyle(isFollowed ? Color.primary : Color.white)
                     .padding(.horizontal, 7).padding(.vertical, 6)
             }
-            .menuStyle(.borderlessButton).fixedSize().disabled(isUpdatingFollow)
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().disabled(isUpdatingFollow)
         }
         .background(
             isFollowed

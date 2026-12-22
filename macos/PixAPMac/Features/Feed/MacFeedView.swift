@@ -9,6 +9,7 @@ struct MacFeedView: View {
 
     // Illust / Manga feed state
     @State private var illustScope: MacFeedScopeFilter = .all
+    @State private var selectedIllustArtist: CachedFeedArtist?
     @State private var illusts: [PixivIllust] = []
     @State private var illustNextURL: String?
     @State private var illustArtists: [CachedFeedArtist] = []
@@ -21,6 +22,7 @@ struct MacFeedView: View {
 
     // Novel feed state
     @State private var novelScope: MacFeedScopeFilter = .all
+    @State private var selectedNovelArtist: CachedFeedArtist?
     @State private var novels: [PixivNovel] = []
     @State private var novelNextURL: String?
     @State private var novelArtists: [CachedFeedArtist] = []
@@ -63,7 +65,10 @@ struct MacFeedView: View {
             case .watchlist: watchlistContent
             }
         }
-        .onAppear { loadActiveTabIfNeeded() }
+        .onAppear {
+            hydrateCachedAvatarStrips()
+            loadActiveTabIfNeeded()
+        }
         .onDisappear {
             illustTask?.cancel()
             novelTask?.cancel()
@@ -115,6 +120,7 @@ struct MacFeedView: View {
     private var illustHeaderView: some View {
         feedHeaderBlock(
             artists: illustArtists,
+            selectedArtist: $selectedIllustArtist,
             transitionKey: "illust-\(illustScope.rawValue)-\(artistKey(illustArtists))",
             selection: $illustScope
         ) { fetchIllustFeed(reset: true) }
@@ -126,6 +132,7 @@ struct MacFeedView: View {
         VStack(spacing: 0) {
             feedHeaderBlock(
                 artists: novelArtists,
+                selectedArtist: $selectedNovelArtist,
                 transitionKey: "novel-\(novelScope.rawValue)-\(artistKey(novelArtists))",
                 selection: $novelScope
             ) { fetchNovelFeed(reset: true) }
@@ -154,25 +161,58 @@ struct MacFeedView: View {
 
     private func feedHeaderBlock(
         artists: [CachedFeedArtist],
+        selectedArtist: Binding<CachedFeedArtist?>,
         transitionKey: String,
         selection: Binding<MacFeedScopeFilter>,
         onChange: @escaping () -> Void
     ) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            MacFeedArtistStripView(artists: artists, transitionKey: transitionKey) { artist in
-                appState.openArtist(userId: artist.userId, name: artist.name)
-            }
+            MacFeedArtistStripView(
+                artists: artists,
+                selectedArtistId: selectedArtist.wrappedValue?.userId,
+                transitionKey: transitionKey,
+                onSelectAllFeed: {
+                    guard selectedArtist.wrappedValue != nil else { return }
+                    selectedArtist.wrappedValue = nil
+                    onChange()
+                },
+                onSelectArtist: { artist in
+                    selectedArtist.wrappedValue = artist
+                    onChange()
+                },
+                onOpenArtistProfile: { artist in
+                    appState.openArtist(userId: artist.userId, name: artist.name)
+                },
+                onTapAllFollowing: {
+                    appState.openFollowing()
+                }
+            )
             HStack(spacing: 8) {
                 ForEach(MacFeedScopeFilter.allCases) { scope in
-                    MacFeedPillButton(title: scope.title(language: lang), isSelected: selection.wrappedValue == scope) {
-                        guard selection.wrappedValue != scope else { return }
-                        withAnimation(.easeInOut(duration: 0.22)) { selection.wrappedValue = scope }
+                    let active = selectedArtist.wrappedValue == nil && selection.wrappedValue == scope
+                    MacFeedPillButton(title: scope.title(language: lang), isSelected: active) {
+                        guard selectedArtist.wrappedValue != nil || selection.wrappedValue != scope else { return }
+                        withAnimation(.easeInOut(duration: 0.22)) {
+                            selectedArtist.wrappedValue = nil
+                            selection.wrappedValue = scope
+                        }
                         onChange()
                     }
                 }
-                Spacer()
+                Spacer(minLength: 8)
+                if let artist = selectedArtist.wrappedValue {
+                    MacFeedSelectedArtistBanner(
+                        artist: artist,
+                        language: lang,
+                        onOpenProfile: { appState.openArtist(userId: artist.userId, name: artist.name) },
+                        onClear: {
+                            selectedArtist.wrappedValue = nil
+                            onChange()
+                        }
+                    )
+                }
             }
-            .padding(.horizontal, 18)
+            .padding(.horizontal, 16)
             .padding(.bottom, 8)
         }
     }
@@ -232,12 +272,14 @@ struct MacFeedView: View {
     private func mangaWatchlistRow(_ series: PixivWatchlistMangaSeries) -> some View {
         let episodes = mangaEpisodes[series.id] ?? []
         return VStack(alignment: .leading, spacing: 10) {
-            watchlistHeader(
+            MacFeedWatchlistHeaderView(
                 user: series.user,
                 title: series.title,
                 updated: String(series.lastPublishedContentTimestamp.prefix(10)),
-                badge: PixAPL10n.text("home_tab_manga", language: lang, fallback: "漫画")
-            ) { appState.openMangaSeries(id: series.id, title: series.title) }
+                badge: PixAPL10n.text("home_tab_manga", language: lang, fallback: "漫画"),
+                onOpenArtist: { appState.openArtist(userId: $0, name: $1) },
+                onOpenSeries: { appState.openMangaSeries(id: series.id, title: series.title) }
+            )
 
             if !episodes.isEmpty {
                 MacInfuseArtworkShelf(illusts: episodes, rowHeight: 196, showAuthor: false) { action in
@@ -249,9 +291,11 @@ struct MacFeedView: View {
                     }
                 }
             } else if loadingSeriesKeys.contains("m_\(series.id)") {
-                skeletonShelf(height: 196)
+                MacFeedWatchlistSkeletonShelf(height: 196)
             } else {
-                fallbackCoverRow(url: series.url ?? "") { appState.openMangaSeries(id: series.id, title: series.title) }
+                MacFeedWatchlistFallbackRow(url: series.url ?? "", language: lang) {
+                    appState.openMangaSeries(id: series.id, title: series.title)
+                }
             }
         }
         .padding(14)
@@ -262,129 +306,34 @@ struct MacFeedView: View {
     private func novelWatchlistRow(_ series: PixivNovelWatchlistItem) -> some View {
         let episodes = novelEpisodes[series.id] ?? []
         return VStack(alignment: .leading, spacing: 10) {
-            watchlistHeader(
+            MacFeedWatchlistHeaderView(
                 user: series.user,
                 title: series.title,
                 updated: String(series.lastPublishedContentDatetime.prefix(10)),
-                badge: PixAPL10n.text("home_tab_novel", language: lang, fallback: "小说")
-            ) { appState.openNovelSeries(id: series.id, title: series.title) }
+                badge: PixAPL10n.text("home_tab_novel", language: lang, fallback: "小说"),
+                onOpenArtist: { appState.openArtist(userId: $0, name: $1) },
+                onOpenSeries: { appState.openNovelSeries(id: series.id, title: series.title) }
+            )
 
             if !episodes.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 12) {
-                        ForEach(episodes) { novel in novelEpisodeCard(novel) }
+                        ForEach(episodes) { novel in
+                            MacFeedWatchlistNovelCard(novel: novel) { appState.openNovel(novel) }
+                        }
                     }
                 }
             } else if loadingSeriesKeys.contains("n_\(series.id)") {
-                skeletonShelf(height: 112)
+                MacFeedWatchlistSkeletonShelf(height: 112)
             } else {
-                fallbackCoverRow(url: series.url ?? "") { appState.openNovelSeries(id: series.id, title: series.title) }
+                MacFeedWatchlistFallbackRow(url: series.url ?? "", language: lang) {
+                    appState.openNovelSeries(id: series.id, title: series.title)
+                }
             }
         }
         .padding(14)
         .background(cardSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06), lineWidth: 0.75))
-    }
-
-    private func watchlistHeader(
-        user: PixivUser?,
-        title: String,
-        updated: String,
-        badge: String,
-        onOpenSeries: @escaping () -> Void
-    ) -> some View {
-        HStack(spacing: 10) {
-            if let user, user.id > 0 {
-                Button { appState.openArtist(userId: user.id, name: user.name) } label: {
-                    MacAsyncImageView(urlString: user.profileImageUrls.medium, maxPixelSize: 120, contentMode: .fill)
-                        .frame(width: 34, height: 34)
-                        .clipShape(Circle())
-                        .overlay(Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
-                }
-                .buttonStyle(.plain)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Button(action: onOpenSeries) {
-                    HStack(spacing: 6) {
-                        Text(title).font(.headline).foregroundStyle(.primary).lineLimit(1)
-                        Text(badge).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06), in: Capsule())
-                    }
-                }
-                .buttonStyle(.plain)
-                HStack(spacing: 8) {
-                    if let user, !user.name.isEmpty {
-                        Button { appState.openArtist(userId: user.id, name: user.name) } label: {
-                            Text(user.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        }.buttonStyle(.plain)
-                    }
-                    if !updated.isEmpty { Text(updated).font(.caption2).foregroundStyle(.tertiary) }
-                }
-            }
-            Spacer(minLength: 8)
-            Button(action: onOpenSeries) {
-                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(6)
-            }.buttonStyle(.plain)
-        }
-    }
-
-    // Clean novel episode card without duplicate author name or work-count suffix.
-    private func novelEpisodeCard(_ novel: PixivNovel) -> some View {
-        Button { appState.openNovel(novel) } label: {
-            HStack(spacing: 10) {
-                MacAsyncImageView(urlString: novel.imageUrls.medium, maxPixelSize: 280, contentMode: .fill)
-                    .frame(width: 72, height: 96)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(novel.title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(2)
-                    if !novel.tags.isEmpty {
-                        Text(novel.tags.prefix(3).map { "#\($0.translatedName ?? $0.name)" }.joined(separator: " "))
-                            .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                    Spacer(minLength: 2)
-                    HStack(spacing: 10) {
-                        if novel.textLength > 0 { Label("\(novel.textLength)", systemImage: "doc.text") }
-                        if novel.totalBookmarks > 0 {
-                            Label("\(novel.totalBookmarks)", systemImage: novel.isBookmarked ? "heart.fill" : "heart")
-                                .foregroundStyle(novel.isBookmarked ? Color.pink : Color.secondary)
-                        }
-                    }
-                    .font(.caption2).foregroundStyle(.secondary)
-                }
-                .frame(width: 174, alignment: .leading)
-            }
-            .padding(10)
-            .background(colorScheme == .dark ? Color.white.opacity(0.05) : Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func skeletonShelf(height: CGFloat) -> some View {
-        HStack(spacing: 12) {
-            ForEach(0..<4, id: \.self) { _ in
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.05))
-                    .frame(width: 150, height: height)
-            }
-            Spacer(minLength: 0)
-        }
-    }
-
-    private func fallbackCoverRow(url: String, onTap: @escaping () -> Void) -> some View {
-        Button(action: onTap) {
-            HStack(spacing: 12) {
-                if !url.isEmpty {
-                    MacAsyncImageView(urlString: url, maxPixelSize: 320, contentMode: .fill)
-                        .frame(width: 80, height: 104).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-                Text(PixAPL10n.text("view_series", language: lang, fallback: "查看系列详情"))
-                    .font(.subheadline.weight(.medium)).foregroundStyle(Color.accentColor)
-                Spacer()
-            }
-            .padding(6)
-        }
-        .buttonStyle(.plain)
     }
 
     // MARK: - Placeholders
@@ -436,11 +385,28 @@ struct MacFeedView: View {
         }
     }
 
+    private func hydrateCachedAvatarStrips() {
+        let rt = appState.runtime
+        let scopeKey = rt.auth.activeScopeSnapshot.scopeKey
+        if illustArtists.isEmpty {
+            illustArtists = rt.feedArtistCacheStore.resolvedAvatars(
+                liveFeedArtists: [], scopeKey: scopeKey, media: .illustManga, limit: FeedArtistCacheStore.macAvatarLimit
+            )
+        }
+        if novelArtists.isEmpty {
+            novelArtists = rt.feedArtistCacheStore.resolvedAvatars(
+                liveFeedArtists: [], scopeKey: scopeKey, media: .novel, limit: FeedArtistCacheStore.macAvatarLimit
+            )
+        }
+    }
+
     private func resetAllTabsAndReload() {
+        selectedIllustArtist = nil; selectedNovelArtist = nil
         illusts = []; illustNextURL = nil; illustArtists = []; illustHasLoaded = false
         novels = []; novelNextURL = nil; novelArtists = []; novelHasLoaded = false
         mangaWatchlist = []; novelWatchlist = []; mangaEpisodes = [:]; novelEpisodes = [:]
         loadingSeriesKeys = []; watchlistHasLoaded = false; followingPrimedScopeKey = nil
+        hydrateCachedAvatarStrips()
         reloadActiveTab()
     }
 
@@ -466,21 +432,32 @@ struct MacFeedView: View {
             guard !isLoadingIllust, !isLoadingMoreIllust, let next = illustNextURL, !next.isEmpty else { return }
             isLoadingMoreIllust = true
         }
-        let gen = illustGen; let scope = illustScope; let cursor = reset ? nil : illustNextURL
+        let gen = illustGen; let scope = illustScope; let artistFilter = selectedIllustArtist
+        let cursor = reset ? nil : illustNextURL
         let rt = appState.runtime; let expected = rt.auth.activeScopeSnapshot; let scopeKey = expected.scopeKey
         if reset { primeFollowingCacheIfNeeded(scopeKey: scopeKey, expectedScope: expected) }
 
         illustTask = Task {
             do {
-                let resp: PixivIllustsResponse = scope == .friends
-                    ? try await rt.api.getMyPixivIllusts(nextURL: cursor)
-                    : try await rt.api.getFollowIllusts(restrict: scope.apiRestrict, nextURL: cursor)
-                guard !Task.isCancelled else { return }
-                let live = resp.illusts.map {
-                    CachedFeedArtist(userId: $0.user.id, name: $0.user.name, account: $0.user.account, avatarURL: $0.user.profileImageUrls.medium)
+                let resp: PixivIllustsResponse
+                if let artist = artistFilter {
+                    resp = try await rt.api.getUserIllusts(userId: artist.userId, type: "illust", nextURL: cursor)
+                } else if scope == .friends {
+                    resp = try await rt.api.getMyPixivIllusts(nextURL: cursor)
+                } else {
+                    resp = try await rt.api.getFollowIllusts(restrict: scope.apiRestrict, nextURL: cursor)
                 }
-                if reset && scope != .friends { rt.feedArtistCacheStore.recordFeedArtists(live, scopeKey: scopeKey, media: .illustManga) }
-                let resolved = rt.feedArtistCacheStore.resolvedAvatars(liveFeedArtists: live, scopeKey: scopeKey, media: .illustManga, limit: FeedArtistCacheStore.macAvatarLimit)
+                guard !Task.isCancelled else { return }
+                let resolved: [CachedFeedArtist]?
+                if artistFilter == nil {
+                    let live = resp.illusts.map {
+                        CachedFeedArtist(userId: $0.user.id, name: $0.user.name, account: $0.user.account, avatarURL: $0.user.profileImageUrls.medium)
+                    }
+                    if reset && scope != .friends { rt.feedArtistCacheStore.recordFeedArtists(live, scopeKey: scopeKey, media: .illustManga) }
+                    resolved = rt.feedArtistCacheStore.resolvedAvatars(liveFeedArtists: live, scopeKey: scopeKey, media: .illustManga, limit: FeedArtistCacheStore.macAvatarLimit)
+                } else {
+                    resolved = nil
+                }
                 let filtered = await rt.filterMuted(resp.illusts, allowAI: false)
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
@@ -489,7 +466,9 @@ struct MacFeedView: View {
                     illustNextURL = (resp.nextUrl?.isEmpty == false) ? resp.nextUrl : nil
                     if reset {
                         illusts = filtered
-                        withAnimation(.easeInOut(duration: 0.28)) { illustArtists = resolved }
+                        if let resolved {
+                            withAnimation(.easeInOut(duration: 0.28)) { illustArtists = resolved }
+                        }
                     } else {
                         let seen = Set(illusts.map(\.id))
                         illusts.append(contentsOf: filtered.filter { !seen.contains($0.id) })
@@ -512,21 +491,32 @@ struct MacFeedView: View {
             guard !isLoadingNovel, !isLoadingMoreNovel, let next = novelNextURL, !next.isEmpty else { return }
             isLoadingMoreNovel = true
         }
-        let gen = novelGen; let scope = novelScope; let cursor = reset ? nil : novelNextURL
+        let gen = novelGen; let scope = novelScope; let artistFilter = selectedNovelArtist
+        let cursor = reset ? nil : novelNextURL
         let rt = appState.runtime; let expected = rt.auth.activeScopeSnapshot; let scopeKey = expected.scopeKey
         if reset { primeFollowingCacheIfNeeded(scopeKey: scopeKey, expectedScope: expected) }
 
         novelTask = Task {
             do {
-                let resp: PixivNovelListResponse = scope == .friends
-                    ? try await rt.api.getMyPixivNovels(nextURL: cursor)
-                    : try await rt.api.getNovelFollow(restrict: scope.apiRestrict, nextURL: cursor)
-                guard !Task.isCancelled else { return }
-                let live = resp.novels.map {
-                    CachedFeedArtist(userId: $0.user.id, name: $0.user.name, account: $0.user.account, avatarURL: $0.user.profileImageUrls.medium)
+                let resp: PixivNovelListResponse
+                if let artist = artistFilter {
+                    resp = try await rt.api.getUserNovels(userId: artist.userId, nextURL: cursor)
+                } else if scope == .friends {
+                    resp = try await rt.api.getMyPixivNovels(nextURL: cursor)
+                } else {
+                    resp = try await rt.api.getNovelFollow(restrict: scope.apiRestrict, nextURL: cursor)
                 }
-                if reset && scope != .friends { rt.feedArtistCacheStore.recordFeedArtists(live, scopeKey: scopeKey, media: .novel) }
-                let resolved = rt.feedArtistCacheStore.resolvedAvatars(liveFeedArtists: live, scopeKey: scopeKey, media: .novel, limit: FeedArtistCacheStore.macAvatarLimit)
+                guard !Task.isCancelled else { return }
+                let resolved: [CachedFeedArtist]?
+                if artistFilter == nil {
+                    let live = resp.novels.map {
+                        CachedFeedArtist(userId: $0.user.id, name: $0.user.name, account: $0.user.account, avatarURL: $0.user.profileImageUrls.medium)
+                    }
+                    if reset && scope != .friends { rt.feedArtistCacheStore.recordFeedArtists(live, scopeKey: scopeKey, media: .novel) }
+                    resolved = rt.feedArtistCacheStore.resolvedAvatars(liveFeedArtists: live, scopeKey: scopeKey, media: .novel, limit: FeedArtistCacheStore.macAvatarLimit)
+                } else {
+                    resolved = nil
+                }
                 let muteSnap = await rt.makeMuteFilterSnapshot()
                 let visible = resp.novels.filter { !muteSnap.isUserMuted(userId: $0.user.id) }
                 guard !Task.isCancelled else { return }
@@ -536,7 +526,9 @@ struct MacFeedView: View {
                     novelNextURL = (!visible.isEmpty && resp.nextUrl?.isEmpty == false) ? resp.nextUrl : nil
                     if reset {
                         novels = visible
-                        withAnimation(.easeInOut(duration: 0.28)) { novelArtists = resolved }
+                        if let resolved {
+                            withAnimation(.easeInOut(duration: 0.28)) { novelArtists = resolved }
+                        }
                     } else {
                         let seen = Set(novels.map(\.id))
                         novels.append(contentsOf: visible.filter { !seen.contains($0.id) })

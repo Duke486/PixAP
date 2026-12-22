@@ -196,31 +196,33 @@ struct MacStatsDashboardView: View {
             Spacer(minLength: 8)
 
             Toggle(isOn: Binding(
-                get: { isTrackingEnabled },
-                set: { newValue in
-                    appState.runtime.settings.browsingStatsEnabled = newValue
+                get: { !settings.browsingStatsHideR18 },
+                set: { showSpecific in
+                    appState.runtime.settings.browsingStatsHideR18 = !showSpecific
                     appState.settingsRevision &+= 1
                     reloadToken = UUID()
                 }
             )) {
-                Text(isTrackingEnabled ? "记录中" : t("stats_paused_title", "已暂停")).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                Text(t("stats_show_specific_content", "显示特定内容")).font(.caption.weight(.medium)).foregroundStyle(.secondary)
             }
             .toggleStyle(.switch).controlSize(.small)
 
-            Button { showReplaySheet = true } label: { Label("7 页 Replay", systemImage: "sparkles") }
+            Button { showReplaySheet = true } label: { Label("Replay", systemImage: "sparkles") }
                 .buttonStyle(.glassProminent).disabled(!hasActivePeriodData)
 
-            Button { showPosterSheet = true } label: { Label("海报工坊", systemImage: "photo.artframe") }
+            Button { showPosterSheet = true } label: { Label("海报", systemImage: "photo.artframe") }
                 .buttonStyle(.glass).disabled(!hasActivePeriodData)
 
             Menu {
                 Button {
-                    appState.runtime.settings.browsingStatsHideR18 = !hideSpecificContent
+                    appState.runtime.settings.browsingStatsEnabled = !isTrackingEnabled
                     appState.settingsRevision &+= 1
                     reloadToken = UUID()
                 } label: {
-                    Label(hideSpecificContent ? "显示特定内容统计" : "隐藏特定内容统计",
-                          systemImage: hideSpecificContent ? "checkmark.circle.fill" : "eye.slash")
+                    Label(
+                        isTrackingEnabled ? t("stats_stop_recording", "停止记录") : t("stats_resume_recording", "继续记录"),
+                        systemImage: isTrackingEnabled ? "pause.circle" : "record.circle"
+                    )
                 }
                 if hasAnyRawData {
                     Divider()
@@ -232,7 +234,9 @@ struct MacStatsDashboardView: View {
             } label: {
                 Image(systemName: "ellipsis.circle").font(.title3)
             }
-            .menuStyle(.borderlessButton).frame(width: 28, height: 28)
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .frame(width: 28, height: 28)
         }
     }
 
@@ -481,7 +485,7 @@ struct MacStatsDashboardView: View {
                     .font(.system(size: 34, weight: .medium)).foregroundStyle(.secondary)
                 Text(hasAnyRawData ? t("stats_period_empty", "该时间范围内暂无记录") : t("stats_waiting_title", "已开启本地统计"))
                     .font(.headline.weight(.semibold))
-                Text(hasAnyRawData ? "可以切换上方时间范围，或在右上角菜单调整过滤选项。"
+                Text(hasAnyRawData ? "可以切换上方时间范围，或在上方调整过滤开关。"
                      : t("stats_waiting_subtitle", "浏览作品或小说后，这里会自动展示你的浏览趋势与偏好。"))
                     .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }

@@ -468,7 +468,10 @@ struct MacNovelInspectorView: View {
                         .foregroundStyle(isFollowed ? theme.primaryTextColor : Color.white)
                         .padding(.horizontal, 6).padding(.vertical, 5)
                 }
-                .menuStyle(.borderlessButton).fixedSize().disabled(isUpdatingFollow)
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .disabled(isUpdatingFollow)
             }
             .background(isFollowed ? theme.cardSurfaceColor : Color.accentColor, in: Capsule())
         }

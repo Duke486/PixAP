@@ -46,6 +46,11 @@ final class TranslationCoreTests: XCTestCase {
             TranslationConfigSnapshot.resolvedModelsURL(for: "https://generativelanguage.googleapis.com/v1beta/openai")?.absoluteString,
             "https://generativelanguage.googleapis.com/v1beta/openai/models"
         )
+        // DeepInfra /v1/openai -> /v1/openai/models
+        XCTAssertEqual(
+            TranslationConfigSnapshot.resolvedModelsURL(for: "https://api.deepinfra.com/v1/openai")?.absoluteString,
+            "https://api.deepinfra.com/v1/openai/models"
+        )
         // Volcengine /api/v3 -> /api/v3/models
         XCTAssertEqual(
             TranslationConfigSnapshot.resolvedModelsURL(for: "https://ark.cn-beijing.volces.com/api/v3")?.absoluteString,
@@ -112,6 +117,10 @@ final class TranslationCoreTests: XCTestCase {
         XCTAssertEqual(
             AIProviderEndpointPreset.matching(url: "HTTPS://API.OPENAI.COM/v1/")?.id,
             "openai"
+        )
+        XCTAssertEqual(
+            AIProviderEndpointPreset.matching(url: "https://api.deepinfra.com/v1/openai/")?.id,
+            "deepinfra"
         )
         XCTAssertEqual(
             AIProviderEndpointPreset.matching(url: "https://GENERATIVELANGUAGE.GOOGLEAPIS.COM/v1beta/openai///")?.id,

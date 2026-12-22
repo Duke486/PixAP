@@ -256,10 +256,10 @@ private struct MacHomeIllustTabView: View {
 
     // 用户决策：切换推荐/最新时保留顶部 Pixivision 亮点特辑条常驻显示，避免页面跳动丢失入口。
     private var spotlightStrip: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(PixAPL10n.text("spotlight", language: lang, fallback: "亮点"))
-                    .font(.headline)
+                    .font(.system(size: 20, weight: .bold))
                 Spacer()
             }
             .padding(.horizontal, 16)
@@ -276,34 +276,51 @@ private struct MacHomeIllustTabView: View {
     }
 
     private func spotlightCard(_ article: PixivSpotlightArticle) -> some View {
-        Button {
+        let badge = MacSpotlightBadgeStyle.resolve(for: article)
+        let parsed = MacSpotlightBadgeStyle.parseTitles(for: article)
+
+        return Button {
             appState.openSpotlight(articleId: String(article.id), title: article.title)
         } label: {
             ZStack(alignment: .bottomLeading) {
-                MacAsyncImageView(urlString: article.thumbnail, maxPixelSize: 640, contentMode: .fill)
+                Color.clear
                     .frame(width: 260, height: 148)
+                    .overlay {
+                        MacAsyncImageView(urlString: article.thumbnail, maxPixelSize: 640, contentMode: .fill)
+                    }
                     .clipped()
 
                 LinearGradient(
-                    colors: [.clear, .black.opacity(0.28), .black.opacity(0.82)],
+                    colors: [.clear, .black.opacity(0.32), .black.opacity(0.86)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
 
                 VStack(alignment: .leading, spacing: 4) {
-                    if let badge = article.subcategoryLabel ?? article.category, !badge.isEmpty {
-                        Text(badge)
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.92))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(.ultraThinMaterial, in: Capsule())
-                    }
-                    Text(article.pureTitle ?? article.title)
+                    Text(badge.label)
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2.5)
+                        .background {
+                            Capsule()
+                                .fill(.ultraThinMaterial)
+                                .overlay(Capsule().fill(badge.color.opacity(0.78)))
+                        }
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.24), lineWidth: 0.6))
+
+                    Text(parsed.headline)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.white)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
+
+                    if let subtitle = parsed.subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.78))
+                            .lineLimit(1)
+                    }
                 }
                 .padding(11)
             }
@@ -416,5 +433,109 @@ private struct MacHomeIllustTabView: View {
                 cachedByMode[mode] = illusts
             }
         )
+    }
+}
+
+// MARK: - Spotlight Semantic Badge & Title Parser
+
+private enum MacSpotlightBadgeStyle {
+    struct Resolved {
+        let label: String
+        let color: Color
+    }
+
+    static func resolve(for article: PixivSpotlightArticle) -> Resolved {
+        let subRaw = (article.subcategoryLabel ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let catRaw = (article.category ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let titleRaw = [article.title, article.pureTitle]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        let combined = "\(subRaw) \(catRaw)".lowercased()
+        let fullSearch = "\(combined) \(titleRaw.lowercased())"
+
+        func labelOr(_ fallback: String) -> String {
+            if !subRaw.isEmpty, subRaw.lowercased() != "spotlight", subRaw.lowercased() != "all" { return subRaw }
+            if !catRaw.isEmpty, !["spotlight", "inspiration", "tutorial", "all"].contains(catRaw.lowercased()) { return catRaw }
+            return fallback
+        }
+
+        if combined.contains("专访") || combined.contains("專訪") || combined.contains("访谈") || combined.contains("訪談")
+            || combined.contains("interview") || combined.contains("インタビュー") || combined.contains("인터뷰")
+            || titleRaw.localizedCaseInsensitiveContains("artist's spotlight") {
+            return Resolved(label: labelOr("专访"), color: .teal)
+        }
+        if combined.contains("专栏") || combined.contains("專欄") || combined.contains("column")
+            || combined.contains("コラム") || combined.contains("칼럼") {
+            return Resolved(label: labelOr("专栏"), color: .orange)
+        }
+        if combined.contains("趣闻") || combined.contains("趣聞") || combined.contains("新闻") || combined.contains("新聞")
+            || combined.contains("news") || combined.contains("ニュース") || combined.contains("뉴스")
+            || titleRaw.contains("百科全书") {
+            return Resolved(label: labelOr("趣闻"), color: .red)
+        }
+        if PixivisionClient.isCollectionSpotlightTitle(titleRaw)
+            || combined.contains("合集") || combined.contains("合辑") || combined.contains("合輯")
+            || combined.contains("汇总") || combined.contains("彙總") || combined.contains("まとめ")
+            || combined.contains("모음") || combined.contains("collection") || combined.contains("roundup") {
+            return Resolved(label: "合集", color: Color(red: 0.56, green: 0.36, blue: 0.96))
+        }
+        if combined.contains("漫画") || combined.contains("漫畫") || combined.contains("manga")
+            || combined.contains("マンガ") || combined.contains("만화") || combined.contains("comic") {
+            return Resolved(label: labelOr("漫画"), color: .pink)
+        }
+        if combined.contains("创作过程") || combined.contains("創作過程") || combined.contains("绘制过程")
+            || combined.contains("繪製過程") || combined.contains("making") || combined.contains("メイキング")
+            || combined.contains("step-by-step") || combined.contains("step by step") || combined.contains("과정") {
+            return Resolved(label: labelOr("创作过程"), color: .indigo)
+        }
+        if combined.contains("素材") || combined.contains("texture") || combined.contains("material")
+            || combined.contains("笔刷") || combined.contains("筆刷") {
+            return Resolved(label: labelOr("素材"), color: Color(red: 0.80, green: 0.56, blue: 0.24))
+        }
+        if combined.contains("画法") || combined.contains("畫法") || combined.contains("教程")
+            || combined.contains("讲座") || combined.contains("講座") || combined.contains("how to")
+            || combined.contains("how-to") || combined.contains("描き方") || combined.contains("그리는")
+            || combined.contains("tutorial") {
+            return Resolved(label: labelOr("画法教程"), color: .indigo)
+        }
+        if combined.contains("小说") || combined.contains("小說") || combined.contains("novel")
+            || combined.contains("小説") || combined.contains("소설") {
+            return Resolved(label: labelOr("小说"), color: .indigo)
+        }
+        if fullSearch.contains("cosplay") || combined.contains("摄影") || combined.contains("攝影") || combined.contains("写真") {
+            return Resolved(label: labelOr("Cosplay"), color: .cyan)
+        }
+        if catRaw.lowercased() == "inspiration" {
+            return Resolved(label: labelOr("灵感"), color: .orange)
+        }
+        return Resolved(label: labelOr("插画"), color: .blue)
+    }
+
+    static func parseTitles(for article: PixivSpotlightArticle) -> (headline: String, subtitle: String?) {
+        let connectorSet = CharacterSet.whitespacesAndNewlines.union(
+            CharacterSet(charactersIn: "-—–―~〜|｜·•:：")
+        )
+        func clean(_ raw: String) -> String { raw.trimmingCharacters(in: connectorSet) }
+
+        let rawTitle = article.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawPure = (article.pureTitle ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanPure = clean(rawPure)
+
+        if !cleanPure.isEmpty, !rawTitle.isEmpty, rawTitle != rawPure, let range = rawTitle.range(of: cleanPure) {
+            let prefix = clean(String(rawTitle[..<range.lowerBound]))
+            let suffix = clean(String(rawTitle[range.upperBound...]))
+            if !prefix.isEmpty { return (prefix, cleanPure) }
+            if !suffix.isEmpty { return (cleanPure, suffix) }
+        }
+
+        for sep in [" - ", " — ", " – ", " ― ", "- ", "：", "—"] where rawTitle.contains(sep) {
+            let parts = rawTitle.components(separatedBy: sep).map(clean).filter { !$0.isEmpty }
+            if parts.count >= 2 { return (parts[0], parts[1]) }
+            if let first = parts.first { return (first, nil) }
+        }
+
+        let single = clean(rawTitle.isEmpty ? rawPure : rawTitle)
+        return (single.isEmpty ? "Pixivision #\(article.id)" : single, nil)
     }
 }

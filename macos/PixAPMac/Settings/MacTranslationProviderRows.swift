@@ -181,9 +181,11 @@ struct MacAIProviderURLRow: View {
         // 用户决策：API 服务商地址右侧内置 19 个主流服务商预设及末项「自定义」，手动修改地址自动切换为自定义。
         LabeledContent(title) {
             HStack(spacing: 8) {
-                TextField(placeholder, text: $baseURL)
+                TextField("", text: $baseURL, prompt: Text(placeholder))
+                    .labelsHidden()
                     .textFieldStyle(.roundedBorder)
                     .font(.callout.monospaced())
+                    .frame(minWidth: 220, maxWidth: .infinity)
                     .focused($isFocused)
                     .onChange(of: baseURL) { _, newValue in
                         if AIProviderEndpointPreset.matching(url: newValue) == nil {
@@ -251,9 +253,11 @@ struct MacAIProviderAPIKeyRow: View {
         LabeledContent(title) {
             HStack(spacing: 6) {
                 if isEditing {
-                    TextField(placeholder, text: $apiKey)
+                    TextField("", text: $apiKey, prompt: Text(placeholder))
+                        .labelsHidden()
                         .textFieldStyle(.roundedBorder)
                         .font(.callout.monospaced())
+                        .frame(minWidth: 220, maxWidth: .infinity)
                         .focused($isFocused)
                         .onSubmit { finishEditing() }
                 } else {
@@ -342,9 +346,11 @@ struct MacAIProviderModelRow: View {
         VStack(alignment: .trailing, spacing: 4) {
             LabeledContent(title) {
                 HStack(spacing: 8) {
-                    TextField(placeholder, text: $model)
+                    TextField("", text: $model, prompt: Text(placeholder))
+                        .labelsHidden()
                         .textFieldStyle(.roundedBorder)
                         .font(.callout.monospaced())
+                        .frame(minWidth: 220, maxWidth: .infinity)
 
                     Button {
                         fetchModels()
@@ -371,7 +377,8 @@ struct MacAIProviderModelRow: View {
                     Spacer()
                     Button(l10n("cancel", "取消")) { showPicker = false }
                 }
-                TextField(l10n("translation_search_models_placeholder", "筛选模型名称"), text: $searchQuery)
+                TextField("", text: $searchQuery, prompt: Text(l10n("translation_search_models_placeholder", "筛选模型名称")))
+                    .labelsHidden()
                     .textFieldStyle(.roundedBorder)
                 List(filteredModels, id: \.self) { item in
                     Button {

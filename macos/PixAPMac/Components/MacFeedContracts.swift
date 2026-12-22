@@ -7,7 +7,9 @@ import SwiftUI
 enum MacNavigationDestination: Hashable, Sendable {
     case illust(id: Int, title: String?, initialPageIndex: Int = 0)
     case novel(id: Int, title: String?)
+    case novelReader(id: Int, title: String?)
     case artist(userId: Int, name: String?)
+    case following
     case mangaSeries(id: Int, title: String?)
     case novelSeries(id: Int, title: String?)
     case spotlight(articleId: String, title: String?)
@@ -118,6 +120,18 @@ extension MacAppState {
         } else {
             navigationPath.append(MacNavigationDestination.novel(id: id, title: title))
         }
+    }
+
+    func openNovelReader(id: Int, title: String? = nil, forceNewWindow: Bool = false) {
+        if forceNewWindow || NSEvent.modifierFlags.contains(.command) {
+            pendingNovelRequest = MacNovelWindowRequest(novelId: id, title: title)
+        } else {
+            navigationPath.append(MacNavigationDestination.novelReader(id: id, title: title))
+        }
+    }
+
+    func openFollowing() {
+        navigationPath.append(MacNavigationDestination.following)
     }
 
     func openArtist(userId: Int, name: String? = nil) {

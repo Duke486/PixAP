@@ -2,19 +2,19 @@ import AppKit
 import PixAPCore
 import SwiftUI
 
-/// Native macOS 26 3-state Bookmark Tag Filter popover backed by `BookmarkTagFilterEngine`.
+/// Native macOS 26 3-state Bookmark Tag Filter popover matching mobile `BookmarkTagFilterSheetView` 1:1.
 ///
-/// Tap cycle per tag:
-/// 1. Include (theme accent checkmark `✓`)
-/// 2. Exclude (soft red cross `✕`, always ANDed)
-/// 3. Clear (unselected)
+/// Tap cycle per tag chip:
+/// 1. Include (theme-colored tinted fill + border + leading `checkmark`)
+/// 2. Exclude (soft-red tinted fill + border + leading `xmark`, always ANDed)
+/// 3. Clear (neutral capsule)
 ///
 /// In `满足全部` (Match All) mode, 0-match unselected tags hide immediately and remaining tag counts
-/// recompute live; if an exclusion drives an included tag's remaining works to 0, it is automatically
-/// unchecked and hidden by `BookmarkTagFilterEngine.reconcile`.
-// 用户决策：收藏标签筛选支持三态点击（主题色对勾包含 → 淡红色叉号排除 → 恢复）；排除始终为与关系；满足全部模式下动态重算作品数并立即隐藏 0 匹配标签；排除导致某已选包含标签剩余作品为 0 时自动取消勾选并隐藏。
+/// recompute live; contradictory included tags auto-uncheck & hide via `BookmarkTagFilterEngine.reconcile`.
+// 用户决策：收藏页标签筛选支持三态点击（主题色对勾包含 → 淡红色叉号排除 → 恢复）；多选匹配栏始终显示；流式标签气泡布局；满足全部模式下动态重算作品数并立即隐藏 0 匹配标签；排除始终为与关系且清空按钮为红字。
 struct MacBookmarkTagFilterPopover: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dismiss) private var dismiss
 
     let allTags: [IndexedBookmarkTag]
     let workTagSets: [Int: Set<String>]
@@ -36,37 +36,33 @@ struct MacBookmarkTagFilterPopover: View {
         )
     }
 
-    private var filteredVisibleTags: [VisibleBookmarkTag] {
+    private func displayedTags(from current: BookmarkTagFilterSnapshot) -> [VisibleBookmarkTag] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return snapshot.visibleTags }
-        return snapshot.visibleTags.filter { entry in
+        guard !query.isEmpty else { return current.visibleTags }
+        return current.visibleTags.filter { entry in
             entry.tag.jp.localizedCaseInsensitiveContains(query)
                 || (entry.tag.translated?.localizedCaseInsensitiveContains(query) == true)
         }
     }
 
-    private var hasActiveSelection: Bool {
-        !includedTags.isEmpty || !excludedTags.isEmpty
-    }
-
-    private var softRedForeground: Color {
+    private var softRed: Color {
         colorScheme == .dark
-            ? Color(red: 1.0, green: 0.45, blue: 0.45)
-            : Color(red: 0.86, green: 0.22, blue: 0.22)
-    }
-
-    private var softRedFill: Color {
-        Color.red.opacity(colorScheme == .dark ? 0.22 : 0.12)
+            ? Color(red: 1.0, green: 0.44, blue: 0.46)
+            : Color(red: 0.88, green: 0.24, blue: 0.26)
     }
 
     var body: some View {
         let current = snapshot
-        let visibleList = filteredVisibleTags
+        let visibleList = displayedTags(from: current)
+        let activeCount = current.includedTags.count + current.excludedTags.count
 
         VStack(alignment: .leading, spacing: 12) {
-            headerRow(matchingCount: current.matchingWorkCount)
-            matchModeRow
-            searchBar
+            headerRow(matchingCount: current.matchingWorkCount, activeCount: activeCount)
+
+            if !allTags.isEmpty {
+                searchBar
+                matchModeRow
+            }
 
             if allTags.isEmpty {
                 emptyIndexNotice
@@ -74,22 +70,23 @@ struct MacBookmarkTagFilterPopover: View {
                 emptySearchNotice
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 4) {
+                    MacFlowLayout(horizontalSpacing: 8, verticalSpacing: 9) {
                         ForEach(visibleList) { item in
-                            tagRow(item)
+                            tagChip(item)
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 2)
                 }
-                .frame(maxHeight: 320)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
             Divider().opacity(0.45)
 
             footerLegend
         }
-        .padding(14)
-        .frame(width: 340)
+        .padding(16)
+        .frame(width: 460, height: 440)
         .onChange(of: matchAll) { _, newValue in
             let reconciled = BookmarkTagFilterEngine.reconcile(
                 allTags: allTags,
@@ -104,17 +101,16 @@ struct MacBookmarkTagFilterPopover: View {
         }
     }
 
-    // MARK: - Subviews
+    // MARK: - Header & Controls
 
-    private func headerRow(matchingCount: Int) -> some View {
+    private func headerRow(matchingCount: Int, activeCount: Int) -> some View {
         HStack(spacing: 8) {
-            Text(l10n("bookmark_tag_filter_title", fallback: "标签筛选"))
+            Text(l10n("bookmark_tag_filter_sheet_title", fallback: "标签筛选"))
                 .font(.headline)
 
             if !workTagSets.isEmpty {
                 Text("\(matchingCount)")
-                    .font(.caption.weight(.semibold))
-                    .monospacedDigit()
+                    .font(.caption.weight(.semibold).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
@@ -126,181 +122,212 @@ struct MacBookmarkTagFilterPopover: View {
 
             Spacer(minLength: 8)
 
-            Button {
-                withAnimation(.easeInOut(duration: 0.16)) {
-                    includedTags.removeAll()
-                    excludedTags.removeAll()
+            if activeCount > 0 {
+                Button {
+                    withAnimation(.spring(duration: 0.22, bounce: 0.08)) {
+                        includedTags.removeAll()
+                        excludedTags.removeAll()
+                    }
+                    onSelectionChanged?()
+                } label: {
+                    Text(l10n("clear", fallback: "清空"))
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(Color.red)
                 }
-                onSelectionChanged?()
-            } label: {
-                Text(l10n("clear", fallback: "清空"))
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(hasActiveSelection ? Color.red : Color.secondary.opacity(0.5))
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
-            .disabled(!hasActiveSelection)
-        }
-    }
 
-    private var matchModeRow: some View {
-        HStack(spacing: 8) {
-            Text(l10n("bookmark_tag_match_mode", fallback: "包含规则"))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            Spacer(minLength: 8)
-
-            Picker("", selection: $matchAll) {
-                Text(l10n("bookmark_tag_match_any", fallback: "满足任意")).tag(false)
-                Text(l10n("bookmark_tag_match_all", fallback: "满足全部")).tag(true)
+            let doneBase = l10n("done", fallback: "完成")
+            let doneTitle = activeCount == 0 ? doneBase : "\(doneBase) (\(activeCount))"
+            Button(doneTitle) {
+                reconcileAndSync()
+                dismiss()
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+            .buttonStyle(.borderedProminent)
             .controlSize(.small)
-            .frame(width: 176)
         }
     }
 
     private var searchBar: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
-                .font(.caption)
+                .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.secondary)
 
             TextField(
-                l10n("bookmark_tag_search_placeholder", fallback: "搜索已索引标签…"),
+                l10n("bookmark_tag_search_placeholder", fallback: "搜索标签..."),
                 text: $searchText
             )
             .textFieldStyle(.plain)
             .font(.subheadline)
 
             if !searchText.isEmpty {
-                Button {
-                    searchText = ""
-                } label: {
+                Button { searchText = "" } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.tertiary)
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.horizontal, 11)
+        .padding(.vertical, 7)
         .background(
-            colorScheme == .dark ? Color.white.opacity(0.08) : Color.primary.opacity(0.05),
-            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            colorScheme == .dark ? Color.white.opacity(0.08) : Color.primary.opacity(0.055),
+            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
         )
     }
 
-    private func tagRow(_ item: VisibleBookmarkTag) -> some View {
-        let rowBg: Color = {
-            switch item.state {
-            case .include:
-                return Color.accentColor.opacity(colorScheme == .dark ? 0.22 : 0.13)
-            case .exclude:
-                return softRedFill
-            case .none:
-                return Color.clear
-            }
-        }()
+    private var matchModeRow: some View {
+        HStack(spacing: 8) {
+            Text(l10n("bookmark_tag_match_mode", fallback: "多选匹配"))
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
 
-        let borderColor: Color = {
-            switch item.state {
-            case .include:
-                return Color.accentColor.opacity(0.45)
-            case .exclude:
-                return softRedForeground.opacity(0.45)
-            case .none:
-                return Color.clear
-            }
-        }()
+            Spacer(minLength: 8)
 
-        return Button {
-            handleTagTap(item.tag.jp)
-        } label: {
-            HStack(spacing: 10) {
-                stateIndicator(for: item.state)
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(primaryTitle(for: item.tag))
-                        .font(.subheadline.weight(item.state == .none ? .regular : .semibold))
-                        .foregroundStyle(item.state == .exclude ? softRedForeground : .primary)
-                        .lineLimit(1)
-
-                    if let secondary = secondarySubtitle(for: item.tag) {
-                        Text(secondary)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
+            matchModePill(
+                title: l10n("bookmark_tag_match_any", fallback: "满足任一"),
+                active: !matchAll
+            ) {
+                guard matchAll else { return }
+                withAnimation(.spring(duration: 0.22, bounce: 0.08)) {
+                    matchAll = false
+                    reconcileAndSync()
                 }
-
-                Spacer(minLength: 6)
-
-                Text("\(item.dynamicWorkCount)")
-                    .font(.caption.weight(.medium))
-                    .monospacedDigit()
-                    .foregroundStyle(item.state == .exclude ? softRedForeground.opacity(0.85) : .secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(
-                        Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05),
-                        in: Capsule()
-                    )
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 6)
-            .background(rowBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(borderColor, lineWidth: 0.75)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+            matchModePill(
+                title: l10n("bookmark_tag_match_all", fallback: "满足全部"),
+                active: matchAll
+            ) {
+                guard !matchAll else { return }
+                withAnimation(.spring(duration: 0.22, bounce: 0.08)) {
+                    matchAll = true
+                    reconcileAndSync()
+                }
+            }
+        }
+    }
+
+    private func matchModePill(title: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption.weight(active ? .semibold : .medium))
+                .foregroundStyle(active ? Color.white : Color.primary)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 5)
+                .background(
+                    active
+                        ? AnyShapeStyle(Color.accentColor)
+                        : AnyShapeStyle(colorScheme == .dark ? Color.white.opacity(0.09) : Color.primary.opacity(0.06)),
+                    in: Capsule()
+                )
         }
         .buttonStyle(.plain)
     }
 
-    @ViewBuilder
-    private func stateIndicator(for state: BookmarkTagSelectionState) -> some View {
-        switch state {
-        case .include:
-            ZStack {
-                Circle()
-                    .fill(Color.accentColor)
-                    .frame(width: 18, height: 18)
-                Image(systemName: "checkmark")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(.white)
+    // MARK: - Tactile Tag Chip
+
+    private func tagChip(_ entry: VisibleBookmarkTag) -> some View {
+        let tag = entry.tag
+        let translated = normalizedTranslation(for: tag)
+
+        let fgColor: Color = {
+            switch entry.state {
+            case .include: return Color.accentColor
+            case .exclude: return softRed
+            case .none: return Color.primary
             }
-        case .exclude:
-            ZStack {
-                Circle()
-                    .fill(softRedForeground.opacity(0.22))
-                    .frame(width: 18, height: 18)
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(softRedForeground)
+        }()
+
+        let fillColor: Color = {
+            switch entry.state {
+            case .include: return Color.accentColor.opacity(colorScheme == .dark ? 0.24 : 0.14)
+            case .exclude: return softRed.opacity(colorScheme == .dark ? 0.22 : 0.13)
+            case .none: return colorScheme == .dark ? Color.white.opacity(0.075) : Color.black.opacity(0.04)
             }
-        case .none:
-            Circle()
-                .strokeBorder(Color.secondary.opacity(0.35), lineWidth: 1.2)
-                .frame(width: 18, height: 18)
+        }()
+
+        let borderColor: Color = {
+            switch entry.state {
+            case .include: return Color.accentColor.opacity(0.60)
+            case .exclude: return softRed.opacity(0.55)
+            case .none: return Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.09)
+            }
+        }()
+
+        let badgeFg: Color = {
+            switch entry.state {
+            case .include: return Color.accentColor
+            case .exclude: return softRed.opacity(0.92)
+            case .none: return Color.secondary
+            }
+        }()
+
+        let badgeBg: Color = {
+            switch entry.state {
+            case .include: return Color.accentColor.opacity(colorScheme == .dark ? 0.22 : 0.15)
+            case .exclude: return softRed.opacity(colorScheme == .dark ? 0.20 : 0.14)
+            case .none: return Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06)
+            }
+        }()
+
+        return Button {
+            handleTagTap(tag.jp)
+        } label: {
+            HStack(spacing: 5) {
+                if entry.state == .include {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 10.5, weight: .bold))
+                } else if entry.state == .exclude {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10.5, weight: .bold))
+                }
+
+                Text("#\(tag.jp)")
+                    .font(.system(size: 13, weight: entry.state == .none ? .medium : .semibold))
+                    .lineLimit(1)
+
+                if let translated {
+                    Text(translated)
+                        .font(.system(size: 12))
+                        .foregroundStyle(entry.state == .none ? .secondary : fgColor.opacity(0.82))
+                        .lineLimit(1)
+                }
+
+                Text("\(entry.dynamicWorkCount)")
+                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(badgeFg)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(badgeBg, in: Capsule())
+            }
+            .foregroundStyle(fgColor)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 6.5)
+            .background(fillColor, in: Capsule())
+            .overlay(
+                Capsule().strokeBorder(borderColor, lineWidth: entry.state == .none ? 0.6 : 1.0)
+            )
         }
+        .buttonStyle(.plain)
     }
 
+    // MARK: - Empty States & Footer
+
     private var emptyIndexNotice: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "tag.slash")
-                .font(.title3)
-                .foregroundStyle(.secondary)
-            Text(l10n("bookmark_tag_index_empty_hint", fallback: "浏览或收藏作品后将自动建立本地标签索引"))
-                .font(.caption)
+        VStack(spacing: 10) {
+            Image(systemName: "tag")
+                .font(.system(size: 28, weight: .light))
+                .foregroundStyle(.tertiary)
+            Text(l10n("bookmark_tag_empty_hint", fallback: "浏览或收藏作品后，标签将自动索引至此"))
+                .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 28)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(24)
     }
 
     private var emptySearchNotice: some View {
@@ -309,15 +336,15 @@ struct MacBookmarkTagFilterPopover: View {
                 .font(.title3)
                 .foregroundStyle(.secondary)
             Text(l10n("empty_state_meow", fallback: "这里什么也没有喵"))
-                .font(.caption)
+                .font(.subheadline)
                 .foregroundStyle(.secondary)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 28)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(24)
     }
 
     private var footerLegend: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 14) {
             HStack(spacing: 4) {
                 Image(systemName: "checkmark.circle.fill")
                     .foregroundStyle(Color.accentColor)
@@ -325,7 +352,7 @@ struct MacBookmarkTagFilterPopover: View {
             }
             HStack(spacing: 4) {
                 Image(systemName: "xmark.circle.fill")
-                    .foregroundStyle(softRedForeground)
+                    .foregroundStyle(softRed)
                 Text(l10n("bookmark_tag_state_exclude", fallback: "排除（与）"))
             }
             Spacer()
@@ -336,7 +363,7 @@ struct MacBookmarkTagFilterPopover: View {
         .foregroundStyle(.secondary)
     }
 
-    // MARK: - Helpers
+    // MARK: - Engine Actions
 
     private func handleTagTap(_ tagJP: String) {
         let next = BookmarkTagFilterEngine.cycleTap(
@@ -347,29 +374,33 @@ struct MacBookmarkTagFilterPopover: View {
             excluded: excludedTags,
             matchAll: matchAll
         )
-        withAnimation(.easeInOut(duration: 0.14)) {
+        withAnimation(.spring(duration: 0.22, bounce: 0.08)) {
             includedTags = next.includedTags
             excludedTags = next.excludedTags
         }
         onSelectionChanged?()
     }
 
-    private func primaryTitle(for tag: IndexedBookmarkTag) -> String {
-        if let translated = tag.translated?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !translated.isEmpty,
-           translated.caseInsensitiveCompare(tag.jp) != .orderedSame {
-            return translated
-        }
-        return tag.jp
+    private func reconcileAndSync() {
+        let next = BookmarkTagFilterEngine.reconcile(
+            allTags: allTags,
+            workTagSets: workTagSets,
+            included: includedTags,
+            excluded: excludedTags,
+            matchAll: matchAll
+        )
+        includedTags = next.includedTags
+        excludedTags = next.excludedTags
+        onSelectionChanged?()
     }
 
-    private func secondarySubtitle(for tag: IndexedBookmarkTag) -> String? {
-        if let translated = tag.translated?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !translated.isEmpty,
-           translated.caseInsensitiveCompare(tag.jp) != .orderedSame {
-            return tag.jp
+    private func normalizedTranslation(for tag: IndexedBookmarkTag) -> String? {
+        guard let tr = tag.translated?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !tr.isEmpty,
+              tr.caseInsensitiveCompare(tag.jp) != .orderedSame else {
+            return nil
         }
-        return nil
+        return tr
     }
 
     private func l10n(_ key: String, fallback: String) -> String {

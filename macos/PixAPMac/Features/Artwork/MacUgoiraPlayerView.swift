@@ -19,15 +19,18 @@ struct MacUgoiraPlayerView: View {
 
     let illust: PixivIllust
     let onContextAction: ((MacCanvasContextAction) -> Void)?
+    let onSingleClick: (() -> Void)?
 
     @StateObject private var controller = MacUgoiraPlaybackController()
 
     init(
         illust: PixivIllust,
-        onContextAction: ((MacCanvasContextAction) -> Void)? = nil
+        onContextAction: ((MacCanvasContextAction) -> Void)? = nil,
+        onSingleClick: (() -> Void)? = nil
     ) {
         self.illust = illust
         self.onContextAction = onContextAction
+        self.onSingleClick = onSingleClick
     }
 
     var body: some View {
@@ -45,7 +48,8 @@ struct MacUgoiraPlayerView: View {
                 language: appState.language,
                 onSaveCurrentFrame: handleSaveCurrentFrame,
                 onCopyCurrentFrame: handleCopyCurrentFrame,
-                onReverseImageSearch: handleReverseImageSearch
+                onReverseImageSearch: handleReverseImageSearch,
+                onSingleClick: onSingleClick
             )
             .opacity(controller.hasDisplayedFirstFrame ? 1.0 : 0.0)
 
@@ -463,32 +467,20 @@ private struct MacUgoiraSurfaceRepresentable: NSViewRepresentable {
     let onSaveCurrentFrame: () -> Void
     let onCopyCurrentFrame: () -> Void
     let onReverseImageSearch: () -> Void
+    let onSingleClick: (() -> Void)?
 
-    func makeNSView(context: Context) -> MacUgoiraSurfaceView {
-        let view = MacUgoiraSurfaceView()
-        bind(view)
-        return view
-    }
-
-    func updateNSView(_ nsView: MacUgoiraSurfaceView, context: Context) {
-        bind(nsView)
-    }
-
-    static func dismantleNSView(_ nsView: MacUgoiraSurfaceView, coordinator: ()) {
-        nsView.stopDisplayLink()
-    }
+    func makeNSView(context: Context) -> MacUgoiraSurfaceView { let v = MacUgoiraSurfaceView(); bind(v); return v }
+    func updateNSView(_ nsView: MacUgoiraSurfaceView, context: Context) { bind(nsView) }
+    static func dismantleNSView(_ nsView: MacUgoiraSurfaceView, coordinator: ()) { nsView.stopDisplayLink() }
 
     private func bind(_ view: MacUgoiraSurfaceView) {
         view.currentLanguage = language
-        view.onTick = { [weak controller] timestamp in
-            controller?.handleDisplayTick(timestamp: timestamp)
-        }
+        view.onTick = { [weak controller] timestamp in controller?.handleDisplayTick(timestamp: timestamp) }
         view.onSaveCurrentFrame = onSaveCurrentFrame
         view.onCopyCurrentFrame = onCopyCurrentFrame
         view.onReverseImageSearch = onReverseImageSearch
-        controller.onRenderCGImage = { [weak view] cgImage in
-            view?.render(cgImage: cgImage)
-        }
+        view.onSingleClick = onSingleClick
+        controller.onRenderCGImage = { [weak view] cgImage in view?.render(cgImage: cgImage) }
     }
 }
 
@@ -517,6 +509,7 @@ private final class MacUgoiraSurfaceView: NSView {
     var onSaveCurrentFrame: (() -> Void)?
     var onCopyCurrentFrame: (() -> Void)?
     var onReverseImageSearch: (() -> Void)?
+    var onSingleClick: (() -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -571,6 +564,20 @@ private final class MacUgoiraSurfaceView: NSView {
     func stopDisplayLink() {
         displayLink?.invalidate()
         displayLink = nil
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard !event.modifierFlags.contains(.control), event.clickCount == 1, let win = window else {
+            super.mouseDown(with: event)
+            return
+        }
+        let start = event.locationInWindow
+        var maxDrag: CGFloat = 0
+        while let next = win.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]), next.type != .leftMouseUp {
+            let cur = next.locationInWindow
+            maxDrag = max(maxDrag, hypot(cur.x - start.x, cur.y - start.y))
+        }
+        if maxDrag <= 4.0 { onSingleClick?() }
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {

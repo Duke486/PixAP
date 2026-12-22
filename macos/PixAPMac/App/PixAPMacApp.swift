@@ -75,12 +75,12 @@ private struct PixAPMacCommands: Commands {
             ForEach(MacSidebarSection.allCases) { section in
                 if let key = section.shortcutKey {
                     Button(section.title(language: lang)) {
-                        appState.selectedSection = section
+                        selectOrPopToRoot(section)
                     }
                     .keyboardShortcut(key, modifiers: .command)
                 } else {
                     Button(section.title(language: lang)) {
-                        appState.selectedSection = section
+                        selectOrPopToRoot(section)
                     }
                 }
             }
@@ -98,6 +98,50 @@ private struct PixAPMacCommands: Commands {
             .keyboardShortcut("f", modifiers: .command)
         }
 
+        CommandMenu(appState.l10n("mac_menu_account", fallback: "账号")) {
+            if !appState.allAccounts.isEmpty {
+                ForEach(appState.allAccounts, id: \.userId) { account in
+                    let isCurrent = account.userId == appState.activeAccount?.userId
+                    let displayLabel: String = {
+                        if !account.name.isEmpty && !account.account.isEmpty {
+                            return "\(account.name) (@\(account.account))"
+                        }
+                        if !account.name.isEmpty { return account.name }
+                        if !account.account.isEmpty { return "@\(account.account)" }
+                        return "ID \(account.userId)"
+                    }()
+                    Toggle(
+                        displayLabel,
+                        isOn: Binding(
+                            get: { isCurrent },
+                            set: { selected in
+                                if selected && !isCurrent {
+                                    appState.switchAccount(to: account)
+                                }
+                            }
+                        )
+                    )
+                    .disabled(appState.isDemoMode)
+                }
+
+                Divider()
+            }
+
+            Button(
+                appState.activeAccount == nil
+                    ? appState.l10n("quick_view_login_button", fallback: "登录 Pixiv…")
+                    : appState.l10n("mac_add_account_ellipsis", fallback: "添加账号…")
+            ) {
+                appState.startOAuthLogin()
+            }
+            .disabled(appState.isLoggingIn || appState.isDemoMode)
+
+            Button(appState.l10n("mac_login_refresh_token_ellipsis", fallback: "使用 Refresh Token 登录…")) {
+                appState.requestTokenLoginSheet()
+            }
+            .disabled(appState.isLoggingIn || appState.isDemoMode)
+        }
+
         CommandGroup(after: .toolbar) {
             Button(appState.l10n("mac_menu_toggle_inspector", fallback: "切换检查器")) {
                 appState.inspectorVisible.toggle()
@@ -113,6 +157,16 @@ private struct PixAPMacCommands: Commands {
                     set: { appState.toggleDemoMode($0) }
                 )
             )
+        }
+    }
+
+    private func selectOrPopToRoot(_ section: MacSidebarSection) {
+        if appState.selectedSection == section {
+            if !appState.navigationPath.isEmpty {
+                appState.navigationPath = NavigationPath()
+            }
+        } else {
+            appState.selectedSection = section
         }
     }
 }

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import PixAPCore
 import SwiftUI
@@ -224,5 +225,387 @@ struct MacToastItem: Identifiable, Equatable {
         self.id = id
         self.message = message
         self.isError = isError
+    }
+}
+
+// MARK: - Account Switcher Popover & Login Helper Sheets
+
+struct MacAccountPopoverView: View {
+    @EnvironmentObject private var appState: MacAppState
+    @Environment(\.colorScheme) private var colorScheme
+
+    let activeTitle: String
+    let activeSubtitle: String
+    let onDismiss: () -> Void
+    let onOpenTokenSheet: () -> Void
+    let onOpenManualOAuthSheet: () -> Void
+
+    @State private var hoveredAccountID: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                MacAccountAvatarCircle(
+                    cachedImage: appState.accountAvatarImage,
+                    urlString: appState.activeAccount?.userImage ?? "",
+                    size: 40
+                )
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(activeTitle)
+                        .font(.headline)
+                        .lineLimit(1)
+                    Text(activeSubtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                if appState.isDemoMode {
+                    Text(appState.l10n("demo_mode_title", fallback: "演示模式"))
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.accentColor.opacity(0.16), in: Capsule())
+                        .foregroundStyle(Color.accentColor)
+                }
+            }
+
+            if !appState.allAccounts.isEmpty {
+                Divider()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(appState.allAccounts, id: \.userId) { account in
+                            accountRow(account)
+                        }
+                    }
+                }
+                .frame(maxHeight: 220)
+            }
+
+            Divider()
+
+            VStack(spacing: 8) {
+                Button {
+                    onDismiss()
+                    appState.startOAuthLogin()
+                } label: {
+                    HStack(spacing: 6) {
+                        if appState.isLoggingIn {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "person.badge.plus")
+                        }
+                        Text(
+                            appState.activeAccount == nil
+                                ? appState.l10n("quick_view_login_button", fallback: "登录 Pixiv")
+                                : appState.l10n("mac_add_account_web", fallback: "添加账号（网页登录）")
+                        )
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.glassProminent)
+                .disabled(appState.isLoggingIn || appState.isDemoMode)
+
+                Button {
+                    onDismiss()
+                    onOpenTokenSheet()
+                } label: {
+                    Label(
+                        appState.l10n("mac_login_add_refresh_token", fallback: "使用 Refresh Token 登录 / 添加"),
+                        systemImage: "key"
+                    )
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.glass)
+                .disabled(appState.isLoggingIn || appState.isDemoMode)
+
+                Button {
+                    onDismiss()
+                    onOpenManualOAuthSheet()
+                } label: {
+                    Label(
+                        appState.l10n("mac_login_manual_callback", fallback: "手动粘贴回调链接登录"),
+                        systemImage: "link.badge.plus"
+                    )
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.glass)
+                .disabled(appState.isLoggingIn || appState.isDemoMode)
+
+                if let active = appState.activeAccount, !appState.isDemoMode {
+                    Divider()
+                        .padding(.vertical, 2)
+
+                    if let userId = Int(active.userId), userId > 0 {
+                        Button {
+                            onDismiss()
+                            appState.openArtist(userId: userId, name: active.name)
+                        } label: {
+                            Label(
+                                appState.l10n("mac_view_my_profile", fallback: "查看个人主页"),
+                                systemImage: "person.crop.circle"
+                            )
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+
+                    Button(role: .destructive) {
+                        onDismiss()
+                        appState.signOutActiveAccount()
+                    } label: {
+                        Text(appState.l10n("logout", fallback: "退出当前账号"))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+        }
+        .padding(16)
+        .frame(width: 320)
+    }
+
+    private func accountRow(_ account: AccountRecord) -> some View {
+        let isCurrent = account.userId == appState.activeAccount?.userId
+        let isHovered = hoveredAccountID == account.userId
+        let displayName = account.name.isEmpty ? (account.account.isEmpty ? "ID \(account.userId)" : account.account) : account.name
+        let handleText = account.account.isEmpty ? "ID \(account.userId)" : "@\(account.account)"
+
+        return HStack(spacing: 8) {
+            Button {
+                if !isCurrent {
+                    appState.switchAccount(to: account)
+                }
+                onDismiss()
+            } label: {
+                HStack(spacing: 10) {
+                    MacAccountAvatarCircle(
+                        cachedImage: appState.cachedAvatarImage(for: account),
+                        urlString: account.userImage,
+                        size: 32
+                    )
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(displayName)
+                            .font(.subheadline.weight(.medium))
+                            .lineLimit(1)
+                        Text(handleText)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    if isCurrent {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(Color.accentColor)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if !appState.isDemoMode {
+                Button(role: .destructive) {
+                    appState.removeAccount(account)
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.caption)
+                        .foregroundStyle(isHovered ? Color.red : Color.secondary.opacity(0.6))
+                        .padding(5)
+                }
+                .buttonStyle(.plain)
+                .opacity(isHovered ? 1.0 : 0.45)
+                .help(appState.l10n("mac_remove_account", fallback: "移除账号"))
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(
+                    isCurrent
+                        ? Color.accentColor.opacity(colorScheme == .dark ? 0.18 : 0.10)
+                        : (isHovered ? Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06) : Color.clear)
+                )
+        )
+        .onHover { hovering in
+            if hovering {
+                hoveredAccountID = account.userId
+            } else if hoveredAccountID == account.userId {
+                hoveredAccountID = nil
+            }
+        }
+    }
+}
+
+struct MacAccountAvatarCircle: View {
+    let cachedImage: NSImage?
+    let urlString: String
+    let size: CGFloat
+
+    var body: some View {
+        Group {
+            if let cachedImage {
+                Image(nsImage: cachedImage)
+                    .resizable()
+                    .scaledToFill()
+            } else if !urlString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                MacAsyncImageView(urlString: urlString, maxPixelSize: 80, contentMode: .fill)
+            } else {
+                ZStack {
+                    Circle().fill(Color.accentColor.opacity(0.16))
+                    Image(systemName: "person.fill")
+                        .font(.system(size: size * 0.44, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+    }
+}
+
+struct MacTokenLoginSheet: View {
+    @EnvironmentObject private var appState: MacAppState
+    @Binding var tokenInput: String
+    let onDismiss: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(appState.l10n("login_token_sheet_title", fallback: "使用 Refresh Token 登录")).font(.headline)
+            Text(appState.l10n("mac_login_token_hint", fallback: "输入已有 Pixiv Refresh Token 即可登录或添加账号。"))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            SecureField(
+                "",
+                text: $tokenInput,
+                prompt: Text(appState.l10n("login_token_placeholder", fallback: "粘贴 Refresh Token"))
+            )
+            .labelsHidden()
+            .textFieldStyle(.roundedBorder)
+            HStack {
+                Spacer()
+                Button(appState.l10n("cancel", fallback: "取消")) { onDismiss() }
+                    .buttonStyle(.bordered)
+                    .keyboardShortcut(.cancelAction)
+                Button(appState.l10n("login", fallback: "登录")) {
+                    let token = tokenInput
+                    Task {
+                        if await appState.loginWithRefreshToken(token) {
+                            onDismiss()
+                        }
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(tokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || appState.isLoggingIn)
+            }
+        }
+        .padding(20)
+        .frame(width: 420)
+    }
+}
+
+struct MacManualOAuthSheet: View {
+    @EnvironmentObject private var appState: MacAppState
+    let onDismiss: () -> Void
+
+    @State private var loginURLString = ""
+    @State private var callbackInput = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(appState.l10n("mac_login_manual_callback", fallback: "手动粘贴回调链接登录"))
+                .font(.headline)
+
+            Text(
+                appState.l10n(
+                    "mac_login_manual_callback_hint",
+                    fallback: "1. 在默认浏览器中打开下方登录链接并完成登录。\n2. 登录成功后复制地址栏中以 pixiv://account/login?code=... 开头的回调链接并粘贴到下方。"
+                )
+            )
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 8) {
+                Button {
+                    if let url = URL(string: loginURLString) {
+                        NSWorkspace.shared.open(url)
+                    }
+                } label: {
+                    Label(appState.l10n("mac_open_login_in_browser", fallback: "在浏览器中打开登录页"), systemImage: "safari")
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(loginURLString.isEmpty)
+
+                Button {
+                    guard !loginURLString.isEmpty else { return }
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(loginURLString, forType: .string)
+                    appState.showToast(appState.l10n("copied_to_clipboard", fallback: "已复制到剪贴板"))
+                } label: {
+                    Label(appState.l10n("mac_copy_login_url", fallback: "复制登录链接"), systemImage: "doc.on.doc")
+                }
+                .buttonStyle(.bordered)
+                .disabled(loginURLString.isEmpty)
+
+                Spacer()
+
+                Button {
+                    Task {
+                        loginURLString = await appState.generateManualOAuthURL()
+                    }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .buttonStyle(.borderless)
+                .help(appState.l10n("refresh", fallback: "重新生成链接"))
+            }
+
+            TextField(
+                "",
+                text: $callbackInput,
+                prompt: Text("pixiv://account/login?code=...")
+            )
+            .labelsHidden()
+            .textFieldStyle(.roundedBorder)
+            .font(.callout.monospaced())
+
+            HStack {
+                Spacer()
+                Button(appState.l10n("cancel", fallback: "取消")) {
+                    onDismiss()
+                }
+                .buttonStyle(.bordered)
+                .keyboardShortcut(.cancelAction)
+
+                Button {
+                    let callback = callbackInput
+                    Task {
+                        if await appState.completeManualOAuth(callbackURL: callback) {
+                            onDismiss()
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        if appState.isLoggingIn {
+                            ProgressView().controlSize(.small)
+                        }
+                        Text(appState.l10n("mac_complete_login", fallback: "完成登录"))
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(callbackInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || appState.isLoggingIn)
+            }
+        }
+        .padding(20)
+        .frame(width: 480)
+        .task {
+            if loginURLString.isEmpty {
+                loginURLString = await appState.generateManualOAuthURL()
+            }
+        }
     }
 }

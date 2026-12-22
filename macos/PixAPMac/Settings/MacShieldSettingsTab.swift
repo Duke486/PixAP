@@ -325,7 +325,8 @@ struct MacShieldSettingsTab: View {
         VStack(alignment: .leading, spacing: 14) {
             Text(title).font(.headline)
             Text(hint).font(.callout).foregroundStyle(.secondary)
-            TextField(placeholder, text: text)
+            TextField("", text: text, prompt: Text(placeholder))
+                .labelsHidden()
                 .textFieldStyle(.roundedBorder)
             HStack {
                 Spacer()

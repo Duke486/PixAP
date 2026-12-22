@@ -13,10 +13,8 @@ struct MacTranslatedBubbleBox: Identifiable, Equatable, Sendable {
     let originalText: String?
 
     init(id: String, normalizedRect: CGRect, translatedText: String, originalText: String? = nil) {
-        self.id = id
-        self.normalizedRect = normalizedRect
-        self.translatedText = translatedText
-        self.originalText = originalText
+        self.id = id; self.normalizedRect = normalizedRect
+        self.translatedText = translatedText; self.originalText = originalText
     }
 }
 
@@ -39,6 +37,7 @@ struct MacZoomableImageCanvas: View {
     let showTranslationOverlay: Bool
     let onLoadedCGImage: ((CGImage) -> Void)?
     let onContextAction: ((MacCanvasContextAction) -> Void)?
+    let onSingleClick: (() -> Void)?
 
     @State private var isLoading = true
     @State private var loadFailed = false
@@ -46,21 +45,15 @@ struct MacZoomableImageCanvas: View {
     @State private var retryNonce = 0
 
     init(
-        displayURL: String,
-        originalURL: String?,
-        zoomCommand: Binding<MacZoomCommand?>,
-        translationBoxes: [MacTranslatedBubbleBox],
-        showTranslationOverlay: Bool,
+        displayURL: String, originalURL: String?, zoomCommand: Binding<MacZoomCommand?>,
+        translationBoxes: [MacTranslatedBubbleBox], showTranslationOverlay: Bool,
         onLoadedCGImage: ((CGImage) -> Void)? = nil,
-        onContextAction: ((MacCanvasContextAction) -> Void)? = nil
+        onContextAction: ((MacCanvasContextAction) -> Void)? = nil,
+        onSingleClick: (() -> Void)? = nil
     ) {
-        self.displayURL = displayURL
-        self.originalURL = originalURL
-        self._zoomCommand = zoomCommand
-        self.translationBoxes = translationBoxes
-        self.showTranslationOverlay = showTranslationOverlay
-        self.onLoadedCGImage = onLoadedCGImage
-        self.onContextAction = onContextAction
+        self.displayURL = displayURL; self.originalURL = originalURL; self._zoomCommand = zoomCommand
+        self.translationBoxes = translationBoxes; self.showTranslationOverlay = showTranslationOverlay
+        self.onLoadedCGImage = onLoadedCGImage; self.onContextAction = onContextAction; self.onSingleClick = onSingleClick
     }
 
     var body: some View {
@@ -76,6 +69,7 @@ struct MacZoomableImageCanvas: View {
                 showTranslationOverlay: showTranslationOverlay,
                 onLoadedCGImage: onLoadedCGImage,
                 onContextAction: onContextAction,
+                onSingleClick: onSingleClick,
                 onStateChange: { loading, failed, promoting in
                     isLoading = loading
                     loadFailed = failed
@@ -134,6 +128,7 @@ private struct MacZoomCanvasRepresentable: NSViewRepresentable {
     let showTranslationOverlay: Bool
     let onLoadedCGImage: ((CGImage) -> Void)?
     let onContextAction: ((MacCanvasContextAction) -> Void)?
+    let onSingleClick: (() -> Void)?
     let onStateChange: (Bool, Bool, Bool) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -158,6 +153,7 @@ private struct MacZoomCanvasRepresentable: NSViewRepresentable {
     private func sync(coordinator: Coordinator, scrollView: MacZoomCanvasScrollView) {
         coordinator.onLoadedCGImage = onLoadedCGImage
         coordinator.onContextAction = onContextAction
+        coordinator.onSingleClick = onSingleClick
         coordinator.onStateChange = onStateChange
         scrollView.currentLanguage = language
         coordinator.updateSourceIfNeeded(displayURL: displayURL, originalURL: originalURL, retryNonce: retryNonce, runtime: runtime)
@@ -174,6 +170,7 @@ private struct MacZoomCanvasRepresentable: NSViewRepresentable {
         weak var scrollView: MacZoomCanvasScrollView?
         var onLoadedCGImage: ((CGImage) -> Void)?
         var onContextAction: ((MacCanvasContextAction) -> Void)?
+        var onSingleClick: (() -> Void)?
         var onStateChange: ((Bool, Bool, Bool) -> Void)?
 
         private var activeSourceKey = ""
@@ -192,6 +189,7 @@ private struct MacZoomCanvasRepresentable: NSViewRepresentable {
             self.scrollView = scrollView
             scrollView.onMagnificationChanged = { [weak self] mag in self?.handleMagnificationChanged(mag) }
             scrollView.onContextAction = { [weak self] action in self?.onContextAction?(action) }
+            scrollView.onSingleClick = { [weak self] in self?.onSingleClick?() }
         }
 
         func updateSourceIfNeeded(displayURL: String, originalURL: String?, retryNonce: Int, runtime: PixAPRuntime) {
@@ -200,10 +198,7 @@ private struct MacZoomCanvasRepresentable: NSViewRepresentable {
             let normalizedOrig = (trimmedOrig?.isEmpty == false) ? trimmedOrig : nil
             let key = "\(runtime.runtimeInstanceID)|\(retryNonce)|\(trimmedDisplay)|\(normalizedOrig ?? "")"
             guard key != activeSourceKey else { return }
-            activeSourceKey = key
-            currentDisplayURL = trimmedDisplay
-            currentOriginalURL = normalizedOrig
-            currentRuntime = runtime
+            activeSourceKey = key; currentDisplayURL = trimmedDisplay; currentOriginalURL = normalizedOrig; currentRuntime = runtime
             startDisplayLoad()
         }
 
@@ -220,10 +215,7 @@ private struct MacZoomCanvasRepresentable: NSViewRepresentable {
             let expectedGen = loadGeneration
             displayLoadTask?.cancel(); displayLoadTask = nil
             originalPromotionTask?.cancel(); originalPromotionTask = nil
-            isOriginalPromoted = false
-            displayWasDownsampled = false
-            didFailDisplay = false
-            isLoadingDisplay = true
+            isOriginalPromoted = false; displayWasDownsampled = false; didFailDisplay = false; isLoadingDisplay = true
             scrollView?.resetZoomImmediately()
 
             guard !currentDisplayURL.isEmpty, let runtime = currentRuntime else {
@@ -362,19 +354,15 @@ private final class MacCanvasDocumentView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        imageLayer.contentsGravity = .resizeAspect
-        imageLayer.magnificationFilter = .trilinear
-        imageLayer.minificationFilter = .trilinear
+        imageLayer.contentsGravity = .resizeAspect; imageLayer.magnificationFilter = .trilinear; imageLayer.minificationFilter = .trilinear
         layer?.addSublayer(imageLayer)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override func layout() {
         super.layout()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        imageLayer.contentsScale = window?.backingScaleFactor ?? 2.0
-        imageLayer.frame = bounds
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        imageLayer.contentsScale = window?.backingScaleFactor ?? 2.0; imageLayer.frame = bounds
         CATransaction.commit()
         layoutBubbleViews()
     }
@@ -470,6 +458,8 @@ private final class MacZoomCanvasScrollView: NSScrollView {
     var currentLanguage: AppLanguage = .zhCN
     var onMagnificationChanged: ((CGFloat) -> Void)?
     var onContextAction: ((MacCanvasContextAction) -> Void)?
+    var onSingleClick: (() -> Void)?
+    nonisolated(unsafe) private var pendingSingleClickWorkItem: DispatchWorkItem?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -482,7 +472,12 @@ private final class MacZoomCanvasScrollView: NSScrollView {
         registerObservers()
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    deinit { observers.forEach { NotificationCenter.default.removeObserver($0) } }
+    deinit {
+        pendingSingleClickWorkItem?.cancel()
+        observers.forEach { NotificationCenter.default.removeObserver($0) }
+    }
+
+    private func cancelPendingSingleClick() { pendingSingleClickWorkItem?.cancel(); pendingSingleClickWorkItem = nil }
 
     private func registerObservers() {
         let center = NotificationCenter.default
@@ -492,6 +487,7 @@ private final class MacZoomCanvasScrollView: NSScrollView {
         let mObs = center.addObserver(forName: NSScrollView.didEndLiveMagnifyNotification, object: self, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                self.cancelPendingSingleClick()
                 if self.magnification < 1.02 { self.magnification = 1.0 }
                 self.onMagnificationChanged?(self.magnification)
             }
@@ -529,6 +525,7 @@ private final class MacZoomCanvasScrollView: NSScrollView {
     }
 
     override func scrollWheel(with event: NSEvent) {
+        cancelPendingSingleClick()
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if flags.contains(.command) || flags.contains(.control) {
             let delta = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY * 0.008 : event.scrollingDeltaY * 0.08
@@ -542,23 +539,36 @@ private final class MacZoomCanvasScrollView: NSScrollView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        if event.clickCount == 2 {
-            handleThreeStepDoubleClick(at: canvasDocumentView.convert(event.locationInWindow, from: nil))
+        cancelPendingSingleClick()
+        if event.modifierFlags.contains(.control) { super.mouseDown(with: event); return }
+        if event.clickCount >= 2 {
+            if event.clickCount == 2 {
+                handleThreeStepDoubleClick(at: canvasDocumentView.convert(event.locationInWindow, from: nil))
+            }
             return
         }
-        guard magnification > 1.01, let win = window else { super.mouseDown(with: event); return }
-        var lastPoint = event.locationInWindow
-        NSCursor.closedHand.push()
-        defer { NSCursor.pop() }
+        guard let win = window else { super.mouseDown(with: event); return }
+        let startPoint = event.locationInWindow; var lastPoint = startPoint; var maxDrag: CGFloat = 0
+        let canPan = magnification > 1.01; var cursorPushed = false
+        defer { if cursorPushed { NSCursor.pop() } }
+
         while let next = win.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]), next.type != .leftMouseUp {
-            let cur = next.locationInWindow; let scale = max(1.0, magnification)
-            var proposed = contentView.bounds
-            proposed.origin.x -= (cur.x - lastPoint.x) / scale
-            proposed.origin.y += (cur.y - lastPoint.y) / scale
+            let cur = next.locationInWindow
+            maxDrag = max(maxDrag, hypot(cur.x - startPoint.x, cur.y - startPoint.y))
+            if canPan {
+                if !cursorPushed { NSCursor.closedHand.push(); cursorPushed = true }
+                let scale = max(1.0, magnification); var proposed = contentView.bounds
+                proposed.origin.x -= (cur.x - lastPoint.x) / scale; proposed.origin.y += (cur.y - lastPoint.y) / scale
+                contentView.scroll(to: contentView.constrainBoundsRect(proposed).origin); reflectScrolledClipView(contentView)
+            }
             lastPoint = cur
-            contentView.scroll(to: contentView.constrainBoundsRect(proposed).origin)
-            reflectScrolledClipView(contentView)
         }
+        guard maxDrag <= 4.0, onSingleClick != nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }; self.pendingSingleClickWorkItem = nil; self.onSingleClick?()
+        }
+        pendingSingleClickWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.24, execute: work)
     }
 
     // 用户决策：三段式双击缩放（适配 1.0x → 充满 cover → 继续放大 → 还原适配）。

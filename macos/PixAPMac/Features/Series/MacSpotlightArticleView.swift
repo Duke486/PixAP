@@ -21,20 +21,15 @@ struct MacSpotlightArticleView: View {
     @State private var translatedDescription: String?
     @State private var showTranslation = false
     @State private var translationHandles: [TranslationHandle] = []
+    @State private var containerWidth: CGFloat = 860
 
     init(articleId: String, initialTitle: String? = nil) {
-        self.articleId = articleId
-        self.initialTitle = initialTitle
+        self.articleId = articleId; self.initialTitle = initialTitle
     }
 
     // 用户决策：深色模式默认 OLED 纯黑（#000000）。
-    private var canvasBackground: Color {
-        colorScheme == .dark ? Color.black : Color(nsColor: .windowBackgroundColor)
-    }
-
-    private var cardBackground: Color {
-        colorScheme == .dark ? Color(white: 0.08) : Color(nsColor: .controlBackgroundColor)
-    }
+    private var canvasBackground: Color { colorScheme == .dark ? Color.black : Color(nsColor: .windowBackgroundColor) }
+    private var cardBackground: Color { colorScheme == .dark ? Color(white: 0.08) : Color(nsColor: .controlBackgroundColor) }
 
     private var articleURLString: String {
         let trimmed = articleId.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -56,13 +51,9 @@ struct MacSpotlightArticleView: View {
             if isLoading && detail == nil {
                 VStack(spacing: 12) {
                     ProgressView().controlSize(.large)
-                    Text(initialTitle ?? "Pixivision #\(articleId)")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    Text(initialTitle ?? "Pixivision #\(articleId)").font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(canvasBackground)
+                .frame(maxWidth: .infinity, maxHeight: .infinity).background(canvasBackground)
             } else if let detail, detail.loadFailed {
                 ContentUnavailableView {
                     Label(appState.l10n("load_failed", fallback: "加载失败"), systemImage: "exclamationmark.triangle")
@@ -70,26 +61,17 @@ struct MacSpotlightArticleView: View {
                     Text(appState.l10n("spotlight_load_failed_desc", fallback: "无法解析该 Pixivision 特辑，请在浏览器中查看或重试。"))
                 } actions: {
                     HStack(spacing: 10) {
-                        Button(appState.l10n("retry", fallback: "重试")) {
-                            Task { await loadArticle() }
-                        }
-                        .buttonStyle(.glassProminent)
-                        Button(appState.l10n("open_in_browser", fallback: "在浏览器打开")) {
-                            openInBrowser()
-                        }
-                        .buttonStyle(.glass)
+                        Button(appState.l10n("retry", fallback: "重试")) { Task { await loadArticle() } }.buttonStyle(.glassProminent)
+                        Button(appState.l10n("open_in_browser", fallback: "在浏览器打开"), action: openInBrowser).buttonStyle(.glass)
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(canvasBackground)
+                .frame(maxWidth: .infinity, maxHeight: .infinity).background(canvasBackground)
             } else if let detail {
                 articleScrollBody(detail)
             }
         }
         .navigationTitle(resolvedTitle)
-        .task(id: "\(appState.runtime.runtimeInstanceID)-\(articleId)") {
-            await loadArticle()
-        }
+        .task(id: "\(appState.runtime.runtimeInstanceID)-\(articleId)") { await loadArticle() }
         .onDisappear { cancelTranslations() }
     }
 
@@ -131,6 +113,9 @@ struct MacSpotlightArticleView: View {
                 }
             }
             .frame(maxWidth: 860, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                if width > 100 { containerWidth = width }
+            }
             .padding(.horizontal, 28)
             .padding(.vertical, 24)
             .frame(maxWidth: .infinity, alignment: .center)
@@ -143,9 +128,11 @@ struct MacSpotlightArticleView: View {
     private func heroHeaderSection(_ detail: PixivisionArticleDetail) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             if let cover = detail.coverUrl, !cover.isEmpty {
-                MacAsyncImageView(urlString: cover, maxPixelSize: 1400, contentMode: .fill)
+                Color.clear
                     .frame(height: 300)
                     .frame(maxWidth: .infinity)
+                    .overlay { MacAsyncImageView(urlString: cover, maxPixelSize: 1400, contentMode: .fill) }
+                    .clipped()
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -155,65 +142,38 @@ struct MacSpotlightArticleView: View {
 
             HStack(spacing: 10) {
                 if let category = detail.category, !category.isEmpty {
-                    Text(category)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.accentColor)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(Color.accentColor.opacity(0.15), in: Capsule())
+                    Text(category).font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 10).padding(.vertical, 4).background(Color.accentColor.opacity(0.15), in: Capsule())
                 }
                 if let publishDate = detail.publishDate, !publishDate.isEmpty {
-                    Label(publishDate, systemImage: "calendar")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    Label(publishDate, systemImage: "calendar").font(.caption).foregroundStyle(.secondary)
                 }
-
                 Spacer()
-
                 if TranslationService.shared.canTranslate {
                     Button(action: toggleArticleTranslation) {
                         Label(
-                            showTranslation
-                                ? appState.l10n("show_original", fallback: "原文")
-                                : appState.l10n("translate", fallback: "翻译"),
+                            showTranslation ? appState.l10n("show_original", fallback: "原文") : appState.l10n("translate", fallback: "翻译"),
                             systemImage: "translate"
-                        )
-                        .font(.caption.weight(.medium))
-                    }
-                    .buttonStyle(.glass)
-                    .controlSize(.small)
+                        ).font(.caption.weight(.medium))
+                    }.buttonStyle(.glass).controlSize(.small)
                 }
-
                 Button(action: openInBrowser) {
-                    Label(appState.l10n("open_in_browser", fallback: "在浏览器打开"), systemImage: "safari")
-                        .font(.caption.weight(.medium))
-                }
-                .buttonStyle(.glass)
-                .controlSize(.small)
+                    Label(appState.l10n("open_in_browser", fallback: "在浏览器打开"), systemImage: "safari").font(.caption.weight(.medium))
+                }.buttonStyle(.glass).controlSize(.small)
             }
 
-            Text(resolvedTitle)
-                .font(.system(size: 26, weight: .bold))
-                .foregroundStyle(.primary)
-                .textSelection(.enabled)
+            Text(resolvedTitle).font(.system(size: 26, weight: .bold)).foregroundStyle(.primary).textSelection(.enabled)
 
             if !detail.tags.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(detail.tags, id: \.self) { tag in
                             Button {
-                                appState.searchQuery = tag
-                                appState.selectedSection = .search
-                                appState.submitSearch()
+                                appState.searchQuery = tag; appState.selectedSection = .search; appState.submitSearch()
                             } label: {
-                                Text("#\(tag)")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(Color.accentColor)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 4)
-                                    .background(cardBackground, in: Capsule())
-                            }
-                            .buttonStyle(.plain)
+                                Text("#\(tag)").font(.caption.weight(.medium)).foregroundStyle(Color.accentColor)
+                                    .padding(.horizontal, 10).padding(.vertical, 4).background(cardBackground, in: Capsule())
+                            }.buttonStyle(.plain)
                         }
                     }
                 }
@@ -228,67 +188,35 @@ struct MacSpotlightArticleView: View {
         switch block.type {
         case "heading":
             if let text = block.text, !text.isEmpty {
-                Text(text)
-                    .font(.title2.weight(.bold))
-                    .foregroundStyle(.primary)
-                    .padding(.top, 8)
+                Text(text).font(.title2.weight(.bold)).foregroundStyle(.primary).padding(.top, 8)
             }
-
         case "subheading":
             if let text = block.text, !text.isEmpty {
-                Text(text)
-                    .font(.headline.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .padding(.top, 4)
+                Text(text).font(.headline.weight(.semibold)).foregroundStyle(.primary).padding(.top, 4)
             }
-
         case "paragraph":
             if let text = block.text, !text.isEmpty {
-                Text(text)
-                    .font(.system(size: 15))
-                    .lineSpacing(6)
-                    .foregroundStyle(.primary)
-                    .textSelection(.enabled)
+                Text(text).font(.system(size: 15)).lineSpacing(6).foregroundStyle(.primary).textSelection(.enabled)
             }
-
         case "question":
             if let text = block.text, !text.isEmpty {
                 HStack(alignment: .top, spacing: 10) {
-                    Text("Q")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 24, height: 24)
-                        .background(Color.accentColor, in: Circle())
-                    Text(text)
-                        .font(.system(size: 15, weight: .semibold))
-                        .lineSpacing(5)
-                        .foregroundStyle(.primary)
-                        .textSelection(.enabled)
-                }
-                .padding(.top, 6)
+                    Text("Q").font(.caption.weight(.bold)).foregroundStyle(.white).frame(width: 24, height: 24).background(Color.accentColor, in: Circle())
+                    Text(text).font(.system(size: 15, weight: .semibold)).lineSpacing(5).foregroundStyle(.primary).textSelection(.enabled)
+                }.padding(.top, 6)
             }
-
         case "answer":
             if let text = block.text, !text.isEmpty {
                 HStack(alignment: .top, spacing: 12) {
                     if let avatar = block.avatarUrl, !avatar.isEmpty {
-                        MacAsyncImageView(urlString: avatar, maxPixelSize: 96, contentMode: .fill)
-                            .frame(width: 34, height: 34)
-                            .clipShape(Circle())
+                        MacAsyncImageView(urlString: avatar, maxPixelSize: 96, contentMode: .fill).frame(width: 34, height: 34).clipShape(Circle())
                     }
                     VStack(alignment: .leading, spacing: 4) {
-                        if let speaker = block.speakerName, !speaker.isEmpty {
-                            Text(speaker).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                        }
-                        Text(text)
-                            .font(.system(size: 15))
-                            .lineSpacing(6)
-                            .foregroundStyle(.primary)
-                            .textSelection(.enabled)
+                        if let speaker = block.speakerName, !speaker.isEmpty { Text(speaker).font(.caption.weight(.semibold)).foregroundStyle(.secondary) }
+                        Text(text).font(.system(size: 15)).lineSpacing(6).foregroundStyle(.primary).textSelection(.enabled)
                     }
                 }
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14).frame(maxWidth: .infinity, alignment: .leading)
                 .background(cardBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
 
@@ -323,9 +251,13 @@ struct MacSpotlightArticleView: View {
 
         case "image":
             if let imageUrl = block.imageUrl, !imageUrl.isEmpty {
+                let ratio = clampedAspectRatio(width: block.width, height: block.height, fallback: 16.0 / 9.0)
                 VStack(spacing: 6) {
-                    MacAsyncImageView(urlString: imageUrl, maxPixelSize: 1400, contentMode: .fit)
+                    Color.clear
+                        .aspectRatio(ratio, contentMode: .fit)
                         .frame(maxWidth: .infinity, maxHeight: 520)
+                        .overlay { MacAsyncImageView(urlString: imageUrl, maxPixelSize: 1400, contentMode: .fit) }
+                        .clipped()
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     if let cap = block.caption, !cap.isEmpty {
                         Text(cap).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
@@ -342,8 +274,10 @@ struct MacSpotlightArticleView: View {
                     authorId: block.authorId ?? 0,
                     imageUrl: block.imageUrl,
                     avatarUrl: block.avatarUrl,
-                    caption: block.caption
+                    caption: block.caption,
+                    aspectRatio: clampedAspectRatio(width: block.width, height: block.height)
                 )
+                .frame(maxWidth: 520)
             }
 
         case "movie":
@@ -421,25 +355,50 @@ struct MacSpotlightArticleView: View {
         .background(cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
-    // MARK: - Featured Works Grid & Collection Cards
+    // MARK: - Featured Works Balanced Waterfall & Collection Cards
+
+    private func clampedAspectRatio(width: Int?, height: Int?, fallback: CGFloat = 1.0) -> CGFloat {
+        guard let w = width, let h = height, w > 0, h > 0 else { return fallback }
+        return min(max(CGFloat(w) / CGFloat(h), 0.55), 1.9)
+    }
+
+    private func balancedWorkColumns(_ works: [PixivisionWork], columnCount: Int) -> [[PixivisionWork]] {
+        let count = max(1, columnCount)
+        var columns = Array(repeating: [PixivisionWork](), count: count)
+        var heights = Array(repeating: CGFloat(0), count: count)
+        for work in works {
+            let target = heights.enumerated().min(by: { $0.element < $1.element })?.offset ?? 0
+            let ratio = clampedAspectRatio(width: work.width, height: work.height)
+            columns[target].append(work)
+            heights[target] += (1.0 / ratio) + 0.34
+        }
+        return columns
+    }
 
     private func featuredWorksGrid(_ works: [PixivisionWork]) -> some View {
-        let columns = [GridItem(.adaptive(minimum: 250, maximum: 400), spacing: 16)]
+        let columnCount = containerWidth >= 620 ? 3 : 2
+        let distributed = balancedWorkColumns(works, columnCount: columnCount)
         return VStack(alignment: .leading, spacing: 12) {
             Text(appState.l10n("spotlight_featured_works", fallback: "精选作品"))
                 .font(.title3.weight(.bold))
 
-            LazyVGrid(columns: columns, spacing: 16) {
-                ForEach(works, id: \.id) { work in
-                    featuredWorkCard(
-                        id: work.id,
-                        title: work.title,
-                        authorName: work.authorName,
-                        authorId: work.authorId,
-                        imageUrl: work.imageUrl,
-                        avatarUrl: work.avatarUrl,
-                        caption: nil
-                    )
+            HStack(alignment: .top, spacing: 16) {
+                ForEach(0..<distributed.count, id: \.self) { colIdx in
+                    LazyVStack(spacing: 16) {
+                        ForEach(distributed[colIdx], id: \.id) { work in
+                            featuredWorkCard(
+                                id: work.id,
+                                title: work.title,
+                                authorName: work.authorName,
+                                authorId: work.authorId,
+                                imageUrl: work.imageUrl,
+                                avatarUrl: work.avatarUrl,
+                                caption: nil,
+                                aspectRatio: clampedAspectRatio(width: work.width, height: work.height)
+                            )
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
                 }
             }
         }
@@ -452,24 +411,25 @@ struct MacSpotlightArticleView: View {
         authorId: Int,
         imageUrl: String?,
         avatarUrl: String?,
-        caption: String?
+        caption: String?,
+        aspectRatio: CGFloat
     ) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Button { openArtwork(id: id, title: title) } label: {
-                Group {
-                    if let url = imageUrl, !url.isEmpty {
-                        MacAsyncImageView(urlString: url, maxPixelSize: 900, contentMode: .fill)
-                            .frame(height: 240)
-                            .frame(maxWidth: .infinity)
-                    } else {
-                        ZStack {
-                            Rectangle().fill(cardBackground)
-                            Image(systemName: "photo.artframe").font(.largeTitle).foregroundStyle(.secondary)
+                Color.clear
+                    .aspectRatio(aspectRatio, contentMode: .fit)
+                    .overlay {
+                        if let url = imageUrl, !url.isEmpty {
+                            MacAsyncImageView(urlString: url, maxPixelSize: 900, contentMode: .fill)
+                        } else {
+                            ZStack {
+                                Rectangle().fill(cardBackground)
+                                Image(systemName: "photo.artframe").font(.largeTitle).foregroundStyle(.secondary)
+                            }
                         }
-                        .frame(height: 200)
                     }
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .clipped()
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
             .buttonStyle(.plain)
 
@@ -551,9 +511,11 @@ struct MacSpotlightArticleView: View {
         } label: {
             VStack(alignment: .leading, spacing: 8) {
                 if let thumb = thumbnailURL, !thumb.isEmpty {
-                    MacAsyncImageView(urlString: thumb, maxPixelSize: 640, contentMode: .fill)
+                    Color.clear
                         .frame(height: 140)
                         .frame(maxWidth: .infinity)
+                        .overlay { MacAsyncImageView(urlString: thumb, maxPixelSize: 640, contentMode: .fill) }
+                        .clipped()
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
                 if let category, !category.isEmpty {

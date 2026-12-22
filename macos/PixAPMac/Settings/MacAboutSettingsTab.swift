@@ -197,6 +197,18 @@ struct MacAboutSettingsTab: View {
             .buttonStyle(.plain)
 
             Button {
+                openExternal("https://github.com/Duke486/PixAP/releases")
+            } label: {
+                HStack {
+                    Label(t("mac_about_download_ios", "下载 iOS / iPadOS 版"), systemImage: "ipad.and.iphone")
+                    Spacer()
+                    MacExternalLinkGlyph()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Button {
                 showLicensesSheet = true
             } label: {
                 HStack {

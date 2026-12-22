@@ -13,6 +13,8 @@ struct MacMainWindowView: View {
     @State private var showAccountPopover = false
     @State private var showDownloadsPopover = false
     @State private var showTokenLoginSheet = false
+    @State private var showManualOAuthSheet = false
+    @State private var isHoveringAccountCard = false
     @State private var tokenInput = ""
     @State private var downloadJobs: [DownloadJobSnapshot] = []
     @FocusState private var isSearchFieldFocused: Bool
@@ -57,10 +59,23 @@ struct MacMainWindowView: View {
             MacOOBEView(dryRun: appState.isOOBEDryRun).environmentObject(appState)
         }
         .sheet(isPresented: $showTokenLoginSheet) {
-            tokenLoginSheet
+            MacTokenLoginSheet(tokenInput: $tokenInput) {
+                showTokenLoginSheet = false
+            }
+            .environmentObject(appState)
+        }
+        .sheet(isPresented: $showManualOAuthSheet) {
+            MacManualOAuthSheet {
+                showManualOAuthSheet = false
+            }
+            .environmentObject(appState)
         }
         .onChange(of: appState.searchFocusRevision) { _, _ in
             isSearchFieldFocused = true
+        }
+        .onChange(of: appState.tokenLoginRequestRevision) { _, _ in
+            tokenInput = ""
+            showTokenLoginSheet = true
         }
         .onChange(of: appState.pendingArtworkRequest) { _, request in
             guard let request else { return }
@@ -89,6 +104,15 @@ struct MacMainWindowView: View {
                     Section(group.title(language: lang)) {
                         ForEach(MacSidebarSection.sections(in: group)) { section in
                             Label(section.title(language: lang), systemImage: section.systemImage)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                                .simultaneousGesture(
+                                    TapGesture().onEnded {
+                                        if appState.selectedSection == section && !appState.navigationPath.isEmpty {
+                                            appState.navigationPath = NavigationPath()
+                                        }
+                                    }
+                                )
                                 .tag(section)
                         }
                     }
@@ -109,7 +133,11 @@ struct MacMainWindowView: View {
             showAccountPopover = true
         } label: {
             HStack(spacing: 10) {
-                accountAvatarView(size: 32)
+                MacAccountAvatarCircle(
+                    cachedImage: appState.accountAvatarImage,
+                    urlString: appState.activeAccount?.userImage ?? "",
+                    size: 32
+                )
                 VStack(alignment: .leading, spacing: 1) {
                     Text(activeAccountTitle)
                         .font(.subheadline.weight(.semibold))
@@ -124,13 +152,42 @@ struct MacMainWindowView: View {
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(
+                        isHoveringAccountCard || showAccountPopover
+                            ? Color.primary.opacity(colorScheme == .dark ? 0.13 : 0.08)
+                            : Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.035)
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(
+                        Color.primary.opacity(isHoveringAccountCard || showAccountPopover ? 0.16 : 0.08),
+                        lineWidth: 0.75
+                    )
+            )
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
+        .onHover { isHoveringAccountCard = $0 }
+        .help(appState.l10n("mac_switch_account_tooltip", fallback: "切换账号"))
         .popover(isPresented: $showAccountPopover, arrowEdge: .trailing) {
-            accountPopoverContent
+            MacAccountPopoverView(
+                activeTitle: activeAccountTitle,
+                activeSubtitle: activeAccountSubtitle,
+                onDismiss: { showAccountPopover = false },
+                onOpenTokenSheet: {
+                    tokenInput = ""
+                    showTokenLoginSheet = true
+                },
+                onOpenManualOAuthSheet: {
+                    showManualOAuthSheet = true
+                }
+            )
+            .environmentObject(appState)
         }
     }
 
@@ -151,127 +208,12 @@ struct MacMainWindowView: View {
         return appState.l10n("mac_account_guest", fallback: "未登录")
     }
 
-    @ViewBuilder
-    private func accountAvatarView(size: CGFloat) -> some View {
-        if let image = appState.accountAvatarImage {
-            Image(nsImage: image)
-                .resizable()
-                .scaledToFill()
-                .frame(width: size, height: size)
-                .clipShape(Circle())
-        } else {
-            ZStack {
-                Circle().fill(Color.accentColor.opacity(0.16))
-                Image(systemName: "person.fill")
-                    .font(.system(size: size * 0.44, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
-            }
-            .frame(width: size, height: size)
-        }
-    }
-
-    private var accountPopoverContent: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                accountAvatarView(size: 38)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(activeAccountTitle).font(.headline)
-                    Text(activeAccountSubtitle).font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-                if appState.isDemoMode {
-                    Text(appState.l10n("demo_mode_title", fallback: "演示模式"))
-                        .font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color.accentColor.opacity(0.16), in: Capsule())
-                        .foregroundStyle(Color.accentColor)
-                }
-            }
-
-            if !appState.allAccounts.isEmpty {
-                Divider()
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(appState.allAccounts, id: \.userId) { account in
-                        let isCurrent = account.userId == appState.activeAccount?.userId
-                        Button {
-                            appState.switchAccount(to: account)
-                            showAccountPopover = false
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(account.name.isEmpty ? account.account : account.name)
-                                        .font(.subheadline.weight(.medium))
-                                    Text("@\(account.account)")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                if isCurrent {
-                                    Image(systemName: "checkmark")
-                                        .font(.caption.weight(.bold))
-                                        .foregroundStyle(Color.accentColor)
-                                }
-                            }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 6)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-
-            Divider()
-
-            VStack(spacing: 8) {
-                Button {
-                    showAccountPopover = false
-                    appState.startOAuthLogin()
-                } label: {
-                    HStack {
-                        if appState.isLoggingIn {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Image(systemName: "person.badge.plus")
-                        }
-                        Text(appState.activeAccount == nil
-                             ? appState.l10n("quick_view_login_button", fallback: "登录 Pixiv")
-                             : appState.l10n("mac_add_account", fallback: "添加账号"))
-                    }
-                    .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.glassProminent)
-                .disabled(appState.isLoggingIn || appState.isDemoMode)
-
-                Button {
-                    showAccountPopover = false
-                    tokenInput = ""
-                    showTokenLoginSheet = true
-                } label: {
-                    Label(appState.l10n("login_with_refresh_token", fallback: "使用 Refresh Token 登录"), systemImage: "key")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.glass)
-                .disabled(appState.isLoggingIn || appState.isDemoMode)
-
-                if appState.activeAccount != nil && !appState.isDemoMode {
-                    Button(role: .destructive) {
-                        showAccountPopover = false
-                        appState.signOutActiveAccount()
-                    } label: {
-                        Text(appState.l10n("logout", fallback: "退出当前账号"))
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-                }
-            }
-        }
-        .padding(16)
-        .frame(width: 280)
-    }
-
     // MARK: - Unified Native Toolbar
+
+    private var isRefreshablePage: Bool {
+        appState.navigationPath.isEmpty
+            && [.home, .ranking, .feed, .bookmarks, .following].contains(appState.selectedSection)
+    }
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
@@ -294,12 +236,14 @@ struct MacMainWindowView: View {
                 downloadsPopoverContent
             }
 
-            Button {
-                appState.requestRefresh()
-            } label: {
-                Image(systemName: "arrow.clockwise")
+            if isRefreshablePage {
+                Button {
+                    appState.requestRefresh()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .help(appState.l10n("refresh", fallback: "刷新"))
             }
-            .help(appState.l10n("refresh", fallback: "刷新"))
 
             SettingsLink {
                 Image(systemName: "gearshape")
@@ -310,37 +254,41 @@ struct MacMainWindowView: View {
 
     @ViewBuilder
     private var sectionSubTabPicker: some View {
-        switch appState.selectedSection {
-        case .home:
-            Picker("", selection: $appState.homeTab) {
-                ForEach(MacHomeTab.allCases) { tab in
-                    Text(tab.title(language: lang)).tag(tab)
-                }
-            }
-            .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 320)
-        case .ranking:
-            Picker("", selection: $appState.rankingTab) {
-                ForEach(MacRankingTab.allCases) { tab in
-                    Text(tab.title(language: lang)).tag(tab)
-                }
-            }
-            .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 260)
-        case .feed:
-            Picker("", selection: $appState.feedTab) {
-                ForEach(MacFeedTab.allCases) { tab in
-                    Text(tab.title(language: lang)).tag(tab)
-                }
-            }
-            .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 280)
-        case .bookmarks:
-            Picker("", selection: $appState.bookmarksTab) {
-                ForEach(MacBookmarksTab.allCases) { tab in
-                    Text(tab.title(language: lang)).tag(tab)
-                }
-            }
-            .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 280)
-        default:
+        if !appState.navigationPath.isEmpty {
             EmptyView()
+        } else {
+            switch appState.selectedSection {
+            case .home:
+                Picker("", selection: $appState.homeTab) {
+                    ForEach(MacHomeTab.allCases) { tab in
+                        Text(tab.title(language: lang)).tag(tab)
+                    }
+                }
+                .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 320)
+            case .ranking:
+                Picker("", selection: $appState.rankingTab) {
+                    ForEach(MacRankingTab.allCases) { tab in
+                        Text(tab.title(language: lang)).tag(tab)
+                    }
+                }
+                .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 260)
+            case .feed:
+                Picker("", selection: $appState.feedTab) {
+                    ForEach(MacFeedTab.allCases) { tab in
+                        Text(tab.title(language: lang)).tag(tab)
+                    }
+                }
+                .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 280)
+            case .bookmarks:
+                Picker("", selection: $appState.bookmarksTab) {
+                    ForEach(MacBookmarksTab.allCases) { tab in
+                        Text(tab.title(language: lang)).tag(tab)
+                    }
+                }
+                .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 280)
+            default:
+                EmptyView()
+            }
         }
     }
 
@@ -349,10 +297,15 @@ struct MacMainWindowView: View {
             Image(systemName: "magnifyingglass")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            TextField(appState.l10n("search", fallback: "搜索"), text: $appState.searchQuery)
-                .textFieldStyle(.plain)
-                .focused($isSearchFieldFocused)
-                .onSubmit { appState.submitSearch() }
+            TextField(
+                "",
+                text: $appState.searchQuery,
+                prompt: Text(appState.l10n("search", fallback: "搜索"))
+            )
+            .labelsHidden()
+            .textFieldStyle(.plain)
+            .focused($isSearchFieldFocused)
+            .onSubmit { appState.submitSearch() }
             if !appState.searchQuery.isEmpty {
                 Button { appState.searchQuery = "" } label: {
                     Image(systemName: "xmark.circle.fill")
@@ -366,6 +319,7 @@ struct MacMainWindowView: View {
         .padding(.vertical, 5)
         .frame(width: 210)
         .background(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06), in: Capsule())
+        .padding(.leading, 6)
     }
 
     // MARK: - Downloads Popover
@@ -469,7 +423,11 @@ struct MacMainWindowView: View {
                                 isStandaloneWindow: false
                             )
                         case let .novel(id, title):
+                            MacNovelDetailView(novelId: id, initialTitle: title, isStandaloneWindow: false)
+                        case let .novelReader(id, title):
                             MacNovelReaderView(novelId: id, initialTitle: title, isStandaloneWindow: false)
+                        case .following:
+                            MacFollowingView()
                         case let .mangaSeries(id, title):
                             MacSeriesDetailView(kind: .manga, seriesId: id, initialTitle: title)
                         case let .novelSeries(id, title):
@@ -506,70 +464,6 @@ struct MacMainWindowView: View {
         case .reverseSearch:
             MacReverseImageSearchView()
         }
-    }
-
-    private var sectionPlaceholderWorkspace: some View {
-        VStack(spacing: 18) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(Color.accentColor.opacity(colorScheme == .dark ? 0.16 : 0.10))
-                    .frame(width: 68, height: 68)
-                Image(systemName: appState.selectedSection.systemImage)
-                    .font(.system(size: 28, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
-            }
-
-            VStack(spacing: 6) {
-                Text(appState.selectedSection.title(language: lang)).font(.title2.weight(.bold))
-                Text(currentWorkspaceSummary).font(.subheadline).foregroundStyle(.secondary)
-            }
-
-            HStack(spacing: 10) {
-                statusPill(
-                    icon: appState.isDemoMode ? "sparkles" : "person.crop.circle",
-                    text: appState.isDemoMode ? appState.l10n("demo_mode_title", fallback: "演示模式") : activeAccountTitle
-                )
-                statusPill(icon: "folder", text: appState.selectedFolderDisplayName)
-                statusPill(
-                    icon: appState.runtime.settings.networkMode == .standard ? "network" : "lock.shield",
-                    text: appState.runtime.settings.networkMode == .standard
-                        ? appState.l10n("oobe_network_standard_title", fallback: "普通模式")
-                        : appState.l10n("oobe_network_ech_title", fallback: "兼容模式")
-                )
-            }
-
-            if appState.activeAccount == nil && !appState.isDemoMode {
-                Button { appState.startOAuthLogin() } label: {
-                    Label(appState.l10n("quick_view_login_button", fallback: "登录 Pixiv"), systemImage: "person.crop.circle.badge.plus")
-                }
-                .buttonStyle(.glassProminent)
-                .controlSize(.large)
-                .padding(.top, 4)
-            }
-        }
-        .padding(32)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private var currentWorkspaceSummary: String {
-        switch appState.selectedSection {
-        case .home: return appState.homeTab.title(language: lang)
-        case .ranking: return appState.rankingTab.title(language: lang)
-        case .feed: return appState.feedTab.title(language: lang)
-        case .bookmarks: return appState.bookmarksTab.title(language: lang)
-        case .search: return appState.searchQuery.isEmpty ? appState.l10n("search", fallback: "搜索") : appState.searchQuery
-        default: return appState.selectedSection.title(language: lang)
-        }
-    }
-
-    private func statusPill(icon: String, text: String) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: icon).font(.caption).foregroundStyle(.secondary)
-            Text(text).font(.caption.weight(.medium)).foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(colorScheme == .dark ? Color.white.opacity(0.08) : Color.primary.opacity(0.05), in: Capsule())
     }
 
     // MARK: - Lock Overlays & Toast
@@ -625,31 +519,6 @@ struct MacMainWindowView: View {
         .background(.regularMaterial, in: Capsule())
         .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75))
         .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
-    }
-
-    private var tokenLoginSheet: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(appState.l10n("login_token_sheet_title", fallback: "Token 登录")).font(.headline)
-            SecureField(appState.l10n("login_token_placeholder", fallback: "粘贴 Refresh Token"), text: $tokenInput)
-                .textFieldStyle(.roundedBorder)
-            HStack {
-                Spacer()
-                Button(appState.l10n("cancel", fallback: "取消")) { showTokenLoginSheet = false }
-                    .buttonStyle(.bordered)
-                Button(appState.l10n("login", fallback: "登录")) {
-                    let token = tokenInput
-                    Task {
-                        if await appState.loginWithRefreshToken(token) {
-                            showTokenLoginSheet = false
-                        }
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(tokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || appState.isLoggingIn)
-            }
-        }
-        .padding(20)
-        .frame(width: 400)
     }
 
     // MARK: - Download Helpers

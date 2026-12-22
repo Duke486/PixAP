@@ -129,6 +129,14 @@ struct MacBookmarksView: View {
         .onAppear { loadActiveTabIfNeeded() }
         .onDisappear { cancelTasks() }
         .onChange(of: appState.bookmarksTab) { _, _ in loadActiveTabIfNeeded() }
+        .onChange(of: illustVisibility) { _, _ in fetchIllustBookmarks(reset: true) }
+        .onChange(of: novelSubTab) { _, tab in
+            if tab == .favorites, !novelLoaded { fetchNovelBookmarks(reset: true) }
+            if tab == .markers, !markersLoaded { fetchNovelMarkers(reset: true) }
+        }
+        .onChange(of: novelVisibility) { _, _ in
+            if novelSubTab == .favorites { fetchNovelBookmarks(reset: true) }
+        }
         .onChange(of: appState.refreshRevision) { _, _ in reloadActiveTab() }
         .onChange(of: appState.activeAccount?.userId) { _, _ in resetAllAndReload() }
         .onChange(of: appState.isDemoMode) { _, _ in resetAllAndReload() }
@@ -175,8 +183,18 @@ struct MacBookmarksView: View {
 
     private var illustHeaderBar: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                visibilityCapsule(selection: $illustVisibility) { fetchIllustBookmarks(reset: true) }
+            HStack(spacing: 12) {
+                Picker("", selection: $illustVisibility) {
+                    ForEach(MacBookmarkVisibility.allCases) { mode in
+                        Text(mode.title(language: lang)).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 148)
+
+                Spacer(minLength: 12)
+
                 if tagFilterEnabled {
                     tagFilterButton(
                         activeCount: illustIncludedTags.count + illustExcludedTags.count,
@@ -189,7 +207,6 @@ struct MacBookmarksView: View {
                         )
                     }
                 }
-                Spacer(minLength: 8)
             }
             if tagFilterEnabled && (!illustIncludedTags.isEmpty || !illustExcludedTags.isEmpty) {
                 activeTagSummaryStrip(included: illustIncludedTags, excluded: illustExcludedTags, allTags: illustIndexedTags) {
@@ -211,20 +228,28 @@ struct MacBookmarksView: View {
 
     private var novelHeaderBar: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                HStack(spacing: 6) {
+            HStack(spacing: 12) {
+                Picker("", selection: $novelSubTab) {
                     ForEach(MacNovelBookmarkSubTab.allCases) { tab in
-                        MacFeedPillButton(title: tab.title(language: lang), isSelected: novelSubTab == tab) {
-                            guard novelSubTab != tab else { return }
-                            withAnimation(.easeInOut(duration: 0.18)) { novelSubTab = tab }
-                            if tab == .favorites, !novelLoaded { fetchNovelBookmarks(reset: true) }
-                            if tab == .markers, !markersLoaded { fetchNovelMarkers(reset: true) }
-                        }
+                        Text(tab.title(language: lang)).tag(tab)
                     }
                 }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 148)
+
+                Spacer(minLength: 12)
+
                 if novelSubTab == .favorites {
-                    Divider().frame(height: 16).opacity(0.4)
-                    visibilityCapsule(selection: $novelVisibility) { fetchNovelBookmarks(reset: true) }
+                    Picker("", selection: $novelVisibility) {
+                        ForEach(MacBookmarkVisibility.allCases) { mode in
+                            Text(mode.title(language: lang)).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 148)
+
                     if tagFilterEnabled {
                         tagFilterButton(
                             activeCount: novelIncludedTags.count + novelExcludedTags.count,
@@ -238,7 +263,6 @@ struct MacBookmarksView: View {
                         }
                     }
                 }
-                Spacer(minLength: 8)
             }
             if novelSubTab == .favorites && tagFilterEnabled && (!novelIncludedTags.isEmpty || !novelExcludedTags.isEmpty) {
                 activeTagSummaryStrip(included: novelIncludedTags, excluded: novelExcludedTags, allTags: novelIndexedTags) {
@@ -337,27 +361,6 @@ struct MacBookmarksView: View {
 
     // MARK: - Shared Controls & Placeholders
 
-    private func visibilityCapsule(selection: Binding<MacBookmarkVisibility>, onChange: @escaping () -> Void) -> some View {
-        HStack(spacing: 2) {
-            ForEach(MacBookmarkVisibility.allCases) { mode in
-                let selected = selection.wrappedValue == mode
-                Button {
-                    guard selection.wrappedValue != mode else { return }
-                    withAnimation(.easeInOut(duration: 0.18)) { selection.wrappedValue = mode }
-                    onChange()
-                } label: {
-                    Text(mode.title(language: lang))
-                        .font(.subheadline.weight(selected ? .semibold : .medium))
-                        .foregroundStyle(selected ? Color.white : Color.primary)
-                        .padding(.horizontal, 13).padding(.vertical, 5)
-                        .background(selected ? Color.accentColor : Color.clear, in: Capsule())
-                }.buttonStyle(.plain)
-            }
-        }
-        .padding(3)
-        .glassEffect(.regular, in: .capsule)
-    }
-
     private func tagFilterButton<PopoverContent: View>(
         activeCount: Int,
         isPresented: Binding<Bool>,
@@ -366,15 +369,19 @@ struct MacBookmarksView: View {
         let isActive = activeCount > 0
         return Button { isPresented.wrappedValue.toggle() } label: {
             HStack(spacing: 5) {
-                Image(systemName: isActive ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle").font(.subheadline)
-                Text(l10n("filter", fallback: "筛选")).font(.subheadline.weight(.medium))
+                Image(systemName: isActive ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                    .font(.subheadline)
+                Text(l10n("bookmark_tag_filter_sheet_title", fallback: "标签筛选"))
+                    .font(.subheadline.weight(.medium))
                 if isActive {
-                    Text("\(activeCount)").font(.caption2.weight(.bold)).monospacedDigit()
-                        .padding(.horizontal, 5).padding(.vertical, 1).background(Color.white.opacity(0.24), in: Capsule())
+                    Text("\(activeCount)")
+                        .font(.caption2.weight(.bold)).monospacedDigit()
+                        .padding(.horizontal, 5.5).padding(.vertical, 1)
+                        .background(Color.white.opacity(0.24), in: Capsule())
                 }
             }
             .foregroundStyle(isActive ? Color.white : Color.primary)
-            .padding(.horizontal, 12).padding(.vertical, 6)
+            .padding(.horizontal, 12).padding(.vertical, 5)
         }
         .buttonStyle(.plain)
         .glassEffect(isActive ? .regular.tint(Color.accentColor).interactive() : .regular.interactive(), in: .capsule)

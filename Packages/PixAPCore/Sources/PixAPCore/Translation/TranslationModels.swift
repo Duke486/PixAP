@@ -476,6 +476,7 @@ public struct AIProviderEndpointPreset: Identifiable, Equatable, Sendable {
         .init(id: "yi", name: "零一万物", baseURL: "https://api.lingyiwanwu.com/v1"),
         .init(id: "mistral", name: "Mistral", baseURL: "https://api.mistral.ai/v1"),
         .init(id: "together", name: "Together AI", baseURL: "https://api.together.xyz/v1"),
+        .init(id: "deepinfra", name: "DeepInfra", baseURL: "https://api.deepinfra.com/v1/openai"),
         .init(id: "fireworks", name: "Fireworks AI", baseURL: "https://api.fireworks.ai/inference/v1"),
         .init(id: "cerebras", name: "Cerebras", baseURL: "https://api.cerebras.ai/v1"),
         .init(id: "ollama", name: "Ollama (Local)", baseURL: "http://127.0.0.1:11434/v1"),

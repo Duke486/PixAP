@@ -211,6 +211,7 @@
 		D30400000000000300000011 /* MacStatsDashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30400000000000200000011 /* MacStatsDashboardView.swift */; };
 		D30400000000000300000012 /* MacStatsPosterStudioView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30400000000000200000012 /* MacStatsPosterStudioView.swift */; };
 		D30400000000000300000013 /* MacStatsReplayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30400000000000200000013 /* MacStatsReplayView.swift */; };
+		D30500000000000300000001 /* MacNovelDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30500000000000200000001 /* MacNovelDetailView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -442,6 +443,7 @@
 		D30400000000000200000011 /* MacStatsDashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacStatsDashboardView.swift; sourceTree = "<group>"; };
 		D30400000000000200000012 /* MacStatsPosterStudioView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacStatsPosterStudioView.swift; sourceTree = "<group>"; };
 		D30400000000000200000013 /* MacStatsReplayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacStatsReplayView.swift; sourceTree = "<group>"; };
+		D30500000000000200000001 /* MacNovelDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacNovelDetailView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -819,6 +821,7 @@
 				D30400000000000200000005 /* MacNovelReadingCanvasView.swift */,
 				D30400000000000200000006 /* MacNovelTypographyPopover.swift */,
 				D30400000000000200000007 /* MacNovelWindowView.swift */,
+				D30500000000000200000001 /* MacNovelDetailView.swift */,
 			);
 			path = Novel;
 			sourceTree = "<group>";
@@ -1216,6 +1219,7 @@
 				D30400000000000300000011 /* MacStatsDashboardView.swift in Sources */,
 				D30400000000000300000012 /* MacStatsPosterStudioView.swift in Sources */,
 				D30400000000000300000013 /* MacStatsReplayView.swift in Sources */,
+				D30500000000000300000001 /* MacNovelDetailView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

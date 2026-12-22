@@ -27,6 +27,8 @@ struct MacHomeArtistsView: View {
     }
 
     @State private var rows: [ArtistRow] = []
+    @State private var expandedIllustsByUser: [Int: [PixivIllust]] = [:]
+    @State private var loadingUsers: Set<Int> = []
     @State private var nextURL: String?
     @State private var isLoading = false
     @State private var isLoadingMore = false
@@ -34,6 +36,8 @@ struct MacHomeArtistsView: View {
     @State private var fetchGeneration = 0
     @State private var fetchTask: Task<Void, Never>?
     @State private var followPendingUserIds: Set<Int> = []
+
+    private static let maxExpandedWorksPerArtist = 12
 
     private var lang: AppLanguage {
         _ = appState.settingsRevision
@@ -170,13 +174,16 @@ struct MacHomeArtistsView: View {
             .padding(.horizontal, 20)
 
             MacInfuseArtworkShelf(
-                illusts: row.illusts,
+                illusts: expandedIllustsByUser[row.user.id] ?? row.illusts,
                 rowHeight: 208,
                 showAuthor: false,
                 onAction: { action in
                     handleArtworkAction(action, rowUserId: row.user.id)
                 }
             )
+        }
+        .task(id: "\(fetchGeneration)-\(row.user.id)") {
+            await expandArtistIllustsIfNeeded(for: row)
         }
     }
 
@@ -239,6 +246,7 @@ struct MacHomeArtistsView: View {
                 appState.muteUser(userId: user.id, name: user.name)
                 withAnimation(.easeInOut(duration: 0.2)) {
                     rows.removeAll { $0.user.id == user.id }
+                    expandedIllustsByUser.removeValue(forKey: user.id)
                 }
             } label: {
                 Label(PixAPL10n.text("mute_user", language: lang, fallback: "屏蔽该画师"), systemImage: "nosign")
@@ -289,6 +297,8 @@ struct MacHomeArtistsView: View {
         if reset {
             fetchTask?.cancel()
             fetchGeneration &+= 1
+            expandedIllustsByUser.removeAll()
+            loadingUsers.removeAll()
             isLoading = true
             isLoadingMore = false
             errorMessage = nil
@@ -339,6 +349,46 @@ struct MacHomeArtistsView: View {
         }
     }
 
+    /// Lazily expands each recommended artist's 3 preview works into up to 12 latest illustrations.
+    private func expandArtistIllustsIfNeeded(for row: ArtistRow) async {
+        let userId = row.user.id
+        guard userId > 0,
+              expandedIllustsByUser[userId] == nil,
+              !loadingUsers.contains(userId) else {
+            return
+        }
+
+        let gen = fetchGeneration
+        let runtime = appState.runtime
+        loadingUsers.insert(userId)
+        defer { loadingUsers.remove(userId) }
+
+        do {
+            let response = try await runtime.api.getUserIllusts(userId: userId, type: "illust")
+            guard !Task.isCancelled, gen == fetchGeneration else { return }
+            let filterSnapshot = await runtime.makeMuteFilterSnapshot()
+            guard !Task.isCancelled, gen == fetchGeneration else { return }
+
+            let visibleFetched = filterSnapshot.filterMuted(response.illusts, allowAI: false)
+            var merged: [PixivIllust] = []
+            var seenIds = Set<Int>()
+            for item in row.illusts + visibleFetched {
+                if seenIds.insert(item.id).inserted {
+                    merged.append(item)
+                    if merged.count >= Self.maxExpandedWorksPerArtist { break }
+                }
+            }
+            if !merged.isEmpty {
+                expandedIllustsByUser[userId] = merged
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            guard gen == fetchGeneration else { return }
+            expandedIllustsByUser[userId] = row.illusts
+        }
+    }
+
     private func refilterExistingRows() {
         guard !rows.isEmpty else { return }
         let runtime = appState.runtime
@@ -352,6 +402,16 @@ struct MacHomeArtistsView: View {
             }
             if updated != rows {
                 rows = updated
+            }
+            var updatedExpanded: [Int: [PixivIllust]] = [:]
+            for (uid, items) in expandedIllustsByUser where !filterSnapshot.isUserMuted(userId: uid) {
+                let visible = filterSnapshot.filterMuted(items, allowAI: false)
+                if !visible.isEmpty {
+                    updatedExpanded[uid] = visible
+                }
+            }
+            if updatedExpanded != expandedIllustsByUser {
+                expandedIllustsByUser = updatedExpanded
             }
         }
     }
@@ -407,16 +467,32 @@ struct MacHomeArtistsView: View {
                         rows[rowIdx].illusts[artIdx].isBookmarked = bookmarked
                     }
                 }
+                for (uid, items) in expandedIllustsByUser {
+                    var mutable = items
+                    var changed = false
+                    for idx in mutable.indices where mutable[idx].id == illustId {
+                        mutable[idx].isBookmarked = bookmarked
+                        changed = true
+                    }
+                    if changed { expandedIllustsByUser[uid] = mutable }
+                }
             },
             onMuted: { mutedId in
                 withAnimation(.easeInOut(duration: 0.2)) {
                     if mutedId == rowUserId {
                         rows.removeAll { $0.user.id == rowUserId }
+                        expandedIllustsByUser.removeValue(forKey: rowUserId)
                     } else {
                         for rowIdx in rows.indices {
                             rows[rowIdx].illusts.removeAll { $0.id == mutedId }
                         }
                         rows.removeAll { $0.illusts.isEmpty }
+                        for uid in Array(expandedIllustsByUser.keys) {
+                            expandedIllustsByUser[uid]?.removeAll { $0.id == mutedId }
+                            if expandedIllustsByUser[uid]?.isEmpty == true {
+                                expandedIllustsByUser.removeValue(forKey: uid)
+                            }
+                        }
                     }
                 }
             }

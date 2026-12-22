@@ -33,6 +33,8 @@ struct MacArtworkWorkspaceView: View {
 
     @State private var isUpdatingBookmark = false
     @State private var isExportingPDF = false
+    @State private var isChromeHidden = false
+    @State private var isRestoreHover = false
     @State private var neighborPrefetchTask: Task<Void, Never>?
     @State private var mangaProgressOrigin: (scope: AuthSessionManager.ActiveAccountScopeSnapshot, clearEpoch: UInt64, deletionVersion: UInt64)?
     @State private var lastRecordedMangaPage = -1
@@ -116,7 +118,11 @@ struct MacArtworkWorkspaceView: View {
     private func artworkStageContent(for illust: PixivIllust) -> some View {
         ZStack {
             if illust.isUgoira {
-                MacUgoiraPlayerView(illust: illust, onContextAction: handleCanvasContextAction)
+                MacUgoiraPlayerView(
+                    illust: illust,
+                    onContextAction: handleCanvasContextAction,
+                    onSingleClick: toggleChromeVisibility
+                )
             } else {
                 MacZoomableImageCanvas(
                     displayURL: illust.detailURL(pageIndex: pageIndex, quality: 1),
@@ -125,12 +131,17 @@ struct MacArtworkWorkspaceView: View {
                     translationBoxes: activeTranslationBoxes,
                     showTranslationOverlay: showTranslationOverlay,
                     onLoadedCGImage: { handleLoadedCGImage($0, for: pageIndex, illust: illust) },
-                    onContextAction: handleCanvasContextAction
+                    onContextAction: handleCanvasContextAction,
+                    onSingleClick: toggleChromeVisibility
                 )
                 .id("\(illust.id)-\(pageIndex)")
             }
 
-            if !illust.isUgoira && totalPages > 1 { pageNavigationArrowsOverlay }
+            if !illust.isUgoira && totalPages > 1 {
+                pageNavigationArrowsOverlay
+                    .opacity(isChromeHidden ? 0 : 1)
+                    .allowsHitTesting(!isChromeHidden)
+            }
 
             VStack(spacing: 10) {
                 Spacer(minLength: 0)
@@ -138,6 +149,33 @@ struct MacArtworkWorkspaceView: View {
                 floatingActionBar(for: illust)
             }
             .padding(.horizontal, 18).padding(.bottom, 16)
+            .opacity(isChromeHidden ? 0 : 1)
+            .allowsHitTesting(!isChromeHidden)
+
+            if isChromeHidden {
+                VStack {
+                    Spacer(minLength: 0)
+                    Button(action: toggleChromeVisibility) {
+                        Label(appState.l10n("show_controls", fallback: "显示控制栏"), systemImage: "eye")
+                            .font(.caption2.weight(.medium))
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .capsule)
+                    .opacity(isRestoreHover ? 0.92 : 0.01)
+                    .padding(.bottom, 14)
+                    .onHover { hovering in
+                        withAnimation(.easeInOut(duration: 0.16)) { isRestoreHover = hovering }
+                    }
+                }
+            }
+        }
+    }
+
+    private func toggleChromeVisibility() {
+        withAnimation(.easeInOut(duration: 0.22)) {
+            isChromeHidden.toggle()
+            if !isChromeHidden { isRestoreHover = false }
         }
     }
 
@@ -275,7 +313,7 @@ struct MacArtworkWorkspaceView: View {
                 Button {
                     appState.pendingArtworkRequest = MacArtworkWindowRequest(illustId: illust.id, title: illust.title, initialPageIndex: pageIndex)
                 } label: {
-                    Image(systemName: "macwindow.badge.plus").font(.system(size: 15, weight: .medium)).frame(width: 28, height: 28)
+                    Image(systemName: "arrow.up.forward.square").font(.system(size: 15, weight: .medium)).frame(width: 28, height: 28)
                 }.buttonStyle(.plain).help(appState.l10n("mac_open_in_new_window", fallback: "在新窗口中打开"))
             }
 
@@ -318,7 +356,7 @@ struct MacArtworkWorkspaceView: View {
         } label: {
             Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold)).frame(width: 28, height: 28)
         }
-        .menuStyle(.borderlessButton).fixedSize()
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
     }
 
     private var keyboardShortcutsBridge: some View {

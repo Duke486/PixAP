@@ -54,6 +54,18 @@ struct MacSettingsView: View {
         macSettingsL10n(key, language: language, fallback: fallback)
     }
 
+    private var shieldTabTitle: String {
+        let fallback: String
+        switch language {
+        case .zhCN: fallback = "过滤屏蔽"
+        case .zhTW: fallback = "過濾封鎖"
+        case .ja: fallback = "フィルター"
+        case .ko: fallback = "필터 차단"
+        case .enUS: fallback = "Filters"
+        }
+        return t("mac_settings_tab_shield", fallback)
+    }
+
     public var body: some View {
         let _ = appState.settingsRevision
 
@@ -78,7 +90,7 @@ struct MacSettingsView: View {
 
             MacShieldSettingsTab()
                 .tabItem {
-                    Label(t("content_filter_and_shield", "过滤与屏蔽"), systemImage: "eye.slash")
+                    Label(shieldTabTitle, systemImage: "eye.slash")
                 }
                 .tag(MacSettingsTab.shield)
 

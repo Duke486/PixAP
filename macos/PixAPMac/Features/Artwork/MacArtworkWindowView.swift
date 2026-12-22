@@ -86,7 +86,11 @@ struct MacArtworkWindowView: View {
         case let .artist(userId, name):
             MacUserProfileView(userId: userId, initialName: name)
         case let .novel(id, title):
+            MacNovelDetailView(novelId: id, initialTitle: title, isStandaloneWindow: true)
+        case let .novelReader(id, title):
             MacNovelReaderView(novelId: id, initialTitle: title, isStandaloneWindow: true)
+        case .following:
+            MacFollowingView()
         case let .mangaSeries(id, title):
             MacSeriesDetailView(kind: .manga, seriesId: id, initialTitle: title)
         case let .novelSeries(id, title):

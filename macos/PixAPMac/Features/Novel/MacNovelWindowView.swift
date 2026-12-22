@@ -4,9 +4,9 @@ import SwiftUI
 
 // MARK: - Standalone Multi-Window Novel Reader Host
 
-/// Independent secondary macOS 26 window wrapper hosting `MacNovelReaderView` inside its own
-/// `NavigationStack` so navigating to series, artists, embedded artworks, or related spotlights
-/// stays seamlessly scoped to this window without disturbing the main window.
+/// Independent secondary macOS 26 window wrapper hosting `MacNovelDetailView` inside its own
+/// `NavigationStack` so navigating to the reader, series, artists, following, embedded artworks,
+/// or related spotlights stays seamlessly scoped to this window without disturbing the main window.
 struct MacNovelWindowView: View {
     @EnvironmentObject private var appState: MacAppState
     @Environment(\.colorScheme) private var colorScheme
@@ -32,7 +32,7 @@ struct MacNovelWindowView: View {
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
             NavigationStack(path: $navigationPath) {
-                MacNovelReaderView(
+                MacNovelDetailView(
                     novelId: request.novelId,
                     initialTitle: request.title,
                     isStandaloneWindow: true
@@ -61,6 +61,8 @@ struct MacNovelWindowView: View {
     private func destinationView(for destination: MacNavigationDestination) -> some View {
         switch destination {
         case let .novel(id, title):
+            MacNovelDetailView(novelId: id, initialTitle: title, isStandaloneWindow: true)
+        case let .novelReader(id, title):
             MacNovelReaderView(novelId: id, initialTitle: title, isStandaloneWindow: true)
         case let .illust(id, title, initialPageIndex):
             MacArtworkWorkspaceView(
@@ -71,6 +73,8 @@ struct MacNovelWindowView: View {
             )
         case let .artist(userId, name):
             MacUserProfileView(userId: userId, initialName: name)
+        case .following:
+            MacFollowingView()
         case let .mangaSeries(id, title):
             MacSeriesDetailView(kind: .manga, seriesId: id, initialTitle: title)
         case let .novelSeries(id, title):

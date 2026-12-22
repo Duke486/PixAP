@@ -452,7 +452,8 @@ struct MacGeneralSettingsTab: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
 
-            TextField(AppSettingsStore.customImageHostPlaceholder, text: $customHostInput)
+            TextField("", text: $customHostInput, prompt: Text(AppSettingsStore.customImageHostPlaceholder))
+                .labelsHidden()
                 .textFieldStyle(.roundedBorder)
                 .font(.body.monospaced())
 

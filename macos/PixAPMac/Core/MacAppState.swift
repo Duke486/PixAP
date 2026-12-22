@@ -27,6 +27,7 @@ final class MacAppState: ObservableObject {
     @Published var searchQuery: String = ""
     @Published var searchTriggerRevision: Int = 0
     @Published var searchFocusRevision: Int = 0
+    @Published var tokenLoginRequestRevision: Int = 0
     @Published var refreshRevision: Int = 0
     @Published var inspectorVisible: Bool = true
     @Published var isLoggingIn: Bool = false
@@ -168,7 +169,9 @@ final class MacAppState: ObservableObject {
             defer { self.isLoggingIn = false }
             do {
                 let record = try await self.oauthService.signIn(using: auth, createAccount: false)
+                self.resetAfterAccountMutation()
                 await self.reloadAccounts()
+                self.refreshRevision &+= 1
                 let welcome = self.l10n("login_success", fallback: "登录成功")
                 self.showToast(record.name.isEmpty ? welcome : "\(welcome) · \(record.name)")
             } catch MacOAuthLoginService.LoginServiceError.cancelled {
@@ -179,14 +182,47 @@ final class MacAppState: ObservableObject {
         }
     }
 
+    func generateManualOAuthURL() async -> String {
+        await runtime.auth.generateLoginURL(create: false)
+    }
+
+    func completeManualOAuth(callbackURL: String) async -> Bool {
+        let trimmed = callbackURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !isLoggingIn else { return false }
+        if isDemoMode {
+            showToast(l10n("demo_mode_login_disabled", fallback: "演示模式下无需真实登录"))
+            return false
+        }
+        isLoggingIn = true
+        defer { isLoggingIn = false }
+        do {
+            let record = try await runtime.auth.completeOAuth(callbackURLString: trimmed)
+            resetAfterAccountMutation()
+            await reloadAccounts()
+            refreshRevision &+= 1
+            let welcome = l10n("login_success", fallback: "登录成功")
+            showToast(record.name.isEmpty ? welcome : "\(welcome) · \(record.name)")
+            return true
+        } catch {
+            showToast(error.localizedDescription, isError: true)
+            return false
+        }
+    }
+
     func loginWithRefreshToken(_ token: String) async -> Bool {
         let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !isLoggingIn else { return false }
+        if isDemoMode {
+            showToast(l10n("demo_mode_login_disabled", fallback: "演示模式下无需真实登录"))
+            return false
+        }
         isLoggingIn = true
         defer { isLoggingIn = false }
         do {
             let record = try await oauthService.signInWithRefreshToken(trimmed, using: runtime.auth)
+            resetAfterAccountMutation()
             await reloadAccounts()
+            refreshRevision &+= 1
             let welcome = l10n("login_success", fallback: "登录成功")
             showToast(record.name.isEmpty ? welcome : "\(welcome) · \(record.name)")
             return true
@@ -201,8 +237,28 @@ final class MacAppState: ObservableObject {
         Task { @MainActor [weak self] in
             guard let self else { return }
             await self.oauthService.switchAccount(to: account, using: auth)
+            self.resetAfterAccountMutation()
             await self.reloadAccounts()
             self.refreshRevision &+= 1
+            let switched = self.l10n("mac_account_switched", fallback: "已切换账号")
+            let label = account.name.isEmpty ? account.account : account.name
+            self.showToast(label.isEmpty ? switched : "\(switched) · \(label)")
+        }
+    }
+
+    func removeAccount(_ account: AccountRecord) {
+        let auth = runtime.auth
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await self.oauthService.removeAccount(account, using: auth)
+                self.resetAfterAccountMutation()
+                await self.reloadAccounts()
+                self.refreshRevision &+= 1
+                self.showToast(self.l10n("mac_account_removed", fallback: "已移除账号"))
+            } catch {
+                self.showToast(error.localizedDescription, isError: true)
+            }
         }
     }
 
@@ -213,6 +269,7 @@ final class MacAppState: ObservableObject {
             guard let self else { return }
             do {
                 try await self.oauthService.removeAccount(active, using: auth)
+                self.resetAfterAccountMutation()
                 await self.reloadAccounts()
                 self.refreshRevision &+= 1
                 self.showToast(self.l10n("logout", fallback: "已退出登录"))
@@ -228,6 +285,26 @@ final class MacAppState: ObservableObject {
 
     func requestFocusSearch() {
         searchFocusRevision &+= 1
+    }
+
+    func requestTokenLoginSheet() {
+        tokenLoginRequestRevision &+= 1
+    }
+
+    func cachedAvatarImage(for account: AccountRecord) -> NSImage? {
+        if account.userId == activeAccount?.userId, let activeImage = accountAvatarImage {
+            return activeImage
+        }
+        let safeUserId = account.userId.isEmpty ? "current" : account.userId
+        let cachedFileURL = runtime.locations.accountAvatarsDirectory
+            .appendingPathComponent("avatar_\(safeUserId).img")
+        guard let data = try? Data(contentsOf: cachedFileURL) else { return nil }
+        return NSImage(data: data)
+    }
+
+    private func resetAfterAccountMutation() {
+        navigationPath = NavigationPath()
+        MacImageLoaderCache.shared.clearMemoryCache()
     }
 
     func submitSearch() {
