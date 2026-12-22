@@ -6,7 +6,7 @@
   "sourceURL": "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/sidestore/sidestore.json",
   "website": "https://github.com/Duke486/PixAP",
   "iconURL": "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/posters/pixap-logo.png",
-  "headerURL": "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/posters/v2-01-hero-home.jpg",
+  "headerURL": "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/posters/v3-01-hero-home.jpg",
   "tintColor": "#42A5F5",
   "fediUsername": "pixap",
   "featuredApps": [
@@ -172,7 +172,7 @@
       "caption": "PixAP 2.4.4 is out.",
       "date": "2026-12-20T17:30:08Z",
       "tintColor": "#42A5F5",
-      "imageURL": "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/posters/v2-01-hero-home.jpg",
+      "imageURL": "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/posters/v3-01-hero-home.jpg",
       "notify": false,
       "url": "https://github.com/Duke486/PixAP/releases/latest",
       "appID": "com.duke486.pixez.ipad"
