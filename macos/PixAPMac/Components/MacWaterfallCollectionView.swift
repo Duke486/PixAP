@@ -1,0 +1,609 @@
+import AppKit
+import PixAPCore
+import SwiftUI
+
+// MARK: - Supplementary Views (Header & Loading Footer)
+
+private final class MacWaterfallHeaderSupplementaryView: NSView, NSCollectionViewElement {
+    static let reuseIdentifier = NSUserInterfaceItemIdentifier("MacWaterfallHeaderSupplementaryView")
+
+    private weak var embeddedView: NSView?
+
+    func embed(_ hostingView: NSView) {
+        if embeddedView === hostingView, hostingView.superview === self {
+            return
+        }
+        embeddedView?.removeFromSuperview()
+        if hostingView.superview != nil {
+            hostingView.removeFromSuperview()
+        }
+        hostingView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(hostingView)
+        NSLayoutConstraint.activate([
+            hostingView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            hostingView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            hostingView.topAnchor.constraint(equalTo: topAnchor),
+            hostingView.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        embeddedView = hostingView
+    }
+}
+
+private final class MacWaterfallFooterSupplementaryView: NSView, NSCollectionViewElement {
+    static let reuseIdentifier = NSUserInterfaceItemIdentifier("MacWaterfallFooterSupplementaryView")
+
+    private let spinner = NSProgressIndicator()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.isDisplayedWhenStopped = false
+        addSubview(spinner)
+        NSLayoutConstraint.activate([
+            spinner.centerXAnchor.constraint(equalTo: centerXAnchor),
+            spinner.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func setLoading(_ loading: Bool) {
+        if loading {
+            spinner.startAnimation(nil)
+        } else {
+            spinner.stopAnimation(nil)
+        }
+    }
+}
+
+// MARK: - MacWaterfallCollectionView
+
+/// Pure AppKit `NSScrollView` + `NSCollectionView` + `MacWaterfallLayout` bridge for macOS 26+.
+/// Delivers OLED `#000000` dark canvas, smart bookmark/tail-append diffing, dynamic SwiftUI
+/// supplementary header sizing, infinite scroll, and bounded thumbnail prefetching.
+struct MacWaterfallCollectionView: NSViewRepresentable {
+    @Environment(\.colorScheme) private var colorScheme
+
+    let illusts: [PixivIllust]
+    let rankOffset: Int?
+    let isLoadingMore: Bool
+    let allowAI: Bool
+    let headerView: AnyView?
+    let onReachEnd: (() -> Void)?
+    let onAction: (MacArtworkCardAction) -> Void
+
+    init(
+        illusts: [PixivIllust],
+        rankOffset: Int? = nil,
+        isLoadingMore: Bool = false,
+        allowAI: Bool = false,
+        headerView: AnyView? = nil,
+        onReachEnd: (() -> Void)? = nil,
+        onAction: @escaping (MacArtworkCardAction) -> Void
+    ) {
+        self.illusts = illusts
+        self.rankOffset = rankOffset
+        self.isLoadingMore = isLoadingMore
+        self.allowAI = allowAI
+        self.headerView = headerView
+        self.onReachEnd = onReachEnd
+        self.onAction = onAction
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scrollView = NSScrollView()
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = true
+        scrollView.drawsBackground = true
+        scrollView.borderType = .noBorder
+        scrollView.contentView.postsBoundsChangedNotifications = true
+        scrollView.postsFrameChangedNotifications = true
+
+        let layout = MacWaterfallLayout()
+        layout.delegate = context.coordinator
+
+        let collectionView = NSCollectionView()
+        collectionView.collectionViewLayout = layout
+        collectionView.isSelectable = false
+        collectionView.allowsMultipleSelection = false
+        collectionView.backgroundColors = [resolvedCanvasColor(for: colorScheme)]
+        collectionView.dataSource = context.coordinator
+        collectionView.delegate = context.coordinator
+        collectionView.register(
+            MacArtworkCollectionItem.self,
+            forItemWithIdentifier: MacArtworkCollectionItem.reuseIdentifier
+        )
+        collectionView.register(
+            MacWaterfallHeaderSupplementaryView.self,
+            forSupplementaryViewOfKind: NSCollectionView.elementKindSectionHeader,
+            withIdentifier: MacWaterfallHeaderSupplementaryView.reuseIdentifier
+        )
+        collectionView.register(
+            MacWaterfallFooterSupplementaryView.self,
+            forSupplementaryViewOfKind: NSCollectionView.elementKindSectionFooter,
+            withIdentifier: MacWaterfallFooterSupplementaryView.reuseIdentifier
+        )
+
+        scrollView.documentView = collectionView
+        scrollView.backgroundColor = resolvedCanvasColor(for: colorScheme)
+
+        context.coordinator.attach(
+            scrollView: scrollView,
+            collectionView: collectionView,
+            layout: layout
+        )
+        context.coordinator.applyUpdate(
+            illusts: illusts,
+            rankOffset: rankOffset,
+            isLoadingMore: isLoadingMore,
+            allowAI: allowAI,
+            headerView: headerView,
+            colorScheme: colorScheme,
+            onReachEnd: onReachEnd,
+            onAction: onAction
+        )
+        return scrollView
+    }
+
+    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        context.coordinator.applyUpdate(
+            illusts: illusts,
+            rankOffset: rankOffset,
+            isLoadingMore: isLoadingMore,
+            allowAI: allowAI,
+            headerView: headerView,
+            colorScheme: colorScheme,
+            onReachEnd: onReachEnd,
+            onAction: onAction
+        )
+    }
+
+    // 用户决策：深色模式默认 OLED 纯黑（#000000），不做独立的 AMOLED 开关。
+    fileprivate static func resolvedCanvasColor(for colorScheme: ColorScheme) -> NSColor {
+        colorScheme == .dark ? .black : .windowBackgroundColor
+    }
+
+    private func resolvedCanvasColor(for colorScheme: ColorScheme) -> NSColor {
+        Self.resolvedCanvasColor(for: colorScheme)
+    }
+
+    // MARK: - Coordinator
+
+    @MainActor
+    final class Coordinator: NSObject, NSCollectionViewDataSource, NSCollectionViewDelegate, MacWaterfallLayoutDelegate {
+        private struct VisibleEntry {
+            let illust: PixivIllust
+            let rank: Int?
+            let decision: ContentFilterDecision
+        }
+
+        private weak var scrollView: NSScrollView?
+        private weak var collectionView: NSCollectionView?
+        private weak var layout: MacWaterfallLayout?
+
+        private var rawIllusts: [PixivIllust] = []
+        private var entries: [VisibleEntry] = []
+        private var rankOffset: Int?
+        private var isLoadingMore: Bool = false
+        private var allowAI: Bool = false
+        private var hasHeader: Bool = false
+        private var headerHostingView: NSHostingView<AnyView>?
+        private var lastMeasuredHeaderWidth: CGFloat = -1
+        private var lastReachEndTriggeredCount: Int = -1
+        private var lastPrefetchedRange: Range<Int>?
+
+        private var onReachEnd: (() -> Void)?
+        private var onAction: ((MacArtworkCardAction) -> Void)?
+        private var notificationObservers: [NSObjectProtocol] = []
+
+        deinit {
+            for obs in notificationObservers {
+                NotificationCenter.default.removeObserver(obs)
+            }
+            Task { @MainActor in
+                MacImageLoaderCache.shared.cancelPrefetch()
+            }
+        }
+
+        func attach(
+            scrollView: NSScrollView,
+            collectionView: NSCollectionView,
+            layout: MacWaterfallLayout
+        ) {
+            self.scrollView = scrollView
+            self.collectionView = collectionView
+            self.layout = layout
+
+            syncColumnSettingsFromRuntime()
+
+            let center = NotificationCenter.default
+            let boundsObs = center.addObserver(
+                forName: NSView.boundsDidChangeNotification,
+                object: scrollView.contentView,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.handleScrollBoundsChanged()
+                }
+            }
+            notificationObservers.append(boundsObs)
+
+            let frameObs = center.addObserver(
+                forName: NSView.frameDidChangeNotification,
+                object: scrollView,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.handleScrollViewResized()
+                }
+            }
+            notificationObservers.append(frameObs)
+
+            let settingsObs = center.addObserver(
+                forName: .pixapSettingsDidChange,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.handleSettingsOrAccountDidChange()
+                }
+            }
+            notificationObservers.append(settingsObs)
+
+            let accountObs = center.addObserver(
+                forName: .pixapAccountDidChange,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    MacImageLoaderCache.shared.cancelPrefetch()
+                    self?.handleSettingsOrAccountDidChange()
+                }
+            }
+            notificationObservers.append(accountObs)
+        }
+
+        func applyUpdate(
+            illusts: [PixivIllust],
+            rankOffset: Int?,
+            isLoadingMore: Bool,
+            allowAI: Bool,
+            headerView: AnyView?,
+            colorScheme: ColorScheme,
+            onReachEnd: (() -> Void)?,
+            onAction: @escaping (MacArtworkCardAction) -> Void
+        ) {
+            self.rawIllusts = illusts
+            self.rankOffset = rankOffset
+            self.isLoadingMore = isLoadingMore
+            self.allowAI = allowAI
+            self.onReachEnd = onReachEnd
+            self.onAction = onAction
+
+            let bg = MacWaterfallCollectionView.resolvedCanvasColor(for: colorScheme)
+            scrollView?.backgroundColor = bg
+            collectionView?.backgroundColors = [bg]
+
+            syncColumnSettingsFromRuntime()
+            updateHeaderView(headerView)
+            updateFooterState(isLoadingMore: isLoadingMore)
+
+            let newEntries = buildVisibleEntries(from: illusts, rankOffset: rankOffset, allowAI: allowAI)
+            applySmartDiff(to: newEntries)
+        }
+
+        // MARK: - Smart Diffing
+
+        private func buildVisibleEntries(
+            from illusts: [PixivIllust],
+            rankOffset: Int?,
+            allowAI: Bool
+        ) -> [VisibleEntry] {
+            let runtime = PixAPRuntime.shared
+            var result: [VisibleEntry] = []
+            result.reserveCapacity(illusts.count)
+            for (index, illust) in illusts.enumerated() {
+                let decision = runtime.evaluateContentFilter(for: illust, allowAI: allowAI)
+                guard decision != .hide else { continue }
+                let rank = rankOffset.map { $0 + index }
+                result.append(VisibleEntry(illust: illust, rank: rank, decision: decision))
+            }
+            return result
+        }
+
+        private func applySmartDiff(to newEntries: [VisibleEntry]) {
+            guard let collectionView, let layout else {
+                entries = newEntries
+                return
+            }
+
+            let oldEntries = entries
+
+            // Fast Path 1: Identical structure; update changed bookmark states in-place with zero reload flicker.
+            if oldEntries.count == newEntries.count && !oldEntries.isEmpty {
+                var structureMatches = true
+                var bookmarkChangedIndices: [Int] = []
+                for idx in 0..<oldEntries.count {
+                    let lhs = oldEntries[idx]
+                    let rhs = newEntries[idx]
+                    if lhs.illust.id != rhs.illust.id
+                        || lhs.illust.width != rhs.illust.width
+                        || lhs.illust.height != rhs.illust.height
+                        || lhs.rank != rhs.rank
+                        || lhs.decision != rhs.decision {
+                        structureMatches = false
+                        break
+                    }
+                    if lhs.illust.isBookmarked != rhs.illust.isBookmarked {
+                        bookmarkChangedIndices.append(idx)
+                    }
+                }
+                if structureMatches {
+                    entries = newEntries
+                    for idx in bookmarkChangedIndices {
+                        let ip = IndexPath(item: idx, section: 0)
+                        if let item = collectionView.item(at: ip) as? MacArtworkCollectionItem {
+                            item.updateBookmarkState(newEntries[idx].illust.isBookmarked, animated: false)
+                        }
+                    }
+                    return
+                }
+            }
+
+            // Fast Path 2: Verified pure tail append -> O(ΔN) layout + `insertItems(at:)`.
+            if !oldEntries.isEmpty, newEntries.count > oldEntries.count {
+                var prefixIdentical = true
+                for idx in 0..<oldEntries.count {
+                    let lhs = oldEntries[idx]
+                    let rhs = newEntries[idx]
+                    if lhs.illust.id != rhs.illust.id
+                        || lhs.illust.width != rhs.illust.width
+                        || lhs.illust.height != rhs.illust.height
+                        || lhs.illust.isBookmarked != rhs.illust.isBookmarked
+                        || lhs.rank != rhs.rank
+                        || lhs.decision != rhs.decision {
+                        prefixIdentical = false
+                        break
+                    }
+                }
+                if prefixIdentical {
+                    let startIndex = oldEntries.count
+                    entries = newEntries
+                    lastReachEndTriggeredCount = -1
+                    let insertedPaths = Set((startIndex..<newEntries.count).map { IndexPath(item: $0, section: 0) })
+                    layout.markNextUpdateAsPureTailAppend()
+                    collectionView.insertItems(at: insertedPaths)
+                    schedulePrefetchForVisibleWindow()
+                    return
+                }
+            }
+
+            // Full Reload Path
+            entries = newEntries
+            lastReachEndTriggeredCount = -1
+            lastPrefetchedRange = nil
+            MacImageLoaderCache.shared.cancelPrefetch()
+            layout.invalidateFullLayout()
+            collectionView.reloadData()
+            schedulePrefetchForVisibleWindow()
+        }
+
+        // MARK: - Header & Footer Management
+
+        private func updateHeaderView(_ headerView: AnyView?) {
+            guard let layout else { return }
+            if let headerView {
+                hasHeader = true
+                if let hosting = headerHostingView {
+                    hosting.rootView = headerView
+                } else {
+                    headerHostingView = NSHostingView(rootView: headerView)
+                }
+                measureAndApplyHeaderHeight(force: true)
+            } else {
+                hasHeader = false
+                headerHostingView = nil
+                lastMeasuredHeaderWidth = -1
+                if layout.headerHeight != 0 {
+                    layout.headerHeight = 0
+                }
+            }
+        }
+
+        private func measureAndApplyHeaderHeight(force: Bool) {
+            guard hasHeader, let hosting = headerHostingView, let layout else { return }
+            let containerWidth = max(320, scrollView?.contentView.bounds.width ?? collectionView?.bounds.width ?? 800)
+            if !force && abs(containerWidth - lastMeasuredHeaderWidth) <= 0.5 {
+                return
+            }
+            lastMeasuredHeaderWidth = containerWidth
+
+            hosting.frame = NSRect(x: 0, y: 0, width: containerWidth, height: max(1, hosting.frame.height))
+            hosting.layoutSubtreeIfNeeded()
+            let measured = max(1, ceil(hosting.fittingSize.height))
+            if abs(layout.headerHeight - measured) > 0.5 {
+                layout.headerHeight = measured
+            }
+        }
+
+        private func updateFooterState(isLoadingMore: Bool) {
+            guard let layout else { return }
+            let targetHeight: CGFloat = isLoadingMore ? 48 : 0
+            if abs(layout.footerHeight - targetHeight) > 0.5 {
+                layout.footerHeight = targetHeight
+            }
+            if let footer = collectionView?.supplementaryView(
+                forElementKind: NSCollectionView.elementKindSectionFooter,
+                at: IndexPath(item: 0, section: 0)
+            ) as? MacWaterfallFooterSupplementaryView {
+                footer.setLoading(isLoadingMore)
+            }
+        }
+
+        // MARK: - Scroll, Resize, Settings & Prefetch
+
+        private func syncColumnSettingsFromRuntime() {
+            guard let layout else { return }
+            let settings = PixAPRuntime.shared.settings
+            let nextAdapt = settings.hCrossAdapt
+            let nextFixed = settings.resolvedHCrossCount(preferPadDefaults: true)
+            if layout.adaptColumns != nextAdapt || layout.fixedColumnCount != nextFixed {
+                layout.adaptColumns = nextAdapt
+                layout.fixedColumnCount = nextFixed
+                layout.invalidateFullLayout()
+            }
+        }
+
+        private func handleScrollViewResized() {
+            measureAndApplyHeaderHeight(force: false)
+            if let collectionView, let scrollView {
+                let targetWidth = scrollView.contentView.bounds.width
+                if abs(collectionView.frame.width - targetWidth) > 0.5 {
+                    collectionView.frame.size.width = targetWidth
+                    layout?.invalidateLayout()
+                }
+            }
+        }
+
+        private func handleSettingsOrAccountDidChange() {
+            syncColumnSettingsFromRuntime()
+            let refreshed = buildVisibleEntries(from: rawIllusts, rankOffset: rankOffset, allowAI: allowAI)
+            applySmartDiff(to: refreshed)
+            collectionView?.visibleItems().forEach { item in
+                guard let card = item as? MacArtworkCollectionItem,
+                      let ip = collectionView?.indexPath(for: item),
+                      entries.indices.contains(ip.item),
+                      let onAction else { return }
+                let entry = entries[ip.item]
+                card.configure(
+                    illust: entry.illust,
+                    rank: entry.rank,
+                    decision: entry.decision,
+                    runtime: PixAPRuntime.shared,
+                    onAction: onAction
+                )
+            }
+        }
+
+        private func handleScrollBoundsChanged() {
+            guard let scrollView, let collectionView else { return }
+            let visibleRect = scrollView.contentView.bounds
+            let contentHeight = collectionView.collectionViewLayout?.collectionViewContentSize.height ?? 0
+
+            if !isLoadingMore,
+               !entries.isEmpty,
+               contentHeight > 0,
+               (contentHeight - visibleRect.maxY) <= 600,
+               lastReachEndTriggeredCount != entries.count {
+                lastReachEndTriggeredCount = entries.count
+                onReachEnd?()
+            }
+
+            schedulePrefetchForVisibleWindow()
+        }
+
+        private func schedulePrefetchForVisibleWindow() {
+            guard let collectionView, !entries.isEmpty else { return }
+            let visibleIndexPaths = collectionView.indexPathsForVisibleItems()
+            let maxVisibleIndex = visibleIndexPaths.map(\.item).max() ?? -1
+            let start = max(0, maxVisibleIndex + 1)
+            let end = min(entries.count, start + 12)
+            guard start < end else { return }
+
+            let nextRange = start..<end
+            if lastPrefetchedRange == nextRange {
+                return
+            }
+            lastPrefetchedRange = nextRange
+
+            let runtime = PixAPRuntime.shared
+            let quality = runtime.settings.feedPreviewQuality
+            let urls: [String] = entries[nextRange].compactMap { entry in
+                guard entry.decision != .replace && entry.decision != .hide else { return nil }
+                return entry.illust.cardPreviewURL(feedPreviewQuality: quality)
+            }
+            guard !urls.isEmpty else { return }
+            MacImageLoaderCache.shared.prefetch(urls: urls, maxPixelSize: 720, runtime: runtime)
+        }
+
+        // MARK: - MacWaterfallLayoutDelegate
+
+        func waterfallLayout(_ layout: MacWaterfallLayout, aspectRatioForItemAt indexPath: IndexPath) -> CGFloat {
+            guard entries.indices.contains(indexPath.item) else { return 0.8 }
+            let illust = entries[indexPath.item].illust
+            guard illust.width > 0, illust.height > 0 else { return 0.8 }
+            return CGFloat(illust.width) / CGFloat(illust.height)
+        }
+
+        // MARK: - NSCollectionViewDataSource
+
+        func numberOfSections(in collectionView: NSCollectionView) -> Int {
+            1
+        }
+
+        func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int {
+            entries.count
+        }
+
+        func collectionView(
+            _ collectionView: NSCollectionView,
+            itemForRepresentedObjectAt indexPath: IndexPath
+        ) -> NSCollectionViewItem {
+            let item = collectionView.makeItem(
+                withIdentifier: MacArtworkCollectionItem.reuseIdentifier,
+                for: indexPath
+            )
+            if let artworkItem = item as? MacArtworkCollectionItem,
+               entries.indices.contains(indexPath.item),
+               let onAction {
+                let entry = entries[indexPath.item]
+                artworkItem.configure(
+                    illust: entry.illust,
+                    rank: entry.rank,
+                    decision: entry.decision,
+                    runtime: PixAPRuntime.shared,
+                    onAction: onAction
+                )
+            }
+            return item
+        }
+
+        func collectionView(
+            _ collectionView: NSCollectionView,
+            viewForSupplementaryElementOfKind kind: NSCollectionView.SupplementaryElementKind,
+            at indexPath: IndexPath
+        ) -> NSView {
+            if kind == NSCollectionView.elementKindSectionHeader {
+                let view = collectionView.makeSupplementaryView(
+                    ofKind: kind,
+                    withIdentifier: MacWaterfallHeaderSupplementaryView.reuseIdentifier,
+                    for: indexPath
+                )
+                if let headerView = view as? MacWaterfallHeaderSupplementaryView,
+                   let hosting = headerHostingView {
+                    headerView.embed(hosting)
+                }
+                return view
+            }
+
+            let view = collectionView.makeSupplementaryView(
+                ofKind: kind,
+                withIdentifier: MacWaterfallFooterSupplementaryView.reuseIdentifier,
+                for: indexPath
+            )
+            if let footerView = view as? MacWaterfallFooterSupplementaryView {
+                footerView.setLoading(isLoadingMore)
+            }
+            return view
+        }
+    }
+}

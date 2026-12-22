@@ -168,6 +168,25 @@
 		D30100000000000300000010 /* MacShieldSettingsTab.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30100000000000200000010 /* MacShieldSettingsTab.swift */; };
 		D30100000000000300000011 /* MacTranslationProviderRows.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30100000000000200000011 /* MacTranslationProviderRows.swift */; };
 		D30100000000000300000012 /* MacTranslationSettingsTab.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30100000000000200000012 /* MacTranslationSettingsTab.swift */; };
+		D30200000000000300000001 /* MacDestinationPlaceholders.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30200000000000200000001 /* MacDestinationPlaceholders.swift */; };
+		D30200000000000300000002 /* MacArtworkCollectionItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30200000000000200000002 /* MacArtworkCollectionItem.swift */; };
+		D30200000000000300000003 /* MacFeedContracts.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30200000000000200000003 /* MacFeedContracts.swift */; };
+		D30200000000000300000004 /* MacImageLoaderCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30200000000000200000004 /* MacImageLoaderCache.swift */; };
+		D30200000000000300000005 /* MacInfuseHorizontalShelf.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30200000000000200000005 /* MacInfuseHorizontalShelf.swift */; };
+		D30200000000000300000006 /* MacNovelCardGridView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30200000000000200000006 /* MacNovelCardGridView.swift */; };
+		D30200000000000300000007 /* MacWaterfallCollectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30200000000000200000007 /* MacWaterfallCollectionView.swift */; };
+		D30200000000000300000008 /* MacWaterfallLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30200000000000200000008 /* MacWaterfallLayout.swift */; };
+		D30200000000000300000009 /* MacFeedArtistStripView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30200000000000200000009 /* MacFeedArtistStripView.swift */; };
+		D3020000000000030000000A /* MacFeedView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3020000000000020000000A /* MacFeedView.swift */; };
+		D3020000000000030000000B /* MacHomeArtistsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3020000000000020000000B /* MacHomeArtistsView.swift */; };
+		D3020000000000030000000C /* MacHomeMangaTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3020000000000020000000C /* MacHomeMangaTabView.swift */; };
+		D3020000000000030000000D /* MacHomeNovelTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3020000000000020000000D /* MacHomeNovelTabView.swift */; };
+		D3020000000000030000000E /* MacHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3020000000000020000000E /* MacHomeView.swift */; };
+		D3020000000000030000000F /* MacUserProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3020000000000020000000F /* MacUserProfileView.swift */; };
+		D30200000000000300000010 /* MacRankingModeReorderPopover.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30200000000000200000010 /* MacRankingModeReorderPopover.swift */; };
+		D30200000000000300000011 /* MacRankingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30200000000000200000011 /* MacRankingView.swift */; };
+		D30200000000000300000012 /* MacSearchFilterBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30200000000000200000012 /* MacSearchFilterBar.swift */; };
+		D30200000000000300000013 /* MacSearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30200000000000200000013 /* MacSearchView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -356,6 +375,25 @@
 		D30100000000000200000010 /* MacShieldSettingsTab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacShieldSettingsTab.swift; sourceTree = "<group>"; };
 		D30100000000000200000011 /* MacTranslationProviderRows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacTranslationProviderRows.swift; sourceTree = "<group>"; };
 		D30100000000000200000012 /* MacTranslationSettingsTab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacTranslationSettingsTab.swift; sourceTree = "<group>"; };
+		D30200000000000200000001 /* MacDestinationPlaceholders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacDestinationPlaceholders.swift; sourceTree = "<group>"; };
+		D30200000000000200000002 /* MacArtworkCollectionItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacArtworkCollectionItem.swift; sourceTree = "<group>"; };
+		D30200000000000200000003 /* MacFeedContracts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacFeedContracts.swift; sourceTree = "<group>"; };
+		D30200000000000200000004 /* MacImageLoaderCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacImageLoaderCache.swift; sourceTree = "<group>"; };
+		D30200000000000200000005 /* MacInfuseHorizontalShelf.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacInfuseHorizontalShelf.swift; sourceTree = "<group>"; };
+		D30200000000000200000006 /* MacNovelCardGridView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacNovelCardGridView.swift; sourceTree = "<group>"; };
+		D30200000000000200000007 /* MacWaterfallCollectionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacWaterfallCollectionView.swift; sourceTree = "<group>"; };
+		D30200000000000200000008 /* MacWaterfallLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacWaterfallLayout.swift; sourceTree = "<group>"; };
+		D30200000000000200000009 /* MacFeedArtistStripView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacFeedArtistStripView.swift; sourceTree = "<group>"; };
+		D3020000000000020000000A /* MacFeedView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacFeedView.swift; sourceTree = "<group>"; };
+		D3020000000000020000000B /* MacHomeArtistsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacHomeArtistsView.swift; sourceTree = "<group>"; };
+		D3020000000000020000000C /* MacHomeMangaTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacHomeMangaTabView.swift; sourceTree = "<group>"; };
+		D3020000000000020000000D /* MacHomeNovelTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacHomeNovelTabView.swift; sourceTree = "<group>"; };
+		D3020000000000020000000E /* MacHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacHomeView.swift; sourceTree = "<group>"; };
+		D3020000000000020000000F /* MacUserProfileView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacUserProfileView.swift; sourceTree = "<group>"; };
+		D30200000000000200000010 /* MacRankingModeReorderPopover.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacRankingModeReorderPopover.swift; sourceTree = "<group>"; };
+		D30200000000000200000011 /* MacRankingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacRankingView.swift; sourceTree = "<group>"; };
+		D30200000000000200000012 /* MacSearchFilterBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSearchFilterBar.swift; sourceTree = "<group>"; };
+		D30200000000000200000013 /* MacSearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSearchView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -586,6 +624,8 @@
 				D30100000000000100000002 /* App */,
 				D30100000000000100000003 /* Core */,
 				D30100000000000100000004 /* Settings */,
+				D30200000000000100000001 /* Components */,
+				D30200000000000100000002 /* Features */,
 			);
 			name = NativeMac;
 			path = ../../macos/PixAPMac;
@@ -598,6 +638,7 @@
 				D30100000000000200000002 /* MacOOBEView.swift */,
 				D30100000000000200000003 /* MacWindowRequests.swift */,
 				D30100000000000200000004 /* PixAPMacApp.swift */,
+				D30200000000000200000001 /* MacDestinationPlaceholders.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -628,6 +669,78 @@
 				D30100000000000200000012 /* MacTranslationSettingsTab.swift */,
 			);
 			path = Settings;
+			sourceTree = "<group>";
+		};
+		D30200000000000100000001 /* Components */ = {
+			isa = PBXGroup;
+			children = (
+				D30200000000000200000002 /* MacArtworkCollectionItem.swift */,
+				D30200000000000200000003 /* MacFeedContracts.swift */,
+				D30200000000000200000004 /* MacImageLoaderCache.swift */,
+				D30200000000000200000005 /* MacInfuseHorizontalShelf.swift */,
+				D30200000000000200000006 /* MacNovelCardGridView.swift */,
+				D30200000000000200000007 /* MacWaterfallCollectionView.swift */,
+				D30200000000000200000008 /* MacWaterfallLayout.swift */,
+			);
+			path = Components;
+			sourceTree = "<group>";
+		};
+		D30200000000000100000002 /* Features */ = {
+			isa = PBXGroup;
+			children = (
+				D30200000000000100000003 /* Home */,
+				D30200000000000100000004 /* Ranking */,
+				D30200000000000100000005 /* Feed */,
+				D30200000000000100000006 /* Search */,
+				D30200000000000100000007 /* Profile */,
+			);
+			path = Features;
+			sourceTree = "<group>";
+		};
+		D30200000000000100000003 /* Home */ = {
+			isa = PBXGroup;
+			children = (
+				D3020000000000020000000B /* MacHomeArtistsView.swift */,
+				D3020000000000020000000C /* MacHomeMangaTabView.swift */,
+				D3020000000000020000000D /* MacHomeNovelTabView.swift */,
+				D3020000000000020000000E /* MacHomeView.swift */,
+			);
+			path = Home;
+			sourceTree = "<group>";
+		};
+		D30200000000000100000004 /* Ranking */ = {
+			isa = PBXGroup;
+			children = (
+				D30200000000000200000010 /* MacRankingModeReorderPopover.swift */,
+				D30200000000000200000011 /* MacRankingView.swift */,
+			);
+			path = Ranking;
+			sourceTree = "<group>";
+		};
+		D30200000000000100000005 /* Feed */ = {
+			isa = PBXGroup;
+			children = (
+				D30200000000000200000009 /* MacFeedArtistStripView.swift */,
+				D3020000000000020000000A /* MacFeedView.swift */,
+			);
+			path = Feed;
+			sourceTree = "<group>";
+		};
+		D30200000000000100000006 /* Search */ = {
+			isa = PBXGroup;
+			children = (
+				D30200000000000200000012 /* MacSearchFilterBar.swift */,
+				D30200000000000200000013 /* MacSearchView.swift */,
+			);
+			path = Search;
+			sourceTree = "<group>";
+		};
+		D30200000000000100000007 /* Profile */ = {
+			isa = PBXGroup;
+			children = (
+				D3020000000000020000000F /* MacUserProfileView.swift */,
+			);
+			path = Profile;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -940,6 +1053,25 @@
 				D30100000000000300000010 /* MacShieldSettingsTab.swift in Sources */,
 				D30100000000000300000011 /* MacTranslationProviderRows.swift in Sources */,
 				D30100000000000300000012 /* MacTranslationSettingsTab.swift in Sources */,
+				D30200000000000300000001 /* MacDestinationPlaceholders.swift in Sources */,
+				D30200000000000300000002 /* MacArtworkCollectionItem.swift in Sources */,
+				D30200000000000300000003 /* MacFeedContracts.swift in Sources */,
+				D30200000000000300000004 /* MacImageLoaderCache.swift in Sources */,
+				D30200000000000300000005 /* MacInfuseHorizontalShelf.swift in Sources */,
+				D30200000000000300000006 /* MacNovelCardGridView.swift in Sources */,
+				D30200000000000300000007 /* MacWaterfallCollectionView.swift in Sources */,
+				D30200000000000300000008 /* MacWaterfallLayout.swift in Sources */,
+				D30200000000000300000009 /* MacFeedArtistStripView.swift in Sources */,
+				D3020000000000030000000A /* MacFeedView.swift in Sources */,
+				D3020000000000030000000B /* MacHomeArtistsView.swift in Sources */,
+				D3020000000000030000000C /* MacHomeMangaTabView.swift in Sources */,
+				D3020000000000030000000D /* MacHomeNovelTabView.swift in Sources */,
+				D3020000000000030000000E /* MacHomeView.swift in Sources */,
+				D3020000000000030000000F /* MacUserProfileView.swift in Sources */,
+				D30200000000000300000010 /* MacRankingModeReorderPopover.swift in Sources */,
+				D30200000000000300000011 /* MacRankingView.swift in Sources */,
+				D30200000000000300000012 /* MacSearchFilterBar.swift in Sources */,
+				D30200000000000300000013 /* MacSearchView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

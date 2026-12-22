@@ -12,9 +12,14 @@ final class MacAppState: ObservableObject {
     @Published var settingsRevision: Int = 0
     @Published var selectedSection: MacSidebarSection = .home {
         didSet {
+            if oldValue != selectedSection {
+                navigationPath = NavigationPath()
+            }
             appLockManager.handleSectionChange(to: selectedSection)
         }
     }
+    @Published var navigationPath = NavigationPath()
+    @Published var pendingReverseSearchImageURL: URL?
     @Published var homeTab: MacHomeTab = .illust
     @Published var rankingTab: MacRankingTab = .illust
     @Published var feedTab: MacFeedTab = .illustManga

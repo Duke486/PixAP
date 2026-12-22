@@ -280,7 +280,9 @@ struct MacMainWindowView: View {
         }
 
         ToolbarItemGroup(placement: .primaryAction) {
-            toolbarSearchField
+            if appState.selectedSection != .search {
+                toolbarSearchField
+            }
 
             Button {
                 showDownloadsPopover.toggle()
@@ -453,6 +455,56 @@ struct MacMainWindowView: View {
         ) {
             historyStatsLockGate
         } else {
+            NavigationStack(path: $appState.navigationPath) {
+                activeSectionRootView
+                    .navigationDestination(for: MacNavigationDestination.self) { destination in
+                        switch destination {
+                        case let .artist(userId, name):
+                            MacUserProfileView(userId: userId, initialName: name)
+                        case let .illust(id, title, initialPageIndex):
+                            MacArtworkDestinationPlaceholderView(
+                                illustId: id,
+                                title: title,
+                                initialPageIndex: initialPageIndex
+                            )
+                        case let .novel(id, title):
+                            MacNovelDestinationPlaceholderView(novelId: id, title: title)
+                        case let .mangaSeries(id, title):
+                            MacGenericDestinationPlaceholderView(
+                                icon: "books.vertical",
+                                title: title ?? "Manga Series #\(id)",
+                                subtitle: "ID \(id)"
+                            )
+                        case let .novelSeries(id, title):
+                            MacGenericDestinationPlaceholderView(
+                                icon: "book.closed",
+                                title: title ?? "Novel Series #\(id)",
+                                subtitle: "ID \(id)"
+                            )
+                        case let .spotlight(articleId, title):
+                            MacGenericDestinationPlaceholderView(
+                                icon: "sparkles.rectangle.stack",
+                                title: title ?? "Pixivision #\(articleId)",
+                                subtitle: "Article \(articleId)"
+                            )
+                        }
+                    }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var activeSectionRootView: some View {
+        switch appState.selectedSection {
+        case .home:
+            MacHomeView()
+        case .ranking:
+            MacRankingView()
+        case .feed:
+            MacFeedView()
+        case .search:
+            MacSearchView()
+        default:
             sectionPlaceholderWorkspace
         }
     }

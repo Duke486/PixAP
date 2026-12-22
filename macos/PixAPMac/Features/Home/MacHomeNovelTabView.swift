@@ -1,0 +1,336 @@
+import AppKit
+import PixAPCore
+import SwiftUI
+
+/// Native macOS 26 Home → Novel (`小说`) tab featuring a desktop horizontal Continue Reading
+/// shelf (`novelHistoryStore` / `NovelSeriesResumeStore`), Recommended / Latest toggle,
+/// and scrollable equal-height `MacNovelCardGridView`.
+// 用户决策：3.0 首页「小说」Tab 顶部内置继续阅读横滑栏（宽卡含封面、标题、作者、进度与继续阅读按钮），下接推荐/最新切换与等高小说网格。
+struct MacHomeNovelTabView: View {
+    @EnvironmentObject private var appState: MacAppState
+    @Environment(\.colorScheme) private var colorScheme
+
+    private struct ContinueNovelCard: Identifiable, Equatable {
+        let id: Int
+        let title: String
+        let authorName: String
+        let coverURL: String
+        let progress: Double?
+        var progressLabel: String? {
+            progress.map { "\(max(1, min(100, Int(round($0 * 100)))))%" }
+        }
+    }
+
+    @State private var mode: MacHomeFeedMode = .recommended
+    @State private var continueCards: [ContinueNovelCard] = []
+    @State private var hasLoadedContinue = false
+    @State private var hasPendingContinueReorder = false
+    @State private var reorderTask: Task<Void, Never>?
+
+    @State private var novels: [PixivNovel] = []
+    @State private var nextURLByMode: [MacHomeFeedMode: String?] = [:]
+    @State private var cachedByMode: [MacHomeFeedMode: [PixivNovel]] = [:]
+    @State private var isLoading = false
+    @State private var isLoadingMore = false
+    @State private var errorMessage: String?
+    @State private var fetchGeneration = 0
+    @State private var fetchTask: Task<Void, Never>?
+
+    private var lang: AppLanguage {
+        _ = appState.settingsRevision
+        return appState.language
+    }
+
+    var body: some View {
+        Group {
+            if novels.isEmpty {
+                VStack(spacing: 0) {
+                    novelHeaderView
+                    MacHomeStatusCanvas(
+                        isLoading: isLoading,
+                        errorMessage: errorMessage,
+                        language: lang,
+                        onRetry: { loadNovels(reset: true) }
+                    )
+                }
+            } else {
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        novelHeaderView
+                        MacNovelCardGridView(
+                            novels: novels,
+                            rankOffset: nil,
+                            isLoadingMore: isLoadingMore,
+                            onReachEnd: { loadNovels(reset: false) },
+                            onAction: handleNovelAction
+                        )
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 20)
+                    }
+                }
+            }
+        }
+        .onAppear {
+            if !hasLoadedContinue {
+                reloadContinueReading(preserveOrder: false, animated: false)
+            } else if hasPendingContinueReorder {
+                scheduleDelayedContinueReorder()
+            }
+            if novels.isEmpty && !isLoading { loadNovels(reset: true) }
+        }
+        .onDisappear {
+            fetchTask?.cancel()
+            reorderTask?.cancel()
+        }
+        .onChange(of: appState.navigationPath.count) { oldCount, newCount in
+            if oldCount > 0 && newCount == 0 && hasPendingContinueReorder {
+                scheduleDelayedContinueReorder()
+            }
+        }
+        .onChange(of: appState.refreshRevision) { _, _ in
+            cachedByMode.removeAll()
+            reloadContinueReading(preserveOrder: false, animated: false)
+            loadNovels(reset: true)
+        }
+        .onChange(of: appState.settingsRevision) { _, _ in
+            novels = MacHomeNovelFilter.filterNovels(novels, allowAI: false, runtime: appState.runtime)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapAccountDidChange)) { _ in
+            cachedByMode.removeAll()
+            nextURLByMode.removeAll()
+            hasLoadedContinue = false
+            reloadContinueReading(preserveOrder: false, animated: false)
+            loadNovels(reset: true)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapMuteDidChange)) { _ in
+            novels = MacHomeNovelFilter.filterNovels(novels, allowAI: false, runtime: appState.runtime)
+        }
+    }
+
+    private var novelHeaderView: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if !continueCards.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(PixAPL10n.text("continue_reading", language: lang, fallback: "继续阅读"))
+                        .font(.headline)
+                        .padding(.horizontal, 16)
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(spacing: 12) {
+                            ForEach(continueCards) { card in
+                                continueNovelCardView(card)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                    }
+                }
+            }
+
+            HStack {
+                MacHomeModeToggleBar(
+                    mode: $mode,
+                    recommendedTitle: PixAPL10n.text("recommend", language: lang, fallback: "推荐"),
+                    newestTitle: PixAPL10n.text("home_novel_tab_newest", language: lang, fallback: "最新")
+                ) { next in
+                    switchMode(to: next)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+        }
+        .padding(.top, 12)
+        .padding(.bottom, 12)
+    }
+
+    private func continueNovelCardView(_ card: ContinueNovelCard) -> some View {
+        HStack(spacing: 12) {
+            MacAsyncImageView(urlString: card.coverURL, maxPixelSize: 320, contentMode: .fill)
+                .frame(width: 72, height: 96)
+                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text(card.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+
+                Text(card.authorName)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+
+                Spacer(minLength: 2)
+
+                HStack(spacing: 8) {
+                    if let progress = card.progress {
+                        ProgressView(value: progress)
+                            .tint(Color.accentColor)
+                            .frame(maxWidth: 92)
+                        if let label = card.progressLabel {
+                            Text(label)
+                                .font(.caption2.monospacedDigit().weight(.medium))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Spacer(minLength: 4)
+
+                    Button {
+                        hasPendingContinueReorder = true
+                        appState.openNovel(id: card.id, title: card.title)
+                    } label: {
+                        Text(PixAPL10n.text("continue_reading", language: lang, fallback: "继续阅读"))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.tint(Color.accentColor).interactive(), in: .capsule)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(10)
+        .frame(width: 316, height: 116)
+        .background(
+            colorScheme == .dark ? Color.white.opacity(0.06) : Color.primary.opacity(0.04),
+            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08), lineWidth: 0.75)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .onTapGesture {
+            hasPendingContinueReorder = true
+            appState.openNovel(id: card.id, title: card.title)
+        }
+    }
+
+    private func reloadContinueReading(preserveOrder: Bool, animated: Bool) {
+        let rt = appState.runtime
+        let scope = rt.auth.activeScopeSnapshot
+        let progressKey = "pixap.novel_progress_ratio.\(scope.isDemoMode ? "demo" : "live").\(scope.userId ?? "guest")"
+        let ratioMap = UserDefaults.standard.dictionary(forKey: progressKey) as? [String: Double]
+        let recent = Array(((try? rt.novelHistoryStore.all()) ?? []).prefix(10))
+
+        let fresh: [ContinueNovelCard] = recent.map { item in
+            let savedRatio: Double? = {
+                if let val = ratioMap?["\(item.novelId)"], val.isFinite, val > 0 {
+                    return min(max(val, 0.01), 1.0)
+                }
+                if let off = try? rt.novelViewerStore.offset(forNovelId: item.novelId), off.offset > 0 {
+                    return 0.05
+                }
+                return nil
+            }()
+            return ContinueNovelCard(
+                id: item.novelId,
+                title: item.title,
+                authorName: item.userName,
+                coverURL: item.pictureUrl,
+                progress: savedRatio
+            )
+        }
+
+        let resolved: [ContinueNovelCard]
+        if preserveOrder && hasLoadedContinue {
+            let byId = Dictionary(uniqueKeysWithValues: fresh.map { ($0.id, $0) })
+            resolved = continueCards.compactMap { byId[$0.id] }
+        } else {
+            hasLoadedContinue = true
+            resolved = fresh
+        }
+
+        if resolved != continueCards {
+            if animated {
+                withAnimation(.spring(duration: 0.44, bounce: 0.14)) { continueCards = resolved }
+            } else {
+                continueCards = resolved
+            }
+        }
+    }
+
+    private func scheduleDelayedContinueReorder() {
+        reorderTask?.cancel()
+        reorderTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 380_000_000)
+            guard !Task.isCancelled else { return }
+            hasPendingContinueReorder = false
+            reloadContinueReading(preserveOrder: false, animated: true)
+        }
+    }
+
+    private func switchMode(to next: MacHomeFeedMode) {
+        fetchTask?.cancel()
+        if let cached = cachedByMode[next], !cached.isEmpty {
+            novels = cached
+            isLoading = false
+            isLoadingMore = false
+            errorMessage = nil
+            return
+        }
+        novels = []
+        loadNovels(reset: true)
+    }
+
+    private func loadNovels(reset: Bool) {
+        let activeMode = mode
+        if reset {
+            fetchTask?.cancel()
+            fetchGeneration &+= 1
+            isLoading = true
+            isLoadingMore = false
+            errorMessage = nil
+        } else {
+            guard !isLoading, !isLoadingMore, let cursor = nextURLByMode[activeMode] ?? nil, !cursor.isEmpty else {
+                return
+            }
+            isLoadingMore = true
+        }
+
+        let gen = fetchGeneration
+        let cursor = reset ? nil : (nextURLByMode[activeMode] ?? nil)
+        let runtime = appState.runtime
+
+        fetchTask = Task { @MainActor in
+            do {
+                let resp: PixivNovelListResponse = activeMode == .recommended
+                    ? try await runtime.api.getNovelRecommended(nextURL: cursor)
+                    : try await runtime.api.getNewNovels(nextURL: cursor)
+                guard !Task.isCancelled, gen == fetchGeneration else { return }
+                let visible = MacHomeNovelFilter.filterNovels(resp.novels, allowAI: false, runtime: runtime)
+
+                isLoading = false
+                isLoadingMore = false
+                nextURLByMode[activeMode] = resp.nextUrl
+                if reset {
+                    novels = visible
+                } else {
+                    let seen = Set(novels.map(\.id))
+                    novels.append(contentsOf: visible.filter { !seen.contains($0.id) })
+                }
+                cachedByMode[activeMode] = novels
+            } catch {
+                guard !Task.isCancelled, gen == fetchGeneration else { return }
+                isLoading = false
+                isLoadingMore = false
+                if novels.isEmpty {
+                    errorMessage = error.localizedDescription
+                } else {
+                    appState.showToast(error.localizedDescription, isError: true)
+                }
+            }
+        }
+    }
+
+    private func handleNovelAction(_ action: MacNovelCardAction) {
+        appState.handleNovelAction(action) { novelId, bookmarked in
+            for idx in novels.indices where novels[idx].id == novelId {
+                novels[idx].isBookmarked = bookmarked
+            }
+            cachedByMode[mode] = novels
+        }
+    }
+}
