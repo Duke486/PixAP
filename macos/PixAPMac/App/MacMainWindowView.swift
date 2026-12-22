@@ -462,10 +462,11 @@ struct MacMainWindowView: View {
                         case let .artist(userId, name):
                             MacUserProfileView(userId: userId, initialName: name)
                         case let .illust(id, title, initialPageIndex):
-                            MacArtworkDestinationPlaceholderView(
+                            MacArtworkWorkspaceView(
                                 illustId: id,
-                                title: title,
-                                initialPageIndex: initialPageIndex
+                                initialTitle: title,
+                                initialPageIndex: initialPageIndex,
+                                isStandaloneWindow: false
                             )
                         case let .novel(id, title):
                             MacNovelDestinationPlaceholderView(novelId: id, title: title)

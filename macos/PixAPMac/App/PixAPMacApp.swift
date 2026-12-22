@@ -27,11 +27,17 @@ struct PixAPMacApp: App {
         }
 
         WindowGroup(id: "artwork-window", for: MacArtworkWindowRequest.self) { $request in
-            MacArtworkWindowShellView(request: request)
-                .environmentObject(appState)
-                .preferredColorScheme(appState.preferredColorScheme)
+            if let request {
+                MacArtworkWindowView(request: request)
+                    .environmentObject(appState)
+                    .preferredColorScheme(appState.preferredColorScheme)
+            } else {
+                MacArtworkWindowShellView(request: nil)
+                    .environmentObject(appState)
+                    .preferredColorScheme(appState.preferredColorScheme)
+            }
         }
-        .defaultSize(width: 1080, height: 780)
+        .defaultSize(width: 1180, height: 820)
 
         WindowGroup(id: "novel-window", for: MacNovelWindowRequest.self) { $request in
             MacNovelWindowShellView(request: request)

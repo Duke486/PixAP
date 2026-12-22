@@ -187,6 +187,12 @@
 		D30200000000000300000011 /* MacRankingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30200000000000200000011 /* MacRankingView.swift */; };
 		D30200000000000300000012 /* MacSearchFilterBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30200000000000200000012 /* MacSearchFilterBar.swift */; };
 		D30200000000000300000013 /* MacSearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30200000000000200000013 /* MacSearchView.swift */; };
+		D30300000000000300000001 /* MacArtworkCommentsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30300000000000200000001 /* MacArtworkCommentsSheet.swift */; };
+		D30300000000000300000002 /* MacArtworkInspectorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30300000000000200000002 /* MacArtworkInspectorView.swift */; };
+		D30300000000000300000003 /* MacArtworkWindowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30300000000000200000003 /* MacArtworkWindowView.swift */; };
+		D30300000000000300000004 /* MacArtworkWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30300000000000200000004 /* MacArtworkWorkspaceView.swift */; };
+		D30300000000000300000005 /* MacUgoiraPlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30300000000000200000005 /* MacUgoiraPlayerView.swift */; };
+		D30300000000000300000006 /* MacZoomableImageCanvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30300000000000200000006 /* MacZoomableImageCanvas.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -394,6 +400,12 @@
 		D30200000000000200000011 /* MacRankingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacRankingView.swift; sourceTree = "<group>"; };
 		D30200000000000200000012 /* MacSearchFilterBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSearchFilterBar.swift; sourceTree = "<group>"; };
 		D30200000000000200000013 /* MacSearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSearchView.swift; sourceTree = "<group>"; };
+		D30300000000000200000001 /* MacArtworkCommentsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacArtworkCommentsSheet.swift; sourceTree = "<group>"; };
+		D30300000000000200000002 /* MacArtworkInspectorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacArtworkInspectorView.swift; sourceTree = "<group>"; };
+		D30300000000000200000003 /* MacArtworkWindowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacArtworkWindowView.swift; sourceTree = "<group>"; };
+		D30300000000000200000004 /* MacArtworkWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacArtworkWorkspaceView.swift; sourceTree = "<group>"; };
+		D30300000000000200000005 /* MacUgoiraPlayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacUgoiraPlayerView.swift; sourceTree = "<group>"; };
+		D30300000000000200000006 /* MacZoomableImageCanvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacZoomableImageCanvas.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -693,6 +705,7 @@
 				D30200000000000100000005 /* Feed */,
 				D30200000000000100000006 /* Search */,
 				D30200000000000100000007 /* Profile */,
+				D30300000000000100000001 /* Artwork */,
 			);
 			path = Features;
 			sourceTree = "<group>";
@@ -741,6 +754,19 @@
 				D3020000000000020000000F /* MacUserProfileView.swift */,
 			);
 			path = Profile;
+			sourceTree = "<group>";
+		};
+		D30300000000000100000001 /* Artwork */ = {
+			isa = PBXGroup;
+			children = (
+				D30300000000000200000001 /* MacArtworkCommentsSheet.swift */,
+				D30300000000000200000002 /* MacArtworkInspectorView.swift */,
+				D30300000000000200000003 /* MacArtworkWindowView.swift */,
+				D30300000000000200000004 /* MacArtworkWorkspaceView.swift */,
+				D30300000000000200000005 /* MacUgoiraPlayerView.swift */,
+				D30300000000000200000006 /* MacZoomableImageCanvas.swift */,
+			);
+			path = Artwork;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -1072,6 +1098,12 @@
 				D30200000000000300000011 /* MacRankingView.swift in Sources */,
 				D30200000000000300000012 /* MacSearchFilterBar.swift in Sources */,
 				D30200000000000300000013 /* MacSearchView.swift in Sources */,
+				D30300000000000300000001 /* MacArtworkCommentsSheet.swift in Sources */,
+				D30300000000000300000002 /* MacArtworkInspectorView.swift in Sources */,
+				D30300000000000300000003 /* MacArtworkWindowView.swift in Sources */,
+				D30300000000000300000004 /* MacArtworkWorkspaceView.swift in Sources */,
+				D30300000000000300000005 /* MacUgoiraPlayerView.swift in Sources */,
+				D30300000000000300000006 /* MacZoomableImageCanvas.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
