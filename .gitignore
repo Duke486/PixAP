@@ -108,3 +108,6 @@ msic
 
 # Local 3.0 web prototype (non-shipped design scratchpad)
 /prototype-v3/
+
+# Local private engineering notes & decision archives
+/docs/local/
