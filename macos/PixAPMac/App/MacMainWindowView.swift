@@ -469,25 +469,13 @@ struct MacMainWindowView: View {
                                 isStandaloneWindow: false
                             )
                         case let .novel(id, title):
-                            MacNovelDestinationPlaceholderView(novelId: id, title: title)
+                            MacNovelReaderView(novelId: id, initialTitle: title, isStandaloneWindow: false)
                         case let .mangaSeries(id, title):
-                            MacGenericDestinationPlaceholderView(
-                                icon: "books.vertical",
-                                title: title ?? "Manga Series #\(id)",
-                                subtitle: "ID \(id)"
-                            )
+                            MacSeriesDetailView(kind: .manga, seriesId: id, initialTitle: title)
                         case let .novelSeries(id, title):
-                            MacGenericDestinationPlaceholderView(
-                                icon: "book.closed",
-                                title: title ?? "Novel Series #\(id)",
-                                subtitle: "ID \(id)"
-                            )
+                            MacSeriesDetailView(kind: .novel, seriesId: id, initialTitle: title)
                         case let .spotlight(articleId, title):
-                            MacGenericDestinationPlaceholderView(
-                                icon: "sparkles.rectangle.stack",
-                                title: title ?? "Pixivision #\(articleId)",
-                                subtitle: "Article \(articleId)"
-                            )
+                            MacSpotlightArticleView(articleId: articleId, initialTitle: title)
                         }
                     }
             }
@@ -505,8 +493,18 @@ struct MacMainWindowView: View {
             MacFeedView()
         case .search:
             MacSearchView()
-        default:
-            sectionPlaceholderWorkspace
+        case .bookmarks:
+            MacBookmarksView()
+        case .following:
+            MacFollowingView()
+        case .history:
+            MacHistoryView()
+        case .downloads:
+            MacDownloadsView()
+        case .stats:
+            MacStatsDashboardView()
+        case .reverseSearch:
+            MacReverseImageSearchView()
         }
     }
 

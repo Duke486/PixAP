@@ -40,11 +40,17 @@ struct PixAPMacApp: App {
         .defaultSize(width: 1180, height: 820)
 
         WindowGroup(id: "novel-window", for: MacNovelWindowRequest.self) { $request in
-            MacNovelWindowShellView(request: request)
-                .environmentObject(appState)
-                .preferredColorScheme(appState.preferredColorScheme)
+            if let request {
+                MacNovelWindowView(request: request)
+                    .environmentObject(appState)
+                    .preferredColorScheme(appState.preferredColorScheme)
+            } else {
+                MacNovelWindowShellView(request: nil)
+                    .environmentObject(appState)
+                    .preferredColorScheme(appState.preferredColorScheme)
+            }
         }
-        .defaultSize(width: 960, height: 760)
+        .defaultSize(width: 1080, height: 780)
 
         Settings {
             MacSettingsView()
