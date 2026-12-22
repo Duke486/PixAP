@@ -40,6 +40,7 @@ final class HomeNovelFeedViewController: UIViewController {
     private var activeFetchTask: Task<Void, Never>?
     private var pendingRefetch = false
     private var lastScrollOffsetPastTop: CGFloat = 0
+    private var measuredSwitcherRestY: CGFloat?
 
     var railInset: CGFloat = 0 {
         didSet {
@@ -126,6 +127,13 @@ final class HomeNovelFeedViewController: UIViewController {
                     restingOffsetY: self.switcherRestingOffsetY(),
                     scrollOffsetPastTop: offsetPastTop
                 )
+            },
+            onSwitcherRestYChanged: { [weak self] restY in
+                guard let self else { return }
+                if abs((self.measuredSwitcherRestY ?? -1) - restY) > 0.5 {
+                    self.measuredSwitcherRestY = restY
+                    self.applyInsets()
+                }
             }
         )
         let host = UIHostingController(rootView: root)
@@ -164,7 +172,8 @@ final class HomeNovelFeedViewController: UIViewController {
     }
 
     private func switcherRestingOffsetY() -> CGFloat {
-        model.continueCards.isEmpty ? 6 : 244
+        if let measured = measuredSwitcherRestY { return max(4, measured) }
+        return model.continueCards.isEmpty ? 4 : 242
     }
 
     private func applyInsets() {
@@ -420,6 +429,7 @@ private struct HomeNovelScrollRootView: View {
     let onRetry: () -> Void
     let onLoadMore: () -> Void
     let onScrollOffsetChanged: (CGFloat) -> Void
+    let onSwitcherRestYChanged: (CGFloat) -> Void
 
     var body: some View {
         let _ = model.revision
@@ -428,7 +438,7 @@ private struct HomeNovelScrollRootView: View {
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 0) {
                     Color.clear
-                        .frame(height: max(0, model.topSafeInset) + 6)
+                        .frame(height: max(0, model.topSafeInset) + 4)
                         .id("home_novel_top_anchor")
 
                     if !model.continueCards.isEmpty {
@@ -453,8 +463,15 @@ private struct HomeNovelScrollRootView: View {
                         .padding(.bottom, 10)
                     }
 
-                    // Exact 44pt resting slot for floating `推荐 | 最新` switcher (zero extra whitespace)
-                    Color.clear.frame(height: 44)
+                    // Measured 40pt resting slot for floating `推荐 | 最新` switcher with symmetric 10pt bottom clearance
+                    Color.clear
+                        .frame(height: 40)
+                        .onGeometryChange(for: CGFloat.self) { proxy in
+                            proxy.frame(in: .named("home_novel_scroll_content")).minY
+                        } action: { _, slotMinY in
+                            let relativeY = max(4, slotMinY - model.topSafeInset)
+                            onSwitcherRestYChanged(relativeY)
+                        }
 
                     LazyVStack(spacing: 10) {
                         if model.novels.isEmpty && model.isLoading {
@@ -497,9 +514,10 @@ private struct HomeNovelScrollRootView: View {
                             }
                         }
                     }
-                    .padding(.top, 6)
+                    .padding(.top, 10)
                     .padding(.bottom, max(20, model.bottomSafeInset + 16))
                 }
+                .coordinateSpace(name: "home_novel_scroll_content")
             }
             .refreshable { await onRefresh() }
             .onScrollGeometryChange(for: CGFloat.self) { geo in

@@ -109,9 +109,15 @@ extension AppSettingsStore {
         }
     }
 
-    // 用户决策：3.0 偏好设置「使用标签筛选收藏」（小字：仅对本机浏览过的作品生效），默认关闭。
+    // 用户决策：3.0 偏好设置「使用标签筛选收藏」（小字：仅对本机浏览过的作品生效），默认开启。
     public var bookmarkTagFilterEnabled: Bool {
-        get { defaults.bool(forKey: k("bookmark_tag_filter_enabled")) }
+        get {
+            let key = k("bookmark_tag_filter_enabled")
+            if defaults.object(forKey: key) != nil {
+                return defaults.bool(forKey: key)
+            }
+            return true
+        }
         set {
             guard newValue != bookmarkTagFilterEnabled else { return }
             defaults.set(newValue, forKey: k("bookmark_tag_filter_enabled"))

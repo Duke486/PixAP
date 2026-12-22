@@ -281,7 +281,7 @@ final class PixAPV3FoundationTests: XCTestCase {
         let freshSettings = AppSettingsStore(defaults: freshDefaults, appGroupDefaults: nil, isDemoMode: false)
         XCTAssertFalse(freshSettings.aiAllowSensitiveTranslation)
         XCTAssertFalse(freshSettings.aiRouteSensitiveToSecondary)
-        XCTAssertFalse(freshSettings.bookmarkTagFilterEnabled)
+        XCTAssertTrue(freshSettings.bookmarkTagFilterEnabled)
 
         // Existing 2.x installation (already has completed OOBE / language / network keys) -> default ON
         let existingDefaults = makeIsolatedDefaults()

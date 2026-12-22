@@ -1,6 +1,28 @@
 import PixAPCore
 import UIKit
 
+/// Captures originating runtime, account scope, clear epoch, and per-work deletion version
+/// when an artwork detail opens so delayed async writes never leak across accounts/DemoMode
+/// or resurrect cleared history.
+struct MangaProgressOriginContext {
+    weak var runtime: PixAPRuntime?
+    let scope: AuthSessionManager.ActiveAccountScopeSnapshot
+    let clearEpoch: UInt64
+    let deletionVersion: UInt64
+
+    @MainActor
+    static func capture(illustId: Int) -> MangaProgressOriginContext {
+        let rt = PixAPRuntime.shared
+        let scope = rt.auth.activeScopeSnapshot
+        return MangaProgressOriginContext(
+            runtime: rt,
+            scope: scope,
+            clearEpoch: rt.mangaContinueReadingStore.currentClearEpoch(for: scope),
+            deletionVersion: rt.mangaContinueReadingStore.currentDeletionVersion(illustId: illustId, for: scope)
+        )
+    }
+}
+
 // MARK: - 3.0 Manga Continue Reading Progress & Resume Handoff
 
 extension ArtworkDetailViewController {
@@ -24,6 +46,14 @@ extension ArtworkDetailViewController {
     /// Records real manga reading progress (including series info and full content-filter metadata)
     /// into `MangaContinueReadingStore` across every entry point (Home, Ranking, Feed, Search, Bookmarks).
     func recordMangaContinueReadingIfEligible(pageIndex explicitPage: Int? = nil) {
+        let rt = PixAPRuntime.shared
+        guard mangaProgressOrigin.runtime === rt else { return }
+        let liveScope = rt.auth.activeScopeSnapshot
+        guard liveScope.matchesActiveSession(mangaProgressOrigin.scope),
+              rt.isDemoMode == mangaProgressOrigin.scope.isDemoMode else {
+            return
+        }
+
         let seriesId = (detail.seriesId ?? 0) > 0 ? detail.seriesId : nil
         let isEligibleMedia = isMangaArtwork || seriesId != nil
         guard isEligibleMedia else { return }
@@ -47,8 +77,6 @@ extension ArtworkDetailViewController {
         }
         lastRecordedMangaProgressPage = clampedPage
 
-        let rt = PixAPRuntime.shared
-        let scope = rt.auth.activeScopeSnapshot
         let tagNames = detail.tags.isEmpty ? initialCard.tags : detail.tags.map(\.name)
         let isR18G = initialCard.effectiveIsR18G || ArtworkCardItem.inferIsR18G(isR18G: false, tags: tagNames)
         let isNsfw = detail.isNsfw || initialCard.effectiveIsR18 || isR18G
@@ -76,6 +104,12 @@ extension ArtworkDetailViewController {
             tags: tagNames,
             hasContentMetadata: true
         )
-        rt.mangaContinueReadingStore.record(entry, liveScope: scope)
+        rt.mangaContinueReadingStore.record(
+            entry,
+            liveScope: liveScope,
+            expectedScope: mangaProgressOrigin.scope,
+            expectedClearEpoch: mangaProgressOrigin.clearEpoch,
+            expectedDeletionVersion: mangaProgressOrigin.deletionVersion
+        )
     }
 }

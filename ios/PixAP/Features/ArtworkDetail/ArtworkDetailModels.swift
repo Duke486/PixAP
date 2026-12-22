@@ -193,3 +193,40 @@ protocol ArtworkZoomSourceProviding: AnyObject {
     func sourceImageView(forArtworkID id: Int) -> UIView?
     func requestMoreArtworksForPager()
 }
+
+/// Validates a candidate `.zoom` transition source view before handing it to UIKit.
+/// Returning a detached, hidden, zero-sized, or cross-window view causes UIKit's
+/// `-[UIView(UIMorphableInternal) _morphPreviewFromCurrentState:]` assertion crash on iOS 26+.
+@MainActor
+enum PixAPZoomTransitionValidator {
+    static func validSourceView(_ candidate: UIView?, in expectedWindow: UIWindow? = nil) -> UIView? {
+        guard let view = candidate,
+              let win = view.window,
+              !win.isHidden else {
+            return nil
+        }
+        if let expectedWindow, win !== expectedWindow {
+            return nil
+        }
+        guard view.bounds.width >= 1, view.bounds.height >= 1 else {
+            return nil
+        }
+        var cursor: UIView? = view
+        while let current = cursor {
+            if current.isHidden || current.alpha <= 0.01 || current.bounds.width < 1 || current.bounds.height < 1 {
+                return nil
+            }
+            cursor = current.superview
+        }
+        let rectInWindow = view.convert(view.bounds, to: win)
+        guard !rectInWindow.isNull,
+              !rectInWindow.isInfinite,
+              rectInWindow.width >= 1,
+              rectInWindow.height >= 1,
+              rectInWindow.origin.x.isFinite,
+              rectInWindow.origin.y.isFinite else {
+            return nil
+        }
+        return view
+    }
+}

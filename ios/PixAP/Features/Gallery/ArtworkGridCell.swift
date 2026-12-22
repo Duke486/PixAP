@@ -420,7 +420,7 @@ final class ArtworkGridCell: UICollectionViewCell {
         if let cached = footerHeightCache.object(forKey: cacheKey) {
             return CGFloat(cached.doubleValue)
         }
-        let textWidth = max(60, cardWidth - 54)
+        let textWidth = max(60, cardWidth - 45)
         let singleLineWidth = ceil((trimmed as NSString).size(withAttributes: [.font: font]).width)
         let height: CGFloat = singleLineWidth > textWidth ? heights.twoLine : heights.singleLine
         footerHeightCache.setObject(NSNumber(value: Double(height)), forKey: cacheKey)
@@ -554,13 +554,13 @@ final class ArtworkGridCell: UICollectionViewCell {
             footerGlowView.trailingAnchor.constraint(equalTo: infoContainer.trailingAnchor),
             footerGlowView.bottomAnchor.constraint(equalTo: infoContainer.bottomAnchor),
 
-            textStack.leadingAnchor.constraint(equalTo: infoContainer.leadingAnchor, constant: 10),
+            textStack.leadingAnchor.constraint(equalTo: infoContainer.leadingAnchor, constant: 9),
             textStack.centerYAnchor.constraint(equalTo: infoContainer.centerYAnchor),
-            textStack.trailingAnchor.constraint(equalTo: bookmarkButton.leadingAnchor, constant: -2),
+            textStack.trailingAnchor.constraint(equalTo: bookmarkButton.leadingAnchor, constant: -1),
 
-            bookmarkButton.trailingAnchor.constraint(equalTo: infoContainer.trailingAnchor, constant: -4),
+            bookmarkButton.trailingAnchor.constraint(equalTo: infoContainer.trailingAnchor, constant: -5),
             bookmarkButton.centerYAnchor.constraint(equalTo: infoContainer.centerYAnchor),
-            bookmarkButton.widthAnchor.constraint(equalToConstant: 38),
+            bookmarkButton.widthAnchor.constraint(equalToConstant: 30),
             bookmarkButton.heightAnchor.constraint(equalToConstant: 40),
 
             badgeEffectView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 8),

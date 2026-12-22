@@ -29,6 +29,7 @@ final class UnifiedBookmarksViewController: UIViewController,
         @Published var isNovelMarkersMode = false
         @Published var isLoadingNovels = false
         @Published var hasMoreNovels = false
+        @Published var hasActiveNovelTagFilter = false
         @Published var novelErrorMessage: String?
 
         @Published var mangaSeries: [PixivWatchlistMangaSeries] = []
@@ -97,15 +98,14 @@ final class UnifiedBookmarksViewController: UIViewController,
         var task: Task<Void, Never>?
     }
 
-    static let maxInlineTagChips = 40
     static let maxTagFilterAutoFillPages = 5
 
     let topTabBar = ProgressiveBlurTopTabBar()
-    // 用户决策：全项目悬浮分段切换器统一采用单层真液态玻璃 LiquidGlassSegmentedControl。
+    // 用户决策：全项目悬浮分段切换器统一采用单层真液态玻璃 LiquidGlassSegmentedControl；
+    // 收藏页标签筛选改为「公开 / 私密」右侧的悬浮筛选按钮，点击弹窗多选标签（含作品数量）。
+    let subBarStack = UIStackView()
     let subControl = LiquidGlassSegmentedControl()
-    let tagStripScroll = UIScrollView()
-    let tagStripStack = UIStackView()
-    var tagStripHeightConstraint: NSLayoutConstraint?
+    let tagFilterButton = UIButton(type: .system)
 
     let waterfall = WaterfallLayout()
     lazy var illustCollectionView = UICollectionView(frame: .zero, collectionViewLayout: waterfall)
@@ -113,17 +113,20 @@ final class UnifiedBookmarksViewController: UIViewController,
     var prefetcher: ArtworkFeedPrefetcher?
     let loadingIndicator = UIActivityIndicatorView(style: .medium)
     let emptyLabel = UILabel()
+    let continueTagSearchButton = UIButton(type: .system)
     let errorStateView = NativeErrorStateView()
 
     let swiftUIModel = BookmarksSwiftUIModel()
     var novelHost: UIHostingController<UnifiedBookmarksNovelView>?
-    var watchlistHost: UIHostingController<UnifiedBookmarksWatchlistCompactView>?
+    var watchlistHost: UIHostingController<UnifiedBookmarksWatchlistGridView>?
 
     var selectedTab: PrimaryTab = .illustManga
     var illustRestrict = 0 // 0=public, 1=private
     var novelSubTab = 0 // 0=public, 1=private, 2=markers
-    var selectedIllustTagJP: String?
-    var selectedNovelTagJP: String?
+    var selectedIllustTagsJP: Set<String> = []
+    var selectedNovelTagsJP: Set<String> = []
+    var illustTagMatchAll = false
+    var novelTagMatchAll = false
     var allIndexedTags: [IndexedBookmarkTag] = []
     var illustTagFilterAutoFillPagesRemaining = 0
     var novelTagFilterAutoFillPagesRemaining = 0
@@ -192,9 +195,7 @@ final class UnifiedBookmarksViewController: UIViewController,
             },
             companionViewsProvider: { [weak self] in
                 guard let self else { return [] }
-                var views: [UIView] = [self.subControl]
-                if !self.tagStripScroll.isHidden { views.append(self.tagStripScroll) }
-                return views
+                return [self.subBarStack]
             },
             snapshotClipMinYProvider: { [weak self] in
                 guard let self else { return 0 }
@@ -224,6 +225,8 @@ final class UnifiedBookmarksViewController: UIViewController,
         nc.addObserver(self, selector: #selector(handleNovelBookmarkChanged(_:)), name: .pixapNovelBookmarkDidChange, object: nil)
 
         reloadLocalTagStrip()
+        restoreIllustDiskSnapshotIfAvailable(for: illustRestrict)
+        applyLocalTagFilter()
         fetchIllustBookmarks(for: illustRestrict, reset: true)
     }
 
@@ -310,6 +313,9 @@ final class UnifiedBookmarksViewController: UIViewController,
                 guard let self else { return }
                 self.fetchNovelBookmarks(for: self.novelSubTab, reset: false)
             },
+            onContinueTagSearch: { [weak self] in
+                self?.continueNovelTagSearch()
+            },
             onRetry: { [weak self] in
                 guard let self else { return }
                 self.fetchNovelBookmarks(for: self.novelSubTab, reset: true)
@@ -323,7 +329,7 @@ final class UnifiedBookmarksViewController: UIViewController,
         novelHC.didMove(toParent: self)
         novelHost = novelHC
 
-        let watchHC = UIHostingController(rootView: UnifiedBookmarksWatchlistCompactView(
+        let watchHC = UIHostingController(rootView: UnifiedBookmarksWatchlistGridView(
             model: swiftUIModel,
             onTapMangaSeries: { [weak self] s in self?.openMangaSeries(seriesId: s.id, title: s.title) },
             onTapNovelSeries: { [weak self] s in self?.openNovelSeries(s.id) },
@@ -363,6 +369,15 @@ final class UnifiedBookmarksViewController: UIViewController,
         emptyLabel.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(emptyLabel)
 
+        var continueCfg = UIButton.Configuration.tinted()
+        continueCfg.cornerStyle = .capsule
+        continueCfg.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16)
+        continueTagSearchButton.configuration = continueCfg
+        continueTagSearchButton.isHidden = true
+        continueTagSearchButton.translatesAutoresizingMaskIntoConstraints = false
+        continueTagSearchButton.addTarget(self, action: #selector(handleContinueIllustTagSearch), for: .touchUpInside)
+        view.addSubview(continueTagSearchButton)
+
         errorStateView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(errorStateView)
 
@@ -374,6 +389,8 @@ final class UnifiedBookmarksViewController: UIViewController,
             emptyLabel.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
             emptyLabel.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: 28),
             emptyLabel.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -28),
+            continueTagSearchButton.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
+            continueTagSearchButton.topAnchor.constraint(equalTo: emptyLabel.bottomAnchor, constant: 12),
             errorStateView.topAnchor.constraint(equalTo: safe.topAnchor, constant: 96),
             errorStateView.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
             errorStateView.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
@@ -404,43 +421,31 @@ final class UnifiedBookmarksViewController: UIViewController,
         subControl.horizontalItemPadding = 14
         subControl.translatesAutoresizingMaskIntoConstraints = false
         subControl.addTarget(self, action: #selector(handleSubControlChanged), for: .valueChanged)
-        view.addSubview(subControl)
 
-        tagStripScroll.translatesAutoresizingMaskIntoConstraints = false
-        tagStripScroll.showsHorizontalScrollIndicator = false
-        tagStripScroll.alwaysBounceHorizontal = true
-        tagStripScroll.isHidden = true
-        view.addSubview(tagStripScroll)
+        tagFilterButton.translatesAutoresizingMaskIntoConstraints = false
+        tagFilterButton.addTarget(self, action: #selector(presentTagFilterSheet), for: .touchUpInside)
+        tagFilterButton.isHidden = true
 
-        tagStripStack.axis = .horizontal
-        tagStripStack.spacing = 8
-        tagStripStack.alignment = .center
-        tagStripStack.distribution = .fill
-        tagStripStack.translatesAutoresizingMaskIntoConstraints = false
-        tagStripScroll.addSubview(tagStripStack)
-
-        let tagH = tagStripScroll.heightAnchor.constraint(equalToConstant: 0)
-        tagStripHeightConstraint = tagH
+        subBarStack.axis = .horizontal
+        subBarStack.alignment = .center
+        subBarStack.spacing = 8
+        subBarStack.translatesAutoresizingMaskIntoConstraints = false
+        subBarStack.addArrangedSubview(subControl)
+        subBarStack.addArrangedSubview(tagFilterButton)
+        view.addSubview(subBarStack)
 
         NSLayoutConstraint.activate([
             topTabBar.topAnchor.constraint(equalTo: view.topAnchor),
             topTabBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             topTabBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
 
-            subControl.topAnchor.constraint(equalTo: topTabBar.bottomAnchor, constant: -8),
-            subControl.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            subBarStack.topAnchor.constraint(equalTo: topTabBar.bottomAnchor, constant: -8),
+            subBarStack.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            subBarStack.heightAnchor.constraint(equalToConstant: 36),
+
             subControl.heightAnchor.constraint(equalToConstant: 36),
-
-            tagStripScroll.topAnchor.constraint(equalTo: subControl.bottomAnchor, constant: 6),
-            tagStripScroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            tagStripScroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            tagH,
-
-            tagStripStack.topAnchor.constraint(equalTo: tagStripScroll.contentLayoutGuide.topAnchor),
-            tagStripStack.bottomAnchor.constraint(equalTo: tagStripScroll.contentLayoutGuide.bottomAnchor),
-            tagStripStack.leadingAnchor.constraint(equalTo: tagStripScroll.contentLayoutGuide.leadingAnchor, constant: 14),
-            tagStripStack.trailingAnchor.constraint(equalTo: tagStripScroll.contentLayoutGuide.trailingAnchor, constant: -14),
-            tagStripStack.heightAnchor.constraint(equalTo: tagStripScroll.frameLayoutGuide.heightAnchor),
+            tagFilterButton.heightAnchor.constraint(equalToConstant: 36),
+            tagFilterButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 36),
         ])
 
         topTabBar.attach(to: illustCollectionView)
@@ -508,6 +513,7 @@ final class UnifiedBookmarksViewController: UIViewController,
             errorStateView.hide()
             loadingIndicator.stopAnimating()
             emptyLabel.isHidden = true
+            continueTagSearchButton.isHidden = true
             setFloatingSubBarHidden(false, animated: true)
         }
     }
@@ -519,16 +525,15 @@ final class UnifiedBookmarksViewController: UIViewController,
         // Align top tabs with the navigation bar row on iPhone push instead of stacking below a 44pt gap.
         let effectiveTopSafe = min(safe.top, windowTopSafe > 0 ? windowTopSafe : safe.top)
         topTabBar.updateTopSafeAreaInset(effectiveTopSafe)
-        let tagExtra: CGFloat = tagStripScroll.isHidden ? 0 : 40
-        let topPad = effectiveTopSafe + ProgressiveBlurTopTabBar.barContentHeight + 48 + tagExtra
+        let topPad = effectiveTopSafe + ProgressiveBlurTopTabBar.barContentHeight + 46
         let insets = UIEdgeInsets(top: topPad, left: 0, bottom: safe.bottom + 12, right: 0)
         if illustCollectionView.contentInset != insets {
             illustCollectionView.contentInset = insets
             illustCollectionView.verticalScrollIndicatorInsets = insets
         }
         let navBarExtra = max(0, safe.top - effectiveTopSafe)
-        let swiftUINovelTop = max(0, ProgressiveBlurTopTabBar.barContentHeight + 48 + (selectedTab == .novel ? tagExtra : 0) - navBarExtra)
-        let swiftUIWatchTop = max(0, ProgressiveBlurTopTabBar.barContentHeight + 48 - navBarExtra)
+        let swiftUINovelTop = max(0, ProgressiveBlurTopTabBar.barContentHeight + 46 - navBarExtra)
+        let swiftUIWatchTop = max(0, ProgressiveBlurTopTabBar.barContentHeight + 46 - navBarExtra)
         novelHost?.additionalSafeAreaInsets = UIEdgeInsets(top: swiftUINovelTop, left: 0, bottom: 0, right: 0)
         watchlistHost?.additionalSafeAreaInsets = UIEdgeInsets(top: swiftUIWatchTop, left: 0, bottom: 0, right: 0)
 
@@ -549,10 +554,8 @@ final class UnifiedBookmarksViewController: UIViewController,
         let apply = {
             let alpha: CGFloat = effectiveHidden ? 0 : 1
             let tx: CGAffineTransform = effectiveHidden ? CGAffineTransform(translationX: 0, y: -22) : .identity
-            self.subControl.alpha = alpha
-            self.subControl.transform = tx
-            self.tagStripScroll.alpha = alpha
-            self.tagStripScroll.transform = tx
+            self.subBarStack.alpha = alpha
+            self.subBarStack.transform = tx
         }
         if animated {
             UIView.animate(springDuration: 0.30, bounce: 0.08, animations: apply)
@@ -658,11 +661,12 @@ final class UnifiedBookmarksViewController: UIViewController,
     }
 
     func sourceImageView(forArtworkID id: Int) -> UIView? {
+        guard isViewLoaded, let win = view.window else { return nil }
         guard let idx = displayedArtworks.firstIndex(where: { $0.id == id }),
               let cell = illustCollectionView.cellForItem(at: IndexPath(item: idx, section: 0)) as? ArtworkGridCell else {
             return nil
         }
-        return cell.transitionImageView
+        return PixAPZoomTransitionValidator.validSourceView(cell.transitionImageView, in: win)
     }
 
     func requestMoreArtworksForPager() {
@@ -699,6 +703,7 @@ struct UnifiedBookmarksNovelView: View {
     let onTapSeries: (Int) -> Void
     let onToggleBookmark: (PixivNovel, Bool) -> Void
     let onLoadMore: () -> Void
+    let onContinueTagSearch: () -> Void
     let onRetry: () -> Void
 
     var body: some View {
@@ -739,8 +744,16 @@ struct UnifiedBookmarksNovelView: View {
                     }
                 } else {
                     if model.novels.isEmpty && !model.isLoadingNovels {
-                        Text(PixAPL10n.text("empty_state_generic", language: lang, fallback: "这里什么也没有喵"))
-                            .foregroundStyle(.secondary).padding(.top, 72)
+                        VStack(spacing: 12) {
+                            Text(PixAPL10n.text("empty_state_generic", language: lang, fallback: "这里什么也没有喵"))
+                                .foregroundStyle(.secondary)
+                            if model.hasActiveNovelTagFilter && model.hasMoreNovels {
+                                Button(PixAPL10n.text("bookmark_tag_continue_search", language: lang, fallback: "继续查找更多匹配"), action: onContinueTagSearch)
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                            }
+                        }
+                        .padding(.top, 72)
                     } else {
                         ForEach(model.novels, id: \.id) { novel in
                             NovelCardRowView(
@@ -763,155 +776,6 @@ struct UnifiedBookmarksNovelView: View {
             }
             .padding(.top, 8)
             .padding(.bottom, 16)
-        }
-    }
-}
-
-struct UnifiedBookmarksWatchlistCompactView: View {
-    @ObservedObject var model: UnifiedBookmarksViewController.BookmarksSwiftUIModel
-    let onTapMangaSeries: (PixivWatchlistMangaSeries) -> Void
-    let onTapNovelSeries: (PixivNovelWatchlistItem) -> Void
-    let onLoadMoreManga: () -> Void
-    let onLoadMoreNovel: () -> Void
-    let onRetryManga: () -> Void
-    let onRetryNovel: () -> Void
-
-    var body: some View {
-        let _ = model.revision
-        let lang = PixAPRuntime.shared.settings.language
-        let showManga = model.watchlistFilter == 0 || model.watchlistFilter == 1
-        let showNovel = model.watchlistFilter == 0 || model.watchlistFilter == 2
-        let isEmpty = (!showManga || model.mangaSeries.isEmpty) && (!showNovel || model.novelSeries.isEmpty)
-        let activeError: String? = {
-            if showManga && !showNovel { return model.mangaWatchlistError }
-            if showNovel && !showManga { return model.novelWatchlistError }
-            if model.mangaSeries.isEmpty && model.novelSeries.isEmpty {
-                return model.mangaWatchlistError ?? model.novelWatchlistError
-            }
-            return nil
-        }()
-
-        ScrollView {
-            LazyVStack(spacing: 10) {
-                if let err = activeError, isEmpty, !model.isLoadingAnyWatchlist {
-                    VStack(spacing: 12) {
-                        Text(err).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                        Button(PixAPL10n.text("retry", language: lang, fallback: "重试")) {
-                            if showManga { onRetryManga() }
-                            if showNovel { onRetryNovel() }
-                        }
-                        .buttonStyle(.borderedProminent)
-                    }
-                    .padding(.top, 72)
-                    .padding(.horizontal, 24)
-                } else if isEmpty && !model.isLoadingAnyWatchlist {
-                    Text(PixAPL10n.text("empty_state_generic", language: lang, fallback: "这里什么也没有喵"))
-                        .foregroundStyle(.secondary).padding(.top, 72)
-                } else {
-                    if showManga {
-                        ForEach(model.mangaSeries) { series in
-                            Button { onTapMangaSeries(series) } label: {
-                                compactSeriesCard(
-                                    title: series.title,
-                                    subtitle: series.user.name,
-                                    badge: "\(series.publishedContentCount)",
-                                    symbol: "book.pages"
-                                )
-                            }
-                            .buttonStyle(.plain)
-                            .onAppear {
-                                if series.id == model.mangaSeries.last?.id && model.hasMoreMangaWatchlist {
-                                    onLoadMoreManga()
-                                }
-                            }
-                        }
-                    }
-                    if showNovel {
-                        ForEach(model.novelSeries, id: \.id) { series in
-                            Button { onTapNovelSeries(series) } label: {
-                                compactSeriesCard(
-                                    title: series.title,
-                                    subtitle: series.user?.name ?? "",
-                                    badge: "\(series.publishedContentCount)",
-                                    symbol: "text.book.closed"
-                                )
-                            }
-                            .buttonStyle(.plain)
-                            .onAppear {
-                                if series.id == model.novelSeries.last?.id && model.hasMoreNovelWatchlist {
-                                    onLoadMoreNovel()
-                                }
-                            }
-                        }
-                    }
-                }
-                if model.isLoadingAnyWatchlist { ProgressView().padding(.vertical, 20) }
-            }
-            .padding(.horizontal, 14)
-            .padding(.top, 8)
-            .padding(.bottom, 16)
-        }
-    }
-
-    private func compactSeriesCard(title: String, subtitle: String, badge: String, symbol: String) -> some View {
-        BookmarksCompactSeriesCardRow(title: title, subtitle: subtitle, badge: badge, symbol: symbol)
-    }
-}
-
-private struct BookmarksCompactSeriesCardRow: View {
-    let title: String
-    let subtitle: String
-    let badge: String
-    let symbol: String
-    @State private var translatedTitle: String?
-    @State private var translationHandle: TranslationHandle?
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: symbol)
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(Color.accentColor)
-                .frame(width: 40, height: 40)
-                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            VStack(alignment: .leading, spacing: 3) {
-                Text(translatedTitle ?? title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
-                if !subtitle.isEmpty {
-                    Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
-            }
-            Spacer(minLength: 8)
-            Text(badge)
-                .font(.caption.weight(.semibold).monospacedDigit())
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(Color.primary.opacity(0.06), in: Capsule())
-            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
-        }
-        .padding(12)
-        .background(Color.pixapCardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .onAppear { requestTranslation() }
-        .onDisappear { translationHandle?.cancel(); translationHandle = nil }
-        .onReceive(NotificationCenter.default.publisher(for: .pixapTranslationStateDidChange)) { _ in requestTranslation() }
-        .onReceive(NotificationCenter.default.publisher(for: .pixapTranslationCacheDidClear)) { _ in
-            translatedTitle = nil
-            requestTranslation()
-        }
-    }
-
-    private func requestTranslation() {
-        translationHandle?.cancel()
-        translationHandle = nil
-        guard TranslationService.shared.canTranslate, !title.isEmpty else {
-            translatedTitle = nil
-            return
-        }
-        translationHandle = TranslationService.shared.translate(
-            text: title, priority: .normal, debounceMs: 180
-        ) { result in
-            if case .translated(let translated, _) = result, !translated.isEmpty {
-                translatedTitle = translated
-            }
         }
     }
 }

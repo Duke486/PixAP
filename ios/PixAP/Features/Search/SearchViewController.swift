@@ -184,7 +184,8 @@ final class SearchViewController: UIViewController,
     static let phoneTitleExpandedTop: CGFloat = 6
     static let phoneCapsuleExpandedTop: CGFloat = 50
     private static let phoneCapsuleCollapsedTop: CGFloat = 4
-    static let phoneHeaderTotalHeight: CGFloat = 104
+    static let phoneHeaderTotalHeight: CGFloat = 98
+    static let phoneHeaderFocusedHeight: CGFloat = 54
     static let padHeaderTotalHeight: CGFloat = 68
 
     /// iPad shell sets this so content clears the floating glass navigation rail.
@@ -466,6 +467,7 @@ final class SearchViewController: UIViewController,
         padDismissBackdrop.backgroundColor = UIColor.black.withAlphaComponent(0.10)
         padDismissBackdrop.alpha = 0
         padDismissBackdrop.isHidden = true
+        padDismissBackdrop.addTarget(self, action: #selector(dismissSearch), for: .touchDown)
         padDismissBackdrop.addTarget(self, action: #selector(dismissSearch), for: .touchUpInside)
 
         padPopoverCard.translatesAutoresizingMaskIntoConstraints = false
@@ -594,6 +596,10 @@ final class SearchViewController: UIViewController,
         collectionView.topEdgeEffect.isHidden = true
         collectionView.bottomEdgeEffect.style = .soft
         collectionView.register(
+            SearchTrendingHeaderCell.self,
+            forCellWithReuseIdentifier: SearchTrendingHeaderCell.reuseID
+        )
+        collectionView.register(
             TrendTagCell.self,
             forCellWithReuseIdentifier: TrendTagCell.reuseIdentifier
         )
@@ -630,7 +636,7 @@ final class SearchViewController: UIViewController,
         guard isViewLoaded else { return }
         let safe = view.safeAreaInsets
         let additional = additionalSafeAreaInsets
-        let headerH = isPad ? Self.padHeaderTotalHeight : Self.phoneHeaderTotalHeight
+        let headerH = isPad ? Self.padHeaderTotalHeight : (isSearching ? Self.phoneHeaderFocusedHeight : Self.phoneHeaderTotalHeight)
         let targetInset = UIEdgeInsets(top: safe.top + headerH, left: 0, bottom: safe.bottom + 12, right: 0)
         if collectionView.contentInset != targetInset {
             let wasAtTop = abs(collectionView.contentOffset.y + collectionView.contentInset.top) < 4
@@ -650,9 +656,9 @@ final class SearchViewController: UIViewController,
         let systemRight = max(0, safe.right - additional.right)
         let baseSide: CGFloat = isPad ? 14 : 12
         let sectionInsets = UIEdgeInsets(
-            top: 6,
+            top: 4,
             left: baseSide + max(systemLeft, additional.left),
-            bottom: 20,
+            bottom: 8,
             right: baseSide + systemRight
         )
         if waterfall.sectionInsets != sectionInsets {
@@ -703,12 +709,11 @@ final class SearchViewController: UIViewController,
     }
 
     private func updatePhoneTableInsets() {
-        guard !isPad else { return }
-        let top = view.safeAreaInsets.top + Self.phoneCapsuleCollapsedTop + 44 + 8
-        let target = UIEdgeInsets(top: top, left: 0, bottom: view.safeAreaInsets.bottom, right: 0)
-        if tableView.contentInset != target {
-            tableView.contentInset = target
-            tableView.scrollIndicatorInsets = target
+        // The suggestion/history table lives inside the floating Liquid Glass popover card
+        // positioned directly below the search bar, so it must NOT add top safe-area insets.
+        if tableView.contentInset != .zero {
+            tableView.contentInset = .zero
+            tableView.scrollIndicatorInsets = .zero
         }
     }
 
@@ -838,7 +843,7 @@ final class SearchViewController: UIViewController,
 
         if fromCache || previousTags != self.trendTags {
             if !fromCache && !previousTags.isEmpty && previousTags.count == self.trendTags.count {
-                for indexPath in collectionView.indexPathsForVisibleItems {
+                for indexPath in collectionView.indexPathsForVisibleItems where indexPath.section == 1 {
                     guard self.trendTags.indices.contains(indexPath.item),
                           let cell = collectionView.cellForItem(at: indexPath) as? TrendTagCell else { continue }
                     cell.configure(with: self.trendTags[indexPath.item], crossfadeInPlace: true)
@@ -908,6 +913,13 @@ final class SearchViewController: UIViewController,
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
         handleSubmit()
         return true
+    }
+
+    func textFieldDidEndEditing(_ textField: UITextField) {
+        if isSearching {
+            setSearching(false)
+            lastNotifiedQuery = nil
+        }
     }
 
     func textField(
@@ -1048,6 +1060,7 @@ final class SearchViewController: UIViewController,
         updatePhoneChromePosition()
 
         UIView.animate(springDuration: 0.30, bounce: 0.08, initialSpringVelocity: 0, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+            self.applyContentInsets()
             self.view.layoutIfNeeded()
             self.phoneCancelButton.alpha = searching ? 1 : 0
             self.padDismissBackdrop.alpha = searching ? 1 : 0
@@ -1363,14 +1376,30 @@ final class SearchViewController: UIViewController,
 
     // MARK: - UICollectionViewDataSource
 
+    func numberOfSections(in collectionView: UICollectionView) -> Int {
+        trendTags.isEmpty ? 0 : 2
+    }
+
     func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
-        trendTags.count
+        section == 0 ? 1 : trendTags.count
     }
 
     func collectionView(
         _ collectionView: UICollectionView,
         cellForItemAt indexPath: IndexPath
     ) -> UICollectionViewCell {
+        if indexPath.section == 0 {
+            let cell = collectionView.dequeueReusableCell(
+                withReuseIdentifier: SearchTrendingHeaderCell.reuseID,
+                for: indexPath
+            ) as! SearchTrendingHeaderCell
+            let lang = PixAPRuntime.shared.settings.language
+            let title = displayedTrendsDomain == .novel
+                ? PixAPL10n.text("search_trending_novel_tags", language: lang, fallback: "热门小说 Tag")
+                : PixAPL10n.text("search_trending_illust_tags", language: lang, fallback: "热门插画 Tag")
+            cell.configure(title: title)
+            return cell
+        }
         let cell = collectionView.dequeueReusableCell(
             withReuseIdentifier: TrendTagCell.reuseIdentifier,
             for: indexPath
@@ -1385,7 +1414,7 @@ final class SearchViewController: UIViewController,
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         collectionView.deselectItem(at: indexPath, animated: true)
-        guard trendTags.indices.contains(indexPath.item) else { return }
+        guard indexPath.section == 1, trendTags.indices.contains(indexPath.item) else { return }
         PixAPHaptics.selection()
         let item = trendTags[indexPath.item]
         submitQuery(item.tag, translatedName: item.translatedName ?? "")
@@ -1472,7 +1501,7 @@ final class SearchViewController: UIViewController,
         contextMenuConfigurationForItemAt indexPath: IndexPath,
         point: CGPoint
     ) -> UIContextMenuConfiguration? {
-        guard trendTags.indices.contains(indexPath.item) else { return nil }
+        guard indexPath.section == 1, trendTags.indices.contains(indexPath.item) else { return nil }
         let item = trendTags[indexPath.item]
         let lang = PixAPRuntime.shared.settings.language
         let coverIllustId = resolvedCoverIllustId(for: item)
@@ -1535,12 +1564,13 @@ final class SearchViewController: UIViewController,
         heightForItemAt indexPath: IndexPath,
         width: CGFloat
     ) -> CGFloat {
+        if indexPath.section == 0 { return SearchTrendingHeaderCell.preferredHeight }
         let ratio: CGFloat = isPad ? 1.04 : 1.15
         return min(max(round(width * ratio), 140), 280)
     }
 
     func waterfallLayout(_ layout: WaterfallLayout, columnCountForSection section: Int) -> Int {
-        preferredColumnCount()
+        section == 0 ? 1 : preferredColumnCount()
     }
 
     private func preferredColumnCount() -> Int {
@@ -1586,7 +1616,8 @@ final class SearchViewController: UIViewController,
         at indexPath: IndexPath,
         scheduleTranslations: Bool
     ) {
-        cell.backgroundColor = isPad ? .clear : .pixapCardBackground
+        cell.backgroundColor = .clear
+        cell.backgroundConfiguration = .clear()
         cell.accessoryType = .none
         cell.accessoryView = nil
 
@@ -1719,10 +1750,10 @@ final class SearchViewController: UIViewController,
         content.imageProperties.tintColor = iconTint
         content.imageProperties.maximumSize = CGSize(width: 20, height: 20)
         content.imageToTextPadding = 12
-        if isPad {
-            content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 10, leading: 18, bottom: 10, trailing: 18)
-            content.textProperties.numberOfLines = 1
-        }
+        content.directionalLayoutMargins = NSDirectionalEdgeInsets(
+            top: 10, leading: isPad ? 18 : 16, bottom: 10, trailing: isPad ? 18 : 16
+        )
+        content.textProperties.numberOfLines = 1
         content.textProperties.color = .label
         content.secondaryTextProperties.color = .secondaryLabel
         cell.contentConfiguration = content

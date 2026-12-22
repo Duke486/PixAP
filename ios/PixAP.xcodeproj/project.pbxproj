@@ -224,6 +224,8 @@
 		B30200022700001000000001 /* SearchViewController+V3Domain.swift in Sources */ = {isa = PBXBuildFile; fileRef = B30200012700001000000001 /* SearchViewController+V3Domain.swift */; };
 		B30200032700001000000001 /* SearchViewController+V3Domain.swift in Sources */ = {isa = PBXBuildFile; fileRef = B30200012700001000000001 /* SearchViewController+V3Domain.swift */; };
 		B30200022700001100000001 /* UnifiedBookmarksViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B30200012700001100000001 /* UnifiedBookmarksViewController.swift */; };
+		AA3099012B00000000000002 /* BookmarksSubViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA3099012B00000000000001 /* BookmarksSubViews.swift */; };
+		AA3099012B00000000000003 /* BookmarksSubViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA3099012B00000000000001 /* BookmarksSubViews.swift */; };
 		B30200032700001100000001 /* UnifiedBookmarksViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B30200012700001100000001 /* UnifiedBookmarksViewController.swift */; };
 		B30200022700001200000001 /* MeHeroCardAndTilesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B30200012700001200000001 /* MeHeroCardAndTilesView.swift */; };
 		B30200032700001200000001 /* MeHeroCardAndTilesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B30200012700001200000001 /* MeHeroCardAndTilesView.swift */; };
@@ -435,6 +437,7 @@
 		B30200012700000900000001 /* UnifiedFeedViewController+Data.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "UnifiedFeedViewController+Data.swift"; path = "Features/QuickView/UnifiedFeedViewController+Data.swift"; sourceTree = "<group>"; };
 		B30200012700001000000001 /* SearchViewController+V3Domain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SearchViewController+V3Domain.swift"; path = "Features/Search/SearchViewController+V3Domain.swift"; sourceTree = "<group>"; };
 		B30200012700001100000001 /* UnifiedBookmarksViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = UnifiedBookmarksViewController.swift; path = Features/QuickView/UnifiedBookmarksViewController.swift; sourceTree = "<group>"; };
+		AA3099012B00000000000001 /* BookmarksSubViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/QuickView/BookmarksSubViews.swift; sourceTree = "<group>"; };
 		B30200012700001200000001 /* MeHeroCardAndTilesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MeHeroCardAndTilesView.swift; path = Features/Settings/MeHeroCardAndTilesView.swift; sourceTree = "<group>"; };
 		B30200012700001300000001 /* AITranslationSensitiveSectionsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AITranslationSensitiveSectionsView.swift; path = Features/Translation/AITranslationSensitiveSectionsView.swift; sourceTree = "<group>"; };
 		B30200012700001400000001 /* NativeCoreService+V3BookmarkIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NativeCoreService+V3BookmarkIndex.swift"; path = "Core/NativeCoreService+V3BookmarkIndex.swift"; sourceTree = "<group>"; };
@@ -641,6 +644,7 @@
 				B30200012700000900000001 /* UnifiedFeedViewController+Data.swift */,
 				B30200012700001000000001 /* SearchViewController+V3Domain.swift */,
 				B30200012700001100000001 /* UnifiedBookmarksViewController.swift */,
+				AA3099012B00000000000001 /* BookmarksSubViews.swift */,
 				B30200012700001200000001 /* MeHeroCardAndTilesView.swift */,
 				B30200012700001300000001 /* AITranslationSensitiveSectionsView.swift */,
 				B30200012700001400000001 /* NativeCoreService+V3BookmarkIndex.swift */,
@@ -950,6 +954,7 @@
 				B30200022700000900000001 /* UnifiedFeedViewController+Data.swift in Sources */,
 				B30200022700001000000001 /* SearchViewController+V3Domain.swift in Sources */,
 				B30200022700001100000001 /* UnifiedBookmarksViewController.swift in Sources */,
+				AA3099012B00000000000002 /* BookmarksSubViews.swift in Sources */,
 				B30200022700001200000001 /* MeHeroCardAndTilesView.swift in Sources */,
 				B30200022700001300000001 /* AITranslationSensitiveSectionsView.swift in Sources */,
 				B30200022700001400000001 /* NativeCoreService+V3BookmarkIndex.swift in Sources */,
@@ -1097,6 +1102,7 @@
 				B30200032700000900000001 /* UnifiedFeedViewController+Data.swift in Sources */,
 				B30200032700001000000001 /* SearchViewController+V3Domain.swift in Sources */,
 				B30200032700001100000001 /* UnifiedBookmarksViewController.swift in Sources */,
+				AA3099012B00000000000003 /* BookmarksSubViews.swift in Sources */,
 				B30200032700001200000001 /* MeHeroCardAndTilesView.swift in Sources */,
 				B30200032700001300000001 /* AITranslationSensitiveSectionsView.swift in Sources */,
 				B30200032700001400000001 /* NativeCoreService+V3BookmarkIndex.swift in Sources */,

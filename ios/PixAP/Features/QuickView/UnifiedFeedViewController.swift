@@ -110,11 +110,23 @@ final class UnifiedFeedViewController: UIViewController {
     var illustArtists: [CachedFeedArtist] = []
     var novelArtists: [CachedFeedArtist] = []
 
+    enum WatchlistEpisodeLoadState {
+        case idle
+        case loading
+        case loaded
+        case failed
+    }
+
     var artworks: [ArtworkCardItem] = []
     var artworkNextURL: String?
     var novelNextURL: String?
     var watchlistRows: [WatchlistRow] = []
-    var inFlightWatchlistDetailKeys: Set<String> = []
+    var watchlistMangaSeries: [PixivWatchlistMangaSeries] = []
+    var watchlistNovelSeries: [PixivNovelWatchlistItem] = []
+    var watchlistMangaNextURL: String?
+    var watchlistNovelNextURL: String?
+    var isLoadingMoreWatchlist = false
+    var watchlistEpisodeStates: [String: WatchlistEpisodeLoadState] = [:]
     var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
     var isLoggedIn = true
     var isFetchingIllust = false
@@ -166,6 +178,7 @@ final class UnifiedFeedViewController: UIViewController {
         buildTopAndFilterBars()
 
         refreshLocalizedChrome()
+        restoreIllustDiskSnapshotIfAvailable()
         updateVisibleCanvas()
         applyInsets()
 
@@ -271,6 +284,12 @@ final class UnifiedFeedViewController: UIViewController {
         artworks = []
         novelModel.novels = []
         watchlistRows = []
+        watchlistMangaSeries = []
+        watchlistNovelSeries = []
+        watchlistMangaNextURL = nil
+        watchlistNovelNextURL = nil
+        watchlistEpisodeStates.removeAll()
+        restoreIllustDiskSnapshotIfAvailable()
         refreshActiveTab(reset: true)
     }
 
@@ -578,14 +597,14 @@ final class UnifiedFeedViewController: UIViewController {
 
         let side: CGFloat = isPadLayout ? 16 : 12
         let spacing: CGFloat = isPadLayout ? 14 : 10
-        let sec = UIEdgeInsets(top: 6, left: side + effectiveLeft, bottom: 12, right: side + systemRight)
+        let sec = UIEdgeInsets(top: 2, left: side + effectiveLeft, bottom: 6, right: side + systemRight)
         if waterfallLayout.sectionInsets != sec || waterfallLayout.columnSpacing != spacing {
             waterfallLayout.columnSpacing = spacing
             waterfallLayout.rowSpacing = spacing
             waterfallLayout.sectionInsets = sec
             waterfallLayout.invalidateLayout()
         }
-        novelAvatarStrip.updateHorizontalInset(effectiveLeft + 14)
+        novelAvatarStrip.updateHorizontalInset(effectiveLeft + side)
     }
 
     private func updateFilterBarPosition(scrollView: UIScrollView?, animated: Bool) {
@@ -599,7 +618,7 @@ final class UnifiedFeedViewController: UIViewController {
         } else {
             offsetPastTop = 0
         }
-        let restingGap: CGFloat = 4
+        let restingGap: CGFloat = 10
         let naturalTop = topBarBottom + FeedArtistAvatarStripView.preferredHeight + restingGap - offsetPastTop
         filterBarTopConstraint?.constant = max(topBarBottom + 4, naturalTop)
         if offsetPastTop <= FeedArtistAvatarStripView.preferredHeight + restingGap {
@@ -610,7 +629,7 @@ final class UnifiedFeedViewController: UIViewController {
     private func handleUnifiedScrollOffset(offsetPastTop: CGFloat) {
         guard selectedTab != .watchlist else { return }
         let topBarBottom = view.safeAreaInsets.top + ProgressiveBlurTopTabBar.barContentHeight
-        let restingGap: CGFloat = 4
+        let restingGap: CGFloat = 10
         let naturalTop = topBarBottom + FeedArtistAvatarStripView.preferredHeight + restingGap - offsetPastTop
         filterBarTopConstraint?.constant = max(topBarBottom + 4, naturalTop)
 
@@ -692,6 +711,7 @@ final class UnifiedFeedViewController: UIViewController {
             selectedIllustArtist = nil
             artworks = []
             artworkNextURL = nil
+            restoreIllustDiskSnapshotIfAvailable()
             illustCollectionView.reloadData()
             fetchIllustFeed(reset: true)
         }

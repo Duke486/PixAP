@@ -887,9 +887,13 @@ final class ArtworkPagerViewController: UIViewController,
         )
         pager.modalPresentationStyle = .fullScreen
         let options = pager.makeZoomOptions()
-        pager.preferredTransition = .zoom(options: options) { [weak zoomSource, weak pager] _ in
+        pager.preferredTransition = .zoom(options: options) { [weak zoomSource, weak pager, weak self] _ in
             guard let zoomSource, let pager else { return nil }
-            return zoomSource.sourceImageView(forArtworkID: pager.currentArtworkID)
+            let expectedWin = self?.view.window ?? pager.presentingViewController?.view.window
+            return PixAPZoomTransitionValidator.validSourceView(
+                zoomSource.sourceImageView(forArtworkID: pager.currentArtworkID),
+                in: expectedWin
+            )
         }
         onPresented(pager)
         present(pager, animated: true)

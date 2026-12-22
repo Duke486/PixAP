@@ -11,9 +11,12 @@ extension SearchViewController {
         tv.rowHeight = 46
         tv.estimatedRowHeight = 46
         tv.sectionHeaderTopPadding = 0
-        tv.keyboardDismissMode = .onDrag
+        tv.keyboardDismissMode = .none
         tv.contentInsetAdjustmentBehavior = .never
-        tv.separatorInset = UIEdgeInsets(top: 0, left: 50, bottom: 0, right: 16)
+        tv.contentInset = .zero
+        tv.scrollIndicatorInsets = .zero
+        tv.separatorColor = UIColor.separator.withAlphaComponent(0.32)
+        tv.separatorInset = UIEdgeInsets(top: 0, left: 48, bottom: 0, right: 16)
         return tv
     }
 
@@ -40,7 +43,7 @@ extension SearchViewController {
         let spacing: CGFloat = pad ? 12 : 8
         waterfall.columnSpacing = spacing
         waterfall.rowSpacing = spacing
-        waterfall.sectionInsets = UIEdgeInsets(top: 6, left: pad ? 14 : 12, bottom: 20, right: pad ? 14 : 12)
+        waterfall.sectionInsets = UIEdgeInsets(top: 4, left: pad ? 14 : 12, bottom: 8, right: pad ? 14 : 12)
         errorStateTopConstraint?.constant = pad ? Self.padHeaderTotalHeight : Self.phoneHeaderTotalHeight
 
         tableView = makeSuggestionTableView(isPad: pad)

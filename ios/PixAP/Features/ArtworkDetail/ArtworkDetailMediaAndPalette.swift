@@ -451,11 +451,20 @@ extension ArtworkDetailViewController {
         var visibleNow = Set<Int>()
 
         if isJumpingToDetails {
-            // Cancel every intermediate page; keep ONLY last page!
+            // Keep currently on-screen pages resident until jump lands to avoid white flash; only fetch last page.
             let lastIdx = count - 1
-            desiredLoad.insert(lastIdx)
-            keepResident.insert(lastIdx)
-            visibleNow.insert(lastIdx)
+            desiredLoad.insert(lastIdx); keepResident.insert(lastIdx); visibleNow.insert(lastIdx)
+            if let host = virtualizedPagesHost {
+                let lo = host.convert(CGPoint(x: 0, y: visMinY), from: activeScroll).y
+                let hi = host.convert(CGPoint(x: 0, y: visMaxY), from: activeScroll).y
+                if let range = host.visiblePageRange(minY: lo, maxY: hi) { keepResident.formUnion(range) }
+            } else {
+                for idx in 0..<count {
+                    guard let c = pageContainers[idx] else { continue }
+                    let f = ((idx == count - 1) ? (c.superview ?? c) : c).frame
+                    if f.height > 1 && f.maxY >= visMinY && f.minY <= visMaxY { keepResident.insert(idx) }
+                }
+            }
         } else {
             var firstVis: Int?
             var lastVis: Int?
@@ -471,16 +480,12 @@ extension ArtworkDetailViewController {
                     for idx in range { visibleNow.insert(idx) }
                 }
                 if useLongMangaWindow {
-                    let localLoadMinY = host.convert(CGPoint(x: 0, y: loadMinY), from: activeScroll).y
-                    let localLoadMaxY = host.convert(CGPoint(x: 0, y: loadMaxY), from: activeScroll).y
-                    if let loadRange = host.visiblePageRange(minY: localLoadMinY, maxY: localLoadMaxY) {
-                        for idx in loadRange { windowLoadIndices.insert(idx) }
-                    }
-                    let localEvictMinY = host.convert(CGPoint(x: 0, y: evictMinY), from: activeScroll).y
-                    let localEvictMaxY = host.convert(CGPoint(x: 0, y: evictMaxY), from: activeScroll).y
-                    if let evictRange = host.visiblePageRange(minY: localEvictMinY, maxY: localEvictMaxY) {
-                        for idx in evictRange { windowResidentIndices.insert(idx) }
-                    }
+                    let lLo = host.convert(CGPoint(x: 0, y: loadMinY), from: activeScroll).y
+                    let lHi = host.convert(CGPoint(x: 0, y: loadMaxY), from: activeScroll).y
+                    if let loadRange = host.visiblePageRange(minY: lLo, maxY: lHi) { windowLoadIndices.formUnion(loadRange) }
+                    let eLo = host.convert(CGPoint(x: 0, y: evictMinY), from: activeScroll).y
+                    let eHi = host.convert(CGPoint(x: 0, y: evictMaxY), from: activeScroll).y
+                    if let evictRange = host.visiblePageRange(minY: eLo, maxY: eHi) { windowResidentIndices.formUnion(evictRange) }
                 }
             } else {
                 for idx in 0..<count {

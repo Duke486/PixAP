@@ -57,6 +57,7 @@ final class RankingContainerViewController: UIViewController,
     private var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
     private var isFetching = false
     private var fetchGeneration = 0
+    private var fetchTask: Task<Void, Never>?
     private var artworkCache = FeedPageSessionCache()
     private var novelCache: [String: ([PixivNovel], String?)] = [:]
     private var bookmarkSync = FeedBookmarkSyncTracker()
@@ -80,7 +81,10 @@ final class RankingContainerViewController: UIViewController,
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("Use init()") }
 
-    deinit { NotificationCenter.default.removeObserver(self) }
+    deinit {
+        fetchTask?.cancel()
+        NotificationCenter.default.removeObserver(self)
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -219,6 +223,7 @@ final class RankingContainerViewController: UIViewController,
         let cacheKey = "\(selectedMedia.rawValue)|\(modeKey)|\(dateStr ?? "latest")"
 
         if reset {
+            fetchTask?.cancel()
             fetchGeneration += 1
             isFetching = true
             errorStateView.hide()
@@ -241,14 +246,15 @@ final class RankingContainerViewController: UIViewController,
         let cursor = reset ? nil : (media == .novel ? novelNextURL : artworkNextURL)
 
         let epoch = PixAPRuntime.shared.auth.activeScopeSnapshot.epoch
-        Task { [weak self] in
+        fetchTask = Task { [weak self] in
             guard let self else { return }
             do {
                 if media == .novel {
                     let resp = try await PixAPRuntime.shared.api.getNovelRanking(mode: modeKey, date: dateStr, nextURL: cursor)
+                    guard !Task.isCancelled else { return }
                     let visible = NovelContentFilter.filterNovels(resp.novels, allowAI: modeKey.contains("ai"))
                     await MainActor.run {
-                        guard self.fetchGeneration == gen else { return }
+                        guard self.fetchGeneration == gen, self.activeSelectionCacheKey() == cacheKey else { return }
                         self.isFetching = false
                         self.novelRankModel.isLoading = false
                         self.novelNextURL = resp.nextUrl
@@ -264,8 +270,9 @@ final class RankingContainerViewController: UIViewController,
                     }
                 } else {
                     let snap = try await NativeCoreService.shared.fetchRankingFeed(mode: modeKey, date: dateStr, nextURL: cursor)
+                    guard !Task.isCancelled else { return }
                     await MainActor.run {
-                        guard self.fetchGeneration == gen else { return }
+                        guard self.fetchGeneration == gen, self.activeSelectionCacheKey() == cacheKey else { return }
                         self.isFetching = false
                         self.loadingIndicator.stopAnimating()
                         self.artworkRefreshControl.endRefreshing()
@@ -284,8 +291,9 @@ final class RankingContainerViewController: UIViewController,
                     }
                 }
             } catch {
+                guard !Task.isCancelled else { return }
                 await MainActor.run {
-                    guard self.fetchGeneration == gen else { return }
+                    guard self.fetchGeneration == gen, self.activeSelectionCacheKey() == cacheKey else { return }
                     self.isFetching = false
                     self.loadingIndicator.stopAnimating()
                     self.artworkRefreshControl.endRefreshing()
@@ -467,27 +475,32 @@ final class RankingContainerViewController: UIViewController,
 
     private func buildHeaders() {
         let lang = PixAPRuntime.shared.settings.language
-        calendarButton.configurePixAPCircleGlass(
-            symbol: "calendar",
-            label: PixAPL10n.text("date", language: lang, fallback: "日期")
-        )
+        func makePlainIconConfig(symbol: String) -> UIButton.Configuration {
+            var cfg = UIButton.Configuration.plain()
+            cfg.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .medium))
+            cfg.baseForegroundColor = .label
+            cfg.contentInsets = .zero
+            return cfg
+        }
+        calendarButton.configuration = makePlainIconConfig(symbol: "calendar")
+        calendarButton.accessibilityLabel = PixAPL10n.text("date", language: lang, fallback: "日期")
+        calendarButton.translatesAutoresizingMaskIntoConstraints = false
         calendarButton.addTarget(self, action: #selector(presentDatePicker), for: .touchUpInside)
 
-        manageButton.configurePixAPCircleGlass(
-            symbol: "slider.horizontal.3",
-            label: PixAPL10n.text("ranking_manage_title", language: lang, fallback: "榜单重选与排序")
-        )
+        manageButton.configuration = makePlainIconConfig(symbol: "slider.horizontal.3")
+        manageButton.accessibilityLabel = PixAPL10n.text("ranking_manage_title", language: lang, fallback: "榜单重选与排序")
+        manageButton.translatesAutoresizingMaskIntoConstraints = false
         manageButton.addTarget(self, action: #selector(presentManageModes), for: .touchUpInside)
 
         NSLayoutConstraint.activate([
-            calendarButton.widthAnchor.constraint(equalToConstant: 36),
-            calendarButton.heightAnchor.constraint(equalToConstant: 36),
-            manageButton.widthAnchor.constraint(equalToConstant: 36),
-            manageButton.heightAnchor.constraint(equalToConstant: 36),
+            calendarButton.widthAnchor.constraint(equalToConstant: 32),
+            calendarButton.heightAnchor.constraint(equalToConstant: 32),
+            manageButton.widthAnchor.constraint(equalToConstant: 32),
+            manageButton.heightAnchor.constraint(equalToConstant: 32),
         ])
 
         trailingAccessoryStack.axis = .horizontal
-        trailingAccessoryStack.spacing = 8
+        trailingAccessoryStack.spacing = 2
         trailingAccessoryStack.alignment = .center
         trailingAccessoryStack.addArrangedSubview(calendarButton)
         trailingAccessoryStack.addArrangedSubview(manageButton)
@@ -630,14 +643,21 @@ final class RankingContainerViewController: UIViewController,
         restoreOrFetchCurrentSelection()
     }
 
+    private func activeSelectionCacheKey() -> String? {
+        let modes = currentActiveModes()
+        guard !modes.isEmpty else { return nil }
+        let idx = min(max(0, selectedModeIndexByMedia[selectedMedia] ?? 0), modes.count - 1)
+        return "\(selectedMedia.rawValue)|\(modes[idx])|\(formattedDate(selectedDate) ?? "latest")"
+    }
+
     private func restoreOrFetchCurrentSelection() {
+        fetchTask?.cancel(); fetchTask = nil; fetchGeneration += 1; isFetching = false
+        loadingIndicator.stopAnimating(); artworkRefreshControl.endRefreshing(); novelRankModel.isLoading = false; errorStateView.hide()
+
         let modes = currentActiveModes()
         guard !modes.isEmpty else {
-            artworks = []
-            novelRankModel.novels = []
-            artworkCollectionView.reloadData()
-            updateEmptyState()
-            return
+            artworks = []; artworkNextURL = nil; novelRankModel.novels = []; novelNextURL = nil; novelRankModel.hasMore = false
+            artworkCollectionView.reloadData(); updateEmptyState(); return
         }
         let idx = min(max(0, selectedModeIndexByMedia[selectedMedia] ?? 0), modes.count - 1)
         let key = "\(selectedMedia.rawValue)|\(modes[idx])|\(formattedDate(selectedDate) ?? "latest")"
@@ -957,11 +977,12 @@ final class RankingContainerViewController: UIViewController,
     // MARK: - ArtworkZoomSourceProviding
 
     func sourceImageView(forArtworkID id: Int) -> UIView? {
+        guard isViewLoaded, let win = view.window else { return nil }
         guard let idx = artworks.firstIndex(where: { $0.id == id }),
               let cell = artworkCollectionView.cellForItem(at: IndexPath(item: idx, section: 0)) as? ArtworkGridCell else {
             return nil
         }
-        return cell.transitionImageView
+        return PixAPZoomTransitionValidator.validSourceView(cell.transitionImageView, in: win)
     }
 
     func requestMoreArtworksForPager() { fetchRanking(reset: false) }

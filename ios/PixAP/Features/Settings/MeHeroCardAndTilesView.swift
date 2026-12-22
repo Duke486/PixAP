@@ -28,11 +28,13 @@ struct MeHeroCardAndTilesView: View {
             }
 
             Rectangle()
-                .fill(Color(uiColor: .separator).opacity(0.75))
-                .frame(height: 0.67)
+                .fill(Color(uiColor: .separator).opacity(0.45))
+                .frame(height: 0.5)
                 .padding(.horizontal, 16)
 
-            HStack(spacing: 6) {
+            // Equal outer and inter-tile spacing via 5 balanced spacers around 4 fixed-width columns
+            HStack(spacing: 0) {
+                Spacer(minLength: 8)
                 tileButton(
                     destination: .bookmarks,
                     title: model.l10n("me_tile_bookmarks", fallback: "收藏"),
@@ -40,6 +42,7 @@ struct MeHeroCardAndTilesView: View {
                     tint: Color(red: 0.96, green: 0.30, blue: 0.44),
                     id: "settings-me-bookmarks"
                 )
+                Spacer(minLength: 8)
                 tileButton(
                     destination: .history,
                     title: model.l10n("me_tile_history", fallback: "历史"),
@@ -47,6 +50,7 @@ struct MeHeroCardAndTilesView: View {
                     tint: Color(red: 0.96, green: 0.56, blue: 0.14),
                     id: "settings-more-history"
                 )
+                Spacer(minLength: 8)
                 tileButton(
                     destination: .jobs,
                     title: model.l10n("me_tile_downloads", fallback: "下载"),
@@ -54,6 +58,7 @@ struct MeHeroCardAndTilesView: View {
                     tint: Color(red: 0.16, green: 0.68, blue: 0.38),
                     id: "settings-more-jobs"
                 )
+                Spacer(minLength: 8)
                 tileButton(
                     destination: .stats,
                     title: model.l10n("me_tile_stats", fallback: "统计"),
@@ -61,8 +66,8 @@ struct MeHeroCardAndTilesView: View {
                     tint: Color(red: 0.18, green: 0.54, blue: 0.98),
                     id: "settings-more-stats"
                 )
+                Spacer(minLength: 8)
             }
-            .padding(.horizontal, 10)
             .padding(.top, 14)
             .padding(.bottom, 16)
         }
@@ -90,19 +95,19 @@ struct MeHeroCardAndTilesView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("settings-more-profile")
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 5) {
                 Button {
                     model.openProfile()
                 } label: {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(account.name.isEmpty ? account.account : account.name)
-                            .font(.system(size: 18, weight: .bold))
+                            .font(.system(size: 19, weight: .bold))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                         if !account.name.isEmpty && !account.account.isEmpty {
                             Text(handleText)
-                                .font(.caption)
-                                .foregroundStyle(.tertiary)
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
                     }
@@ -110,25 +115,25 @@ struct MeHeroCardAndTilesView: View {
                 .buttonStyle(.plain)
 
                 if let detail = emailDetail, !detail.isEmpty {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 5) {
                         Text(detail)
-                            .font(.footnote)
+                            .font(.system(size: 13, weight: .regular))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                         Button {
                             model.toggleHideEmail()
                         } label: {
                             Image(systemName: model.hideEmail ? "eye" : "eye.slash")
-                                .font(.system(size: 12))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 24, height: 22)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.tertiary)
+                                .frame(width: 22, height: 18)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.borderless)
                     }
                 } else {
                     Text("ID \(account.userId)")
-                        .font(.footnote.monospacedDigit())
+                        .font(.system(size: 13, weight: .regular).monospacedDigit())
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -139,11 +144,11 @@ struct MeHeroCardAndTilesView: View {
                     HStack(spacing: 3) {
                         let label = model.l10n("me_my_following", fallback: "我的关注")
                         Text(followingCount.map { "\(label) · \($0)" } ?? label)
-                            .font(.subheadline.weight(.semibold).monospacedDigit())
+                            .font(.system(size: 13.5, weight: .semibold).monospacedDigit())
                             .foregroundStyle(Color.accentColor)
                         Image(systemName: "chevron.right")
                             .font(.system(size: 10.5, weight: .bold))
-                            .foregroundStyle(Color.accentColor.opacity(0.82))
+                            .foregroundStyle(Color.accentColor.opacity(0.85))
                     }
                     .padding(.top, 2)
                 }
@@ -158,9 +163,9 @@ struct MeHeroCardAndTilesView: View {
             } label: {
                 Image(systemName: "arrow.left.arrow.right")
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.primary.opacity(0.75))
                     .frame(width: 36, height: 36)
-                    .background(Color.primary.opacity(0.06), in: Circle())
+                    .background(Color(uiColor: .secondarySystemFill), in: Circle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(model.l10n("account_change"))
@@ -206,16 +211,16 @@ struct MeHeroCardAndTilesView: View {
             Image(uiImage: img)
                 .resizable()
                 .scaledToFill()
-                .frame(width: 60, height: 60)
+                .frame(width: 62, height: 62)
                 .clipShape(Circle())
                 .overlay(
-                    Circle().strokeBorder(Color(uiColor: .separator).opacity(0.35), lineWidth: 0.5)
+                    Circle().strokeBorder(Color(uiColor: .separator).opacity(0.4), lineWidth: 0.5)
                 )
         } else {
             Image(systemName: "person.crop.circle.fill")
                 .resizable()
                 .scaledToFit()
-                .frame(width: 60, height: 60)
+                .frame(width: 62, height: 62)
                 .foregroundStyle(.secondary)
         }
     }
@@ -236,17 +241,17 @@ struct MeHeroCardAndTilesView: View {
                 Image(systemName: symbol)
                     .font(.system(size: 23, weight: .semibold))
                     .foregroundStyle(tint)
-                    .frame(width: 50, height: 50)
+                    .frame(width: 52, height: 52)
                     .background(
                         tint.opacity(isSelected ? 0.22 : 0.13),
                         in: RoundedRectangle(cornerRadius: 15, style: .continuous)
                     )
                 Text(title)
-                    .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
+                    .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
                     .foregroundStyle(isSelected ? Color.accentColor : .primary)
                     .lineLimit(1)
             }
-            .frame(maxWidth: .infinity)
+            .frame(width: 60)
             .padding(.vertical, 4)
             .contentShape(Rectangle())
         }
@@ -276,13 +281,21 @@ struct MeHeroCardAndTilesView: View {
     }
 
     private func loadFollowingCountIfNeeded() async {
+        followingCount = nil
         guard let uidStr = model.account?.userId, let uid = Int(uidStr), uid > 0 else {
-            followingCount = nil
             return
         }
-        if let detail = try? await PixAPRuntime.shared.api.getUserDetail(userId: uid) {
+        let rt = PixAPRuntime.shared
+        let expectedScope = rt.auth.activeScopeSnapshot
+        if let detail = try? await rt.api.getUserDetail(userId: uid) {
+            guard !Task.isCancelled,
+                  rt === PixAPRuntime.shared,
+                  rt.auth.activeScopeSnapshot.matchesActiveSession(expectedScope) else {
+                return
+            }
             await MainActor.run {
-                followingCount = detail.profile.totalFollowUsers
+                guard self.model.account?.userId == uidStr else { return }
+                self.followingCount = detail.profile.totalFollowUsers
             }
         }
     }

@@ -214,6 +214,7 @@ final class ArtworkDetailViewController: UIViewController,
     var initialMangaPageIndex: Int = 0
     var didApplyInitialMangaPageJump = false
     var lastRecordedMangaProgressPage: Int?
+    let mangaProgressOrigin: MangaProgressOriginContext
     private var isNavigatingToTag = false
     private var padCommentsSheetTransition: PadBottomGlassSheetTransition?
 
@@ -251,6 +252,7 @@ final class ArtworkDetailViewController: UIViewController,
         self.artworkID = card.id
         self.initialCard = card
         self.isMangaArtwork = card.isManga
+        self.mangaProgressOrigin = MangaProgressOriginContext.capture(illustId: card.id)
         self.detail = ArtworkDetailPayload.fromCard(card, nsfwMode: nsfwMode)
         self.onDismiss = onDismiss
         self.onDismissToHome = onDismissToHome

@@ -12,7 +12,8 @@ final class NativeSeriesDetailViewController: UIViewController,
     private let seriesId: Int
     private var artworks: [ArtworkCardItem] = []
     private var nextUrl: String?
-    private var watchlistAdded = false
+    private var watchlistAdded: Bool?
+    private var watchlistMutationVersion: UInt64 = 0
     private var isLoading = false
     private var fetchGeneration = 0
     private var lastSyncedBoundsSize: CGSize = .zero
@@ -34,9 +35,10 @@ final class NativeSeriesDetailViewController: UIViewController,
     private var lastTranslatedSeriesTitleSource: String = ""
     private var seriesTitleTranslationHandle: TranslationHandle?
 
-    init(seriesId: Int, initialTitle: String) {
+    init(seriesId: Int, initialTitle: String, initialWatchlisted: Bool? = nil) {
         self.seriesId = seriesId
         self.rawSeriesTitle = initialTitle
+        self.watchlistAdded = initialWatchlisted
         super.init(nibName: nil, bundle: nil)
         self.title = initialTitle
     }
@@ -273,12 +275,16 @@ final class NativeSeriesDetailViewController: UIViewController,
     }
 
     private func updateWatchlistButton() {
+        guard let added = watchlistAdded else {
+            navigationItem.rightBarButtonItem = nil
+            return
+        }
         let lang = PixAPRuntime.shared.settings.language
         navigationItem.rightBarButtonItem = UIBarButtonItem(
-            title: watchlistAdded
+            title: added
                 ? PixAPL10n.text("watchlist_added", language: lang, fallback: "已追更")
                 : PixAPL10n.text("watchlist_add", language: lang, fallback: "加入追更"),
-            style: watchlistAdded ? .plain : .prominent,
+            style: added ? .plain : .prominent,
             target: self,
             action: #selector(handleToggleWatchlist)
         )
@@ -293,16 +299,18 @@ final class NativeSeriesDetailViewController: UIViewController,
     }
 
     @objc private func handleToggleWatchlist() {
+        guard let previous = watchlistAdded else { return }
         PixAPHaptics.selection()
-        let previous = watchlistAdded
         let next = !previous
+        watchlistMutationVersion &+= 1
+        let opVer = watchlistMutationVersion
         watchlistAdded = next
         updateWatchlistButton()
         let sid = seriesId
         Task { @MainActor [weak self] in
             guard let self else { return }
             let ok = await NativeCoreService.shared.toggleWatchlist(seriesId: sid, add: next)
-            if !ok {
+            if !ok, self.watchlistMutationVersion == opVer {
                 self.watchlistAdded = previous
                 self.updateWatchlistButton()
                 let lang = PixAPRuntime.shared.settings.language
@@ -328,6 +336,7 @@ final class NativeSeriesDetailViewController: UIViewController,
         let gen = fetchGeneration
         let sid = seriesId
         let cursor = reset ? nil : nextUrl
+        let startWatchlistVer = watchlistMutationVersion
         Task { @MainActor [weak self] in
             guard let self else { return }
             let snapshot = await NativeCoreService.shared.fetchSeriesIllusts(seriesId: sid, nextUrl: cursor)
@@ -356,8 +365,10 @@ final class NativeSeriesDetailViewController: UIViewController,
                 }
                 self.translateSeriesTitleIfNeeded()
             }
-            self.watchlistAdded = snapshot.watchlistAdded
-            self.updateWatchlistButton()
+            if self.watchlistMutationVersion == startWatchlistVer {
+                self.watchlistAdded = snapshot.watchlistAdded
+                self.updateWatchlistButton()
+            }
             self.config = self.liveDisplayConfig()
             self.nextUrl = snapshot.nextUrl
             if reset {
@@ -535,14 +546,20 @@ final class NativeSeriesDetailViewController: UIViewController,
     }
 
     func sourceImageView(forArtworkID id: Int) -> UIView? {
-        guard let idx = artworks.firstIndex(where: { $0.id == id }) else { return nil }
+        guard isViewLoaded, let win = view.window, collectionView.window === win else { return nil }
+        guard let idx = artworks.firstIndex(where: { $0.id == id }),
+              idx < collectionView.numberOfItems(inSection: 0) else { return nil }
         let path = IndexPath(item: idx, section: 0)
-        if let cell = collectionView.cellForItem(at: path) as? ArtworkGridCell {
-            return cell.transitionImageView
+        if let cell = collectionView.cellForItem(at: path) as? ArtworkGridCell,
+           let valid = PixAPZoomTransitionValidator.validSourceView(cell.transitionImageView, in: win) {
+            return valid
         }
         collectionView.scrollToItem(at: path, at: .centeredVertically, animated: false)
         collectionView.layoutIfNeeded()
-        return (collectionView.cellForItem(at: path) as? ArtworkGridCell)?.transitionImageView
+        return PixAPZoomTransitionValidator.validSourceView(
+            (collectionView.cellForItem(at: path) as? ArtworkGridCell)?.transitionImageView,
+            in: win
+        )
     }
 
     func requestMoreArtworksForPager() {

@@ -2031,15 +2031,16 @@ final class UserProfileViewController: UIViewController,
     // MARK: - ArtworkZoomSourceProviding
 
     func sourceImageView(forArtworkID id: Int) -> UIView? {
-        let items = activeArtworks
-        guard let idx = items.firstIndex(where: { $0.id == id }) else { return nil }
-        let indexPath = IndexPath(item: idx, section: Section.content.rawValue)
-        if let cell = collectionView.cellForItem(at: indexPath) as? ArtworkGridCell {
-            return cell.transitionImageView
-        }
+        guard isViewLoaded, let win = view.window, collectionView.window === win,
+              let idx = activeArtworks.firstIndex(where: { $0.id == id }) else { return nil }
+        let section = Section.content.rawValue
+        guard collectionView.numberOfSections > section, idx < collectionView.numberOfItems(inSection: section) else { return nil }
+        let indexPath = IndexPath(item: idx, section: section)
+        if let cell = collectionView.cellForItem(at: indexPath) as? ArtworkGridCell,
+           let valid = PixAPZoomTransitionValidator.validSourceView(cell.transitionImageView, in: win) { return valid }
         collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: false)
         collectionView.layoutIfNeeded()
-        return (collectionView.cellForItem(at: indexPath) as? ArtworkGridCell)?.transitionImageView
+        return PixAPZoomTransitionValidator.validSourceView((collectionView.cellForItem(at: indexPath) as? ArtworkGridCell)?.transitionImageView, in: win)
     }
 
     func requestMoreArtworksForPager() {

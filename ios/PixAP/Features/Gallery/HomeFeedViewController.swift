@@ -1196,12 +1196,13 @@ final class HomeFeedViewController: UIViewController,
 
     private func syncHomeFloatingSwitcher(fromScroll: Bool) {
         guard let sw = floatingModeSwitcher else { return }
-        let restY: CGFloat
+        let baseRestY: CGFloat
         if let idx = highlightRows.firstIndex(of: .feedHeader), let attrs = collectionView.layoutAttributesForItem(at: IndexPath(item: idx, section: FeedSection.highlights.rawValue)) {
-            restY = attrs.frame.minY
+            baseRestY = attrs.frame.minY
         } else {
-            restY = waterfallLayout.sectionInsets.top + (highlightRows.contains(.spotlights) ? SpotlightCarouselCell.preferredHeight(containerWidth: max(200, view.bounds.width)) + waterfallLayout.rowSpacing : 0)
+            baseRestY = waterfallLayout.sectionInsets.top + (highlightRows.contains(.spotlights) ? SpotlightCarouselCell.preferredHeight(containerWidth: max(200, view.bounds.width)) + waterfallLayout.rowSpacing : 0)
         }
+        let restY = max(4, baseRestY - (highlightRows.contains(.spotlights) ? 4 : 0))
         let offY = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
         let dragging = collectionView.isTracking || collectionView.isDragging || collectionView.isDecelerating
         fromScroll ? sw.handleScroll(topPinnedY: view.safeAreaInsets.top + 4, restingOffsetY: restY, scrollOffsetPastTop: offY, isUserScrolling: dragging) : sw.syncLayout(topPinnedY: view.safeAreaInsets.top + 4, restingOffsetY: restY, scrollOffsetPastTop: offY, alignLeading: view.bounds.width >= 600, leadingInset: waterfallLayout.sectionInsets.left)

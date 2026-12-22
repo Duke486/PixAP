@@ -13,15 +13,18 @@ struct InfuseNovelShelfCard: Equatable, Sendable {
     let progress: Double?
     let badgeText: String?
     let isNsfw: Bool
+    let coverMaskMode: String?
 
     init(
         id: Int, title: String, authorName: String,
         coverURL: String? = nil, coverPath: String? = nil,
-        progress: Double? = nil, badgeText: String? = nil, isNsfw: Bool = false
+        progress: Double? = nil, badgeText: String? = nil, isNsfw: Bool = false,
+        coverMaskMode: String? = nil
     ) {
         self.id = id; self.title = title; self.authorName = authorName
         self.coverURL = coverURL; self.coverPath = coverPath
         self.progress = progress; self.badgeText = badgeText; self.isNsfw = isNsfw
+        self.coverMaskMode = coverMaskMode
     }
 }
 
@@ -615,7 +618,7 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
             let w = max(1, art.width)
             let h = max(1, art.height)
             let ratio = CGFloat(w) / CGFloat(h)
-            let adaptedW = min(max(imageHeight * ratio, max(132, imageHeight * 0.66)), imageHeight * 1.56)
+            let adaptedW = min(max(imageHeight * ratio, max(152, imageHeight * 0.80)), imageHeight * 1.56)
             return CGSize(width: round(adaptedW), height: tileSize.height)
         }
         return tileSize
@@ -942,7 +945,7 @@ private final class InfuseNovelTileCell: UICollectionViewCell {
         authorLabel.isHidden = hideAuthorName || item.authorName.isEmpty
         mediaView.configure(
             id: item.id, path: item.coverPath, url: item.coverURL,
-            effectiveOverlayMode: item.isNsfw ? nsfwMode : "show",
+            effectiveOverlayMode: item.coverMaskMode ?? (item.isNsfw ? nsfwMode : "show"),
             badgeText: item.badgeText,
             progress: item.progress
         )

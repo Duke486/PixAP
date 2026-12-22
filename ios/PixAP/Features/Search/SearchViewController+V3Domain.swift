@@ -31,6 +31,7 @@ enum PixAPSearchLandingDomain: Int, CaseIterable {
 
 private final class SearchLandingDomainState {
     var selectedDomain: PixAPSearchLandingDomain = .illust
+    var displayedTrendsDomain: PixAPSearchLandingDomain = .illust
     var cachedIllustTrends: [TrendTagItem] = []
     var cachedIllustTagIds: [String: Int] = [:]
     var cachedNovelTrends: [TrendTagItem] = []
@@ -53,6 +54,10 @@ extension SearchViewController {
 
     var selectedLandingDomain: PixAPSearchLandingDomain {
         landingDomainState.selectedDomain
+    }
+
+    var displayedTrendsDomain: PixAPSearchLandingDomain {
+        landingDomainState.displayedTrendsDomain
     }
 
     var landingDomainButton: UIButton { landingDomainState.domainButton }
@@ -112,6 +117,9 @@ extension SearchViewController {
         guard !tags.isEmpty else { return }
         landingDomainState.cachedIllustTrends = tags
         landingDomainState.cachedIllustTagIds = illustIds
+        if landingDomainState.selectedDomain != .novel {
+            landingDomainState.displayedTrendsDomain = .illust
+        }
     }
 
     func selectDemoDomain(_ index: Int) {
@@ -129,11 +137,13 @@ extension SearchViewController {
 
         if domain == .novel {
             if !state.cachedNovelTrends.isEmpty {
+                state.displayedTrendsDomain = .novel
                 applyLandingTrendTags(state.cachedNovelTrends, illustIds: [:])
             } else {
                 fetchNovelTrendsForLanding()
             }
         } else if !state.cachedIllustTrends.isEmpty {
+            state.displayedTrendsDomain = .illust
             applyLandingTrendTags(state.cachedIllustTrends, illustIds: state.cachedIllustTagIds)
         }
     }
@@ -159,6 +169,7 @@ extension SearchViewController {
                 await MainActor.run {
                     self.landingDomainState.cachedNovelTrends = mapped
                     if self.landingDomainState.selectedDomain == .novel {
+                        self.landingDomainState.displayedTrendsDomain = .novel
                         self.applyLandingTrendTags(mapped, illustIds: [:])
                     }
                 }
@@ -166,5 +177,38 @@ extension SearchViewController {
                 // Keep existing background cards intact if novel trends fail transiently.
             }
         }
+    }
+}
+
+/// Clean section header displayed above the Search landing trending tag grid
+/// (`热门插画 Tag` / `热门小说 Tag`).
+final class SearchTrendingHeaderCell: UICollectionViewCell {
+    static let reuseID = "SearchTrendingHeaderCell"
+    static let preferredHeight: CGFloat = 30
+
+    private let titleLabel = UILabel()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        contentView.backgroundColor = .clear
+
+        titleLabel.font = .systemFont(ofSize: 16, weight: .bold)
+        titleLabel.textColor = .label
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(titleLabel)
+
+        NSLayoutConstraint.activate([
+            titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 2),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: contentView.trailingAnchor),
+            titleLabel.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("Use init(frame:)") }
+
+    func configure(title: String) {
+        titleLabel.text = title
     }
 }

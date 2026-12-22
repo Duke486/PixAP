@@ -60,6 +60,7 @@ final class HomeMangaTabViewController: UIViewController,
     private var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
     private var isLoading = false
     private var fetchGeneration = 0
+    private var activeFetchTask: Task<Void, Never>?
     private var bookmarkSync = FeedBookmarkSyncTracker()
     private var tabCache = FeedPageSessionCache()
     private var lastSyncedBoundsSize: CGSize = .zero
@@ -96,7 +97,10 @@ final class HomeMangaTabViewController: UIViewController,
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("Use init()") }
 
-    deinit { NotificationCenter.default.removeObserver(self) }
+    deinit {
+        activeFetchTask?.cancel()
+        NotificationCenter.default.removeObserver(self)
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -401,7 +405,17 @@ final class HomeMangaTabViewController: UIViewController,
             return
         }
         let epoch = PixAPRuntime.shared.auth.activeScopeSnapshot.epoch
-        tabCache.store(key: "\(mode.rawValue)", items: artworks, nextUrl: nextURL, sourceEpoch: epoch)
+        if !artworks.isEmpty {
+            tabCache.store(key: "\(mode.rawValue)", items: artworks, nextUrl: nextURL, sourceEpoch: epoch)
+        }
+        activeFetchTask?.cancel()
+        activeFetchTask = nil
+        fetchGeneration += 1
+        isLoading = false
+        loadingIndicator.stopAnimating()
+        refreshControl.endRefreshing()
+        errorStateView.hide()
+
         mode = newMode
         floatingModeSwitcher?.setSelectedIndex(newMode.rawValue, animated: true)
         if let cached = tabCache.load(key: "\(newMode.rawValue)") {
@@ -421,6 +435,7 @@ final class HomeMangaTabViewController: UIViewController,
 
     private func fetchFeed(reset: Bool) {
         if reset {
+            activeFetchTask?.cancel()
             fetchGeneration += 1
             isLoading = true
             errorStateView.hide()
@@ -433,19 +448,23 @@ final class HomeMangaTabViewController: UIViewController,
         let gen = fetchGeneration
         let activeMode = mode
         let cursor = reset ? nil : nextURL
-        let epoch = PixAPRuntime.shared.auth.activeScopeSnapshot.epoch
-        Task { [weak self] in
+        let scope = PixAPRuntime.shared.auth.activeScopeSnapshot
+        let epoch = scope.epoch
+        activeFetchTask = Task { [weak self] in
             guard let self else { return }
             do {
                 let api = PixAPRuntime.shared.api
                 let resp: PixivIllustsResponse = activeMode == .recommended
                     ? try await api.getMangaRecommend(nextURL: cursor)
                     : try await api.getNewIllusts(contentType: "manga", nextURL: cursor)
+                guard !Task.isCancelled else { return }
                 let core = NativeCoreService.shared
                 let filtered = await core.filterMuted(resp.illusts, allowAI: false)
                 let mapped = filtered.map { core.cardItem(from: $0) }
                 await MainActor.run {
-                    guard self.fetchGeneration == gen else { return }
+                    guard self.fetchGeneration == gen,
+                          self.mode == activeMode,
+                          PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(scope) else { return }
                     self.isLoading = false
                     self.loadingIndicator.stopAnimating()
                     self.refreshControl.endRefreshing()
@@ -463,8 +482,9 @@ final class HomeMangaTabViewController: UIViewController,
                     self.updateEmptyState()
                 }
             } catch {
+                guard !Task.isCancelled else { return }
                 await MainActor.run {
-                    guard self.fetchGeneration == gen else { return }
+                    guard self.fetchGeneration == gen, self.mode == activeMode else { return }
                     self.isLoading = false
                     self.loadingIndicator.stopAnimating()
                     self.refreshControl.endRefreshing()
@@ -682,22 +702,25 @@ final class HomeMangaTabViewController: UIViewController,
     // MARK: - ArtworkZoomSourceProviding
 
     func sourceImageView(forArtworkID id: Int) -> UIView? {
+        guard isViewLoaded, let win = view.window else { return nil }
         func findInWaterfall() -> UIView? {
             if let idx = artworks.firstIndex(where: { $0.id == id }),
                let cell = collectionView.cellForItem(at: IndexPath(item: idx, section: Section.artworks.rawValue)) as? ArtworkGridCell {
-                return cell.transitionImageView
+                return PixAPZoomTransitionValidator.validSourceView(cell.transitionImageView, in: win)
             }
             return nil
         }
         func findInContinueShelf() -> UIView? {
             if id == activeZoomInitialArtworkID,
-               let direct = activeContinueZoomSourceView,
-               direct.window != nil {
+               let direct = PixAPZoomTransitionValidator.validSourceView(activeContinueZoomSourceView, in: win) {
                 return direct
             }
             for cell in collectionView.visibleCells {
                 if let shelfCell = cell as? InfuseHorizontalShelfCollectionCell,
-                   let target = shelfCell.shelfView.sourceImageView(forArtworkID: id) {
+                   let target = PixAPZoomTransitionValidator.validSourceView(
+                       shelfCell.shelfView.sourceImageView(forArtworkID: id),
+                       in: win
+                   ) {
                     return target
                 }
             }
@@ -720,7 +743,7 @@ final class HomeMangaTabViewController: UIViewController,
 /// Transparent layout spacer cell reserving resting vertical room for `HomeFloatingModeSwitcherOverlay`.
 final class HomeSubModeSwitcherCell: UICollectionViewCell {
     static let reuseID = "HomeSubModeSwitcherCell"
-    static let preferredHeight: CGFloat = 44
+    static let preferredHeight: CGFloat = 40
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -772,7 +795,7 @@ final class HomeFloatingModeSwitcherOverlay {
             topConstraint,
             container.leadingAnchor.constraint(equalTo: hostView.leadingAnchor),
             container.trailingAnchor.constraint(equalTo: hostView.trailingAnchor),
-            container.heightAnchor.constraint(equalToConstant: 44),
+            container.heightAnchor.constraint(equalToConstant: 40),
             centerXConstraint,
             segmentedControl.centerYAnchor.constraint(equalTo: container.centerYAnchor),
             segmentedControl.heightAnchor.constraint(equalToConstant: 36),
@@ -792,7 +815,8 @@ final class HomeFloatingModeSwitcherOverlay {
         leadingConstraint.constant = max(12, leadingInset)
         centerXConstraint.isActive = !alignLeading
         leadingConstraint.isActive = alignLeading
-        let naturalTop = topPinnedY + restingOffsetY - scrollOffsetPastTop
+        let contentOriginY = topPinnedY - 4
+        let naturalTop = contentOriginY + restingOffsetY - scrollOffsetPastTop
         topConstraint.constant = max(topPinnedY, naturalTop)
         lastOffsetY = scrollOffsetPastTop
         if scrollOffsetPastTop <= restingOffsetY + 6 {
@@ -802,7 +826,8 @@ final class HomeFloatingModeSwitcherOverlay {
 
     func handleScroll(topPinnedY: CGFloat, restingOffsetY: CGFloat, scrollOffsetPastTop: CGFloat, isUserScrolling: Bool = true) {
         container.superview?.bringSubviewToFront(container)
-        let naturalTop = topPinnedY + restingOffsetY - scrollOffsetPastTop
+        let contentOriginY = topPinnedY - 4
+        let naturalTop = contentOriginY + restingOffsetY - scrollOffsetPastTop
         topConstraint.constant = max(topPinnedY, naturalTop)
         let delta = scrollOffsetPastTop - lastOffsetY
         lastOffsetY = scrollOffsetPastTop

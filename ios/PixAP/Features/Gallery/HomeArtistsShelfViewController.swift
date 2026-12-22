@@ -577,9 +577,13 @@ final class HomeArtistsShelfViewController: UIViewController,
     // MARK: - ArtworkZoomSourceProviding (一镜到底)
 
     func sourceImageView(forArtworkID id: Int) -> UIView? {
+        guard isViewLoaded, let win = view.window else { return nil }
         for cell in collectionView.visibleCells {
             if let shelfCell = cell as? InfuseHorizontalShelfCollectionCell,
-               let target = shelfCell.shelfView.sourceImageView(forArtworkID: id) {
+               let target = PixAPZoomTransitionValidator.validSourceView(
+                   shelfCell.shelfView.sourceImageView(forArtworkID: id),
+                   in: win
+               ) {
                 return target
             }
         }
