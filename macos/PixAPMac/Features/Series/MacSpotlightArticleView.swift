@@ -126,7 +126,14 @@ struct MacSpotlightArticleView: View {
     // MARK: - Hero Header
 
     private func heroHeaderSection(_ detail: PixivisionArticleDetail) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let categoryStyle = MacSpotlightBadgeStyle.resolve(
+            category: detail.category,
+            subcategoryLabel: nil,
+            title: detail.title,
+            isCollection: !detail.collectionArticles.isEmpty,
+            hasInterviewQA: detail.isInterview
+        )
+        return VStack(alignment: .leading, spacing: 14) {
             if let cover = detail.coverUrl, !cover.isEmpty {
                 Color.clear
                     .frame(height: 300)
@@ -141,10 +148,13 @@ struct MacSpotlightArticleView: View {
             }
 
             HStack(spacing: 10) {
-                if let category = detail.category, !category.isEmpty {
-                    Text(category).font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor)
-                        .padding(.horizontal, 10).padding(.vertical, 4).background(Color.accentColor.opacity(0.15), in: Capsule())
-                }
+                Text(categoryStyle.brandPillText)
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(categoryStyle.color)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(categoryStyle.color.opacity(colorScheme == .dark ? 0.22 : 0.14), in: Capsule())
+
                 if let publishDate = detail.publishDate, !publishDate.isEmpty {
                     Label(publishDate, systemImage: "calendar").font(.caption).foregroundStyle(.secondary)
                 }
@@ -165,16 +175,14 @@ struct MacSpotlightArticleView: View {
             Text(resolvedTitle).font(.system(size: 26, weight: .bold)).foregroundStyle(.primary).textSelection(.enabled)
 
             if !detail.tags.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(detail.tags, id: \.self) { tag in
-                            Button {
-                                appState.searchQuery = tag; appState.selectedSection = .search; appState.submitSearch()
-                            } label: {
-                                Text("#\(tag)").font(.caption.weight(.medium)).foregroundStyle(Color.accentColor)
-                                    .padding(.horizontal, 10).padding(.vertical, 4).background(cardBackground, in: Capsule())
-                            }.buttonStyle(.plain)
-                        }
+                MacFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
+                    ForEach(detail.tags, id: \.self) { tag in
+                        Button {
+                            appState.searchQuery = tag; appState.selectedSection = .search; appState.submitSearch()
+                        } label: {
+                            Text("#\(tag)").font(.caption.weight(.medium)).foregroundStyle(Color.accentColor)
+                                .padding(.horizontal, 10).padding(.vertical, 4).background(cardBackground, in: Capsule())
+                        }.buttonStyle(.plain)
                     }
                 }
             }
@@ -502,7 +510,8 @@ struct MacSpotlightArticleView: View {
         publishDate: String?,
         thumbnailURL: String?
     ) -> some View {
-        Button {
+        let badgeStyle = MacSpotlightBadgeStyle.resolve(category: category, subcategoryLabel: nil, title: title)
+        return Button {
             if let windowNavigator {
                 windowNavigator(.spotlight(articleId: String(id), title: title))
             } else {
@@ -511,16 +520,24 @@ struct MacSpotlightArticleView: View {
         } label: {
             VStack(alignment: .leading, spacing: 8) {
                 if let thumb = thumbnailURL, !thumb.isEmpty {
-                    Color.clear
-                        .frame(height: 140)
-                        .frame(maxWidth: .infinity)
-                        .overlay { MacAsyncImageView(urlString: thumb, maxPixelSize: 640, contentMode: .fill) }
-                        .clipped()
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    ZStack(alignment: .topLeading) {
+                        Color.clear
+                            .frame(height: 140)
+                            .frame(maxWidth: .infinity)
+                            .overlay { MacAsyncImageView(urlString: thumb, maxPixelSize: 640, contentMode: .fill) }
+                            .clipped()
+
+                        Text(badgeStyle.label)
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 7)
+                            .frame(height: 18)
+                            .background(badgeStyle.color.opacity(0.92), in: Capsule())
+                            .padding(8)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
-                if let category, !category.isEmpty {
-                    Text(category).font(.caption2.weight(.semibold)).foregroundStyle(Color.accentColor)
-                }
+                Text(badgeStyle.label).font(.caption2.weight(.semibold)).foregroundStyle(badgeStyle.color)
                 Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(2).multilineTextAlignment(.leading)
                 if let publishDate, !publishDate.isEmpty {
                     Text(publishDate).font(.caption2).foregroundStyle(.secondary)

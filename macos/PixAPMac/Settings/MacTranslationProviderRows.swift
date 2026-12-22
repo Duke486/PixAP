@@ -185,7 +185,7 @@ struct MacAIProviderURLRow: View {
                     .labelsHidden()
                     .textFieldStyle(.roundedBorder)
                     .font(.callout.monospaced())
-                    .frame(minWidth: 220, maxWidth: .infinity)
+                    .frame(minWidth: 160, maxWidth: .infinity)
                     .focused($isFocused)
                     .onChange(of: baseURL) { _, newValue in
                         if AIProviderEndpointPreset.matching(url: newValue) == nil {
@@ -257,7 +257,7 @@ struct MacAIProviderAPIKeyRow: View {
                         .labelsHidden()
                         .textFieldStyle(.roundedBorder)
                         .font(.callout.monospaced())
-                        .frame(minWidth: 220, maxWidth: .infinity)
+                        .frame(minWidth: 160, maxWidth: .infinity)
                         .focused($isFocused)
                         .onSubmit { finishEditing() }
                 } else {
@@ -350,7 +350,7 @@ struct MacAIProviderModelRow: View {
                         .labelsHidden()
                         .textFieldStyle(.roundedBorder)
                         .font(.callout.monospaced())
-                        .frame(minWidth: 220, maxWidth: .infinity)
+                        .frame(minWidth: 160, maxWidth: .infinity)
 
                     Button {
                         fetchModels()

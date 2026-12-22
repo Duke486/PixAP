@@ -226,14 +226,16 @@ struct MacArtworkInspectorView: View {
             if !caption.isEmpty {
                 Group {
                     if showTranslatedText, let translatedCaption, !translatedCaption.isEmpty {
-                        Text(translatedCaption).foregroundStyle(.primary)
+                        Text(Self.linkedAttributedText(fromPlainText: translatedCaption)).foregroundStyle(.primary)
                     } else {
-                        Text(caption).foregroundStyle(.secondary)
+                        Text(Self.linkedAttributedCaption(fromRawHTML: illust.caption, fallbackPlainText: caption)).foregroundStyle(.secondary)
                     }
                 }
                 .font(.callout)
+                .tint(.accentColor)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
+                .environment(\.openURL, OpenURLAction { url in handleCaptionURL(url) })
                 .padding(.top, 2)
             }
         }
@@ -386,23 +388,11 @@ struct MacArtworkInspectorView: View {
 
         return Button { navigateToRelated(item) } label: {
             ZStack(alignment: .topTrailing) {
-                Group {
-                    if decision == .replace {
-                        ZStack {
-                            Rectangle().fill(cardBackground)
-                            Image(systemName: "eye.slash").font(.title3).foregroundStyle(.secondary)
-                        }
-                    } else {
-                        MacAsyncImageView(urlString: thumbURL, maxPixelSize: 360, contentMode: .fill)
-                            .blur(radius: decision == .mask ? 18 : 0)
-                    }
-                }
-                .frame(height: 146).frame(maxWidth: .infinity).clipped()
+                MacAsyncImageView(urlString: thumbURL, maxPixelSize: 360, contentMode: .fill)
+                    .frame(height: 146).frame(maxWidth: .infinity).clipped()
+                    .macContentFilterOverlay(decision: decision, seed: item.id)
 
-                if decision == .mask {
-                    Image(systemName: "sparkles").font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.9))
-                        .padding(6).background(.ultraThinMaterial, in: Circle()).padding(6)
-                } else if item.pageCountNormalized() > 1 {
+                if decision == .show && item.pageCountNormalized() > 1 {
                     Text("\(item.pageCountNormalized())")
                         .font(.caption2.weight(.bold).monospacedDigit()).foregroundStyle(.white)
                         .padding(.horizontal, 6).padding(.vertical, 2)
@@ -541,6 +531,85 @@ struct MacArtworkInspectorView: View {
     }
 
     private func formatCompactCount(_ value: Int) -> String {
-        value >= 10_000 ? String(format: "%.1f万", Double(value) / 10_000.0) : "\(value)"
+        switch lang {
+        case .zhCN, .ja: return value >= 10_000 ? String(format: "%.1f万", Double(value) / 10_000.0) : "\(value)"
+        case .zhTW: return value >= 10_000 ? String(format: "%.1f萬", Double(value) / 10_000.0) : "\(value)"
+        case .ko: return value >= 10_000 ? String(format: "%.1f만", Double(value) / 10_000.0) : "\(value)"
+        case .enUS:
+            if value >= 1_000_000 { return String(format: "%.1fM", Double(value) / 1_000_000.0) }
+            if value >= 1_000 { return String(format: "%.1fK", Double(value) / 1_000.0) }
+            return "\(value)"
+        }
+    }
+
+    // MARK: - Caption Clickable Link Parsing & In-App Pixiv Routing
+
+    private static let captionURLRegex = try? NSRegularExpression(pattern: #"(?:https?://|pixiv://)[^\s<>\"\'\u{3000}）】』」》〉]+"#, options: [.caseInsensitive])
+
+    private static func linkedAttributedCaption(fromRawHTML rawHTML: String, fallbackPlainText: String) -> AttributedString {
+        let trimmed = rawHTML.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.contains("<") else { return linkedAttributedText(fromPlainText: fallbackPlainText) }
+        var result = AttributedString()
+        appendHTMLNode(SimpleHTMLParser.parse(trimmed), activeLink: nil, into: &result)
+        return result.characters.isEmpty ? linkedAttributedText(fromPlainText: fallbackPlainText) : result
+    }
+
+    private static func appendHTMLNode(_ node: HTMLNode, activeLink: URL?, into out: inout AttributedString) {
+        if node.isText {
+            let text = (node.text ?? "").replacingOccurrences(of: "\u{00A0}", with: " ")
+            guard !text.isEmpty else { return }
+            if let activeLink { var seg = AttributedString(text); seg.link = activeLink; out.append(seg) }
+            else { out.append(linkedAttributedText(fromPlainText: text)) }
+            return
+        }
+        if node.tag == "br" { out.append(AttributedString("\n")); return }
+        let nextLink: URL? = (node.tag == "a"
+            ? node.attr("href").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap(URL.init(string:))
+            : nil) ?? activeLink
+        for child in node.children { appendHTMLNode(child, activeLink: nextLink, into: &out) }
+    }
+
+    private static func linkedAttributedText(fromPlainText text: String) -> AttributedString {
+        var attributed = AttributedString(text)
+        guard let regex = captionURLRegex else { return attributed }
+        let ns = text as NSString
+        for match in regex.matches(in: text, options: [], range: NSRange(location: 0, length: ns.length)) {
+            var raw = ns.substring(with: match.range)
+            while let last = raw.last, [".", ",", ";", ":", "!", "?", ")", "]"].contains(last) { raw.removeLast() }
+            guard !raw.isEmpty, let url = URL(string: raw),
+                  let swiftRange = Range(NSRange(location: match.range.location, length: (raw as NSString).length), in: text),
+                  let lower = AttributedString.Index(swiftRange.lowerBound, within: attributed),
+                  let upper = AttributedString.Index(swiftRange.upperBound, within: attributed) else { continue }
+            attributed[lower..<upper].link = url
+        }
+        return attributed
+    }
+
+    private func handleCaptionURL(_ url: URL) -> OpenURLAction.Result {
+        let scheme = url.scheme?.lowercased() ?? "", host = url.host?.lowercased() ?? "", parts = url.pathComponents.filter { $0 != "/" }
+        if scheme == "pixiv" {
+            if (host == "illusts" || host == "illust"), let id = parts.first.flatMap(Int.init), id > 0 { routeDestination(.illust(id: id, title: nil, initialPageIndex: 0)); return .handled }
+            if (host == "users" || host == "user"), let id = parts.first.flatMap(Int.init), id > 0 { routeDestination(.artist(userId: id, name: nil)); return .handled }
+            if (host == "novels" || host == "novel"), let id = parts.first.flatMap(Int.init), id > 0 { routeDestination(.novel(id: id, title: nil)); return .handled }
+            return .discarded
+        }
+        if (scheme == "http" || scheme == "https"), host.contains("pixiv.net") {
+            if let idx = parts.firstIndex(of: "artworks"), parts.indices.contains(idx + 1), let id = Int(parts[idx + 1]), id > 0 { routeDestination(.illust(id: id, title: nil, initialPageIndex: 0)); return .handled }
+            if let idx = parts.firstIndex(of: "users"), parts.indices.contains(idx + 1), let id = Int(parts[idx + 1]), id > 0 { routeDestination(.artist(userId: id, name: nil)); return .handled }
+            if url.path.contains("/novel/show.php"), let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "id" })?.value.flatMap(Int.init), id > 0 {
+                routeDestination(.novel(id: id, title: nil)); return .handled
+            }
+        }
+        return .systemAction
+    }
+
+    private func routeDestination(_ destination: MacNavigationDestination) {
+        if let windowNavigator { windowNavigator(destination); return }
+        switch destination {
+        case let .illust(id, title, initialPageIndex): appState.openIllust(id: id, title: title, initialPageIndex: initialPageIndex)
+        case let .artist(userId, name): appState.openArtist(userId: userId, name: name)
+        case let .novel(id, title): appState.openNovel(id: id, title: title)
+        default: appState.navigationPath.append(destination)
+        }
     }
 }

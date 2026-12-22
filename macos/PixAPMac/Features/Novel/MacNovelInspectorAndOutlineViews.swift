@@ -155,7 +155,10 @@ struct MacNovelOutlineSidebar: View {
                             .foregroundStyle(isCurrent ? Color.accentColor : theme.primaryTextColor)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
-                        Text("\(NovelTextMetadataHelper.formattedCount(episode.textLength)) 字")
+                        Text(String(
+                            format: appState.l10n("novel_word_count_format", fallback: "%d 字"),
+                            episode.textLength
+                        ))
                             .font(.caption2)
                             .foregroundStyle(theme.secondaryTextColor)
                     }
@@ -349,15 +352,28 @@ struct MacNovelInspectorView: View {
         }
     }
 
+    private var coverFilterDecision: ContentFilterDecision {
+        let raw = MacHomeNovelFilter.contentFilterDecision(for: novel, allowAI: true, runtime: appState.runtime)
+        return raw == .hide ? .replace : raw
+    }
+
     private var headerCard: some View {
         HStack(alignment: .top, spacing: 10) {
-            MacAsyncImageView(urlString: coverURL, maxPixelSize: 280, contentMode: .fill)
-                .frame(width: 66, height: 96)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(theme.dividerColor, lineWidth: 0.75)
-                )
+            Group {
+                if coverFilterDecision == .replace {
+                    Color.clear
+                } else {
+                    MacAsyncImageView(urlString: coverURL, maxPixelSize: 280, contentMode: .fill)
+                }
+            }
+            .frame(width: 66, height: 96)
+            .clipped()
+            .macContentFilterOverlay(decision: coverFilterDecision, seed: novel.id)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(theme.dividerColor, lineWidth: 0.75)
+            )
 
             VStack(alignment: .leading, spacing: 4) {
                 if let translatedTitle, !translatedTitle.isEmpty, translatedTitle != novel.title {
@@ -501,11 +517,16 @@ struct MacNovelInspectorView: View {
     }
 
     private var statsGrid: some View {
-        let chars = NovelTextMetadataHelper.formattedCount(novel.textLength)
         let mins = NovelTextMetadataHelper.estimatedReadMinutes(textLength: novel.textLength)
         return HStack(spacing: 12) {
-            Label("\(chars) 字", systemImage: "doc.text")
-            Label("\(mins) 分钟", systemImage: "clock")
+            Label(
+                String(format: appState.l10n("novel_word_count_format", fallback: "%d 字"), novel.textLength),
+                systemImage: "doc.text"
+            )
+            Label(
+                String(format: appState.l10n("novel_read_minutes_format", fallback: "%d 分钟"), mins),
+                systemImage: "clock"
+            )
             Label("\(novel.totalBookmarks)", systemImage: "heart")
             Spacer(minLength: 0)
         }

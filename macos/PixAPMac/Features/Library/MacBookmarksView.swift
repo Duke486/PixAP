@@ -39,48 +39,29 @@ struct MacBookmarksView: View {
 
     // Illust / Manga Bookmarks
     @State private var illustVisibility: MacBookmarkVisibility = .publicOnly
-    @State private var illusts: [PixivIllust] = []
-    @State private var illustNextURL: String?
-    @State private var isLoadingIllust = false
-    @State private var isLoadingMoreIllust = false
-    @State private var illustError: String?
-    @State private var illustLoaded = false
-    @State private var illustGen: UInt64 = 0
-    @State private var illustTask: Task<Void, Never>?
-    @State private var illustIndexedTags: [IndexedBookmarkTag] = []
-    @State private var illustWorkTagSets: [Int: Set<String>] = [:]
-    @State private var illustIncludedTags: Set<String> = []
-    @State private var illustExcludedTags: Set<String> = []
-    @State private var illustMatchAll = false
-    @State private var showIllustTagPopover = false
+    @State private var illusts: [PixivIllust] = []; @State private var illustNextURL: String?
+    @State private var isLoadingIllust = false; @State private var isLoadingMoreIllust = false
+    @State private var illustError: String?; @State private var illustLoaded = false
+    @State private var illustGen: UInt64 = 0; @State private var illustTask: Task<Void, Never>?
+    @State private var illustIndexedTags: [IndexedBookmarkTag] = []; @State private var illustWorkTagSets: [Int: Set<String>] = [:]
+    @State private var illustIncludedTags: Set<String> = []; @State private var illustExcludedTags: Set<String> = []
+    @State private var illustMatchAll = false; @State private var showIllustTagPopover = false
 
     // Novel Bookmarks & Markers
     @State private var novelSubTab: MacNovelBookmarkSubTab = .favorites
     @State private var novelVisibility: MacBookmarkVisibility = .publicOnly
-    @State private var novels: [PixivNovel] = []
-    @State private var novelNextURL: String?
-    @State private var isLoadingNovel = false
-    @State private var isLoadingMoreNovel = false
-    @State private var novelError: String?
-    @State private var novelLoaded = false
-    @State private var novelGen: UInt64 = 0
-    @State private var novelTask: Task<Void, Never>?
-    @State private var novelIndexedTags: [IndexedBookmarkTag] = []
-    @State private var novelWorkTagSets: [Int: Set<String>] = [:]
-    @State private var novelIncludedTags: Set<String> = []
-    @State private var novelExcludedTags: Set<String> = []
-    @State private var novelMatchAll = false
-    @State private var showNovelTagPopover = false
+    @State private var novels: [PixivNovel] = []; @State private var novelNextURL: String?
+    @State private var isLoadingNovel = false; @State private var isLoadingMoreNovel = false
+    @State private var novelError: String?; @State private var novelLoaded = false
+    @State private var novelGen: UInt64 = 0; @State private var novelTask: Task<Void, Never>?
+    @State private var novelIndexedTags: [IndexedBookmarkTag] = []; @State private var novelWorkTagSets: [Int: Set<String>] = [:]
+    @State private var novelIncludedTags: Set<String> = []; @State private var novelExcludedTags: Set<String> = []
+    @State private var novelMatchAll = false; @State private var showNovelTagPopover = false
 
-    @State private var markedNovels: [PixivMarkedNovel] = []
-    @State private var localBookmarksByNovelId: [Int: [NovelLocalBookmark]] = [:]
-    @State private var markersNextURL: String?
-    @State private var isLoadingMarkers = false
-    @State private var isLoadingMoreMarkers = false
-    @State private var markersError: String?
-    @State private var markersLoaded = false
-    @State private var markersGen: UInt64 = 0
-    @State private var markersTask: Task<Void, Never>?
+    @State private var markedNovels: [PixivMarkedNovel] = []; @State private var localBookmarksByNovelId: [Int: [NovelLocalBookmark]] = [:]
+    @State private var markersNextURL: String?; @State private var isLoadingMarkers = false; @State private var isLoadingMoreMarkers = false
+    @State private var markersError: String?; @State private var markersLoaded = false
+    @State private var markersGen: UInt64 = 0; @State private var markersTask: Task<Void, Never>?
 
     private var lang: AppLanguage { _ = appState.settingsRevision; return appState.language }
     private var tagFilterEnabled: Bool { _ = appState.settingsRevision; return appState.runtime.settings.bookmarkTagFilterEnabled }
@@ -209,9 +190,11 @@ struct MacBookmarksView: View {
                 }
             }
             if tagFilterEnabled && (!illustIncludedTags.isEmpty || !illustExcludedTags.isEmpty) {
-                activeTagSummaryStrip(included: illustIncludedTags, excluded: illustExcludedTags, allTags: illustIndexedTags) {
-                    illustIncludedTags.removeAll(); illustExcludedTags.removeAll()
-                }
+                activeTagSummaryStrip(
+                    included: $illustIncludedTags,
+                    excluded: $illustExcludedTags,
+                    allTags: illustIndexedTags
+                )
             }
         }
         .padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 8)
@@ -265,9 +248,11 @@ struct MacBookmarksView: View {
                 }
             }
             if novelSubTab == .favorites && tagFilterEnabled && (!novelIncludedTags.isEmpty || !novelExcludedTags.isEmpty) {
-                activeTagSummaryStrip(included: novelIncludedTags, excluded: novelExcludedTags, allTags: novelIndexedTags) {
-                    novelIncludedTags.removeAll(); novelExcludedTags.removeAll()
-                }
+                activeTagSummaryStrip(
+                    included: $novelIncludedTags,
+                    excluded: $novelExcludedTags,
+                    allTags: novelIndexedTags
+                )
             }
         }
         .padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 8)
@@ -389,26 +374,39 @@ struct MacBookmarksView: View {
     }
 
     private func activeTagSummaryStrip(
-        included: Set<String>,
-        excluded: Set<String>,
-        allTags: [IndexedBookmarkTag],
-        onClear: @escaping () -> Void
+        included: Binding<Set<String>>,
+        excluded: Binding<Set<String>>,
+        allTags: [IndexedBookmarkTag]
     ) -> some View {
         let displayByJP = Dictionary(uniqueKeysWithValues: allTags.map { ($0.jp, ($0.translated?.isEmpty == false ? $0.translated! : $0.jp)) })
-        return ScrollView(.horizontal, showsIndicators: false) {
+        return MacHorizontalScrollView(stepWidth: 260, showsIndicators: false) {
             HStack(spacing: 6) {
-                ForEach(included.sorted(), id: \.self) { jp in
-                    Label(displayByJP[jp] ?? jp, systemImage: "checkmark")
-                        .font(.caption.weight(.medium)).foregroundStyle(Color.accentColor)
+                ForEach(included.wrappedValue.sorted(), id: \.self) { jp in
+                    Button { included.wrappedValue.remove(jp) } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "checkmark").font(.caption2.weight(.bold))
+                            Text(displayByJP[jp] ?? jp).font(.caption.weight(.medium))
+                            Image(systemName: "xmark.circle.fill").font(.caption2).opacity(0.75)
+                        }
+                        .foregroundStyle(Color.accentColor)
                         .padding(.horizontal, 9).padding(.vertical, 4).background(Color.accentColor.opacity(0.14), in: Capsule())
+                    }.buttonStyle(.plain)
                 }
-                ForEach(excluded.sorted(), id: \.self) { jp in
-                    Label(displayByJP[jp] ?? jp, systemImage: "xmark")
-                        .font(.caption.weight(.medium)).foregroundStyle(Color.red)
+                ForEach(excluded.wrappedValue.sorted(), id: \.self) { jp in
+                    Button { excluded.wrappedValue.remove(jp) } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "minus.circle").font(.caption2.weight(.bold))
+                            Text(displayByJP[jp] ?? jp).font(.caption.weight(.medium))
+                            Image(systemName: "xmark.circle.fill").font(.caption2).opacity(0.75)
+                        }
+                        .foregroundStyle(Color.red)
                         .padding(.horizontal, 9).padding(.vertical, 4).background(Color.red.opacity(0.14), in: Capsule())
+                    }.buttonStyle(.plain)
                 }
-                Button(l10n("clear", fallback: "清空"), action: onClear)
-                    .font(.caption.weight(.medium)).foregroundStyle(.red).buttonStyle(.plain).padding(.leading, 4)
+                Button(l10n("clear", fallback: "清空")) {
+                    included.wrappedValue.removeAll(); excluded.wrappedValue.removeAll()
+                }
+                .font(.caption.weight(.medium)).foregroundStyle(.red).buttonStyle(.plain).padding(.leading, 4)
             }
         }
     }
@@ -538,15 +536,16 @@ struct MacBookmarksView: View {
             do {
                 let resp = try await rt.api.getUserBookmarkNovels(userId: uid, restrict: restrict, nextURL: cursor, expectedScope: expected)
                 guard !Task.isCancelled else { return }
+                let filtered = MacHomeNovelFilter.filterNovels(resp.novels, allowAI: true, runtime: rt)
                 indexWorkTagsSilently(
-                    resp.novels.map { ($0.id, $0.tags) }, mediaType: .novel, runtime: rt, expectedScope: expected
+                    filtered.map { ($0.id, $0.tags) }, mediaType: .novel, runtime: rt, expectedScope: expected
                 )
                 await MainActor.run {
                     guard novelGen == gen, rt.auth.activeScopeSnapshot.matchesActiveSession(expected) else { return }
                     isLoadingNovel = false; isLoadingMoreNovel = false; novelLoaded = true
                     novelNextURL = (resp.nextUrl?.isEmpty == false) ? resp.nextUrl : nil
-                    if reset { novels = resp.novels }
-                    else { let seen = Set(novels.map(\.id)); novels.append(contentsOf: resp.novels.filter { !seen.contains($0.id) }) }
+                    if reset { novels = filtered }
+                    else { let seen = Set(novels.map(\.id)); novels.append(contentsOf: filtered.filter { !seen.contains($0.id) }) }
                     refreshTagIndexSnapshot(mediaType: .novel)
                 }
             } catch {

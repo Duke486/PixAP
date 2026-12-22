@@ -66,12 +66,9 @@ struct MacNovelDetailView: View {
     }
 
     private var coverFilterDecision: ContentFilterDecision {
-        guard let novel, novel.isR18 else { return .show }
-        switch appState.runtime.settings.r18FilterRule {
-        case .hide, .replace: return .replace
-        case .mask: return .mask
-        case .show: return .show
-        }
+        guard let novel else { return .show }
+        let raw = MacHomeNovelFilter.contentFilterDecision(for: novel, allowAI: true, runtime: appState.runtime)
+        return raw == .hide ? .replace : raw
     }
 
     var body: some View {
@@ -155,17 +152,14 @@ struct MacNovelDetailView: View {
             ZStack(alignment: .topTrailing) {
                 Group {
                     if coverFilterDecision == .replace {
-                        Rectangle().fill(colorScheme == .dark ? Color(white: 0.13) : Color(white: 0.90))
-                            .overlay { Image(systemName: "sparkles").font(.system(size: 28, weight: .medium)).foregroundStyle(.secondary) }
+                        Color.clear
                     } else {
-                        MacAsyncImageView(urlString: coverURL, maxPixelSize: 520, contentMode: .fill).frame(width: 172, height: 242)
-                        if coverFilterDecision == .mask {
-                            Rectangle().fill(.ultraThinMaterial).environment(\.colorScheme, .dark)
-                                .overlay { Image(systemName: "sparkles").font(.system(size: 28, weight: .medium)).foregroundStyle(.white.opacity(0.9)) }
-                        }
+                        MacAsyncImageView(urlString: coverURL, maxPixelSize: 520, contentMode: .fill)
                     }
                 }
                 .frame(width: 172, height: 242)
+                .clipped()
+                .macContentFilterOverlay(decision: coverFilterDecision, seed: novel.id)
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.16 : 0.35), lineWidth: 0.75))
                 .shadow(color: .black.opacity(colorScheme == .dark ? 0.55 : 0.20), radius: 18, y: 8)

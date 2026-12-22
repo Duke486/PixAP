@@ -6,38 +6,30 @@ import SwiftUI
 
 // MARK: - Public Contracts
 
-struct MacTranslatedBubbleBox: Identifiable, Equatable, Sendable {
-    let id: String
-    let normalizedRect: CGRect
-    let translatedText: String
-    let originalText: String?
-
-    init(id: String, normalizedRect: CGRect, translatedText: String, originalText: String? = nil) {
-        self.id = id; self.normalizedRect = normalizedRect
-        self.translatedText = translatedText; self.originalText = originalText
-    }
-}
-
 enum MacZoomCommand: Equatable, Sendable { case zoomIn, zoomOut, reset }
 enum MacCanvasContextAction: Sendable { case saveCurrentOriginal, copyCurrentOriginal, reverseImageSearch }
 
 // MARK: - SwiftUI Entrypoint
 
 /// Pure native AppKit-backed zoomable artwork canvas for macOS 26.0+.
-/// Supports trackpad pinch-to-zoom, `⌘+Scroll` zoom, drag-to-pan, animated 3-step double-click zoom,
-/// on-demand full-resolution original decode when zoomed (`> 1.08x`), native right-click `NSMenu`,
-/// and zoom-locked comic/image translation bubble overlays.
+/// Supports trackpad pinch-to-zoom, `⌘/⌃+Scroll` cursor-anchored zoom, scroll-wheel page flipping,
+/// drag-to-pan, animated 3-step double-click zoom, live zoom scale reporting, on-demand full-resolution
+/// original decode when zoomed (`> 1.08x`), native right-click `NSMenu`, and CoreText comic translation overlays.
 struct MacZoomableImageCanvas: View {
     @EnvironmentObject private var appState: MacAppState
 
     let displayURL: String
     let originalURL: String?
     @Binding var zoomCommand: MacZoomCommand?
-    let translationBoxes: [MacTranslatedBubbleBox]
+    let renderedBlocks: [MacComicRenderedBlock]
+    let targetLanguage: AppLanguagePolicy
     let showTranslationOverlay: Bool
+    let isMangaRTL: Bool
     let onLoadedCGImage: ((CGImage) -> Void)?
     let onContextAction: ((MacCanvasContextAction) -> Void)?
     let onSingleClick: (() -> Void)?
+    let onScrollWheelPageTurn: ((Int) -> Void)?
+    let onZoomScaleChanged: ((CGFloat) -> Void)?
 
     @State private var isLoading = true
     @State private var loadFailed = false
@@ -46,48 +38,39 @@ struct MacZoomableImageCanvas: View {
 
     init(
         displayURL: String, originalURL: String?, zoomCommand: Binding<MacZoomCommand?>,
-        translationBoxes: [MacTranslatedBubbleBox], showTranslationOverlay: Bool,
-        onLoadedCGImage: ((CGImage) -> Void)? = nil,
-        onContextAction: ((MacCanvasContextAction) -> Void)? = nil,
-        onSingleClick: (() -> Void)? = nil
+        renderedBlocks: [MacComicRenderedBlock], targetLanguage: AppLanguagePolicy, showTranslationOverlay: Bool,
+        isMangaRTL: Bool = false, onLoadedCGImage: ((CGImage) -> Void)? = nil,
+        onContextAction: ((MacCanvasContextAction) -> Void)? = nil, onSingleClick: (() -> Void)? = nil,
+        onScrollWheelPageTurn: ((Int) -> Void)? = nil, onZoomScaleChanged: ((CGFloat) -> Void)? = nil
     ) {
         self.displayURL = displayURL; self.originalURL = originalURL; self._zoomCommand = zoomCommand
-        self.translationBoxes = translationBoxes; self.showTranslationOverlay = showTranslationOverlay
-        self.onLoadedCGImage = onLoadedCGImage; self.onContextAction = onContextAction; self.onSingleClick = onSingleClick
+        self.renderedBlocks = renderedBlocks; self.targetLanguage = targetLanguage
+        self.showTranslationOverlay = showTranslationOverlay; self.isMangaRTL = isMangaRTL
+        self.onLoadedCGImage = onLoadedCGImage; self.onContextAction = onContextAction
+        self.onSingleClick = onSingleClick; self.onScrollWheelPageTurn = onScrollWheelPageTurn
+        self.onZoomScaleChanged = onZoomScaleChanged
     }
 
     var body: some View {
         ZStack {
             MacZoomCanvasRepresentable(
-                displayURL: displayURL,
-                originalURL: originalURL,
-                retryNonce: retryNonce,
-                language: appState.language,
-                runtime: appState.runtime,
-                zoomCommand: $zoomCommand,
-                translationBoxes: translationBoxes,
-                showTranslationOverlay: showTranslationOverlay,
-                onLoadedCGImage: onLoadedCGImage,
-                onContextAction: onContextAction,
-                onSingleClick: onSingleClick,
-                onStateChange: { loading, failed, promoting in
-                    isLoading = loading
-                    loadFailed = failed
-                    isPromotingOriginal = promoting
-                }
+                displayURL: displayURL, originalURL: originalURL, retryNonce: retryNonce,
+                language: appState.language, runtime: appState.runtime, zoomCommand: $zoomCommand,
+                renderedBlocks: renderedBlocks, targetLanguage: targetLanguage,
+                showTranslationOverlay: showTranslationOverlay, isMangaRTL: isMangaRTL,
+                onLoadedCGImage: onLoadedCGImage, onContextAction: onContextAction,
+                onSingleClick: onSingleClick, onScrollWheelPageTurn: onScrollWheelPageTurn,
+                onZoomScaleChanged: onZoomScaleChanged,
+                onStateChange: { isLoading = $0; loadFailed = $1; isPromotingOriginal = $2 }
             )
 
             if isLoading {
-                ProgressView()
-                    .padding(14)
-                    .background(.ultraThinMaterial, in: Circle())
-                    .allowsHitTesting(false)
+                ProgressView().padding(14).background(.ultraThinMaterial, in: Circle()).allowsHitTesting(false)
             } else if loadFailed {
                 VStack(spacing: 10) {
                     Image(systemName: "photo.badge.exclamationmark").font(.system(size: 28)).foregroundStyle(.secondary)
                     Text(appState.l10n("image_load_failed", fallback: "图片加载失败")).font(.callout).foregroundStyle(.secondary)
-                    Button(appState.l10n("retry", fallback: "重试")) { retryNonce &+= 1 }
-                        .buttonStyle(.bordered).controlSize(.small)
+                    Button(appState.l10n("retry", fallback: "重试")) { retryNonce &+= 1 }.buttonStyle(.bordered).controlSize(.small)
                 }
                 .padding(20)
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -104,8 +87,7 @@ struct MacZoomableImageCanvas: View {
                                 .font(.caption2.weight(.medium)).foregroundStyle(.secondary)
                         }
                         .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .padding(14)
+                        .background(.ultraThinMaterial, in: Capsule()).padding(14)
                     }
                 }
                 .allowsHitTesting(false)
@@ -124,11 +106,15 @@ private struct MacZoomCanvasRepresentable: NSViewRepresentable {
     let language: AppLanguage
     let runtime: PixAPRuntime
     @Binding var zoomCommand: MacZoomCommand?
-    let translationBoxes: [MacTranslatedBubbleBox]
+    let renderedBlocks: [MacComicRenderedBlock]
+    let targetLanguage: AppLanguagePolicy
     let showTranslationOverlay: Bool
+    let isMangaRTL: Bool
     let onLoadedCGImage: ((CGImage) -> Void)?
     let onContextAction: ((MacCanvasContextAction) -> Void)?
     let onSingleClick: (() -> Void)?
+    let onScrollWheelPageTurn: ((Int) -> Void)?
+    let onZoomScaleChanged: ((CGFloat) -> Void)?
     let onStateChange: (Bool, Bool, Bool) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -154,10 +140,14 @@ private struct MacZoomCanvasRepresentable: NSViewRepresentable {
         coordinator.onLoadedCGImage = onLoadedCGImage
         coordinator.onContextAction = onContextAction
         coordinator.onSingleClick = onSingleClick
+        coordinator.onScrollWheelPageTurn = onScrollWheelPageTurn
+        coordinator.onZoomScaleChanged = onZoomScaleChanged
         coordinator.onStateChange = onStateChange
         scrollView.currentLanguage = language
+        scrollView.isMangaRTL = isMangaRTL
+        scrollView.onScrollWheelPageTurn = onScrollWheelPageTurn
         coordinator.updateSourceIfNeeded(displayURL: displayURL, originalURL: originalURL, retryNonce: retryNonce, runtime: runtime)
-        scrollView.updateTranslationBoxes(translationBoxes, visible: showTranslationOverlay)
+        scrollView.updateRenderedBlocks(renderedBlocks, targetLanguage: targetLanguage, visible: showTranslationOverlay)
     }
 
     @MainActor
@@ -171,19 +161,16 @@ private struct MacZoomCanvasRepresentable: NSViewRepresentable {
         var onLoadedCGImage: ((CGImage) -> Void)?
         var onContextAction: ((MacCanvasContextAction) -> Void)?
         var onSingleClick: (() -> Void)?
+        var onScrollWheelPageTurn: ((Int) -> Void)?
+        var onZoomScaleChanged: ((CGFloat) -> Void)?
         var onStateChange: ((Bool, Bool, Bool) -> Void)?
 
-        private var activeSourceKey = ""
-        private var currentDisplayURL = ""
-        private var currentOriginalURL: String?
+        private var activeSourceKey = "", currentDisplayURL = "", currentOriginalURL: String?
         private var currentRuntime: PixAPRuntime?
         private var loadGeneration: UInt64 = 0
-        private var displayLoadTask: Task<Void, Never>?
-        private var originalPromotionTask: Task<Void, Never>?
-        private var isOriginalPromoted = false
-        private var displayWasDownsampled = false
-        private var isLoadingDisplay = true
-        private var didFailDisplay = false
+        private var displayLoadTask: Task<Void, Never>?, originalPromotionTask: Task<Void, Never>?
+        private var isOriginalPromoted = false, displayWasDownsampled = false, isLoadingDisplay = true, didFailDisplay = false
+        private var lastReportedZoomScale: CGFloat = 1.0
 
         func attach(scrollView: MacZoomCanvasScrollView) {
             self.scrollView = scrollView
@@ -210,27 +197,32 @@ private struct MacZoomCanvasRepresentable: NSViewRepresentable {
 
         private func emitState() { onStateChange?(isLoadingDisplay, didFailDisplay, originalPromotionTask != nil) }
 
+        private func reportZoomScaleIfChanged(_ scale: CGFloat) {
+            let clamped = max(1.0, scale)
+            if abs(clamped - lastReportedZoomScale) >= 0.004 || (clamped <= 1.001 && lastReportedZoomScale > 1.001) {
+                lastReportedZoomScale = clamped <= 1.001 ? 1.0 : clamped
+                onZoomScaleChanged?(lastReportedZoomScale)
+            }
+        }
+
         private func startDisplayLoad() {
             loadGeneration &+= 1
             let expectedGen = loadGeneration
             displayLoadTask?.cancel(); displayLoadTask = nil
             originalPromotionTask?.cancel(); originalPromotionTask = nil
             isOriginalPromoted = false; displayWasDownsampled = false; didFailDisplay = false; isLoadingDisplay = true
-            scrollView?.resetZoomImmediately()
+            scrollView?.resetZoomImmediately(); reportZoomScaleIfChanged(1.0)
 
             guard !currentDisplayURL.isEmpty, let runtime = currentRuntime else {
                 isLoadingDisplay = false; didFailDisplay = true
-                scrollView?.setCGImage(nil, resetZoom: true)
-                emitState(); return
+                scrollView?.setCGImage(nil, resetZoom: true); emitState(); return
             }
 
             let preview = MacImageLoaderCache.shared.cachedImage(for: currentDisplayURL, maxPixelSize: 720, isDemoMode: runtime.isDemoMode)?
                 .cgImage(forProposedRect: nil, context: nil, hints: nil)
-            scrollView?.setCGImage(preview, resetZoom: true)
-            emitState()
+            scrollView?.setCGImage(preview, resetZoom: true); emitState()
 
-            let targetURL = currentDisplayURL
-            let pipeline = runtime.imagePipeline
+            let targetURL = currentDisplayURL, pipeline = runtime.imagePipeline
             displayLoadTask = Task { @MainActor [weak self] in
                 guard let self else { return }
                 do {
@@ -238,18 +230,11 @@ private struct MacZoomCanvasRepresentable: NSViewRepresentable {
                     guard !Task.isCancelled, self.loadGeneration == expectedGen else { return }
                     let decoded = await Self.decodeOffMain(data: data, maxPixelSize: Self.displayMaxPixelSize)
                     guard !Task.isCancelled, self.loadGeneration == expectedGen else { return }
-                    guard let decoded else {
-                        self.isLoadingDisplay = false; self.didFailDisplay = true; self.emitState(); return
-                    }
-                    self.displayWasDownsampled = decoded.wasDownsampled
-                    self.isLoadingDisplay = false
-                    self.didFailDisplay = false
+                    guard let decoded else { self.isLoadingDisplay = false; self.didFailDisplay = true; self.emitState(); return }
+                    self.displayWasDownsampled = decoded.wasDownsampled; self.isLoadingDisplay = false; self.didFailDisplay = false
                     self.scrollView?.setCGImage(decoded.cgImage, resetZoom: false)
-                    self.onLoadedCGImage?(decoded.cgImage)
-                    self.emitState()
-                    if (self.scrollView?.magnification ?? 1.0) > Self.promotionThreshold {
-                        self.triggerOriginalPromotionIfNeeded()
-                    }
+                    self.onLoadedCGImage?(decoded.cgImage); self.emitState()
+                    if (self.scrollView?.magnification ?? 1.0) > Self.promotionThreshold { self.triggerOriginalPromotionIfNeeded() }
                 } catch {
                     guard !Task.isCancelled, self.loadGeneration == expectedGen else { return }
                     self.isLoadingDisplay = false; self.didFailDisplay = true; self.emitState()
@@ -258,40 +243,31 @@ private struct MacZoomCanvasRepresentable: NSViewRepresentable {
         }
 
         private func handleMagnificationChanged(_ mag: CGFloat) {
-            if mag > Self.promotionThreshold {
-                triggerOriginalPromotionIfNeeded()
-            } else if mag <= Self.cancelThreshold, originalPromotionTask != nil {
+            reportZoomScaleIfChanged(mag)
+            if mag > Self.promotionThreshold { triggerOriginalPromotionIfNeeded() }
+            else if mag <= Self.cancelThreshold, originalPromotionTask != nil {
                 originalPromotionTask?.cancel(); originalPromotionTask = nil; emitState()
             }
         }
 
         private func triggerOriginalPromotionIfNeeded() {
-            guard !isLoadingDisplay, !didFailDisplay, !isOriginalPromoted, originalPromotionTask == nil,
-                  let runtime = currentRuntime else { return }
+            guard !isLoadingDisplay, !didFailDisplay, !isOriginalPromoted, originalPromotionTask == nil, let runtime = currentRuntime else { return }
             let candidateURL: String
-            if let orig = currentOriginalURL, !orig.isEmpty, orig != currentDisplayURL {
-                candidateURL = orig
-            } else if displayWasDownsampled {
-                candidateURL = currentDisplayURL
-            } else {
-                isOriginalPromoted = true; return
-            }
+            if let orig = currentOriginalURL, !orig.isEmpty, orig != currentDisplayURL { candidateURL = orig }
+            else if displayWasDownsampled { candidateURL = currentDisplayURL }
+            else { isOriginalPromoted = true; return }
 
-            let expectedGen = loadGeneration
-            let pipeline = runtime.imagePipeline
+            let expectedGen = loadGeneration, pipeline = runtime.imagePipeline
             originalPromotionTask = Task { @MainActor [weak self] in
                 guard let self else { return }
                 defer { if self.loadGeneration == expectedGen { self.originalPromotionTask = nil; self.emitState() } }
                 do {
                     let data = try await pipeline.fetchImageData(for: candidateURL)
-                    guard !Task.isCancelled, self.loadGeneration == expectedGen,
-                          (self.scrollView?.magnification ?? 1.0) > Self.promotionThreshold else { return }
+                    guard !Task.isCancelled, self.loadGeneration == expectedGen, (self.scrollView?.magnification ?? 1.0) > Self.promotionThreshold else { return }
                     let decoded = await Self.decodeOffMain(data: data, maxPixelSize: nil)
                     guard !Task.isCancelled, self.loadGeneration == expectedGen,
-                          (self.scrollView?.magnification ?? 1.0) > Self.promotionThreshold,
-                          let cgImage = decoded?.cgImage else { return }
-                    self.isOriginalPromoted = true
-                    self.scrollView?.swapPromotedCGImage(cgImage)
+                          (self.scrollView?.magnification ?? 1.0) > Self.promotionThreshold, let cgImage = decoded?.cgImage else { return }
+                    self.isOriginalPromoted = true; self.scrollView?.swapPromotedCGImage(cgImage)
                 } catch {}
             }
             emitState()
@@ -302,30 +278,20 @@ private struct MacZoomCanvasRepresentable: NSViewRepresentable {
         private nonisolated static func decodeOffMain(data: Data, maxPixelSize: Int?) async -> DecodedBitmap? {
             let detached = Task.detached(priority: .userInitiated) { () -> DecodedBitmap? in
                 guard !Task.isCancelled, !data.isEmpty,
-                      let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else {
-                    return nil
-                }
+                      let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
                 let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
-                let rawMax = max(
-                    (props?[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0,
-                    (props?[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
-                )
+                let rawMax = max((props?[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0, (props?[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0)
                 let limit = maxPixelSize.map { rawMax > 0 ? min(rawMax, $0) : $0 } ?? (rawMax > 0 ? rawMax : nil)
                 if let limit {
                     let opts: [CFString: Any] = [
-                        kCGImageSourceCreateThumbnailFromImageAlways: true,
-                        kCGImageSourceCreateThumbnailWithTransform: true,
-                        kCGImageSourceShouldCacheImmediately: true,
-                        kCGImageSourceThumbnailMaxPixelSize: max(64, limit),
+                        kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                        kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: max(64, limit),
                     ]
                     if !Task.isCancelled, let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, opts as CFDictionary) {
                         return DecodedBitmap(cgImage: cg, wasDownsampled: maxPixelSize.map { rawMax > $0 } ?? false)
                     }
                 }
-                guard !Task.isCancelled,
-                      let full = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else {
-                    return nil
-                }
+                guard !Task.isCancelled, let full = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else { return nil }
                 return DecodedBitmap(cgImage: full, wasDownsampled: false)
             }
             return await withTaskCancellationHandler { await detached.value } onCancel: { detached.cancel() }
@@ -333,7 +299,7 @@ private struct MacZoomCanvasRepresentable: NSViewRepresentable {
     }
 }
 
-// MARK: - Centering ClipView, Document Surface & Translation Bubbles
+// MARK: - Centering ClipView & Document Surface with CoreText Comic Bubbles
 
 private final class MacCenteringClipView: NSClipView {
     override func constrainBoundsRect(_ proposedBounds: NSRect) -> NSRect {
@@ -347,8 +313,11 @@ private final class MacCenteringClipView: NSClipView {
 
 private final class MacCanvasDocumentView: NSView {
     private let imageLayer = CALayer()
-    private var bubbleViews: [MacTranslationBubbleView] = []
-    private var currentBoxes: [MacTranslatedBubbleBox] = []
+    private var bubbleViews: [MacComicTypesetBubbleView] = []
+    private var currentBlocks: [MacComicRenderedBlock] = []
+    private var currentTargetLanguage: AppLanguagePolicy = .zhCN
+    private var currentMagnification: CGFloat = 1.0
+    private var lastLaidOutSize: NSSize = .zero
     override var isFlipped: Bool { true }
 
     override init(frame frameRect: NSRect) {
@@ -364,7 +333,7 @@ private final class MacCanvasDocumentView: NSView {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         imageLayer.contentsScale = window?.backingScaleFactor ?? 2.0; imageLayer.frame = bounds
         CATransaction.commit()
-        layoutBubbleViews()
+        if abs(bounds.width - lastLaidOutSize.width) > 0.5 || abs(bounds.height - lastLaidOutSize.height) > 0.5 { layoutBubbleViews() }
     }
 
     func setCGImage(_ cgImage: CGImage?) {
@@ -373,75 +342,32 @@ private final class MacCanvasDocumentView: NSView {
         CATransaction.commit()
     }
 
-    func updateTranslationBoxes(_ boxes: [MacTranslatedBubbleBox], visible: Bool) {
-        if currentBoxes != boxes {
-            currentBoxes = boxes
+    func updateRenderedBlocks(_ blocks: [MacComicRenderedBlock], targetLanguage: AppLanguagePolicy, visible: Bool) {
+        let needsRebuild = currentBlocks != blocks || currentTargetLanguage != targetLanguage
+        if needsRebuild {
+            currentBlocks = blocks; currentTargetLanguage = targetLanguage
             bubbleViews.forEach { $0.removeFromSuperview() }
-            bubbleViews = boxes.map { let v = MacTranslationBubbleView(box: $0); addSubview(v); return v }
+            bubbleViews = blocks.map { let v = MacComicTypesetBubbleView(rendered: $0, targetLanguage: targetLanguage); addSubview(v); return v }
+            lastLaidOutSize = .zero
         }
         bubbleViews.forEach { $0.isHidden = !visible }
-        layoutBubbleViews()
+        if needsRebuild || abs(bounds.width - lastLaidOutSize.width) > 0.5 || abs(bounds.height - lastLaidOutSize.height) > 0.5 { layoutBubbleViews() }
+    }
+
+    func updateBubbleBackingScale(magnification: CGFloat) {
+        currentMagnification = magnification
+        bubbleViews.forEach { $0.updateBackingScale(magnification: magnification) }
     }
 
     private func layoutBubbleViews() {
         guard bounds.width > 1, bounds.height > 1 else { return }
-        for (idx, view) in bubbleViews.enumerated() where currentBoxes.indices.contains(idx) {
-            let n = currentBoxes[idx].normalizedRect
-            let x = max(0, min(1, n.minX)) * bounds.width
-            let y = max(0, min(1, n.minY)) * bounds.height
-            let w = max(0.04, min(1 - max(0, n.minX), n.width)) * bounds.width
-            let h = max(0.03, min(1 - max(0, n.minY), n.height)) * bounds.height
-            let frame = NSRect(x: x, y: y, width: max(36, w), height: max(22, h)).intersection(bounds)
-            view.frame = frame
-            view.updateTypography(for: frame.size)
+        lastLaidOutSize = bounds.size
+        for (idx, view) in bubbleViews.enumerated() where currentBlocks.indices.contains(idx) {
+            let n = currentBlocks[idx].block.normalizedRect
+            let rawRect = CGRect(x: n.minX * bounds.width, y: n.minY * bounds.height, width: n.width * bounds.width, height: n.height * bounds.height)
+            view.configureForLayout(rawRect: rawRect, canvasBounds: bounds)
+            view.updateBackingScale(magnification: currentMagnification)
         }
-    }
-}
-
-private final class MacTranslationBubbleView: NSView {
-    private let box: MacTranslatedBubbleBox
-    private let textField = NSTextField(wrappingLabelWithString: "")
-
-    init(box: MacTranslatedBubbleBox) {
-        self.box = box
-        super.init(frame: .zero)
-        wantsLayer = true
-        layer?.cornerRadius = 8; layer?.masksToBounds = true; layer?.borderWidth = 0.75
-        textField.alignment = .center; textField.maximumNumberOfLines = 0
-        textField.lineBreakMode = .byWordWrapping; textField.isSelectable = false
-        textField.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(textField)
-        NSLayoutConstraint.activate([
-            textField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 5),
-            textField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -5),
-            textField.centerYAnchor.constraint(equalTo: centerYAnchor),
-            textField.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 3),
-            textField.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -3),
-        ])
-        if let orig = box.originalText?.trimmingCharacters(in: .whitespacesAndNewlines), !orig.isEmpty { toolTip = orig }
-        applyAppearanceStyling()
-    }
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); applyAppearanceStyling() }
-
-    private func applyAppearanceStyling() {
-        let isLight = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) != .darkAqua
-        layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.92).cgColor
-        layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.55).cgColor
-        let attributed = NSMutableAttributedString()
-        for segment in ComicColorMarkupParser.parse(box.translatedText).segments {
-            let color: NSColor = segment.color.map {
-                let rgb = $0.resolvedRGB(onLightBackground: isLight)
-                return NSColor(srgbRed: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1.0)
-            } ?? .labelColor
-            attributed.append(NSAttributedString(string: segment.text, attributes: [.foregroundColor: color]))
-        }
-        textField.attributedStringValue = attributed
-    }
-
-    func updateTypography(for size: NSSize) {
-        let estimated = sqrt(max(32, (size.width * size.height) / CGFloat(max(1, textField.stringValue.count)))) * 0.62
-        textField.font = NSFont.systemFont(ofSize: min(max(9.5, estimated), min(20, max(10, size.height * 0.42))), weight: .semibold)
     }
 }
 
@@ -451,14 +377,16 @@ private final class MacZoomCanvasScrollView: NSScrollView {
     private enum ContextMenuTag: Int { case saveOriginal = 1, copyOriginal, reverseSearch }
 
     private let canvasDocumentView = MacCanvasDocumentView(frame: .zero)
-    private var imagePixelSize: NSSize = .zero
-    private var lastViewportSize: NSSize = .zero
+    private var imagePixelSize: NSSize = .zero, lastViewportSize: NSSize = .zero
+    private var wheelPageAccumulator: CGFloat = 0, lastWheelPageTurnAt: CFTimeInterval = 0, wheelTurnedInCurrentGesture = false
     nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
 
     var currentLanguage: AppLanguage = .zhCN
+    var isMangaRTL: Bool = false
     var onMagnificationChanged: ((CGFloat) -> Void)?
     var onContextAction: ((MacCanvasContextAction) -> Void)?
     var onSingleClick: (() -> Void)?
+    var onScrollWheelPageTurn: ((Int) -> Void)?
     nonisolated(unsafe) private var pendingSingleClickWorkItem: DispatchWorkItem?
 
     override init(frame frameRect: NSRect) {
@@ -466,16 +394,12 @@ private final class MacZoomCanvasScrollView: NSScrollView {
         let clip = MacCenteringClipView(); clip.drawsBackground = false; clip.postsBoundsChangedNotifications = true
         contentView = clip; documentView = canvasDocumentView
         drawsBackground = false; borderType = .noBorder
-        hasHorizontalScroller = false; hasVerticalScroller = false
-        automaticallyAdjustsContentInsets = false
+        hasHorizontalScroller = false; hasVerticalScroller = false; automaticallyAdjustsContentInsets = false
         allowsMagnification = true; minMagnification = 1.0; maxMagnification = 6.0; magnification = 1.0
         registerObservers()
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    deinit {
-        pendingSingleClickWorkItem?.cancel()
-        observers.forEach { NotificationCenter.default.removeObserver($0) }
-    }
+    deinit { pendingSingleClickWorkItem?.cancel(); observers.forEach { NotificationCenter.default.removeObserver($0) } }
 
     private func cancelPendingSingleClick() { pendingSingleClickWorkItem?.cancel(); pendingSingleClickWorkItem = nil }
 
@@ -489,6 +413,7 @@ private final class MacZoomCanvasScrollView: NSScrollView {
                 guard let self else { return }
                 self.cancelPendingSingleClick()
                 if self.magnification < 1.02 { self.magnification = 1.0 }
+                self.canvasDocumentView.updateBubbleBackingScale(magnification: self.magnification)
                 self.onMagnificationChanged?(self.magnification)
             }
         }
@@ -498,21 +423,30 @@ private final class MacZoomCanvasScrollView: NSScrollView {
     override func layout() {
         super.layout()
         if abs(bounds.width - lastViewportSize.width) > 0.5 || abs(bounds.height - lastViewportSize.height) > 0.5 {
-            lastViewportSize = bounds.size
-            relayoutDocumentToFit(preserveCenterIfZoomed: true)
+            lastViewportSize = bounds.size; relayoutDocumentToFit(preserveCenterIfZoomed: true)
         }
     }
 
     func setCGImage(_ cgImage: CGImage?, resetZoom: Bool) {
         imagePixelSize = cgImage.map { NSSize(width: $0.width, height: $0.height) } ?? .zero
         canvasDocumentView.setCGImage(cgImage)
-        if resetZoom { magnification = 1.0 }
+        if resetZoom {
+            magnification = 1.0; canvasDocumentView.updateBubbleBackingScale(magnification: 1.0); onMagnificationChanged?(1.0)
+        }
         relayoutDocumentToFit(preserveCenterIfZoomed: !resetZoom)
     }
 
     func swapPromotedCGImage(_ cgImage: CGImage) { canvasDocumentView.setCGImage(cgImage) }
-    func resetZoomImmediately() { magnification = 1.0; relayoutDocumentToFit(preserveCenterIfZoomed: false) }
-    func updateTranslationBoxes(_ boxes: [MacTranslatedBubbleBox], visible: Bool) { canvasDocumentView.updateTranslationBoxes(boxes, visible: visible) }
+
+    func resetZoomImmediately() {
+        magnification = 1.0; wheelPageAccumulator = 0; wheelTurnedInCurrentGesture = false
+        canvasDocumentView.updateBubbleBackingScale(magnification: 1.0)
+        relayoutDocumentToFit(preserveCenterIfZoomed: false); onMagnificationChanged?(1.0)
+    }
+
+    func updateRenderedBlocks(_ blocks: [MacComicRenderedBlock], targetLanguage: AppLanguagePolicy, visible: Bool) {
+        canvasDocumentView.updateRenderedBlocks(blocks, targetLanguage: targetLanguage, visible: visible)
+    }
 
     func executeZoomCommand(_ command: MacZoomCommand) {
         let center = NSPoint(x: contentView.bounds.midX, y: contentView.bounds.midY)
@@ -528,11 +462,51 @@ private final class MacZoomCanvasScrollView: NSScrollView {
         cancelPendingSingleClick()
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if flags.contains(.command) || flags.contains(.control) {
+            wheelPageAccumulator = 0; wheelTurnedInCurrentGesture = false
             let delta = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY * 0.008 : event.scrollingDeltaY * 0.08
             guard abs(delta) > 0.0001 else { return }
             let clamped = min(maxMagnification, max(minMagnification, magnification * (1.0 + delta)))
             setMagnification(clamped, centeredAt: canvasDocumentView.convert(event.locationInWindow, from: nil))
-            onMagnificationChanged?(magnification)
+            canvasDocumentView.updateBubbleBackingScale(magnification: magnification); onMagnificationChanged?(magnification)
+            return
+        }
+
+        // Plain scroll wheel / trackpad swipe at 1.0x flips pages when multi-page navigation is bound.
+        if magnification <= 1.04, let onScrollWheelPageTurn {
+            guard event.momentumPhase.isEmpty else { return }
+            let dx = event.scrollingDeltaX, dy = event.scrollingDeltaY
+            let isHorizontal = abs(dx) > abs(dy)
+            let rawDelta = isHorizontal ? dx : dy
+            let directedDelta = (isHorizontal && isMangaRTL) ? -rawDelta : rawDelta
+            let now = CACurrentMediaTime()
+
+            if !event.hasPreciseScrollingDeltas {
+                if abs(directedDelta) >= 0.1, (now - lastWheelPageTurnAt) >= 0.26 {
+                    lastWheelPageTurnAt = now; wheelPageAccumulator = 0
+                    onScrollWheelPageTurn(directedDelta < 0 ? 1 : -1)
+                }
+                return
+            }
+
+            if event.phase == .began {
+                wheelPageAccumulator = 0; wheelTurnedInCurrentGesture = false
+            } else if event.phase == .ended {
+                if !wheelTurnedInCurrentGesture, abs(wheelPageAccumulator) >= 8, (now - lastWheelPageTurnAt) >= 0.26 {
+                    onScrollWheelPageTurn(wheelPageAccumulator < 0 ? 1 : -1); lastWheelPageTurnAt = now
+                }
+                wheelPageAccumulator = 0; wheelTurnedInCurrentGesture = false; return
+            } else if event.phase == .cancelled {
+                wheelPageAccumulator = 0; wheelTurnedInCurrentGesture = false; return
+            }
+
+            guard abs(directedDelta) > 0.05 else { return }
+            if (wheelPageAccumulator > 0 && directedDelta < 0) || (wheelPageAccumulator < 0 && directedDelta > 0) { wheelPageAccumulator = 0 }
+            wheelPageAccumulator += directedDelta
+            if !wheelTurnedInCurrentGesture, abs(wheelPageAccumulator) >= 22, (now - lastWheelPageTurnAt) >= 0.26 {
+                let step = wheelPageAccumulator < 0 ? 1 : -1
+                wheelPageAccumulator = 0; lastWheelPageTurnAt = now; wheelTurnedInCurrentGesture = true
+                onScrollWheelPageTurn(step)
+            }
             return
         }
         super.scrollWheel(with: event)
@@ -541,10 +515,12 @@ private final class MacZoomCanvasScrollView: NSScrollView {
     override func mouseDown(with event: NSEvent) {
         cancelPendingSingleClick()
         if event.modifierFlags.contains(.control) { super.mouseDown(with: event); return }
+        let docPoint = canvasDocumentView.convert(event.locationInWindow, from: nil)
+        if let hitView = canvasDocumentView.hitTest(docPoint), hitView is MacComicTypesetBubbleView, !hitView.isHidden {
+            super.mouseDown(with: event); return
+        }
         if event.clickCount >= 2 {
-            if event.clickCount == 2 {
-                handleThreeStepDoubleClick(at: canvasDocumentView.convert(event.locationInWindow, from: nil))
-            }
+            if event.clickCount == 2 { handleThreeStepDoubleClick(at: docPoint) }
             return
         }
         guard let win = window else { super.mouseDown(with: event); return }
@@ -564,9 +540,7 @@ private final class MacZoomCanvasScrollView: NSScrollView {
             lastPoint = cur
         }
         guard maxDrag <= 4.0, onSingleClick != nil else { return }
-        let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }; self.pendingSingleClickWorkItem = nil; self.onSingleClick?()
-        }
+        let work = DispatchWorkItem { [weak self] in guard let self else { return }; self.pendingSingleClickWorkItem = nil; self.onSingleClick?() }
         pendingSingleClickWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.24, execute: work)
     }
@@ -586,10 +560,13 @@ private final class MacZoomCanvasScrollView: NSScrollView {
         let clamped = min(maxMagnification, max(minMagnification, target))
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.24; ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut); ctx.allowsImplicitAnimation = true
-            if clamped <= 1.001 { self.animator().magnification = 1.0 }
-            else { self.animator().setMagnification(clamped, centeredAt: docPoint) }
+            if clamped <= 1.001 { self.animator().magnification = 1.0 } else { self.animator().setMagnification(clamped, centeredAt: docPoint) }
         } completionHandler: { [weak self] in
-            Task { @MainActor [weak self] in guard let self else { return }; self.onMagnificationChanged?(self.magnification) }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.canvasDocumentView.updateBubbleBackingScale(magnification: self.magnification)
+                self.onMagnificationChanged?(self.magnification)
+            }
         }
     }
 
@@ -635,7 +612,6 @@ private final class MacZoomCanvasScrollView: NSScrollView {
         if let normCenter {
             proposed.origin = NSPoint(x: normCenter.x * fitted.width - proposed.width * 0.5, y: normCenter.y * fitted.height - proposed.height * 0.5)
         }
-        contentView.scroll(to: contentView.constrainBoundsRect(proposed).origin)
-        reflectScrolledClipView(contentView)
+        contentView.scroll(to: contentView.constrainBoundsRect(proposed).origin); reflectScrolledClipView(contentView)
     }
 }

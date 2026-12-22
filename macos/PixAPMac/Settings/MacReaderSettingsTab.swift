@@ -155,14 +155,6 @@ struct MacReaderSettingsTab: View {
             )
 
             Toggle(
-                t("novel_justified_text", "两端对齐"),
-                isOn: Binding(
-                    get: { settings.novelJustifiedText },
-                    set: { settings.novelJustifiedText = $0; bump() }
-                )
-            )
-
-            Toggle(
                 t("novel_first_line_indent", "首行缩进"),
                 isOn: Binding(
                     get: { settings.novelFirstLineIndent },
@@ -242,18 +234,6 @@ struct MacReaderSettingsTab: View {
             ) {
                 Text(t("novel_layout_centered_single", "居中单栏阅读")).tag(false)
                 Text(t("novel_layout_side_by_side_bilingual", "左右双语对照")).tag(true)
-            }
-
-            Picker(
-                t("novel_reading_mode", "翻页方式"),
-                selection: Binding(
-                    get: { settings.novelReadingMode },
-                    set: { settings.novelReadingMode = $0; bump() }
-                )
-            ) {
-                Text(t("novel_reading_mode_scroll", "上下滚动")).tag("scroll")
-                Text(t("novel_reading_mode_paged_single", "单栏翻页")).tag("paged")
-                Text(t("novel_reading_mode_paged_two_col", "双栏翻页")).tag("paged_two_col")
             }
         }
     }

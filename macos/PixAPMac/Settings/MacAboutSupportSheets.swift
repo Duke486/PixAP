@@ -352,8 +352,24 @@ struct MacUpdateDetailsSheet: View {
         macSettingsL10n(key, language: language, fallback: fallback)
     }
 
+    private var displayedReleases: [ReleaseHistoryEntry] {
+        if !info.recentReleases.isEmpty {
+            return Array(info.recentReleases.prefix(5))
+        }
+        return [
+            ReleaseHistoryEntry(
+                tagName: info.tagName,
+                version: info.version,
+                htmlURL: info.htmlURL,
+                releaseNotes: info.releaseNotes,
+                localizedReleaseNotes: info.localizedReleaseNotes,
+                publishedAt: info.publishedAt
+            )
+        ]
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(spacing: 0) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(t("update_available_title", "发现新版本"))
@@ -366,15 +382,21 @@ struct MacUpdateDetailsSheet: View {
                 Button(t("done", "关闭")) { dismiss() }
                     .keyboardShortcut(.cancelAction)
             }
+            .padding(16)
 
             Divider()
 
+            // 用户决策：更新弹窗展示近 5 版历史并为当前安装版本标记「当前版本」。
             ScrollView {
-                Text(info.resolvedReleaseNotes(for: language))
-                    .font(.callout)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    ForEach(displayedReleases) { entry in
+                        updateReleaseCard(entry)
+                    }
+                }
+                .padding(16)
             }
+
+            Divider()
 
             HStack {
                 Spacer()
@@ -387,8 +409,45 @@ struct MacUpdateDetailsSheet: View {
                 }
                 .buttonStyle(.borderedProminent)
             }
+            .padding(16)
         }
-        .padding(18)
-        .frame(width: 480, height: 380)
+        .frame(width: 560, height: 520)
+    }
+
+    private func updateReleaseCard(_ entry: ReleaseHistoryEntry) -> some View {
+        let isCurrent = entry.version == currentVersion
+        let notes = entry.resolvedReleaseNotes(for: language, platform: .macos)
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text(entry.tagName)
+                    .font(.headline.monospacedDigit())
+
+                if isCurrent {
+                    Text(t("current_version_badge", "当前版本"))
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Color.accentColor.opacity(0.14), in: Capsule())
+                }
+
+                Spacer()
+
+                if let date = entry.publishedAt {
+                    Text(date.formatted(date: .abbreviated, time: .omitted))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Text(notes.isEmpty ? t("release_notes_empty", "暂无更新说明") : notes)
+                .font(.callout)
+                .foregroundStyle(.primary)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(14)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }

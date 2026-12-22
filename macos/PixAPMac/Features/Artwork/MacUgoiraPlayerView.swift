@@ -118,34 +118,41 @@ struct MacUgoiraPlayerView: View {
     // MARK: - Context Menu Handlers
 
     private func handleSaveCurrentFrame() {
-        if let onContextAction {
-            onContextAction(.saveCurrentOriginal)
-            return
-        }
         guard let cgImage = controller.currentFrameCGImage else {
-            appState.enqueueDownload(for: illust)
+            if let onContextAction {
+                onContextAction(.saveCurrentOriginal)
+            } else {
+                appState.enqueueDownload(for: illust)
+            }
             return
         }
-        guard let pngData = Self.encodePNG(from: cgImage) else { return }
-        let fileName = "\(illust.id)_frame\(controller.currentFrameIndex).png"
-        do {
-            _ = try MacFinderSaveManager.shared.saveImageData(
-                pngData,
-                relativeFileName: fileName,
-                sanityLevel: illust.sanityLevel
-            )
-            appState.showToast(appState.l10n("saved_to_downloads", fallback: "已保存当前帧"))
-        } catch {
-            appState.showToast(error.localizedDescription, isError: true)
+        let frameIndex = controller.currentFrameIndex
+        let fileName = "\(illust.id)_frame\(frameIndex).png"
+        let sanityLevel = illust.sanityLevel
+        let savedToast = appState.l10n("saved_to_downloads", fallback: "已保存当前帧")
+        Task { @MainActor in
+            let pngData = await Task.detached(priority: .userInitiated) {
+                Self.encodePNG(from: cgImage)
+            }.value
+            guard let pngData else { return }
+            do {
+                _ = try MacFinderSaveManager.shared.saveImageData(
+                    pngData,
+                    relativeFileName: fileName,
+                    sanityLevel: sanityLevel
+                )
+                appState.showToast(savedToast)
+            } catch {
+                appState.showToast(error.localizedDescription, isError: true)
+            }
         }
     }
 
     private func handleCopyCurrentFrame() {
-        if let onContextAction {
-            onContextAction(.copyCurrentOriginal)
+        guard let cgImage = controller.currentFrameCGImage else {
+            onContextAction?(.copyCurrentOriginal)
             return
         }
-        guard let cgImage = controller.currentFrameCGImage else { return }
         let nsImage = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
         NSPasteboard.general.clearContents()
         NSPasteboard.general.writeObjects([nsImage])
@@ -163,7 +170,7 @@ struct MacUgoiraPlayerView: View {
         }
     }
 
-    private static func encodePNG(from cgImage: CGImage) -> Data? {
+    private nonisolated static func encodePNG(from cgImage: CGImage) -> Data? {
         let mutableData = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(
             mutableData,

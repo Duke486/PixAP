@@ -109,7 +109,7 @@ struct MacSearchFilterBar: View {
     let onFilterChanged: () -> Void
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        MacHorizontalScrollView(stepWidth: 240, showsIndicators: false) {
             HStack(spacing: 8) {
                 sortMenu
                 starMenu
@@ -145,7 +145,7 @@ struct MacSearchFilterBar: View {
         } label: {
             filterCapsuleLabel(icon: "arrow.up.arrow.down", title: filter.sort.title(language: language), isActive: filter.sort != .newest)
         }
-        .menuStyle(.borderlessButton).fixedSize()
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
     }
 
     private var starMenu: some View {
@@ -160,7 +160,7 @@ struct MacSearchFilterBar: View {
         } label: {
             filterCapsuleLabel(icon: "sparkles", title: filter.starValue > 0 ? "\(filter.starValue)users入り" : "users入り", isActive: filter.starValue > 0)
         }
-        .menuStyle(.borderlessButton).fixedSize()
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
     }
 
     private var aiFilterMenu: some View {
@@ -174,7 +174,7 @@ struct MacSearchFilterBar: View {
         } label: {
             filterCapsuleLabel(icon: "cpu", title: aiOptionTitle(filter.searchAIType), isActive: filter.searchAIType != 0)
         }
-        .menuStyle(.borderlessButton).fixedSize()
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
     }
 
     private var extraFilterMenu: some View {
@@ -220,7 +220,7 @@ struct MacSearchFilterBar: View {
         } label: {
             filterCapsuleLabel(icon: "line.3.horizontal.decrease.circle", title: PixAPL10n.text("filter", language: language, fallback: "筛选"), isActive: hasExtra)
         }
-        .menuStyle(.borderlessButton).fixedSize()
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
     }
 
     private func menuCheckItem(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
@@ -257,6 +257,7 @@ struct MacSearchFilterBar: View {
 
 /// 1:1 visual fidelity artist search result card: 3 seamless 1:1 square thumbnails + 60pt avatar bar.
 struct MacSearchArtistPreviewCard: View {
+    @EnvironmentObject private var appState: MacAppState
     @Environment(\.colorScheme) private var colorScheme
 
     let preview: PixivUserPreview
@@ -265,6 +266,7 @@ struct MacSearchArtistPreviewCard: View {
     let onOpenArtist: () -> Void
     let onOpenIllust: (PixivIllust) -> Void
     let onToggleFollow: () -> Void
+    let onPrivateFollow: () -> Void
 
     var body: some View {
         let user = preview.user
@@ -274,13 +276,22 @@ struct MacSearchArtistPreviewCard: View {
                 ForEach(0..<3, id: \.self) { idx in
                     if preview.illusts.indices.contains(idx) {
                         let illust = preview.illusts[idx]
+                        let rawDecision = appState.runtime.evaluateContentFilter(for: illust, allowAI: true)
+                        let coverDecision: ContentFilterDecision = rawDecision == .hide ? .replace : rawDecision
                         Button { onOpenIllust(illust) } label: {
-                            MacAsyncImageView(
-                                urlString: illust.imageUrls.squareMedium.isEmpty ? illust.imageUrls.medium : illust.imageUrls.squareMedium,
-                                maxPixelSize: 360,
-                                contentMode: .fill
-                            )
-                            .aspectRatio(1, contentMode: .fill).clipped()
+                            Color.clear
+                                .aspectRatio(1, contentMode: .fit)
+                                .overlay {
+                                    if coverDecision != .replace {
+                                        MacAsyncImageView(
+                                            urlString: illust.imageUrls.squareMedium.isEmpty ? illust.imageUrls.medium : illust.imageUrls.squareMedium,
+                                            maxPixelSize: 360,
+                                            contentMode: .fill
+                                        )
+                                    }
+                                }
+                                .clipped()
+                                .macContentFilterOverlay(decision: coverDecision, seed: illust.id)
                         }
                         .buttonStyle(.plain)
                     } else {
@@ -323,6 +334,16 @@ struct MacSearchArtistPreviewCard: View {
                         )
                 }
                 .buttonStyle(.plain).disabled(isBusy)
+                .contextMenu {
+                    Button(action: onPrivateFollow) {
+                        Label(PixAPL10n.text("profile_private_follow", language: language, fallback: "悄悄关注"), systemImage: "lock")
+                    }
+                    if isFollowed {
+                        Button(role: .destructive, action: onToggleFollow) {
+                            Label(PixAPL10n.text("unfollow", language: language, fallback: "取消关注"), systemImage: "person.badge.minus")
+                        }
+                    }
+                }
             }
             .padding(.horizontal, 12).frame(height: 60)
         }
@@ -340,20 +361,30 @@ struct MacSearchTrendTagCard: View {
     let tag: String
     let translated: String?
     let coverURL: String
+    var filterDecision: ContentFilterDecision = .show
+    var filterSeed: Int = 0
     let onTap: () -> Void
 
     var body: some View {
         Button(action: onTap) {
             ZStack(alignment: .bottomLeading) {
-                if !coverURL.isEmpty {
-                    MacAsyncImageView(urlString: coverURL, maxPixelSize: 420, contentMode: .fill)
-                } else {
-                    LinearGradient(
-                        colors: [Color.accentColor.opacity(0.32), Color.accentColor.opacity(0.10)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
+                Group {
+                    if filterDecision == .replace {
+                        Color.clear
+                    } else if !coverURL.isEmpty {
+                        MacAsyncImageView(urlString: coverURL, maxPixelSize: 420, contentMode: .fill)
+                    } else {
+                        LinearGradient(
+                            colors: [Color.accentColor.opacity(0.32), Color.accentColor.opacity(0.10)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+                .macContentFilterOverlay(decision: filterDecision, seed: filterSeed)
+
                 LinearGradient(
                     colors: [.clear, .black.opacity(0.28), .black.opacity(0.78)],
                     startPoint: .top,
@@ -375,5 +406,100 @@ struct MacSearchTrendTagCard: View {
             )
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// Auto-sized Liquid Glass search history & autocomplete popover (capped at `maxHeight: 340`).
+struct MacSearchSuggestionsPopover: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    let inputText: String
+    let language: AppLanguage
+    let autocompleteTags: [PixivTag]
+    let historyItems: [TagHistoryRecord]
+    let onSelectQuery: (String, String) -> Void
+    let onDeleteHistory: (TagHistoryRecord) -> Void
+    let onClearHistory: () -> Void
+
+    var body: some View {
+        let trimmed = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matchingHistory = trimmed.isEmpty ? historyItems : historyItems.filter {
+            $0.name.localizedCaseInsensitiveContains(trimmed) || $0.translatedName.localizedCaseInsensitiveContains(trimmed)
+        }
+        let bodyContent = VStack(alignment: .leading, spacing: 8) {
+            if !trimmed.isEmpty && !autocompleteTags.isEmpty {
+                Text(PixAPL10n.text("search_suggestions", language: language, fallback: "搜索联想"))
+                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.horizontal, 6)
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(autocompleteTags.prefix(10), id: \.name) { tag in
+                        Button { onSelectQuery(tag.name, tag.translatedName ?? "") } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "magnifyingglass").font(.caption).foregroundStyle(.secondary)
+                                Text(tag.name).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
+                                if let tr = tag.translatedName, !tr.isEmpty, tr != tag.name {
+                                    Text(tr).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                Spacer()
+                            }
+                            .padding(.horizontal, 10).padding(.vertical, 6).contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                    }
+                }
+            }
+            if !matchingHistory.isEmpty {
+                if !trimmed.isEmpty && !autocompleteTags.isEmpty { Divider().opacity(0.4) }
+                HStack {
+                    Text(PixAPL10n.text("search_history", language: language, fallback: "搜索历史"))
+                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    Spacer()
+                    Button(PixAPL10n.text("clear_history", language: language, fallback: "清空历史"), action: onClearHistory)
+                        .font(.caption).buttonStyle(.borderless).foregroundStyle(.secondary)
+                }.padding(.horizontal, 6)
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(matchingHistory.prefix(10), id: \.name) { item in
+                        HStack(spacing: 8) {
+                            Button { onSelectQuery(item.name, item.translatedName) } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "clock").font(.caption).foregroundStyle(.secondary)
+                                    Text(item.name).font(.subheadline).foregroundStyle(.primary).lineLimit(1)
+                                    if !item.translatedName.isEmpty && item.translatedName != item.name {
+                                        Text(item.translatedName).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                    }
+                                    Spacer()
+                                }.contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                            Button { onDeleteHistory(item) } label: {
+                                Image(systemName: "xmark").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary).padding(4)
+                            }.buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                    }
+                }
+            } else if trimmed.isEmpty {
+                HStack(spacing: 8) {
+                    Image(systemName: "clock").foregroundStyle(.tertiary)
+                    Text(PixAPL10n.text("search_history_empty", language: language, fallback: "暂无搜索历史"))
+                        .font(.caption).foregroundStyle(.secondary)
+                }.padding(.vertical, 6).padding(.horizontal, 6)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+
+        return ViewThatFits(in: .vertical) {
+            bodyContent
+            ScrollView(.vertical) { bodyContent }.frame(maxHeight: 340)
+        }
+        .frame(maxHeight: 340, alignment: .top)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(colorScheme == .dark ? Color(white: 0.11).opacity(0.92) : Color(nsColor: .windowBackgroundColor).opacity(0.94))
+        )
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.18 : 0.10), lineWidth: 0.75)
+        )
+        .shadow(color: .black.opacity(colorScheme == .dark ? 0.42 : 0.14), radius: 20, y: 8)
     }
 }

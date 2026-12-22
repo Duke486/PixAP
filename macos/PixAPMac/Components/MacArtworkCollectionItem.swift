@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 import PixAPCore
 
 private extension NSView {
@@ -17,6 +18,7 @@ private extension NSView {
 
 private final class MacAspectFillImageView: NSView {
     private let imageLayer = CALayer()
+    private var isBlurred: Bool = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -33,8 +35,22 @@ private final class MacAspectFillImageView: NSView {
         super.layout()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        imageLayer.frame = bounds
+        imageLayer.frame = isBlurred ? bounds.insetBy(dx: -24, dy: -24) : bounds
         CATransaction.commit()
+    }
+
+    func setBlurred(_ blurred: Bool) {
+        guard isBlurred != blurred else { return }
+        isBlurred = blurred
+        layerUsesCoreImageFilters = blurred
+        if blurred, let filter = CIFilter(name: "CIGaussianBlur") {
+            filter.setDefaults()
+            filter.setValue(18.0, forKey: kCIInputRadiusKey)
+            imageLayer.filters = [filter]
+        } else {
+            imageLayer.filters = nil
+        }
+        needsLayout = true
     }
 
     func setImage(_ image: NSImage?, animated: Bool) {
@@ -78,63 +94,6 @@ private final class MacFrostedBadgeView: NSVisualEffectView {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-}
-
-// MARK: - Content Filter Star Mask Overlay (AppKit)
-
-private final class MacContentFilterMaskView: NSView {
-    private let blurView = NSVisualEffectView()
-    private let opaqueBackdrop = NSView()
-    private let starGlyphView = NSImageView()
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-
-        blurView.material = .hudWindow
-        blurView.blendingMode = .withinWindow
-        blurView.state = .active
-        blurView.appearance = NSAppearance(named: .darkAqua)
-        addSubview(blurView)
-        blurView.pinEdges(to: self)
-
-        opaqueBackdrop.wantsLayer = true
-        addSubview(opaqueBackdrop)
-        opaqueBackdrop.pinEdges(to: self)
-
-        starGlyphView.translatesAutoresizingMaskIntoConstraints = false
-        let config = NSImage.SymbolConfiguration(pointSize: 22, weight: .medium)
-        starGlyphView.image = NSImage(systemSymbolName: "sparkles", accessibilityDescription: nil)?
-            .withSymbolConfiguration(config)
-        addSubview(starGlyphView)
-        NSLayoutConstraint.activate([
-            starGlyphView.centerXAnchor.constraint(equalTo: centerXAnchor),
-            starGlyphView.centerYAnchor.constraint(equalTo: centerYAnchor),
-        ])
-        isHidden = true
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    func apply(decision: ContentFilterDecision, isDark: Bool) {
-        switch decision {
-        case .show, .hide:
-            isHidden = true
-        case .mask:
-            isHidden = false
-            blurView.isHidden = false
-            opaqueBackdrop.isHidden = true
-            starGlyphView.contentTintColor = NSColor.white.withAlphaComponent(0.90)
-        case .replace:
-            isHidden = false
-            blurView.isHidden = true
-            opaqueBackdrop.isHidden = false
-            opaqueBackdrop.layer?.backgroundColor = (
-                isDark ? NSColor(calibratedWhite: 0.10, alpha: 1.0) : NSColor(calibratedWhite: 0.90, alpha: 1.0)
-            ).cgColor
-            starGlyphView.contentTintColor = (isDark ? NSColor.white : NSColor.secondaryLabelColor).withAlphaComponent(0.75)
-        }
-    }
 }
 
 // MARK: - Interactive Root View (Hover, Click, Right-Click NSMenu)
@@ -192,7 +151,7 @@ final class MacArtworkCollectionItem: NSCollectionViewItem {
     private let cardContainer = NSView()
     private let imageContainer = NSView()
     private let artworkImageView = MacAspectFillImageView()
-    private let maskOverlayView = MacContentFilterMaskView()
+    private let maskOverlayView = MacNsfwStarMaskNSView()
     private let topRightBadgeStack = NSStackView()
     private let rankBadgeHost = NSView()
     private let hoverActionsView = NSVisualEffectView()
@@ -228,7 +187,8 @@ final class MacArtworkCollectionItem: NSCollectionViewItem {
         currentDecision = .show
         onAction = nil
         artworkImageView.setImage(nil, animated: false)
-        maskOverlayView.apply(decision: .show, isDark: isDarkAppearance)
+        artworkImageView.setBlurred(false)
+        maskOverlayView.reset()
         setHovered(false, animated: false)
     }
 
@@ -258,8 +218,9 @@ final class MacArtworkCollectionItem: NSCollectionViewItem {
         authorButton.toolTip = authorName
 
         updateBookmarkState(illust.isBookmarked, animated: false)
-        configureBadges(illust: illust, rank: rank)
-        maskOverlayView.apply(decision: decision, isDark: isDarkAppearance)
+        configureBadges(illust: illust, rank: rank, showAIBadge: runtime.settings.feedAIBadge)
+        artworkImageView.setBlurred(decision == .mask)
+        maskOverlayView.apply(decision: decision, seed: illust.id)
         applyThemeStyling()
 
         guard decision != .replace && decision != .hide else {
@@ -493,7 +454,6 @@ final class MacArtworkCollectionItem: NSCollectionViewItem {
         rootView.layer?.shadowOpacity = isHovered ? (isDark ? 0.36 : 0.18) : (isDark ? 0.22 : 0.08)
 
         titleLabel.textColor = .labelColor
-        maskOverlayView.apply(decision: currentDecision, isDark: isDark)
     }
 
     private func setHovered(_ hovering: Bool, animated: Bool) {
@@ -518,7 +478,7 @@ final class MacArtworkCollectionItem: NSCollectionViewItem {
         }
     }
 
-    private func configureBadges(illust: PixivIllust, rank: Int?) {
+    private func configureBadges(illust: PixivIllust, rank: Int?, showAIBadge: Bool) {
         for subview in topRightBadgeStack.arrangedSubviews {
             topRightBadgeStack.removeArrangedSubview(subview)
             subview.removeFromSuperview()
@@ -528,7 +488,7 @@ final class MacArtworkCollectionItem: NSCollectionViewItem {
         if illust.isUgoira { topRightBadgeStack.addArrangedSubview(MacFrostedBadgeView(text: "GIF")) }
         let pages = illust.pageCountNormalized()
         if pages > 1 { topRightBadgeStack.addArrangedSubview(MacFrostedBadgeView(text: "\(pages)P")) }
-        if illust.isAI {
+        if illust.isAI && showAIBadge {
             topRightBadgeStack.addArrangedSubview(
                 MacFrostedBadgeView(text: "AI", tintColor: NSColor.systemPurple.withAlphaComponent(0.55))
             )

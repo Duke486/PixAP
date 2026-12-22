@@ -25,6 +25,8 @@ struct MacReverseImageSearchView: View {
     @State private var errorMessage: String?
     @State private var searchGen: UInt64 = 0
     @State private var searchTask: Task<Void, Never>?
+    @State private var showSauceNaoKeyPopover = false
+    @State private var sauceNaoKeyDraft = ""
 
     private var lang: AppLanguage { _ = appState.settingsRevision; return appState.language }
     private var canvasBackground: Color { colorScheme == .dark ? .black : Color(nsColor: .windowBackgroundColor) }
@@ -150,18 +152,33 @@ struct MacReverseImageSearchView: View {
     }
 
     private var engineInfoCard: some View {
-        let hasKey = !appState.runtime.settings.sauceNaoApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        _ = appState.settingsRevision
+        let currentKey = appState.runtime.settings.sauceNaoApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasKey = !currentKey.isEmpty
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: "info.circle").font(.caption).foregroundStyle(Color.accentColor)
                 Text(selectedEngine.displayName).font(.caption.weight(.semibold))
                 Spacer()
                 if selectedEngine == .sauceNao {
-                    Text(hasKey ? l10n("saucenao_key_configured", fallback: "已配置个人 Key") : l10n("saucenao_key_anonymous", fallback: "匿名模式"))
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(hasKey ? Color.green : Color.secondary)
-                        .padding(.horizontal, 7).padding(.vertical, 2)
-                        .background((hasKey ? Color.green : Color.secondary).opacity(0.14), in: Capsule())
+                    Button {
+                        sauceNaoKeyDraft = currentKey
+                        showSauceNaoKeyPopover = true
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "key.fill").font(.system(size: 9.5, weight: .semibold))
+                            Text(hasKey ? l10n("saucenao_key_configured", fallback: "已配置个人 Key") : l10n("saucenao_key_anonymous", fallback: "匿名模式"))
+                                .font(.caption2.weight(.medium))
+                        }
+                        .foregroundStyle(hasKey ? Color.green : Color.accentColor)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background((hasKey ? Color.green : Color.accentColor).opacity(0.14), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help(l10n("saucenao_configure_key", fallback: "配置 SauceNAO API Key"))
+                    .popover(isPresented: $showSauceNaoKeyPopover, arrowEdge: .bottom) {
+                        sauceNaoKeyPopoverContent
+                    }
                 }
             }
             Text(engineDescription(selectedEngine))
@@ -170,6 +187,74 @@ struct MacReverseImageSearchView: View {
         .padding(12)
         .background(cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.06), lineWidth: 0.75))
+    }
+
+    private var sauceNaoKeyPopoverContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "key.fill").foregroundStyle(Color.accentColor)
+                Text("SauceNAO API Key").font(.headline)
+                Spacer()
+                Button {
+                    if let url = URL(string: "https://saucenao.com/user.php?page=search-api") {
+                        NSWorkspace.shared.open(url)
+                    }
+                } label: {
+                    Label(l10n("get_api_key", fallback: "获取 Key"), systemImage: "arrow.up.right.square")
+                        .font(.caption)
+                }
+                .buttonStyle(.borderless)
+            }
+
+            Text(l10n("saucenao_key_hint", fallback: "留空将使用匿名限额模式；填入个人 Key 可大幅提升日配额。"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            TextField(
+                "",
+                text: $sauceNaoKeyDraft,
+                prompt: Text(l10n("saucenao_api_key_placeholder", fallback: "输入个人 SauceNAO API Key"))
+            )
+            .labelsHidden()
+            .textFieldStyle(.roundedBorder)
+            .onSubmit { saveSauceNaoApiKey() }
+
+            HStack {
+                if !appState.runtime.settings.sauceNaoApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Button(role: .destructive) {
+                        sauceNaoKeyDraft = ""
+                        saveSauceNaoApiKey()
+                    } label: {
+                        Text(l10n("clear", fallback: "清空"))
+                    }
+                    .buttonStyle(.bordered)
+                }
+                Spacer()
+                Button(l10n("cancel", fallback: "取消")) {
+                    showSauceNaoKeyPopover = false
+                }
+                .buttonStyle(.bordered)
+                Button(l10n("save", fallback: "保存")) {
+                    saveSauceNaoApiKey()
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(16)
+        .frame(width: 340)
+    }
+
+    private func saveSauceNaoApiKey() {
+        let trimmed = sauceNaoKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        appState.runtime.settings.sauceNaoApiKey = trimmed
+        appState.settingsRevision &+= 1
+        showSauceNaoKeyPopover = false
+        appState.showToast(
+            trimmed.isEmpty
+                ? l10n("saucenao_key_cleared", fallback: "已清空 SauceNAO API Key")
+                : l10n("saucenao_key_saved", fallback: "已保存 SauceNAO API Key")
+        )
     }
 
     // MARK: - Right Results Pane

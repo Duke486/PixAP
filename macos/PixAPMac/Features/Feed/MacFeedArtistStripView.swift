@@ -131,7 +131,7 @@ struct MacFeedArtistStripView: View {
 
     var body: some View {
         ZStack(alignment: .leading) {
-            ScrollView(.horizontal, showsIndicators: false) {
+            MacHorizontalScrollView(stepWidth: 320, showsIndicators: false) {
                 LazyHStack(spacing: 6) {
                     allFeedButton
                     ForEach(artists) { artist in

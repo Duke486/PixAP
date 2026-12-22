@@ -336,7 +336,10 @@ struct MacSeriesDetailView: View {
             Label("\(episodeCount) \(appState.l10n("episodes_unit", fallback: "话"))", systemImage: "list.number")
 
             if let detail = novelDetail, detail.totalCharacterCount > 0 {
-                Label("\(NovelTextMetadataHelper.formattedCount(detail.totalCharacterCount)) 字", systemImage: "doc.text")
+                Label(
+                    String(format: appState.l10n("novel_word_count_format", fallback: "%d 字"), detail.totalCharacterCount),
+                    systemImage: "doc.text"
+                )
             }
 
             Button {

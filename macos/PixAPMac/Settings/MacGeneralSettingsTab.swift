@@ -52,52 +52,110 @@ struct MacGeneralSettingsTab: View {
 
     // MARK: - Appearance & Language
 
+    private struct AccentPreset: Identifiable {
+        let argb: Int
+        let en: String; let zhCN: String; let zhTW: String; let ja: String; let ko: String
+        var id: Int { argb }
+        var swatch: Color {
+            if argb == AppSettingsStore.defaultSeedColorARGB { return Color(nsColor: .systemBlue) }
+            let rgb = UInt32(truncatingIfNeeded: argb)
+            return Color(red: Double((rgb >> 16) & 255) / 255.0, green: Double((rgb >> 8) & 255) / 255.0, blue: Double(rgb & 255) / 255.0)
+        }
+        func label(_ lang: AppLanguage) -> String { macSettingsPick(lang, en: en, zhCN: zhCN, zhTW: zhTW, ja: ja, ko: ko) }
+    }
+
+    private static let accentPresets: [AccentPreset] = [
+        .init(argb: AppSettingsStore.defaultSeedColorARGB, en: "System Blue", zhCN: "系统蓝", zhTW: "系統藍", ja: "システムブルー", ko: "시스템 블루"),
+        .init(argb: 0xFF0096FA, en: "Pixiv Blue", zhCN: "Pixiv 蓝", zhTW: "Pixiv 藍", ja: "Pixiv ブルー", ko: "Pixiv 블루"),
+        .init(argb: 0xFF5856D6, en: "Indigo", zhCN: "靛蓝", zhTW: "靛藍", ja: "インディゴ", ko: "인디고"),
+        .init(argb: 0xFF8E63CE, en: "Purple", zhCN: "紫色", zhTW: "紫色", ja: "パープル", ko: "퍼플"),
+        .init(argb: 0xFFFB7299, en: "Pink", zhCN: "粉色", zhTW: "粉色", ja: "ピンク", ko: "핑크"),
+        .init(argb: 0xFFE53935, en: "Red", zhCN: "红色", zhTW: "紅色", ja: "レッド", ko: "레드"),
+        .init(argb: 0xFFFF9800, en: "Orange", zhCN: "橙色", zhTW: "橙色", ja: "オレンジ", ko: "오렌지"),
+        .init(argb: 0xFF00C7BE, en: "Mint", zhCN: "薄荷青", zhTW: "薄荷青", ja: "ミント", ko: "민트"),
+        .init(argb: 0xFF00ACC1, en: "Teal", zhCN: "青蓝", zhTW: "青藍", ja: "ティール", ko: "틸"),
+        .init(argb: 0xFF43A047, en: "Green", zhCN: "绿色", zhTW: "綠色", ja: "グリーン", ko: "그린"),
+    ]
+
+    private var welcomePageSelection: Binding<String> {
+        Binding(
+            get: {
+                switch settings.welcomePageType {
+                case "rank": return "rank"
+                case "quick_view": return settings.welcomeQuickViewTab == "activity" ? "feed" : "bookmarks"
+                case "search": return "search"
+                default: return "home"
+                }
+            },
+            set: { value in
+                switch value {
+                case "rank": settings.welcomePageType = "rank"
+                case "feed": settings.welcomePageType = "quick_view"; settings.welcomeQuickViewTab = "activity"
+                case "bookmarks": settings.welcomePageType = "quick_view"; settings.welcomeQuickViewTab = "bookmark"
+                case "search": settings.welcomePageType = "search"
+                default: settings.welcomePageType = "home"
+                }
+                bump()
+            }
+        )
+    }
+
     private var appearanceAndLanguageSection: some View {
         Section(t("general", "通用")) {
-            Picker(
-                t("select_language", "语言"),
-                selection: Binding(
-                    get: { settings.languageNum },
-                    set: {
-                        settings.languageNum = $0
-                        bump()
-                    }
-                )
-            ) {
-                ForEach(AppLanguage.allCases, id: \.rawValue) { lang in
-                    Text(lang.displayName).tag(lang.rawValue)
-                }
+            Picker(t("select_language", "语言"), selection: Binding(get: { settings.languageNum }, set: { settings.languageNum = $0; bump() })) {
+                ForEach(AppLanguage.allCases, id: \.rawValue) { lang in Text(lang.displayName).tag(lang.rawValue) }
             }
 
             // 用户决策：色彩模式固定三档（跟随系统 / 浅色 / 深色），深色即 OLED 纯黑（#000000），不做独立 AMOLED 开关。
-            Picker(
-                t("theme", "外观主题"),
-                selection: Binding(
-                    get: { settings.themeMode },
-                    set: {
-                        settings.themeMode = $0
-                        bump()
-                    }
-                )
-            ) {
+            Picker(t("theme", "外观主题"), selection: Binding(get: { settings.themeMode }, set: { settings.themeMode = $0; bump() })) {
                 Text(t("theme_mode_system", "跟随系统")).tag(0)
                 Text(t("theme_mode_light", "浅色")).tag(1)
                 Text(t("theme_mode_dark", "深色")).tag(2)
             }
 
-            Picker(
-                t("update_check_frequency", "检查更新"),
-                selection: Binding(
-                    get: { settings.updateCheckFrequency },
-                    set: {
-                        settings.updateCheckFrequency = $0
-                        bump()
+            LabeledContent(t("seed_color", "主题色")) {
+                HStack(spacing: 6) {
+                    ForEach(Self.accentPresets) { preset in
+                        let selected = settings.seedColorARGB == preset.argb
+                        Button {
+                            settings.seedColorARGB = preset.argb
+                            bump()
+                        } label: {
+                            Circle()
+                                .fill(preset.swatch)
+                                .frame(width: 18, height: 18)
+                                .overlay {
+                                    if selected {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 9, weight: .bold))
+                                            .foregroundStyle(.white)
+                                    }
+                                }
+                                .overlay(Circle().strokeBorder(Color.primary.opacity(selected ? 0.35 : 0.14), lineWidth: selected ? 1.5 : 0.6))
+                        }
+                        .buttonStyle(.plain)
+                        .help(preset.label(language))
                     }
-                )
-            ) {
-                ForEach(UpdateCheckFrequency.allCases, id: \.self) { freq in
-                    Text(updateFrequencyTitle(freq)).tag(freq)
+                    if settings.seedColorARGB != AppSettingsStore.defaultSeedColorARGB {
+                        Button(t("reset", "重置")) {
+                            settings.seedColorARGB = AppSettingsStore.defaultSeedColorARGB
+                            bump()
+                        }
+                        .controlSize(.small)
+                    }
                 }
+            }
+
+            Picker(t("welcome_page", "启动时打开"), selection: welcomePageSelection) {
+                Text(t("home", "首页")).tag("home")
+                Text(t("tab_ranking", "榜单")).tag("rank")
+                Text(t("tab_feed", "动态")).tag("feed")
+                Text(t("bookmark", "收藏")).tag("bookmarks")
+                Text(t("search", "搜索")).tag("search")
+            }
+
+            Picker(t("update_check_frequency", "检查更新"), selection: Binding(get: { settings.updateCheckFrequency }, set: { settings.updateCheckFrequency = $0; bump() })) {
+                ForEach(UpdateCheckFrequency.allCases, id: \.self) { freq in Text(updateFrequencyTitle(freq)).tag(freq) }
             }
         }
     }

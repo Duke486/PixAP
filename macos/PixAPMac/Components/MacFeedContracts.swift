@@ -10,9 +10,17 @@ enum MacNavigationDestination: Hashable, Sendable {
     case novelReader(id: Int, title: String?)
     case artist(userId: Int, name: String?)
     case following
+    case userFollowing(userId: Int, name: String?)
     case mangaSeries(id: Int, title: String?)
     case novelSeries(id: Int, title: String?)
     case spotlight(articleId: String, title: String?)
+    case spotlightList
+}
+
+/// Active share payload exposed by the top-most detail view to the main window's top-right toolbar.
+struct MacToolbarSharePayload: Equatable, Sendable {
+    let title: String
+    let url: URL
 }
 
 /// Unified user actions emitted by artwork waterfall cards and Infuse shelves.
@@ -132,6 +140,15 @@ extension MacAppState {
 
     func openFollowing() {
         navigationPath.append(MacNavigationDestination.following)
+    }
+
+    func openUserFollowing(userId: Int, name: String? = nil) {
+        guard userId > 0 else { return }
+        navigationPath.append(MacNavigationDestination.userFollowing(userId: userId, name: name))
+    }
+
+    func openSpotlightList() {
+        navigationPath.append(MacNavigationDestination.spotlightList)
     }
 
     func openArtist(userId: Int, name: String? = nil) {

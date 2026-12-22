@@ -7,10 +7,16 @@ struct MacBookmarksWatchlistView: View {
     @EnvironmentObject private var appState: MacAppState
     @Environment(\.colorScheme) private var colorScheme
 
+    private struct WatchlistCoverItem: Equatable {
+        let url: String
+        let decision: ContentFilterDecision
+        let seed: Int
+    }
+
     @State private var watchlistFilter: MacWatchlistFilter = .all
     @State private var mangaSeries: [PixivWatchlistMangaSeries] = []
     @State private var novelSeries: [PixivNovelWatchlistItem] = []
-    @State private var mangaSeriesCovers: [Int: [String]] = [:]
+    @State private var mangaSeriesCovers: [Int: [WatchlistCoverItem]] = [:]
     @State private var loadingSeriesPreviewIds: Set<Int> = []
     @State private var mangaWatchNextURL: String?
     @State private var novelWatchNextURL: String?
@@ -112,15 +118,36 @@ struct MacBookmarksWatchlistView: View {
 
     // MARK: - Series Cards
 
+    private func fallbackMaskDecision(maskText: String?) -> ContentFilterDecision {
+        let masked = !(maskText ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard masked else { return .show }
+        let raw = appState.runtime.settings.evaluateContentFilter(
+            isR18: true, isR18G: false, isSpoiler: false, isAI: false, allowAI: true
+        )
+        return raw == .hide ? .replace : raw
+    }
+
     private func mangaWatchlistCard(_ series: PixivWatchlistMangaSeries) -> some View {
-        let thumbs = mangaSeriesCovers[series.id] ?? (series.url.map { [$0] } ?? [])
+        let fallbackDecision = fallbackMaskDecision(maskText: series.maskText)
+        let thumbs: [WatchlistCoverItem] = mangaSeriesCovers[series.id] ?? (series.url.map {
+            [WatchlistCoverItem(url: $0, decision: fallbackDecision, seed: series.id)]
+        } ?? [])
         return VStack(spacing: 0) {
             HStack(spacing: 0) {
                 ForEach(0..<3, id: \.self) { idx in
                     ZStack {
                         Rectangle().fill(colorScheme == .dark ? Color(white: 0.11) : Color.primary.opacity(0.05))
-                        if thumbs.indices.contains(idx), !thumbs[idx].isEmpty {
-                            MacAsyncImageView(urlString: thumbs[idx], maxPixelSize: 360, contentMode: .fill)
+                        if thumbs.indices.contains(idx), !thumbs[idx].url.isEmpty {
+                            let item = thumbs[idx]
+                            Group {
+                                if item.decision == .replace {
+                                    Color.clear
+                                } else {
+                                    MacAsyncImageView(urlString: item.url, maxPixelSize: 360, contentMode: .fill)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .macContentFilterOverlay(decision: item.decision, seed: item.seed)
                         } else if idx == 0 && thumbs.isEmpty {
                             Image(systemName: "books.vertical").font(.title3).foregroundStyle(.tertiary)
                         }
@@ -151,9 +178,12 @@ struct MacBookmarksWatchlistView: View {
 
     private func novelWatchlistCard(_ series: PixivNovelWatchlistItem) -> some View {
         let cover = series.url ?? ""
+        let coverDecision = fallbackMaskDecision(maskText: series.maskText)
         return VStack(spacing: 0) {
             ZStack {
-                if !cover.isEmpty {
+                if coverDecision == .replace {
+                    Color.clear
+                } else if !cover.isEmpty {
                     MacAsyncImageView(urlString: cover, maxPixelSize: 480, contentMode: .fill)
                         .blur(radius: 14)
                         .scaleEffect(1.1)
@@ -168,6 +198,7 @@ struct MacBookmarksWatchlistView: View {
             }
             .frame(height: 128)
             .clipped()
+            .macContentFilterOverlay(decision: coverDecision, seed: series.id)
 
             seriesCardFooter(
                 title: series.title,
@@ -283,14 +314,23 @@ struct MacBookmarksWatchlistView: View {
         guard mangaSeriesCovers[seriesId] == nil, !loadingSeriesPreviewIds.contains(seriesId) else { return }
         loadingSeriesPreviewIds.insert(seriesId)
         let gen = fetchGen; let rt = appState.runtime
+        let fallbackMask = mangaSeries.first(where: { $0.id == seriesId })?.maskText
         Task {
             defer { Task { @MainActor in loadingSeriesPreviewIds.remove(seriesId) } }
             let resp = try? await rt.api.getIllustSeries(seriesId: seriesId)
-            var urls = (resp?.illusts ?? []).prefix(3).map { $0.imageUrls.squareMedium }
-            if urls.isEmpty, let fb = fallbackURL, !fb.isEmpty { urls = [fb] }
+            var items: [WatchlistCoverItem] = (resp?.illusts ?? []).prefix(3).map { illust in
+                let raw = rt.evaluateContentFilter(for: illust, allowAI: true)
+                let decision: ContentFilterDecision = raw == .hide ? .replace : raw
+                let url = illust.imageUrls.squareMedium.isEmpty ? illust.imageUrls.medium : illust.imageUrls.squareMedium
+                return WatchlistCoverItem(url: url, decision: decision, seed: illust.id)
+            }
+            if items.isEmpty, let fb = fallbackURL, !fb.isEmpty {
+                let raw = await MainActor.run { fallbackMaskDecision(maskText: fallbackMask) }
+                items = [WatchlistCoverItem(url: fb, decision: raw, seed: seriesId)]
+            }
             await MainActor.run {
                 guard fetchGen == gen else { return }
-                mangaSeriesCovers[seriesId] = urls
+                mangaSeriesCovers[seriesId] = items
             }
         }
     }

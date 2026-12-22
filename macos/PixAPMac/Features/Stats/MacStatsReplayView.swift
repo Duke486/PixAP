@@ -28,6 +28,20 @@ enum MacStatsFormatters {
         PixAPL10n.text(key, language: language, fallback: fallback)
     }
 
+    static func pick(_ language: AppLanguage, en: String, zhCN: String, zhTW: String, ja: String, ko: String) -> String {
+        switch language {
+        case .enUS: return en
+        case .zhCN: return zhCN
+        case .zhTW: return zhTW
+        case .ja: return ja
+        case .ko: return ko
+        }
+    }
+
+    static func localized(_ key: String, language: AppLanguage, en: String, zhCN: String, zhTW: String, ja: String, ko: String) -> String {
+        PixAPL10n.text(key, language: language, fallback: pick(language, en: en, zhCN: zhCN, zhTW: zhTW, ja: ja, ko: ko))
+    }
+
     static func durationShort(seconds: Int, language: AppLanguage) -> String {
         let safe = max(0, seconds)
         let hours = safe / 3600, mins = (safe % 3600) / 60
@@ -149,6 +163,9 @@ struct MacStatsReplayView: View {
     private let totalPages = 7
     private var cleanTopTags: [StatsTagRank] { MacStatsFormatters.filteredTags(snapshot.topTags) }
     private func t(_ key: String, _ fallback: String) -> String { MacStatsFormatters.l10n(key, language: language, fallback: fallback) }
+    private func p(_ key: String, en: String, zhCN: String, zhTW: String, ja: String, ko: String) -> String {
+        MacStatsFormatters.localized(key, language: language, en: en, zhCN: zhCN, zhTW: zhTW, ja: ja, ko: ko)
+    }
 
     private var ambientColors: (Color, Color) {
         switch currentPage {
@@ -290,7 +307,8 @@ struct MacStatsReplayView: View {
             Text(String(format: t("stats_replay_cover_sub", "属于 %@ 的纯本地浏览轨迹"), accountDisplayName))
                 .font(.title3.weight(.medium)).foregroundStyle(.white.opacity(0.76))
             HStack(spacing: 14) {
-                footprintBadge("累计足迹", "\(MacStatsFormatters.compactCount(snapshot.totalViews, language: language)) 次浏览", "eye.fill")
+                footprintBadge(p("stats_replay_footprint", en: "Footprint", zhCN: "累计足迹", zhTW: "累計足跡", ja: "累計の足跡", ko: "누적 발자취"),
+                               String(format: t("stats_metric_views_sub", "共 %@ 次浏览"), MacStatsFormatters.compactCount(snapshot.totalViews, language: language)), "eye.fill")
                 footprintBadge(t("stats_metric_duration", "使用时长"), MacStatsFormatters.durationShort(seconds: snapshot.totalUsageSeconds, language: language), "clock.fill")
                 footprintBadge(t("stats_metric_works", "浏览作品"), "\(MacStatsFormatters.compactCount(snapshot.totalUniqueWorks, language: language)) \(t("stats_unit_works", "件作品"))", "photo.stack.fill")
             }
@@ -308,7 +326,7 @@ struct MacStatsReplayView: View {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text(MacStatsFormatters.compactCount(snapshot.totalViews, language: language))
                     .font(.system(size: 62, weight: .bold, design: .rounded)).monospacedDigit().foregroundStyle(.white)
-                Text("次浏览 · \(MacStatsFormatters.compactCount(snapshot.totalUniqueWorks, language: language)) 件独立作品")
+                Text(String(format: p("stats_replay_views_works_fmt", en: "views · %@ unique works", zhCN: "次浏览 · %@ 件独立作品", zhTW: "次瀏覽 · %@ 件獨立作品", ja: "回閲覧 · %@ 作品", ko: "회 열람 · %@개 고유 작품"), MacStatsFormatters.compactCount(snapshot.totalUniqueWorks, language: language)))
                     .font(.title3.weight(.semibold)).foregroundStyle(.white.opacity(0.82))
             }
             HStack(spacing: 14) {
@@ -386,11 +404,11 @@ struct MacStatsReplayView: View {
                     .overlay(Circle().strokeBorder(Color.white.opacity(0.28), lineWidth: 2))
 
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("TOP 1 画师").font(.caption.weight(.bold)).foregroundStyle(accentColor)
+                        Text(p("stats_replay_top1_artist", en: "TOP 1 ARTIST", zhCN: "TOP 1 画师", zhTW: "TOP 1 畫師", ja: "TOP 1 作者", ko: "TOP 1 작가")).font(.caption.weight(.bold)).foregroundStyle(accentColor)
                             .padding(.horizontal, 10).padding(.vertical, 3).background(Color.white.opacity(0.14), in: Capsule())
                         Text(top.authorName.isEmpty ? "ID \(top.authorId)" : top.authorName)
                             .font(.system(size: 32, weight: .bold, design: .rounded)).foregroundStyle(.white).lineLimit(1)
-                        Text("\(top.viewCount) 次浏览 · \(top.uniqueWorkCount) 件作品 · 占总浏览 \(sharePercent)%")
+                        Text(String(format: p("stats_replay_top_artist_fmt", en: "%d views · %d works · %d%% of total", zhCN: "%d 次浏览 · %d 件作品 · 占总浏览 %d%%", zhTW: "%d 次瀏覽 · %d 件作品 · 佔總瀏覽 %d%%", ja: "%d 回閲覧 · %d 作品 · 全体の %d%%", ko: "%d회 열람 · %d개 작품 · 전체의 %d%%"), top.viewCount, top.uniqueWorkCount, sharePercent))
                             .font(.subheadline.weight(.medium).monospacedDigit()).foregroundStyle(.white.opacity(0.80))
                     }
                     Spacer()
@@ -404,7 +422,7 @@ struct MacStatsReplayView: View {
                                 Text("#\(idx + 2)").font(.headline.weight(.bold).monospacedDigit()).foregroundStyle(.white.opacity(0.6))
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(runnerUp.authorName).font(.subheadline.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
-                                    Text("\(runnerUp.viewCount) 次 · \(runnerUp.uniqueWorkCount) 件").font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.68))
+                                    Text("\(String(format: t("stats_author_views_count", "%d 次"), runnerUp.viewCount)) · \(String(format: t("stats_author_works_count", "%d 件作品"), runnerUp.uniqueWorkCount))").font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.68))
                                 }
                                 Spacer()
                             }
@@ -467,11 +485,11 @@ struct MacStatsReplayView: View {
         let avgViewsPerDay = snapshot.activeDays > 0 ? Double(snapshot.totalViews) / Double(snapshot.activeDays) : 0.0
         return VStack(alignment: .leading, spacing: 18) {
             Spacer(minLength: 0)
-            Text("探索广度与内容口味").font(.title3.weight(.medium)).foregroundStyle(.white.opacity(0.75))
+            Text(p("stats_replay_variety_kicker", en: "Discovery & Content Taste", zhCN: "探索广度与内容口味", zhTW: "探索廣度與內容品味", ja: "探索の幅とコンテンツの傾向", ko: "탐색 범위와 콘텐츠 취향")).font(.title3.weight(.medium)).foregroundStyle(.white.opacity(0.75))
             HStack(spacing: 14) {
-                replayMetricTile("探索画师", "\(MacStatsFormatters.compactCount(snapshot.uniqueAuthorsCount, language: language)) 位")
-                replayMetricTile("日均浏览节奏", String(format: "%.1f 次 / 天", avgViewsPerDay))
-                replayMetricTile("日均停留时长", String(format: "%.0f 分钟", snapshot.averageDailyMinutes))
+                replayMetricTile(p("stats_metric_artists", en: "Artists Explored", zhCN: "探索画师", zhTW: "探索畫師", ja: "出会った作者", ko: "탐색한 작가"), String(format: p("stats_unit_artists_fmt", en: "%@ artists", zhCN: "%@ 位", zhTW: "%@ 位", ja: "%@ 人", ko: "%@명"), MacStatsFormatters.compactCount(snapshot.uniqueAuthorsCount, language: language)))
+                replayMetricTile(p("stats_replay_daily_pace", en: "Daily Pace", zhCN: "日均浏览节奏", zhTW: "日均瀏覽節奏", ja: "1日平均閲覧", ko: "일일 열람 페이스"), String(format: p("stats_replay_views_per_day_fmt", en: "%.1f / day", zhCN: "%.1f 次 / 天", zhTW: "%.1f 次 / 天", ja: "%.1f 回 / 日", ko: "%.1f회 / 일"), avgViewsPerDay))
+                replayMetricTile(p("stats_replay_daily_time", en: "Daily Time", zhCN: "日均停留时长", zhTW: "日均停留時長", ja: "1日平均時間", ko: "일일 평균 시간"), String(format: t("stats_metric_daily_avg", "日均 %.0f 分钟"), snapshot.averageDailyMinutes))
             }
             VStack(spacing: 10) {
                 contentMixRow(t("illust", "插画"), mix.illustCount, mix.total, MacStatsPalette.illust)
@@ -489,16 +507,16 @@ struct MacStatsReplayView: View {
     private var finaleSummarySlide: some View {
         VStack(alignment: .leading, spacing: 18) {
             Spacer(minLength: 0)
-            Text("这一程的专属回顾已就绪").font(.title3.weight(.medium)).foregroundStyle(.white.opacity(0.76))
+            Text(p("stats_replay_finale_kicker", en: "Your personal recap is ready", zhCN: "这一程的专属回顾已就绪", zhTW: "這一程的專屬回顧已就緒", ja: "あなただけの振り返りが完成しました", ko: "나만의 리캡이 준비되었습니다")).font(.title3.weight(.medium)).foregroundStyle(.white.opacity(0.76))
             Text(MacStatsFormatters.replayTitle(scope: snapshot.scope, anchorDate: snapshot.anchorDate, language: language))
                 .font(.system(size: 34, weight: .bold, design: .rounded)).foregroundStyle(.white)
             HStack(spacing: 12) {
-                replayMetricTile("总浏览 / 独立作品", "\(MacStatsFormatters.compactCount(snapshot.totalViews, language: language)) / \(MacStatsFormatters.compactCount(snapshot.totalUniqueWorks, language: language))")
-                replayMetricTile("节律画像", MacStatsFormatters.chronotypeTitle(snapshot.chronotype, language: language))
+                replayMetricTile(p("stats_replay_views_works_label", en: "Views / Works", zhCN: "总浏览 / 独立作品", zhTW: "總瀏覽 / 獨立作品", ja: "閲覧数 / 作品数", ko: "총 열람 / 고유 작품"), "\(MacStatsFormatters.compactCount(snapshot.totalViews, language: language)) / \(MacStatsFormatters.compactCount(snapshot.totalUniqueWorks, language: language))")
+                replayMetricTile(p("stats_replay_chronotype_label", en: "Rhythm Persona", zhCN: "节律画像", zhTW: "節律畫像", ja: "閲覧リズムタイプ", ko: "열람 리듬 유형"), MacStatsFormatters.chronotypeTitle(snapshot.chronotype, language: language))
             }
             HStack(spacing: 12) {
-                replayMetricTile("最爱标签 #1", cleanTopTags.first.map { "#\($0.displayTitle)" } ?? "—")
-                replayMetricTile("最常看画师 #1", snapshot.topAuthors.first?.authorName ?? "—")
+                replayMetricTile("\(t("stats_top_tags_title", "最爱标签")) #1", cleanTopTags.first.map { "#\($0.displayTitle)" } ?? "—")
+                replayMetricTile("\(t("stats_top_authors_title", "最常看画师")) #1", snapshot.topAuthors.first?.authorName ?? "—")
             }
             HStack {
                 Spacer()
@@ -519,13 +537,13 @@ struct MacStatsReplayView: View {
 
     private var bottomControls: some View {
         HStack {
-            Button { stepPage(-1) } label: { Label("上一页", systemImage: "chevron.left") }
+            Button { stepPage(-1) } label: { Label(p("stats_replay_prev", en: "Previous", zhCN: "上一页", zhTW: "上一頁", ja: "前へ", ko: "이전"), systemImage: "chevron.left") }
                 .buttonStyle(.glass).disabled(currentPage == 0)
             Spacer()
-            Text("← / → 翻页 · Esc 关闭").font(.caption).foregroundStyle(.white.opacity(0.48))
+            Text(p("stats_replay_key_hint", en: "← / → Navigate · Esc Close", zhCN: "← / → 翻页 · Esc 关闭", zhTW: "← / → 翻頁 · Esc 關閉", ja: "← / → ページ移動 · Esc 閉じる", ko: "← / → 이동 · Esc 닫기")).font(.caption).foregroundStyle(.white.opacity(0.48))
             Spacer()
             if currentPage < totalPages - 1 {
-                Button { stepPage(1) } label: { Label("下一页", systemImage: "chevron.right") }.buttonStyle(.glassProminent)
+                Button { stepPage(1) } label: { Label(p("stats_replay_next", en: "Next", zhCN: "下一页", zhTW: "下一頁", ja: "次へ", ko: "다음"), systemImage: "chevron.right") }.buttonStyle(.glassProminent)
             } else {
                 Button { onDismiss() } label: { Text(t("done", "完成")) }.buttonStyle(.glass)
             }

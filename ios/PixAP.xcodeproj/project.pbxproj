@@ -212,6 +212,11 @@
 		D30400000000000300000012 /* MacStatsPosterStudioView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30400000000000200000012 /* MacStatsPosterStudioView.swift */; };
 		D30400000000000300000013 /* MacStatsReplayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30400000000000200000013 /* MacStatsReplayView.swift */; };
 		D30500000000000300000001 /* MacNovelDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30500000000000200000001 /* MacNovelDetailView.swift */; };
+		D30600000000000300000001 /* MacNsfwStarMaskView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30600000000000200000001 /* MacNsfwStarMaskView.swift */; };
+		D30600000000000300000002 /* MacHorizontalScrollView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30600000000000200000002 /* MacHorizontalScrollView.swift */; };
+		D30600000000000300000003 /* MacComicBubbleSurfaceAnalyzer.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30600000000000200000003 /* MacComicBubbleSurfaceAnalyzer.swift */; };
+		D30600000000000300000004 /* MacComicTypesetBubbleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30600000000000200000004 /* MacComicTypesetBubbleView.swift */; };
+		D30600000000000300000005 /* MacSpotlightListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30600000000000200000005 /* MacSpotlightListView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -444,6 +449,11 @@
 		D30400000000000200000012 /* MacStatsPosterStudioView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacStatsPosterStudioView.swift; sourceTree = "<group>"; };
 		D30400000000000200000013 /* MacStatsReplayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacStatsReplayView.swift; sourceTree = "<group>"; };
 		D30500000000000200000001 /* MacNovelDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacNovelDetailView.swift; sourceTree = "<group>"; };
+		D30600000000000200000001 /* MacNsfwStarMaskView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacNsfwStarMaskView.swift; sourceTree = "<group>"; };
+		D30600000000000200000002 /* MacHorizontalScrollView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacHorizontalScrollView.swift; sourceTree = "<group>"; };
+		D30600000000000200000003 /* MacComicBubbleSurfaceAnalyzer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacComicBubbleSurfaceAnalyzer.swift; sourceTree = "<group>"; };
+		D30600000000000200000004 /* MacComicTypesetBubbleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacComicTypesetBubbleView.swift; sourceTree = "<group>"; };
+		D30600000000000200000005 /* MacSpotlightListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSpotlightListView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -730,6 +740,8 @@
 				D30200000000000200000006 /* MacNovelCardGridView.swift */,
 				D30200000000000200000007 /* MacWaterfallCollectionView.swift */,
 				D30200000000000200000008 /* MacWaterfallLayout.swift */,
+				D30600000000000200000001 /* MacNsfwStarMaskView.swift */,
+				D30600000000000200000002 /* MacHorizontalScrollView.swift */,
 			);
 			path = Components;
 			sourceTree = "<group>";
@@ -807,6 +819,8 @@
 				D30300000000000200000004 /* MacArtworkWorkspaceView.swift */,
 				D30300000000000200000005 /* MacUgoiraPlayerView.swift */,
 				D30300000000000200000006 /* MacZoomableImageCanvas.swift */,
+				D30600000000000200000003 /* MacComicBubbleSurfaceAnalyzer.swift */,
+				D30600000000000200000004 /* MacComicTypesetBubbleView.swift */,
 			);
 			path = Artwork;
 			sourceTree = "<group>";
@@ -831,6 +845,7 @@
 			children = (
 				D30400000000000200000008 /* MacSeriesDetailView.swift */,
 				D30400000000000200000009 /* MacSpotlightArticleView.swift */,
+				D30600000000000200000005 /* MacSpotlightListView.swift */,
 			);
 			path = Series;
 			sourceTree = "<group>";
@@ -1220,6 +1235,11 @@
 				D30400000000000300000012 /* MacStatsPosterStudioView.swift in Sources */,
 				D30400000000000300000013 /* MacStatsReplayView.swift in Sources */,
 				D30500000000000300000001 /* MacNovelDetailView.swift in Sources */,
+				D30600000000000300000001 /* MacNsfwStarMaskView.swift in Sources */,
+				D30600000000000300000002 /* MacHorizontalScrollView.swift in Sources */,
+				D30600000000000300000003 /* MacComicBubbleSurfaceAnalyzer.swift in Sources */,
+				D30600000000000300000004 /* MacComicTypesetBubbleView.swift in Sources */,
+				D30600000000000300000005 /* MacSpotlightListView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

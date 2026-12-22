@@ -141,7 +141,7 @@ struct MacRankingView: View {
                     ViewThatFits(in: .horizontal) {
                         modeChipRow
                             .fixedSize(horizontal: true, vertical: false)
-                        ScrollView(.horizontal, showsIndicators: false) {
+                        MacHorizontalScrollView(stepWidth: 280, showsIndicators: false) {
                             modeChipRow
                                 .padding(.horizontal, 2)
                         }

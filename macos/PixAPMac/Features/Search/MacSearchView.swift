@@ -11,6 +11,11 @@ import UniformTypeIdentifiers
 /// - Pre-search Trending Tags grid (NO filter bar before search is executed).
 /// - Post-search `MacSearchFilterBar` + Waterfall / Novel Grid / Rich Artist cards.
 // 用户决策：统一搜索在框内放主题色类型下拉、框外放以图搜图按钮，搜索前仅呈现热门 Tag 网格（不展示筛选栏），聚焦时浮现液态玻璃历史/联想浮层，粘贴 Pixiv/Pixivision 链接直达。
+@MainActor
+private enum MacSearchTriggerTracker {
+    static var lastConsumedRevision: Int = 0
+}
+
 struct MacSearchView: View {
     @EnvironmentObject private var appState: MacAppState
     @Environment(\.colorScheme) private var colorScheme
@@ -22,6 +27,7 @@ struct MacSearchView: View {
     @State private var filter = MacSearchFilterState()
     @State private var isDropTargeted = false
     @State private var lastHandledLinkInput = ""
+    @State private var searchCapsuleWidth: CGFloat = 0
 
     @State private var showSuggestions = false
     @State private var historyItems: [TagHistoryRecord] = []
@@ -57,7 +63,7 @@ struct MacSearchView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .top) {
+        ZStack(alignment: .topLeading) {
             canvasBackground.ignoresSafeArea()
 
             VStack(spacing: 0) {
@@ -75,7 +81,10 @@ struct MacSearchView: View {
             if showSuggestions {
                 Color.black.opacity(0.001).ignoresSafeArea().onTapGesture { dismissSuggestions() }.zIndex(10)
                 suggestionsPopover
-                    .padding(.top, 64).padding(.horizontal, 18)
+                    .frame(width: searchCapsuleWidth > 180 ? searchCapsuleWidth : nil, alignment: .leading)
+                    .padding(.top, 60)
+                    .padding(.leading, 18)
+                    .padding(.trailing, 18)
                     .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
                     .zIndex(11)
             }
@@ -86,14 +95,21 @@ struct MacSearchView: View {
             filter = MacSearchFilterState.load(from: appState.runtime.settings)
             loadHistory()
             loadTrendingTagsIfNeeded()
-            syncExternalQueryIfNeeded(triggerSearch: !appState.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            if appState.searchTriggerRevision != MacSearchTriggerTracker.lastConsumedRevision {
+                MacSearchTriggerTracker.lastConsumedRevision = appState.searchTriggerRevision
+                syncExternalQueryIfNeeded(triggerSearch: true)
+            }
         }
         .onDisappear { searchTask?.cancel(); autocompleteTask?.cancel() }
         .onChange(of: isSearchFocused) { _, focused in
             withAnimation(.easeOut(duration: 0.16)) { showSuggestions = focused }
             if focused { loadHistory(); scheduleAutocomplete(for: inputText) }
         }
-        .onChange(of: appState.searchTriggerRevision) { _, _ in syncExternalQueryIfNeeded(triggerSearch: true) }
+        .onChange(of: appState.searchTriggerRevision) { _, newRevision in
+            guard newRevision != MacSearchTriggerTracker.lastConsumedRevision else { return }
+            MacSearchTriggerTracker.lastConsumedRevision = newRevision
+            syncExternalQueryIfNeeded(triggerSearch: true)
+        }
         .onChange(of: appState.searchFocusRevision) { _, _ in isSearchFocused = true }
         .onChange(of: appState.refreshRevision) { _, _ in
             if hasActiveSearch { executeSearch(query: submittedQuery, reset: true) } else { loadTrendingTags(force: true) }
@@ -145,7 +161,9 @@ struct MacSearchView: View {
                     }
                     .foregroundStyle(Color.accentColor).padding(.horizontal, 6).padding(.vertical, 3)
                 }
-                .menuStyle(.borderlessButton).fixedSize()
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
             }
             .padding(.horizontal, 14).padding(.vertical, 9)
             .background(colorScheme == .dark ? Color.white.opacity(0.08) : Color(nsColor: .controlBackgroundColor), in: Capsule())
@@ -156,6 +174,9 @@ struct MacSearchView: View {
                     lineWidth: isDropTargeted ? 2.0 : 1.0
                 )
             )
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                if width > 0 { searchCapsuleWidth = width }
+            }
 
             Button { openReverseImageSearchPanel() } label: {
                 Image(systemName: "photo.badge.magnifyingglass")
@@ -182,75 +203,15 @@ struct MacSearchView: View {
     // MARK: - Liquid Glass History & Autocomplete Popover
 
     private var suggestionsPopover: some View {
-        let trimmed = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matchingHistory = trimmed.isEmpty ? historyItems : historyItems.filter {
-            $0.name.localizedCaseInsensitiveContains(trimmed) || $0.translatedName.localizedCaseInsensitiveContains(trimmed)
-        }
-        return VStack(alignment: .leading, spacing: 10) {
-            if !trimmed.isEmpty && !autocompleteTags.isEmpty {
-                Text(PixAPL10n.text("search_suggestions", language: lang, fallback: "搜索联想"))
-                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.horizontal, 4)
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
-                        ForEach(autocompleteTags.prefix(12), id: \.name) { tag in
-                            Button { runTagSearch(tag.name, translated: tag.translatedName ?? "") } label: {
-                                HStack(spacing: 8) {
-                                    Image(systemName: "magnifyingglass").font(.caption).foregroundStyle(.secondary)
-                                    Text(tag.name).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
-                                    if let tr = tag.translatedName, !tr.isEmpty, tr != tag.name {
-                                        Text(tr).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                    }
-                                    Spacer()
-                                }
-                                .padding(.horizontal, 10).padding(.vertical, 7).contentShape(Rectangle())
-                            }.buttonStyle(.plain)
-                        }
-                    }
-                }.frame(maxHeight: 210)
-            }
-            if !matchingHistory.isEmpty {
-                if !trimmed.isEmpty && !autocompleteTags.isEmpty { Divider().opacity(0.4) }
-                HStack {
-                    Text(PixAPL10n.text("search_history", language: lang, fallback: "搜索历史"))
-                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    Spacer()
-                    Button(PixAPL10n.text("clear_history", language: lang, fallback: "清空历史")) { clearHistory() }
-                        .font(.caption).buttonStyle(.borderless).foregroundStyle(.secondary)
-                }.padding(.horizontal, 4)
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
-                        ForEach(matchingHistory.prefix(10), id: \.name) { item in
-                            HStack(spacing: 8) {
-                                Button { runTagSearch(item.name, translated: item.translatedName) } label: {
-                                    HStack(spacing: 8) {
-                                        Image(systemName: "clock").font(.caption).foregroundStyle(.secondary)
-                                        Text(item.name).font(.subheadline).foregroundStyle(.primary).lineLimit(1)
-                                        if !item.translatedName.isEmpty && item.translatedName != item.name {
-                                            Text(item.translatedName).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                        }
-                                        Spacer()
-                                    }.contentShape(Rectangle())
-                                }.buttonStyle(.plain)
-                                Button { deleteHistoryItem(item) } label: {
-                                    Image(systemName: "xmark").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary).padding(4)
-                                }.buttonStyle(.plain)
-                            }
-                            .padding(.horizontal, 10).padding(.vertical, 6)
-                        }
-                    }
-                }.frame(maxHeight: 190)
-            } else if trimmed.isEmpty {
-                HStack(spacing: 8) {
-                    Image(systemName: "clock").foregroundStyle(.tertiary)
-                    Text(PixAPL10n.text("search_history_empty", language: lang, fallback: "暂无搜索历史"))
-                        .font(.caption).foregroundStyle(.secondary)
-                }.padding(.vertical, 8).padding(.horizontal, 6)
-            }
-        }
-        .padding(14).frame(maxWidth: 680, alignment: .leading)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.10), lineWidth: 0.75))
-        .shadow(color: .black.opacity(colorScheme == .dark ? 0.45 : 0.14), radius: 22, y: 10)
+        MacSearchSuggestionsPopover(
+            inputText: inputText,
+            language: lang,
+            autocompleteTags: autocompleteTags,
+            historyItems: historyItems,
+            onSelectQuery: { runTagSearch($0, translated: $1) },
+            onDeleteHistory: deleteHistoryItem,
+            onClearHistory: clearHistory
+        )
     }
 
     // MARK: - Main Content
@@ -298,15 +259,19 @@ struct MacSearchView: View {
                     }
                 )
             case .novel:
-                MacNovelCardGridView(
-                    novels: novelResults, rankOffset: nil, isLoadingMore: isLoadingMore,
-                    onReachEnd: { executeSearch(query: submittedQuery, reset: false) },
-                    onAction: { action in
-                        appState.handleNovelAction(action) { id, state in
-                            if let idx = novelResults.firstIndex(where: { $0.id == id }) { novelResults[idx].isBookmarked = state }
+                ScrollView(.vertical) {
+                    MacNovelCardGridView(
+                        novels: novelResults, rankOffset: nil, isLoadingMore: isLoadingMore,
+                        onReachEnd: { executeSearch(query: submittedQuery, reset: false) },
+                        onAction: { action in
+                            appState.handleNovelAction(action) { id, state in
+                                if let idx = novelResults.firstIndex(where: { $0.id == id }) { novelResults[idx].isBookmarked = state }
+                            }
                         }
-                    }
-                )
+                    )
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 12)
+                }
             case .artist:
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 300, maximum: 420), spacing: 14)], spacing: 14) {
@@ -317,7 +282,8 @@ struct MacSearchView: View {
                                 isBusy: followingBusyIds.contains(preview.user.id),
                                 onOpenArtist: { appState.openArtist(userId: preview.user.id, name: preview.user.name) },
                                 onOpenIllust: { appState.openIllust($0) },
-                                onToggleFollow: { toggleFollowArtist(user: preview.user) }
+                                onToggleFollow: { toggleFollowArtist(user: preview.user, forcePrivate: false) },
+                                onPrivateFollow: { toggleFollowArtist(user: preview.user, forcePrivate: true) }
                             )
                             .onAppear {
                                 if preview.user.id == artistResults.last?.user.id { executeSearch(query: submittedQuery, reset: false) }
@@ -365,10 +331,16 @@ struct MacSearchView: View {
                             }
                         } else {
                             ForEach(illustTrendTags, id: \.tag) { item in
+                                let rawDecision = item.illust.map {
+                                    appState.runtime.evaluateContentFilter(for: $0, allowAI: true)
+                                } ?? .show
+                                let coverDecision: ContentFilterDecision = rawDecision == .hide ? .replace : rawDecision
                                 MacSearchTrendTagCard(
                                     tag: item.tag,
                                     translated: item.translatedName,
-                                    coverURL: item.illust?.imageUrls.squareMedium ?? item.illust?.imageUrls.medium ?? ""
+                                    coverURL: item.illust?.imageUrls.squareMedium ?? item.illust?.imageUrls.medium ?? "",
+                                    filterDecision: coverDecision,
+                                    filterSeed: item.illust?.id ?? item.tag.hashValue
                                 ) {
                                     runTagSearch(item.tag, translated: item.translatedName ?? "")
                                 }
@@ -586,8 +558,7 @@ struct MacSearchView: View {
                         searchAIType: activeFilter.searchAIType, nextURL: cursor
                     )
                     guard !Task.isCancelled else { return }
-                    var filtered = resp.novels.filter { n in
-                        if muteSnap.isUserMuted(userId: n.user.id) { return false }
+                    var filtered = MacHomeNovelFilter.filterNovels(resp.novels, allowAI: true, runtime: rt).filter { n in
                         if activeFilter.searchAIType == 1 && n.isAI { return false }
                         if activeFilter.searchAIType == 2 && !n.isAI { return false }
                         return true
@@ -623,19 +594,28 @@ struct MacSearchView: View {
         }
     }
 
-    private func toggleFollowArtist(user: PixivUser) {
+    private func toggleFollowArtist(user: PixivUser, forcePrivate: Bool) {
         guard !followingBusyIds.contains(user.id) else { return }
         let wasFollowed = user.isFollowed ?? false
+        let targetFollow = forcePrivate ? true : !wasFollowed
+        let restrict = forcePrivate ? "private" : "public"
         followingBusyIds.insert(user.id)
         let rt = appState.runtime
+        let language = lang
         Task {
             defer { Task { @MainActor in followingBusyIds.remove(user.id) } }
             do {
-                if wasFollowed { try await rt.api.postUnfollowUser(userId: user.id) }
-                else { try await rt.api.postFollowUser(userId: user.id, restrict: "public") }
+                if targetFollow {
+                    try await rt.api.postFollowUser(userId: user.id, restrict: restrict)
+                } else {
+                    try await rt.api.postUnfollowUser(userId: user.id)
+                }
                 await MainActor.run {
                     if let idx = artistResults.firstIndex(where: { $0.user.id == user.id }) {
-                        artistResults[idx].user.isFollowed = !wasFollowed
+                        artistResults[idx].user.isFollowed = targetFollow
+                    }
+                    if forcePrivate {
+                        appState.showToast(PixAPL10n.text("private_followed_toast", language: language, fallback: "已悄悄关注"))
                     }
                 }
             } catch {

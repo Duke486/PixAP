@@ -128,11 +128,17 @@ struct MacNovelReadingCanvasView: View {
                     .buttonStyle(.plain)
 
                     Text("·").foregroundStyle(theme.secondaryTextColor)
-                    Text("\(NovelTextMetadataHelper.formattedCount(novel.textLength)) 字")
+                    Text(String(
+                        format: appState.l10n("novel_word_count_format", fallback: "%d 字"),
+                        novel.textLength
+                    ))
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(theme.secondaryTextColor)
                     Text("·").foregroundStyle(theme.secondaryTextColor)
-                    Text("\(NovelTextMetadataHelper.estimatedReadMinutes(textLength: novel.textLength)) 分钟")
+                    Text(String(
+                        format: appState.l10n("novel_read_minutes_format", fallback: "%d 分钟"),
+                        NovelTextMetadataHelper.estimatedReadMinutes(textLength: novel.textLength)
+                    ))
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(theme.secondaryTextColor)
                 }

@@ -17,6 +17,7 @@ struct PixAPMacApp: App {
             MacMainWindowView()
                 .environmentObject(appState)
                 .preferredColorScheme(appState.preferredColorScheme)
+                .tint(appState.accentTintColor)
                 .onOpenURL { url in
                     appState.handleOpenURL(url)
                 }
@@ -31,10 +32,12 @@ struct PixAPMacApp: App {
                 MacArtworkWindowView(request: request)
                     .environmentObject(appState)
                     .preferredColorScheme(appState.preferredColorScheme)
+                    .tint(appState.accentTintColor)
             } else {
                 MacArtworkWindowShellView(request: nil)
                     .environmentObject(appState)
                     .preferredColorScheme(appState.preferredColorScheme)
+                    .tint(appState.accentTintColor)
             }
         }
         .defaultSize(width: 1180, height: 820)
@@ -44,10 +47,12 @@ struct PixAPMacApp: App {
                 MacNovelWindowView(request: request)
                     .environmentObject(appState)
                     .preferredColorScheme(appState.preferredColorScheme)
+                    .tint(appState.accentTintColor)
             } else {
                 MacNovelWindowShellView(request: nil)
                     .environmentObject(appState)
                     .preferredColorScheme(appState.preferredColorScheme)
+                    .tint(appState.accentTintColor)
             }
         }
         .defaultSize(width: 1080, height: 780)
@@ -56,6 +61,7 @@ struct PixAPMacApp: App {
             MacSettingsView()
                 .environmentObject(appState)
                 .preferredColorScheme(appState.preferredColorScheme)
+                .tint(appState.accentTintColor)
         }
     }
 }

@@ -91,12 +91,16 @@ struct MacArtworkWindowView: View {
             MacNovelReaderView(novelId: id, initialTitle: title, isStandaloneWindow: true)
         case .following:
             MacFollowingView()
+        case let .userFollowing(userId, name):
+            MacFollowingView(targetUserId: userId, targetUserName: name)
         case let .mangaSeries(id, title):
             MacSeriesDetailView(kind: .manga, seriesId: id, initialTitle: title)
         case let .novelSeries(id, title):
             MacSeriesDetailView(kind: .novel, seriesId: id, initialTitle: title)
         case let .spotlight(articleId, title):
             MacSpotlightArticleView(articleId: articleId, initialTitle: title)
+        case .spotlightList:
+            MacSpotlightListView()
         }
     }
 

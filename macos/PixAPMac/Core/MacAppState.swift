@@ -14,12 +14,16 @@ final class MacAppState: ObservableObject {
         didSet {
             if oldValue != selectedSection {
                 navigationPath = NavigationPath()
+                activeToolbarSharePayload = nil
+                activeToolbarSupportsInspector = false
             }
             appLockManager.handleSectionChange(to: selectedSection)
         }
     }
     @Published var navigationPath = NavigationPath()
     @Published var pendingReverseSearchImageURL: URL?
+    @Published var activeToolbarSharePayload: MacToolbarSharePayload?
+    @Published var activeToolbarSupportsInspector: Bool = false
     @Published var homeTab: MacHomeTab = .illust
     @Published var rankingTab: MacRankingTab = .illust
     @Published var feedTab: MacFeedTab = .illustManga
@@ -90,6 +94,18 @@ final class MacAppState: ObservableObject {
         case 2: return .dark
         default: return nil
         }
+    }
+
+    var accentTintColor: Color? {
+        _ = settingsRevision
+        let argb = runtime.settings.seedColorARGB
+        guard argb != AppSettingsStore.defaultSeedColorARGB else { return nil }
+        let rgb = UInt32(truncatingIfNeeded: argb)
+        return Color(
+            red: Double((rgb >> 16) & 255) / 255.0,
+            green: Double((rgb >> 8) & 255) / 255.0,
+            blue: Double(rgb & 255) / 255.0
+        )
     }
 
     var isDemoMode: Bool {
@@ -284,7 +300,19 @@ final class MacAppState: ObservableObject {
     }
 
     func requestFocusSearch() {
+        let needsMountDelay = selectedSection != .search || !navigationPath.isEmpty
+        if selectedSection != .search {
+            selectedSection = .search
+        } else if !navigationPath.isEmpty {
+            navigationPath = NavigationPath()
+        }
         searchFocusRevision &+= 1
+        if needsMountDelay {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 80_000_000)
+                self?.searchFocusRevision &+= 1
+            }
+        }
     }
 
     func requestTokenLoginSheet() {

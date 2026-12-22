@@ -48,6 +48,9 @@ struct MacStatsDashboardView: View {
     private func t(_ key: String, _ fallback: String) -> String {
         MacStatsFormatters.l10n(key, language: lang, fallback: fallback)
     }
+    private func p(_ key: String, en: String, zhCN: String, zhTW: String, ja: String, ko: String) -> String {
+        MacStatsFormatters.localized(key, language: lang, en: en, zhCN: zhCN, zhTW: zhTW, ja: ja, ko: ko)
+    }
 
     var body: some View {
         ZStack {
@@ -115,9 +118,9 @@ struct MacStatsDashboardView: View {
                             .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 460)
                     }
                     HStack(spacing: 14) {
-                        onboardingFeatureTile("internaldrive.fill", t("oobe_stats_tip_local_title", "纯本地 SQLite"), "100% 离线存储，按账号与游客独立隔离")
+                        onboardingFeatureTile("internaldrive.fill", t("oobe_stats_tip_local_title", "纯本地 SQLite"), p("stats_onboarding_local_sub", en: "100% offline storage, isolated per account & guest", zhCN: "100% 离线存储，按账号与游客独立隔离", zhTW: "100% 離線儲存，依帳號與訪客獨立隔離", ja: "100% オフライン保存・アカウント別に分離", ko: "100% 오프라인 저장, 계정·게스트별 분리"))
                         onboardingFeatureTile("touchid", t("oobe_stats_tip_touchid_title", "触控 ID 保护"), t("oobe_stats_tip_touchid_detail", "每次进入「统计」页均需触控 ID 或系统密码验证。"))
-                        onboardingFeatureTile("sparkles.rectangle.stack", "7 页 Replay & 海报工坊", "自动过滤 users入り 标签，随时暂停或一键清空")
+                        onboardingFeatureTile("sparkles.rectangle.stack", p("stats_onboarding_replay_title", en: "7-Page Replay & Poster Studio", zhCN: "7 页 Replay & 海报工坊", zhTW: "7 頁 Replay & 海報工坊", ja: "7ページ Replay & ポスター工房", ko: "7페이지 Replay & 포스터 스튜디오"), p("stats_onboarding_replay_sub", en: "Auto-filters users入り tags; pause or clear anytime", zhCN: "自动过滤 users入り 标签，随时暂停或一键清空", zhTW: "自動過濾 users入り 標籤，隨時暫停或一鍵清空", ja: "users入りタグを自動除外、いつでも一時停止・消去可能", ko: "users入り 태그 자동 제외, 언제든 일시정지·삭제"))
                     }
                     Button {
                         appState.runtime.settings.browsingStatsEnabled = true
@@ -203,14 +206,14 @@ struct MacStatsDashboardView: View {
                     reloadToken = UUID()
                 }
             )) {
-                Text(t("stats_show_specific_content", "显示特定内容")).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                Text(p("stats_show_specific_content", en: "Show Specific Content", zhCN: "显示特定内容", zhTW: "顯示特定內容", ja: "特定コンテンツを表示", ko: "특정 콘텐츠 표시")).font(.caption.weight(.medium)).foregroundStyle(.secondary)
             }
             .toggleStyle(.switch).controlSize(.small)
 
             Button { showReplaySheet = true } label: { Label("Replay", systemImage: "sparkles") }
                 .buttonStyle(.glassProminent).disabled(!hasActivePeriodData)
 
-            Button { showPosterSheet = true } label: { Label("海报", systemImage: "photo.artframe") }
+            Button { showPosterSheet = true } label: { Label(p("stats_poster_button", en: "Poster", zhCN: "海报", zhTW: "海報", ja: "ポスター", ko: "포스터"), systemImage: "photo.artframe") }
                 .buttonStyle(.glass).disabled(!hasActivePeriodData)
 
             Menu {
@@ -220,7 +223,9 @@ struct MacStatsDashboardView: View {
                     reloadToken = UUID()
                 } label: {
                     Label(
-                        isTrackingEnabled ? t("stats_stop_recording", "停止记录") : t("stats_resume_recording", "继续记录"),
+                        isTrackingEnabled
+                            ? p("stats_stop_recording", en: "Stop Recording", zhCN: "停止记录", zhTW: "停止記錄", ja: "記録を停止", ko: "기록 중지")
+                            : p("stats_resume_recording", en: "Resume Recording", zhCN: "继续记录", zhTW: "繼續記錄", ja: "記録を再開", ko: "기록 재개"),
                         systemImage: isTrackingEnabled ? "pause.circle" : "record.circle"
                     )
                 }
@@ -265,14 +270,14 @@ struct MacStatsDashboardView: View {
     private func kpiCardsRow(snapshot: StatsSnapshot) -> some View {
         let mix = snapshot.contentBreakdown
         return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 4), spacing: 14) {
-            kpiCard("总浏览次数", MacStatsFormatters.compactCount(snapshot.totalViews, language: lang),
+            kpiCard(p("stats_metric_total_views", en: "Total Views", zhCN: "总浏览次数", zhTW: "總瀏覽次數", ja: "総閲覧数", ko: "총 열람 횟수"), MacStatsFormatters.compactCount(snapshot.totalViews, language: lang),
                     "\(t("stats_metric_duration", "使用时长")) \(MacStatsFormatters.durationShort(seconds: snapshot.totalUsageSeconds, language: lang))",
                     "eye.fill", MacStatsPalette.illust)
             kpiCard(t("stats_metric_works", "浏览作品"), MacStatsFormatters.compactCount(snapshot.totalUniqueWorks, language: lang),
                     "\(t("illust", "插画")) \(mix.illustCount) · \(t("manga", "漫画")) \(mix.mangaCount) · \(t("novel", "小说")) \(mix.novelCount)",
                     "photo.stack.fill", MacStatsPalette.manga)
-            kpiCard("探索画师", MacStatsFormatters.compactCount(snapshot.uniqueAuthorsCount, language: lang),
-                    "涵盖 \(MacStatsFormatters.compactCount(snapshot.uniqueTagsCount, language: lang)) 个独特标签",
+            kpiCard(p("stats_metric_artists", en: "Artists Explored", zhCN: "探索画师", zhTW: "探索畫師", ja: "出会った作者", ko: "탐색한 작가"), MacStatsFormatters.compactCount(snapshot.uniqueAuthorsCount, language: lang),
+                    String(format: p("stats_metric_unique_tags_fmt", en: "%@ unique tags", zhCN: "涵盖 %@ 个独特标签", zhTW: "涵蓋 %@ 個獨特標籤", ja: "%@ 件のタグを探索", ko: "%@개 고유 태그"), MacStatsFormatters.compactCount(snapshot.uniqueTagsCount, language: lang)),
                     "person.2.fill", MacStatsPalette.ugoira)
             kpiCard(t("stats_metric_active_days", "活跃天数"), "\(snapshot.activeDays) \(t("stats_metric_days_unit", "天"))",
                     "\(t("stats_metric_streak", "最长连续")) \(snapshot.longestStreakDays) \(t("stats_metric_days_unit", "天"))",
@@ -387,7 +392,7 @@ struct MacStatsDashboardView: View {
                     HStack {
                         Text(t("stats_top_authors_title", "最常看画师")).font(.headline.weight(.semibold))
                         Spacer()
-                        Text("点击进入画师主页").font(.caption).foregroundStyle(.secondary)
+                        Text(p("stats_click_artist_profile", en: "Click to view artist", zhCN: "点击进入画师主页", zhTW: "點擊進入畫師主頁", ja: "クリックして作者ページへ", ko: "클릭하여 작가 페이지 보기")).font(.caption).foregroundStyle(.secondary)
                     }
                     if snapshot.topAuthors.isEmpty {
                         Text(t("stats_empty_authors", "暂无画师统计")).font(.subheadline).foregroundStyle(.secondary)
@@ -431,7 +436,7 @@ struct MacStatsDashboardView: View {
                     HStack {
                         Text(t("stats_top_tags_title", "最爱标签")).font(.headline.weight(.semibold))
                         Spacer()
-                        Text("点击直达搜索").font(.caption).foregroundStyle(.secondary)
+                        Text(p("stats_click_to_search", en: "Click to search", zhCN: "点击直达搜索", zhTW: "點擊直達搜尋", ja: "クリックして検索", ko: "클릭하여 검색")).font(.caption).foregroundStyle(.secondary)
                     }
                     if topTags.isEmpty {
                         Text(t("stats_empty_tags", "暂无标签记录")).font(.subheadline).foregroundStyle(.secondary)
@@ -485,7 +490,7 @@ struct MacStatsDashboardView: View {
                     .font(.system(size: 34, weight: .medium)).foregroundStyle(.secondary)
                 Text(hasAnyRawData ? t("stats_period_empty", "该时间范围内暂无记录") : t("stats_waiting_title", "已开启本地统计"))
                     .font(.headline.weight(.semibold))
-                Text(hasAnyRawData ? "可以切换上方时间范围，或在上方调整过滤开关。"
+                Text(hasAnyRawData ? p("stats_period_empty_hint", en: "Try switching the time range or adjusting the filter toggle above.", zhCN: "可以切换上方时间范围，或在上方调整过滤开关。", zhTW: "可切換上方時間範圍，或在上方調整過濾開關。", ja: "上の期間切替またはフィルター設定を変更してください。", ko: "상단의 기간이나 필터 설정을 변경해 보세요.")
                      : t("stats_waiting_subtitle", "浏览作品或小说后，这里会自动展示你的浏览趋势与偏好。"))
                     .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }

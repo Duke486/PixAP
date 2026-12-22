@@ -125,7 +125,7 @@ struct MacHomeMangaTabView: View {
                 .font(.headline)
                 .padding(.horizontal, 16)
 
-            ScrollView(.horizontal, showsIndicators: false) {
+            MacHorizontalScrollView(stepWidth: 360, showsIndicators: false) {
                 LazyHStack(spacing: 12) {
                     ForEach(continueEntries) { entry in
                         continueMangaCard(entry)
@@ -137,15 +137,31 @@ struct MacHomeMangaTabView: View {
     }
 
     private func continueMangaCard(_ entry: MangaContinueReadingStore.Entry) -> some View {
-        Button {
+        let decision = appState.runtime.settings.evaluateContentFilter(
+            isR18: entry.isNsfw,
+            isR18G: entry.isR18G,
+            isSpoiler: entry.isSpoiler,
+            isAI: entry.isAI,
+            allowAI: false
+        )
+        let coverDecision: ContentFilterDecision = decision == .hide ? .replace : decision
+
+        return Button {
             hasPendingContinueReorder = true
             appState.openIllust(id: entry.illustId, title: entry.title, initialPageIndex: entry.pageIndex)
         } label: {
             VStack(alignment: .leading, spacing: 6) {
                 ZStack(alignment: .bottomLeading) {
-                    MacAsyncImageView(urlString: entry.coverURL ?? "", maxPixelSize: 480, contentMode: .fill)
-                        .frame(width: 144, height: 196)
-                        .clipped()
+                    Group {
+                        if coverDecision == .replace {
+                            Color.clear
+                        } else {
+                            MacAsyncImageView(urlString: entry.coverURL ?? "", maxPixelSize: 480, contentMode: .fill)
+                        }
+                    }
+                    .frame(width: 144, height: 196)
+                    .clipped()
+                    .macContentFilterOverlay(decision: coverDecision, seed: entry.illustId)
 
                     LinearGradient(
                         colors: [.clear, .black.opacity(0.68)],

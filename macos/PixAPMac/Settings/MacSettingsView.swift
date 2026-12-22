@@ -8,6 +8,23 @@ internal func macSettingsL10n(_ key: String, language: AppLanguage, fallback: St
     PixAPL10n.text(key, language: language, fallback: fallback)
 }
 
+internal func macSettingsPick(
+    _ language: AppLanguage,
+    en: String,
+    zhCN: String,
+    zhTW: String,
+    ja: String,
+    ko: String
+) -> String {
+    switch language {
+    case .enUS: return en
+    case .zhCN: return zhCN
+    case .zhTW: return zhTW
+    case .ja: return ja
+    case .ko: return ko
+    }
+}
+
 internal struct MacExternalLinkGlyph: View {
     var size: CGFloat = 11
 

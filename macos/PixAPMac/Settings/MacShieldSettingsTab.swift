@@ -192,7 +192,7 @@ struct MacShieldSettingsTab: View {
             }
         } header: {
             HStack {
-                Text(t("tag", "已屏蔽标签"))
+                Text(t("muted_tags_section", macSettingsPick(language, en: "Muted Tags", zhCN: "已屏蔽标签", zhTW: "已封鎖標籤", ja: "ミュート中のタグ", ko: "차단된 태그")))
                 Spacer()
                 Button {
                     newTagInput = ""
@@ -249,7 +249,7 @@ struct MacShieldSettingsTab: View {
     // MARK: - Muted Users
 
     private func mutedUsersSection(_ users: [(id: Int, record: BanUserRecord)]) -> some View {
-        Section(t("painter", "已屏蔽画师")) {
+        Section(t("muted_users_section", macSettingsPick(language, en: "Muted Artists", zhCN: "已屏蔽画师", zhTW: "已封鎖畫師", ja: "ミュート中のユーザー", ko: "차단된 작가"))) {
             if users.isEmpty {
                 Text(t("empty_state_meow", "这里什么也没有喵"))
                     .foregroundStyle(.secondary)
@@ -282,7 +282,7 @@ struct MacShieldSettingsTab: View {
     // MARK: - Muted Works
 
     private func mutedWorksSection(_ works: [(id: Int, record: BanIllustRecord)]) -> some View {
-        Section(t("illust", "已屏蔽作品")) {
+        Section(t("muted_works_section", macSettingsPick(language, en: "Muted Works", zhCN: "已屏蔽作品", zhTW: "已封鎖作品", ja: "ミュート中の作品", ko: "차단된 작품"))) {
             if works.isEmpty {
                 Text(t("empty_state_meow", "这里什么也没有喵"))
                     .foregroundStyle(.secondary)

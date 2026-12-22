@@ -244,34 +244,38 @@ struct MacAccountPopoverView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                MacAccountAvatarCircle(
-                    cachedImage: appState.accountAvatarImage,
-                    urlString: appState.activeAccount?.userImage ?? "",
-                    size: 40
-                )
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(activeTitle)
-                        .font(.headline)
-                        .lineLimit(1)
-                    Text(activeSubtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 4)
-                if appState.isDemoMode {
-                    Text(appState.l10n("demo_mode_title", fallback: "演示模式"))
-                        .font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color.accentColor.opacity(0.16), in: Capsule())
-                        .foregroundStyle(Color.accentColor)
+            if appState.allAccounts.isEmpty || appState.isDemoMode {
+                HStack(spacing: 10) {
+                    MacAccountAvatarCircle(
+                        cachedImage: appState.accountAvatarImage,
+                        urlString: appState.activeAccount?.userImage ?? "",
+                        size: 40
+                    )
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(activeTitle)
+                            .font(.headline)
+                            .lineLimit(1)
+                        Text(activeSubtitle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    if appState.isDemoMode {
+                        Text(appState.l10n("demo_mode_title", fallback: "演示模式"))
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color.accentColor.opacity(0.16), in: Capsule())
+                            .foregroundStyle(Color.accentColor)
+                    }
                 }
             }
 
             if !appState.allAccounts.isEmpty {
-                Divider()
+                if appState.isDemoMode {
+                    Divider()
+                }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 4) {
                         ForEach(appState.allAccounts, id: \.userId) { account in
@@ -354,10 +358,16 @@ struct MacAccountPopoverView: View {
                         onDismiss()
                         appState.signOutActiveAccount()
                     } label: {
-                        Text(appState.l10n("logout", fallback: "退出当前账号"))
-                            .frame(maxWidth: .infinity)
+                        Label(
+                            appState.l10n("logout", fallback: "退出当前账号"),
+                            systemImage: "rectangle.portrait.and.arrow.right"
+                        )
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(Color.red)
+                        .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
+                    .tint(.red)
                 }
             }
         }

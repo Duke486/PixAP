@@ -16,8 +16,8 @@ enum MacStatsPosterLayout: Int, CaseIterable, Identifiable {
 
     func title(language: AppLanguage) -> String {
         switch self {
-        case .portrait: return language == .enUS ? "Portrait Poster" : "竖版海报"
-        case .landscape: return language == .enUS ? "Widescreen Poster" : "宽屏海报"
+        case .portrait: return MacStatsFormatters.localized("stats_poster_portrait", language: language, en: "Portrait", zhCN: "竖版海报", zhTW: "直式海報", ja: "縦長ポスター", ko: "세로 포스터")
+        case .landscape: return MacStatsFormatters.localized("stats_poster_landscape", language: language, en: "Widescreen", zhCN: "宽屏海报", zhTW: "寬螢幕海報", ja: "ワイドポスター", ko: "와이드 포스터")
         }
     }
 }
@@ -131,6 +131,9 @@ struct MacStatsPosterStudioView: View {
 
     private var accentColor: Color { MacStatsPalette.accentColor(settings: appState.runtime.settings) }
     private func t(_ key: String, _ fallback: String) -> String { MacStatsFormatters.l10n(key, language: language, fallback: fallback) }
+    private func p(_ key: String, en: String, zhCN: String, zhTW: String, ja: String, ko: String) -> String {
+        MacStatsFormatters.localized(key, language: language, en: en, zhCN: zhCN, zhTW: zhTW, ja: ja, ko: ko)
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -151,7 +154,7 @@ struct MacStatsPosterStudioView: View {
     private var leftControlSidebar: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack {
-                Label("海报工坊", systemImage: "photo.artframe").font(.title3.weight(.bold))
+                Label(p("stats_poster_studio_heading", en: "Poster Studio", zhCN: "海报工坊", zhTW: "海報工坊", ja: "ポスター工房", ko: "포스터 스튜디오"), systemImage: "photo.artframe").font(.title3.weight(.bold))
                 Spacer()
                 Button { onDismiss() } label: {
                     Image(systemName: "xmark").font(.caption.weight(.bold)).foregroundStyle(.secondary)
@@ -161,7 +164,7 @@ struct MacStatsPosterStudioView: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                Text("海报版式").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Text(p("stats_poster_layout_label", en: "Layout", zhCN: "海报版式", zhTW: "海報版式", ja: "レイアウト", ko: "포스터 레이아웃")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 Picker("", selection: $layout) {
                     ForEach(MacStatsPosterLayout.allCases) { item in
                         Text(item.title(language: language)).tag(item)
@@ -171,18 +174,18 @@ struct MacStatsPosterStudioView: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                Text("主题配色（6 款）").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Text(p("stats_poster_theme_section", en: "Color Themes (6)", zhCN: "主题配色（6 款）", zhTW: "主題配色（6 款）", ja: "カラーテーマ（6種）", ko: "컬러 테마 (6종)")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 2), spacing: 8) {
                     ForEach(MacStatsPosterTheme.allCases) { themeSwatchButton($0) }
                 }
             }
 
             VStack(alignment: .leading, spacing: 10) {
-                Text("显示选项").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                Toggle("显示画师名", isOn: $showArtistNames)
-                Toggle("显示用户名", isOn: $showAccountName)
-                Toggle("显示 PixAP 水印", isOn: $showWatermark)
-                Toggle("导出后在访达中显示", isOn: $revealInFinderAfterExport)
+                Text(p("stats_poster_display_options", en: "Display Options", zhCN: "显示选项", zhTW: "顯示選項", ja: "表示オプション", ko: "표시 옵션")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Toggle(p("stats_poster_show_artists", en: "Show Artist Names", zhCN: "显示画师名", zhTW: "顯示畫師名", ja: "作者名を表示", ko: "작가 이름 표시"), isOn: $showArtistNames)
+                Toggle(p("stats_poster_show_account", en: "Show Account Name", zhCN: "显示用户名", zhTW: "顯示使用者名稱", ja: "ユーザー名を表示", ko: "계정 이름 표시"), isOn: $showAccountName)
+                Toggle(p("stats_poster_show_watermark", en: "Show PixAP Watermark", zhCN: "显示 PixAP 水印", zhTW: "顯示 PixAP 浮水印", ja: "PixAP 透かしを表示", ko: "PixAP 워터마크 표시"), isOn: $showWatermark)
+                Toggle(p("stats_poster_reveal_after", en: "Reveal in Finder After Export", zhCN: "导出后在访达中显示", zhTW: "匯出後在 Finder 中顯示", ja: "書き出し後に Finder で表示", ko: "내보낸 후 Finder에서 보기"), isOn: $revealInFinderAfterExport)
             }
             .font(.subheadline).toggleStyle(.switch).controlSize(.small)
 
@@ -190,7 +193,7 @@ struct MacStatsPosterStudioView: View {
 
             if let lastExportedURL {
                 Button { MacFinderSaveManager.shared.revealFile(at: lastExportedURL) } label: {
-                    Label("在访达中查看上次导出", systemImage: "folder").font(.caption.weight(.medium)).frame(maxWidth: .infinity)
+                    Label(p("stats_poster_reveal_last", en: "Reveal Last Export in Finder", zhCN: "在访达中查看上次导出", zhTW: "在 Finder 中檢視上次匯出", ja: "前回の書き出しを Finder で表示", ko: "마지막 내보내기를 Finder에서 보기"), systemImage: "folder").font(.caption.weight(.medium)).frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.link)
             }
@@ -199,14 +202,14 @@ struct MacStatsPosterStudioView: View {
                 Button { exportPosterPNG() } label: {
                     HStack(spacing: 8) {
                         if isExporting { ProgressView().controlSize(.small) } else { Image(systemName: "square.and.arrow.down") }
-                        Text("导出 PNG").font(.subheadline.weight(.semibold))
+                        Text(p("stats_poster_export_png", en: "Export PNG", zhCN: "导出 PNG", zhTW: "匯出 PNG", ja: "PNG を書き出す", ko: "PNG 내보내기")).font(.subheadline.weight(.semibold))
                     }
                     .frame(maxWidth: .infinity).padding(.vertical, 4)
                 }
                 .buttonStyle(.glassProminent).controlSize(.large).disabled(isExporting)
 
                 Button { copyPosterToClipboard() } label: {
-                    Label("复制到剪贴板", systemImage: "doc.on.doc").font(.subheadline.weight(.semibold))
+                    Label(p("stats_poster_copy_clipboard", en: "Copy to Clipboard", zhCN: "复制到剪贴板", zhTW: "複製到剪貼簿", ja: "クリップボードにコピー", ko: "클립보드에 복사"), systemImage: "doc.on.doc").font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity).padding(.vertical, 4)
                 }
                 .buttonStyle(.glass).controlSize(.large).disabled(isExporting)
@@ -306,7 +309,7 @@ struct MacStatsPosterStudioView: View {
             do {
                 try rendered.pngData.write(to: targetURL, options: [.atomic])
                 lastExportedURL = targetURL
-                appState.showToast("海报已导出：\(targetURL.lastPathComponent)")
+                appState.showToast(String(format: p("stats_poster_exported_fmt", en: "Poster exported: %@", zhCN: "海报已导出：%@", zhTW: "海報已匯出：%@", ja: "ポスターを書き出しました：%@", ko: "포스터를 내보냈습니다: %@"), targetURL.lastPathComponent))
                 if revealInFinderAfterExport { MacFinderSaveManager.shared.revealFile(at: targetURL) }
             } catch {
                 appState.showToast(error.localizedDescription, isError: true)
@@ -328,7 +331,7 @@ struct MacStatsPosterStudioView: View {
             pb.clearContents()
             pb.writeObjects([image])
             pb.setData(rendered.pngData, forType: .png)
-            appState.showToast("海报已复制到剪贴板")
+            appState.showToast(p("stats_poster_copied_toast", en: "Poster copied to clipboard", zhCN: "海报已复制到剪贴板", zhTW: "海報已複製到剪貼簿", ja: "ポスターをクリップボードにコピーしました", ko: "포스터가 클립보드에 복사되었습니다"))
         }
     }
 }
@@ -349,6 +352,10 @@ private struct MacStatsPosterCanvasView: View {
 
     private var cleanTags: [StatsTagRank] { MacStatsFormatters.filteredTags(snapshot.topTags) }
     private var highlightTint: Color { theme.highlightTint(accent: accentColor) }
+    private func t(_ key: String, _ fallback: String) -> String { MacStatsFormatters.l10n(key, language: language, fallback: fallback) }
+    private func p(_ key: String, en: String, zhCN: String, zhTW: String, ja: String, ko: String) -> String {
+        MacStatsFormatters.localized(key, language: language, en: en, zhCN: zhCN, zhTW: zhTW, ja: ja, ko: ko)
+    }
 
     var body: some View {
         ZStack {
@@ -450,12 +457,12 @@ private struct MacStatsPosterCanvasView: View {
         let sp: CGFloat = compact ? 8 : 10
         return VStack(spacing: sp) {
             HStack(spacing: sp) {
-                kpiTile("总浏览", MacStatsFormatters.compactCount(snapshot.totalViews, language: language), compact)
-                kpiTile("浏览作品", MacStatsFormatters.compactCount(snapshot.totalUniqueWorks, language: language), compact)
+                kpiTile(p("stats_poster_total_views", en: "Total Views", zhCN: "总浏览", zhTW: "總瀏覽", ja: "総閲覧", ko: "총 열람"), MacStatsFormatters.compactCount(snapshot.totalViews, language: language), compact)
+                kpiTile(t("stats_metric_works", "浏览作品"), MacStatsFormatters.compactCount(snapshot.totalUniqueWorks, language: language), compact)
             }
             HStack(spacing: sp) {
-                kpiTile("使用时长", MacStatsFormatters.durationShort(seconds: snapshot.totalUsageSeconds, language: language), compact)
-                kpiTile("活跃 / 连续", "\(snapshot.activeDays)天 · \(snapshot.longestStreakDays)连", compact)
+                kpiTile(t("stats_metric_duration", "使用时长"), MacStatsFormatters.durationShort(seconds: snapshot.totalUsageSeconds, language: language), compact)
+                kpiTile(p("stats_poster_active_streak", en: "Active / Streak", zhCN: "活跃 / 连续", zhTW: "活躍 / 連續", ja: "稼働 / 連続", ko: "활동 / 연속"), String(format: p("stats_poster_active_streak_fmt", en: "%dd · %d streak", zhCN: "%d天 · %d连", zhTW: "%d天 · %d連", ja: "%d日 · %d連続", ko: "%d일 · %d연속"), snapshot.activeDays, snapshot.longestStreakDays), compact)
             }
         }
     }
@@ -508,11 +515,11 @@ private struct MacStatsPosterCanvasView: View {
                 }
                 .frame(width: 36, height: 36).clipShape(Circle())
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("最常看画师").font(.caption2.weight(.medium)).foregroundStyle(theme.secondaryText)
+                    Text(t("stats_top_authors_title", "最常看画师")).font(.caption2.weight(.medium)).foregroundStyle(theme.secondaryText)
                     Text(author.authorName).font(.subheadline.weight(.bold)).foregroundStyle(theme.primaryText).lineLimit(1)
                 }
                 Spacer(minLength: 4)
-                Text("\(author.viewCount) 次").font(.caption.weight(.semibold).monospacedDigit()).foregroundStyle(highlightTint)
+                Text(String(format: t("stats_author_views_count", "%d 次"), author.viewCount)).font(.caption.weight(.semibold).monospacedDigit()).foregroundStyle(highlightTint)
             }
         }
     }
@@ -520,7 +527,7 @@ private struct MacStatsPosterCanvasView: View {
     private func topTagsCard(limit: Int) -> some View {
         posterCard(padding: 12) {
             VStack(alignment: .leading, spacing: 7) {
-                Text("最爱标签").font(.caption.weight(.bold)).foregroundStyle(theme.primaryText)
+                Text(t("stats_top_tags_title", "最爱标签")).font(.caption.weight(.bold)).foregroundStyle(theme.primaryText)
                 ForEach(Array(cleanTags.prefix(limit).enumerated()), id: \.element.id) { idx, tag in
                     HStack(spacing: 6) {
                         Text("\(idx + 1)").font(.caption2.weight(.bold).monospacedDigit())

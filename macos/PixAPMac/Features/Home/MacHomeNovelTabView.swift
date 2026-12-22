@@ -115,7 +115,7 @@ struct MacHomeNovelTabView: View {
                         .font(.headline)
                         .padding(.horizontal, 16)
 
-                    ScrollView(.horizontal, showsIndicators: false) {
+                    MacHorizontalScrollView(stepWidth: 360, showsIndicators: false) {
                         LazyHStack(spacing: 12) {
                             ForEach(continueCards) { card in
                                 continueNovelCardView(card)
@@ -205,6 +205,30 @@ struct MacHomeNovelTabView: View {
         .onTapGesture {
             hasPendingContinueReorder = true
             appState.openNovel(id: card.id, title: card.title)
+        }
+        .contextMenu {
+            Button(role: .destructive) {
+                removeNovelFromContinueReading(card.id)
+            } label: {
+                Label(
+                    PixAPL10n.text("remove_from_continue_reading", language: lang, fallback: "从继续阅读中移除"),
+                    systemImage: "trash"
+                )
+            }
+        }
+    }
+
+    private func removeNovelFromContinueReading(_ novelId: Int) {
+        let rt = appState.runtime
+        let scope = rt.auth.activeScopeSnapshot
+        try? rt.novelHistoryStore.delete(novelId: novelId)
+        let progressKey = "pixap.novel_progress_ratio.\(scope.isDemoMode ? "demo" : "live").\(scope.userId ?? "guest")"
+        if var map = UserDefaults.standard.dictionary(forKey: progressKey) as? [String: Double] {
+            map.removeValue(forKey: "\(novelId)")
+            UserDefaults.standard.set(map, forKey: progressKey)
+        }
+        withAnimation(.easeInOut(duration: 0.22)) {
+            continueCards.removeAll { $0.id == novelId }
         }
     }
 

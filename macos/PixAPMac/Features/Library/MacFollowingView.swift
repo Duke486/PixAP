@@ -28,6 +28,14 @@ struct MacFollowingView: View {
     @EnvironmentObject private var appState: MacAppState
     @Environment(\.colorScheme) private var colorScheme
 
+    let targetUserId: Int?
+    let targetUserName: String?
+
+    init(targetUserId: Int? = nil, targetUserName: String? = nil) {
+        self.targetUserId = targetUserId
+        self.targetUserName = targetUserName
+    }
+
     private struct FollowedArtistEntry: Identifiable, Equatable {
         var id: Int { user.id }
         var user: PixivUser
@@ -49,12 +57,22 @@ struct MacFollowingView: View {
     private var lang: AppLanguage { _ = appState.settingsRevision; return appState.language }
     private var canvasBackground: Color { colorScheme == .dark ? .black : Color(nsColor: .windowBackgroundColor) }
 
-    private var activeUserId: Int? {
+    private var activeSelfUserId: Int? {
         if appState.isDemoMode {
             return Int(appState.activeAccount?.userId ?? "") ?? 1
         }
         guard let raw = appState.activeAccount?.userId, let uid = Int(raw), uid > 0 else { return nil }
         return uid
+    }
+
+    private var activeUserId: Int? {
+        if let targetUserId, targetUserId > 0 { return targetUserId }
+        return activeSelfUserId
+    }
+
+    private var isViewingOtherUser: Bool {
+        guard let targetUserId, targetUserId > 0 else { return false }
+        return targetUserId != activeSelfUserId
     }
 
     private let gridColumns: [GridItem] = [
@@ -74,7 +92,13 @@ struct MacFollowingView: View {
                 }
             }
         }
+        .navigationTitle(
+            isViewingOtherUser
+                ? ((targetUserName?.isEmpty == false ? "\(targetUserName!) · " : "") + l10n("quick_view_following", fallback: "关注"))
+                : l10n("quick_view_following", fallback: "关注")
+        )
         .onAppear {
+            if isViewingOtherUser && restrict == .privateOnly { restrict = .publicOnly }
             if !hasLoaded && !isLoading { fetchFollowing(reset: true) }
         }
         .onDisappear {
@@ -93,26 +117,32 @@ struct MacFollowingView: View {
 
     private var headerBar: some View {
         HStack(spacing: 12) {
-            HStack(spacing: 2) {
-                ForEach(MacFollowingRestrict.allCases) { mode in
-                    let selected = restrict == mode
-                    Button {
-                        guard restrict != mode else { return }
-                        withAnimation(.easeInOut(duration: 0.18)) { restrict = mode }
-                        fetchFollowing(reset: true)
-                    } label: {
-                        Text(mode.title(language: lang))
-                            .font(.subheadline.weight(selected ? .semibold : .medium))
-                            .foregroundStyle(selected ? Color.white : Color.primary)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 5)
-                            .background(selected ? Color.accentColor : Color.clear, in: Capsule())
+            if !isViewingOtherUser {
+                HStack(spacing: 2) {
+                    ForEach(MacFollowingRestrict.allCases) { mode in
+                        let selected = restrict == mode
+                        Button {
+                            guard restrict != mode else { return }
+                            withAnimation(.easeInOut(duration: 0.18)) { restrict = mode }
+                            fetchFollowing(reset: true)
+                        } label: {
+                            Text(mode.title(language: lang))
+                                .font(.subheadline.weight(selected ? .semibold : .medium))
+                                .foregroundStyle(selected ? Color.white : Color.primary)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 5)
+                                .background(selected ? Color.accentColor : Color.clear, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
+                .padding(3)
+                .glassEffect(.regular, in: .capsule)
+            } else if let name = targetUserName, !name.isEmpty {
+                Text("\(name) · \(l10n("quick_view_following", fallback: "关注"))")
+                    .font(.headline)
+                    .foregroundStyle(.primary)
             }
-            .padding(3)
-            .glassEffect(.regular, in: .capsule)
 
             if !entries.isEmpty {
                 Text("\(entries.count)")
@@ -248,37 +278,19 @@ struct MacFollowingView: View {
     }
 
     private func artworkSquareTile(_ illust: PixivIllust, artistId: Int) -> some View {
-        let decision = appState.runtime.evaluateContentFilter(for: illust, allowAI: true)
+        let rawDecision = appState.runtime.evaluateContentFilter(for: illust, allowAI: true)
+        let coverDecision: ContentFilterDecision = rawDecision == .hide ? .replace : rawDecision
         let previewURL = illust.imageUrls.squareMedium.isEmpty ? illust.imageUrls.medium : illust.imageUrls.squareMedium
 
         return Color.clear
             .aspectRatio(1, contentMode: .fit)
             .overlay {
-                ZStack {
-                    if decision == .replace || decision == .hide {
-                        Rectangle()
-                            .fill(colorScheme == .dark ? Color(white: 0.12) : Color(white: 0.90))
-                            .overlay {
-                                Image(systemName: "sparkles")
-                                    .font(.system(size: 18, weight: .medium))
-                                    .foregroundStyle(.secondary)
-                            }
-                    } else {
-                        MacAsyncImageView(urlString: previewURL, maxPixelSize: 420, contentMode: .fill)
-                        if decision == .mask {
-                            Rectangle()
-                                .fill(.ultraThinMaterial)
-                                .environment(\.colorScheme, .dark)
-                                .overlay {
-                                    Image(systemName: "sparkles")
-                                        .font(.system(size: 18, weight: .medium))
-                                        .foregroundStyle(.white.opacity(0.9))
-                                }
-                        }
-                    }
+                if coverDecision != .replace {
+                    MacAsyncImageView(urlString: previewURL, maxPixelSize: 420, contentMode: .fill)
                 }
             }
             .clipped()
+            .macContentFilterOverlay(decision: coverDecision, seed: illust.id)
             .contentShape(Rectangle())
             .onTapGesture {
                 appState.openIllust(illust, forceNewWindow: NSEvent.modifierFlags.contains(.command))
@@ -435,7 +447,7 @@ struct MacFollowingView: View {
         }
         let gen = fetchGen
         let cursor = reset ? nil : nextURL
-        let restrictParam = restrict.rawValue
+        let restrictParam = isViewingOtherUser ? "public" : restrict.rawValue
         let rt = appState.runtime
         let expected = rt.auth.activeScopeSnapshot
 

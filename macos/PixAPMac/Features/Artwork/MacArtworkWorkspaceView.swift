@@ -5,13 +5,15 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Pure native macOS 26 Desktop Artwork Workspace with OLED `#000000` canvas, zoomable viewer /
-/// Ugoira player, floating Liquid Glass action bar, RTL-aware multi-page filmstrip, VLM image
-/// translation overlay (`文A`), multi-page PDF export, and collapsible right Inspector (`⌥⌘I`).
-// 用户决策：底栏保存按钮无长按且点击永远保存全部，分享按钮无长按仅单点分享，开启图片翻译后在爱心与分享之间展示无气泡「文A」按钮，三点菜单精简不含保存全部原图。
+/// Ugoira player, floating Liquid Glass action bar, RTL-aware multi-page filmstrip, VLM + CoreText
+/// comic translation overlay (`文A`) with auto-translate & prefetch, multi-page PDF export, and
+/// collapsible right Inspector (`⌥⌘I`) bridged to the top-right window toolbar.
+// 用户决策：底栏保存按钮无长按且点击永远保存全部，开启图片翻译后展示无气泡「文A」按钮，分享与检查器切换位于窗口顶部工具栏，三点菜单精简不含保存全部原图。
 struct MacArtworkWorkspaceView: View {
     @EnvironmentObject private var appState: MacAppState
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject private var translationSettings = TranslationSettingsStore.shared
+    @StateObject private var translationSession = MacComicPageTranslationSession()
 
     let illustId: Int
     let initialTitle: String?
@@ -23,14 +25,9 @@ struct MacArtworkWorkspaceView: View {
     @State private var errorMessage: String?
     @State private var pageIndex: Int
     @State private var zoomCommand: MacZoomCommand?
+    @State private var liveZoomScale: CGFloat = 1.0
     @State private var currentPageCGImage: CGImage?
     @State private var currentLoadedImagePage = -1
-
-    @State private var translationBoxesByPage: [Int: [MacTranslatedBubbleBox]] = [:]
-    @State private var showTranslationOverlay = false
-    @State private var isTranslatingImage = false
-    @State private var imageTranslationTask: Task<Void, Never>?
-
     @State private var isUpdatingBookmark = false
     @State private var isExportingPDF = false
     @State private var isChromeHidden = false
@@ -40,10 +37,8 @@ struct MacArtworkWorkspaceView: View {
     @State private var lastRecordedMangaPage = -1
 
     init(illustId: Int, initialTitle: String? = nil, initialPageIndex: Int = 0, isStandaloneWindow: Bool = false) {
-        self.illustId = illustId
-        self.initialTitle = initialTitle
-        self.initialPageIndex = max(0, initialPageIndex)
-        self.isStandaloneWindow = isStandaloneWindow
+        self.illustId = illustId; self.initialTitle = initialTitle
+        self.initialPageIndex = max(0, initialPageIndex); self.isStandaloneWindow = isStandaloneWindow
         _pageIndex = State(initialValue: max(0, initialPageIndex))
     }
 
@@ -51,42 +46,83 @@ struct MacArtworkWorkspaceView: View {
     // 用户决策：深色模式默认 OLED 纯黑（#000000）。
     private var stageBackground: Color { colorScheme == .dark ? Color.black : Color(nsColor: .windowBackgroundColor) }
     private var totalPages: Int { illust?.pageCountNormalized() ?? 1 }
-    private var activeTranslationBoxes: [MacTranslatedBubbleBox] { translationBoxesByPage[pageIndex] ?? [] }
-
+    private var artworkShareURL: URL { URL(string: "https://www.pixiv.net/artworks/\(illustId)")! }
     private var isImageTranslationAvailable: Bool {
         _ = (translationSettings.isEnabled, translationSettings.translateImages, translationSettings.visionSupportStatus, translationSettings.hasAPIKey, translationSettings.isDemoMode)
         return TranslationService.shared.isImageTranslationEnabled
     }
-
+    private var activeRenderedBlocks: [MacComicRenderedBlock] {
+        _ = translationSession.cacheRevision
+        return translationSession.renderedBlocks(for: pageIndex)
+    }
     private var resolvedTitle: String {
         if let title = illust?.title, !title.isEmpty { return title }
         if let initialTitle, !initialTitle.isEmpty { return initialTitle }
         return "#\(illustId)"
+    }
+    private func resolvedDisplayQuality(for detail: PixivIllust) -> Int {
+        _ = appState.settingsRevision
+        let settings = appState.runtime.settings
+        return (detail.type == "manga" || detail.pageCountNormalized() > 1) ? settings.mangaQuality : settings.pictureQuality
     }
 
     var body: some View {
         HStack(spacing: 0) {
             mainStage.frame(maxWidth: .infinity, maxHeight: .infinity).background(stageBackground)
             if appState.inspectorVisible, let illust {
-                MacArtworkInspectorView(
-                    illust: illust,
-                    onCopyOriginal: copyCurrentOriginalImage,
-                    onFollowChanged: { self.illust?.user.isFollowed = $0 }
-                )
-                .transition(.move(edge: .trailing))
+                MacArtworkInspectorView(illust: illust, onCopyOriginal: copyCurrentOriginalImage, onFollowChanged: { self.illust?.user.isFollowed = $0 })
+                    .transition(.move(edge: .trailing))
             }
         }
         .animation(.spring(duration: 0.28, bounce: 0.05), value: appState.inspectorVisible)
         .navigationTitle(resolvedTitle)
+        .toolbar { if isStandaloneWindow { standaloneToolbarContent } }
         .background(keyboardShortcutsBridge)
         .task(id: illustId) { await loadIllustDetail() }
+        .onAppear { publishToolbarBridgeIfInline() }
         .onChange(of: pageIndex) { _, newPage in
-            currentPageCGImage = nil; currentLoadedImagePage = -1
-            imageTranslationTask?.cancel(); isTranslatingImage = false
+            liveZoomScale = 1.0; currentPageCGImage = nil; currentLoadedImagePage = -1
             neighborPrefetchTask?.cancel()
-            if let illust { recordMangaContinueReadingIfNeeded(for: illust, page: newPage) }
+            if let illust {
+                recordMangaContinueReadingIfNeeded(for: illust, page: newPage)
+                translationSession.cancelOutOfWindow(currentPage: newPage, totalPages: totalPages, keepCurrent: translationSession.isAutoSessionActive)
+                if translationSession.isAutoSessionActive && isImageTranslationAvailable && translationSettings.autoTranslateImagesOnSwipe && !illust.isUgoira {
+                    startComicTranslation(for: illust, page: newPage, userInitiated: false)
+                } else {
+                    translationSession.cancel(endAutoSession: false)
+                }
+            }
         }
-        .onDisappear { imageTranslationTask?.cancel(); neighborPrefetchTask?.cancel() }
+        .onChange(of: translationSettings.autoTranslateImagesOnSwipe) { _, enabled in
+            if !enabled {
+                translationSession.cancel(endAutoSession: true)
+            } else if translationSession.isAutoSessionActive, translationSession.showOverlay, !translationSession.isTranslating, let illust {
+                translationSession.schedulePrefetch(illust: illust, from: pageIndex, quality: resolvedDisplayQuality(for: illust), pipeline: appState.runtime.imagePipeline)
+            }
+        }
+        .onChange(of: translationSettings.currentLanguage) { _, newLang in
+            translationSession.handleLanguageChanged(newLang)
+        }
+        .onDisappear { translationSession.cancel(endAutoSession: true); neighborPrefetchTask?.cancel(); clearToolbarBridgeIfInline() }
+    }
+
+    // MARK: - Toolbar Bridge
+
+    private func publishToolbarBridgeIfInline() {
+        guard !isStandaloneWindow else { return }
+        appState.activeToolbarSharePayload = MacToolbarSharePayload(title: resolvedTitle, url: artworkShareURL)
+        appState.activeToolbarSupportsInspector = true
+    }
+    private func clearToolbarBridgeIfInline() {
+        guard !isStandaloneWindow, appState.activeToolbarSharePayload?.url == artworkShareURL else { return }
+        appState.activeToolbarSharePayload = nil; appState.activeToolbarSupportsInspector = false
+    }
+    @ToolbarContentBuilder
+    private var standaloneToolbarContent: some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            ShareLink(item: artworkShareURL, subject: Text(resolvedTitle)) { Image(systemName: "square.and.arrow.up") }.help(appState.l10n("share", fallback: "分享"))
+            Button { appState.inspectorVisible.toggle() } label: { Image(systemName: "sidebar.trailing") }.help(appState.l10n("mac_menu_toggle_inspector", fallback: "切换检查器") + " (⌥⌘I)")
+        }
     }
 
     // MARK: - Main Stage
@@ -100,9 +136,7 @@ struct MacArtworkWorkspaceView: View {
             } else if isLoading {
                 VStack(spacing: 12) {
                     ProgressView().controlSize(.large)
-                    if let initialTitle, !initialTitle.isEmpty {
-                        Text(initialTitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                    }
+                    if let initialTitle, !initialTitle.isEmpty { Text(initialTitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
                 }
             } else if let errorMessage {
                 VStack(spacing: 12) {
@@ -116,31 +150,31 @@ struct MacArtworkWorkspaceView: View {
     }
 
     private func artworkStageContent(for illust: PixivIllust) -> some View {
-        ZStack {
+        let displayQuality = resolvedDisplayQuality(for: illust)
+        return ZStack {
             if illust.isUgoira {
-                MacUgoiraPlayerView(
-                    illust: illust,
-                    onContextAction: handleCanvasContextAction,
-                    onSingleClick: toggleChromeVisibility
-                )
+                MacUgoiraPlayerView(illust: illust, onContextAction: handleCanvasContextAction, onSingleClick: toggleChromeVisibility)
             } else {
                 MacZoomableImageCanvas(
-                    displayURL: illust.detailURL(pageIndex: pageIndex, quality: 1),
-                    originalURL: illust.originalImageURL(at: pageIndex),
-                    zoomCommand: $zoomCommand,
-                    translationBoxes: activeTranslationBoxes,
-                    showTranslationOverlay: showTranslationOverlay,
+                    displayURL: illust.detailURL(pageIndex: pageIndex, quality: displayQuality),
+                    originalURL: illust.originalImageURL(at: pageIndex), zoomCommand: $zoomCommand,
+                    renderedBlocks: activeRenderedBlocks, targetLanguage: translationSession.targetLanguage,
+                    showTranslationOverlay: translationSession.showOverlay, isMangaRTL: isMangaRTL,
                     onLoadedCGImage: { handleLoadedCGImage($0, for: pageIndex, illust: illust) },
-                    onContextAction: handleCanvasContextAction,
-                    onSingleClick: toggleChromeVisibility
+                    onContextAction: handleCanvasContextAction, onSingleClick: toggleChromeVisibility,
+                    onScrollWheelPageTurn: totalPages > 1 ? { stepPage(by: $0) } : nil,
+                    onZoomScaleChanged: { liveZoomScale = $0 }
                 )
-                .id("\(illust.id)-\(pageIndex)")
+                .id("\(illust.id)-\(pageIndex)-\(displayQuality)")
             }
 
             if !illust.isUgoira && totalPages > 1 {
-                pageNavigationArrowsOverlay
-                    .opacity(isChromeHidden ? 0 : 1)
-                    .allowsHitTesting(!isChromeHidden)
+                HStack {
+                    if canStepLeft { pageArrowButton("chevron.left", action: stepLeft).padding(.leading, 14) }
+                    Spacer()
+                    if canStepRight { pageArrowButton("chevron.right", action: stepRight).padding(.trailing, 14) }
+                }
+                .opacity(isChromeHidden ? 0 : 1).allowsHitTesting(!isChromeHidden)
             }
 
             VStack(spacing: 10) {
@@ -149,73 +183,42 @@ struct MacArtworkWorkspaceView: View {
                 floatingActionBar(for: illust)
             }
             .padding(.horizontal, 18).padding(.bottom, 16)
-            .opacity(isChromeHidden ? 0 : 1)
-            .allowsHitTesting(!isChromeHidden)
+            .opacity(isChromeHidden ? 0 : 1).allowsHitTesting(!isChromeHidden)
 
             if isChromeHidden {
                 VStack {
                     Spacer(minLength: 0)
                     Button(action: toggleChromeVisibility) {
-                        Label(appState.l10n("show_controls", fallback: "显示控制栏"), systemImage: "eye")
-                            .font(.caption2.weight(.medium))
-                            .padding(.horizontal, 10).padding(.vertical, 5)
+                        Label(appState.l10n("show_controls", fallback: "显示控制栏"), systemImage: "eye").font(.caption2.weight(.medium)).padding(.horizontal, 10).padding(.vertical, 5)
                     }
-                    .buttonStyle(.plain)
-                    .glassEffect(.regular.interactive(), in: .capsule)
-                    .opacity(isRestoreHover ? 0.92 : 0.01)
-                    .padding(.bottom, 14)
-                    .onHover { hovering in
-                        withAnimation(.easeInOut(duration: 0.16)) { isRestoreHover = hovering }
-                    }
+                    .buttonStyle(.plain).glassEffect(.regular.interactive(), in: .capsule)
+                    .opacity(isRestoreHover ? 0.92 : 0.01).padding(.bottom, 14)
+                    .onHover { hovering in withAnimation(.easeInOut(duration: 0.16)) { isRestoreHover = hovering } }
                 }
             }
         }
     }
 
-    private func toggleChromeVisibility() {
-        withAnimation(.easeInOut(duration: 0.22)) {
-            isChromeHidden.toggle()
-            if !isChromeHidden { isRestoreHover = false }
-        }
-    }
-
-    // MARK: - Page Navigation Arrows & Multi-page Filmstrip (RTL-aware)
-
+    private func toggleChromeVisibility() { withAnimation(.easeInOut(duration: 0.22)) { isChromeHidden.toggle(); if !isChromeHidden { isRestoreHover = false } } }
     private var canStepLeft: Bool { isMangaRTL ? pageIndex < totalPages - 1 : pageIndex > 0 }
     private var canStepRight: Bool { isMangaRTL ? pageIndex > 0 : pageIndex < totalPages - 1 }
-
-    private func stepLeft() {
-        guard totalPages > 1 else { return }
-        if isMangaRTL { if pageIndex < totalPages - 1 { pageIndex += 1 } } else if pageIndex > 0 { pageIndex -= 1 }
+    private func stepLeft() { stepPage(by: isMangaRTL ? 1 : -1) }
+    private func stepRight() { stepPage(by: isMangaRTL ? -1 : 1) }
+    private func stepPage(by delta: Int) {
+        guard totalPages > 1, delta != 0 else { return }
+        let target = min(max(0, pageIndex + delta), totalPages - 1)
+        if target != pageIndex { pageIndex = target }
     }
-
-    private func stepRight() {
-        guard totalPages > 1 else { return }
-        if isMangaRTL { if pageIndex > 0 { pageIndex -= 1 } } else if pageIndex < totalPages - 1 { pageIndex += 1 }
-    }
-
-    private var pageNavigationArrowsOverlay: some View {
-        HStack {
-            if canStepLeft { pageArrowButton("chevron.left", action: stepLeft).padding(.leading, 14) }
-            Spacer()
-            if canStepRight { pageArrowButton("chevron.right", action: stepRight).padding(.trailing, 14) }
-        }
-    }
-
     private func pageArrowButton(_ symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 16, weight: .semibold)).frame(width: 36, height: 36).contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .circle)
+        Button(action: action) { Image(systemName: symbol).font(.system(size: 16, weight: .semibold)).frame(width: 36, height: 36).contentShape(Circle()) }
+            .buttonStyle(.plain).glassEffect(.regular.interactive(), in: .circle)
     }
 
     private func filmstripView(for illust: PixivIllust) -> some View {
         let count = illust.pageCountNormalized()
         let orderedIndices = isMangaRTL ? Array((0..<count).reversed()) : Array(0..<count)
-
         return ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
+            MacHorizontalScrollView(stepWidth: 260, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(orderedIndices, id: \.self) { idx in
                         let selected = idx == pageIndex
@@ -223,10 +226,8 @@ struct MacArtworkWorkspaceView: View {
                             ZStack(alignment: .bottomTrailing) {
                                 MacAsyncImageView(urlString: illust.detailURL(pageIndex: idx, quality: 0), maxPixelSize: 160, contentMode: .fill)
                                     .frame(width: 44, height: 56).clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                                Text("\(idx + 1)")
-                                    .font(.system(size: 9, weight: .bold).monospacedDigit()).foregroundStyle(.white)
-                                    .padding(.horizontal, 4).padding(.vertical, 1)
-                                    .background(Color.black.opacity(0.62), in: Capsule()).padding(3)
+                                Text("\(idx + 1)").font(.system(size: 9, weight: .bold).monospacedDigit()).foregroundStyle(.white)
+                                    .padding(.horizontal, 4).padding(.vertical, 1).background(Color.black.opacity(0.62), in: Capsule()).padding(3)
                             }
                             .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(selected ? Color.accentColor : Color.clear, lineWidth: 2))
                             .opacity(selected ? 1.0 : 0.72)
@@ -238,53 +239,38 @@ struct MacArtworkWorkspaceView: View {
             }
             .frame(maxWidth: 520, maxHeight: 68)
             .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .onChange(of: pageIndex) { _, target in
-                withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(target, anchor: .center) }
-            }
+            .onChange(of: pageIndex) { _, target in withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(target, anchor: .center) } }
         }
     }
 
-    // MARK: - Floating Liquid Glass Action Bar
+    // MARK: - Floating Liquid Glass Action Bar (Share & Inspector Toggle live in Top-Right Toolbar)
 
     private func floatingActionBar(for illust: PixivIllust) -> some View {
         HStack(spacing: 12) {
             Button { toggleBookmark(forcePrivate: nil) } label: {
-                Image(systemName: illust.isBookmarked ? "heart.fill" : "heart")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(illust.isBookmarked ? Color.pink : Color.primary)
-                    .frame(width: 28, height: 28)
+                Image(systemName: illust.isBookmarked ? "heart.fill" : "heart").font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(illust.isBookmarked ? Color.pink : Color.primary).frame(width: 28, height: 28)
             }
             .buttonStyle(.plain).disabled(isUpdatingBookmark).help(appState.l10n("bookmark", fallback: "收藏"))
             .contextMenu {
-                Button { toggleBookmark(forcePrivate: true) } label: {
-                    Label(appState.l10n("private_bookmark", fallback: "私密收藏"), systemImage: "lock.heart")
-                }
+                Button { toggleBookmark(forcePrivate: true) } label: { Label(appState.l10n("private_bookmark", fallback: "私密收藏"), systemImage: "lock.heart") }
                 if illust.isBookmarked {
-                    Button(role: .destructive) { toggleBookmark(forcePrivate: nil) } label: {
-                        Label(appState.l10n("unbookmark", fallback: "取消收藏"), systemImage: "heart.slash")
-                    }
+                    Button(role: .destructive) { toggleBookmark(forcePrivate: nil) } label: { Label(appState.l10n("unbookmark", fallback: "取消收藏"), systemImage: "heart.slash") }
                 }
             }
 
-            // No-bubble `文A` translate button (between heart & share when image translation is enabled)
             if !illust.isUgoira && isImageTranslationAvailable {
                 Button { handleImageTranslateTap(for: illust) } label: {
                     Group {
-                        if isTranslatingImage {
-                            ProgressView().controlSize(.small)
-                        } else {
+                        if translationSession.isTranslating { ProgressView().controlSize(.small) }
+                        else {
                             Text("文A").font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(showTranslationOverlay && !activeTranslationBoxes.isEmpty ? Color.accentColor : Color.primary)
+                                .foregroundStyle(translationSession.showOverlay && (!activeRenderedBlocks.isEmpty || translationSession.isAutoSessionActive) ? Color.accentColor : Color.primary)
                         }
-                    }
-                    .frame(minWidth: 28, minHeight: 28)
+                    }.frame(minWidth: 28, minHeight: 28)
                 }
                 .buttonStyle(.plain).help(appState.l10n("translate_image", fallback: "翻译图片"))
             }
-
-            // Share (single-click only, NO long-press)
-            MacArtworkShareButton(items: shareItems(for: illust), helpText: appState.l10n("share", fallback: "分享"))
-                .frame(width: 28, height: 28)
 
             // Save All Pages (single-click ALWAYS saves all pages, NO long-press)
             Button { appState.enqueueDownload(for: illust) } label: {
@@ -295,15 +281,14 @@ struct MacArtworkWorkspaceView: View {
             if !illust.isUgoira {
                 Divider().frame(height: 16).opacity(0.35)
                 HStack(spacing: 4) {
-                    Button { zoomCommand = .zoomOut } label: {
-                        Image(systemName: "minus.magnifyingglass").font(.system(size: 14, weight: .medium)).frame(width: 26, height: 26)
-                    }.buttonStyle(.plain).help(appState.l10n("zoom_out", fallback: "缩小 (⌘-)"))
+                    Button { zoomCommand = .zoomOut } label: { Image(systemName: "minus.magnifyingglass").font(.system(size: 14, weight: .medium)).frame(width: 26, height: 26) }
+                        .buttonStyle(.plain).help(appState.l10n("zoom_out", fallback: "缩小 (⌘-)"))
                     Button { zoomCommand = .reset } label: {
-                        Text("100%").font(.caption.weight(.semibold).monospacedDigit()).padding(.horizontal, 6).frame(height: 26)
-                    }.buttonStyle(.plain).help(appState.l10n("zoom_reset", fallback: "重置缩放 (⌘0)"))
-                    Button { zoomCommand = .zoomIn } label: {
-                        Image(systemName: "plus.magnifyingglass").font(.system(size: 14, weight: .medium)).frame(width: 26, height: 26)
-                    }.buttonStyle(.plain).help(appState.l10n("zoom_in", fallback: "放大 (⌘+)"))
+                        Text("\(Int((liveZoomScale * 100).rounded()))%").font(.caption.weight(.semibold).monospacedDigit()).frame(minWidth: 42, minHeight: 26)
+                    }
+                    .buttonStyle(.plain).help(appState.l10n("zoom_reset", fallback: "重置缩放 (⌘0)"))
+                    Button { zoomCommand = .zoomIn } label: { Image(systemName: "plus.magnifyingglass").font(.system(size: 14, weight: .medium)).frame(width: 26, height: 26) }
+                        .buttonStyle(.plain).help(appState.l10n("zoom_in", fallback: "放大 (⌘+)"))
                 }
             }
 
@@ -312,15 +297,9 @@ struct MacArtworkWorkspaceView: View {
             if !isStandaloneWindow {
                 Button {
                     appState.pendingArtworkRequest = MacArtworkWindowRequest(illustId: illust.id, title: illust.title, initialPageIndex: pageIndex)
-                } label: {
-                    Image(systemName: "arrow.up.forward.square").font(.system(size: 15, weight: .medium)).frame(width: 28, height: 28)
-                }.buttonStyle(.plain).help(appState.l10n("mac_open_in_new_window", fallback: "在新窗口中打开"))
+                } label: { Image(systemName: "arrow.up.forward.square").font(.system(size: 15, weight: .medium)).frame(width: 28, height: 28) }
+                    .buttonStyle(.plain).help(appState.l10n("mac_open_in_new_window", fallback: "在新窗口中打开"))
             }
-
-            Button { appState.inspectorVisible.toggle() } label: {
-                Image(systemName: "sidebar.trailing").font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(appState.inspectorVisible ? Color.accentColor : Color.primary).frame(width: 28, height: 28)
-            }.buttonStyle(.plain).help(appState.l10n("mac_menu_toggle_inspector", fallback: "切换检查器") + " (⌥⌘I)")
 
             threeDotMenu(for: illust)
         }
@@ -334,29 +313,16 @@ struct MacArtworkWorkspaceView: View {
         Menu {
             if !illust.isUgoira && totalPages > 1 {
                 Button { exportMultiPagePDF(for: illust) } label: {
-                    Label(
-                        isExportingPDF ? appState.l10n("exporting_pdf", fallback: "正在导出 PDF…") : appState.l10n("export_pdf", fallback: "导出多图 PDF"),
-                        systemImage: "doc.richtext"
-                    )
+                    Label(isExportingPDF ? appState.l10n("exporting_pdf", fallback: "正在导出 PDF…") : appState.l10n("export_pdf", fallback: "导出多图 PDF"), systemImage: "doc.richtext")
                 }.disabled(isExportingPDF)
             }
-            Button(action: copyCurrentOriginalImage) {
-                Label(appState.l10n("copy_original_image", fallback: "复制原图"), systemImage: "photo.on.rectangle")
-            }
-            Button { copyArtworkInfo(for: illust) } label: {
-                Label(appState.l10n("copy_artwork_info", fallback: "复制作品信息"), systemImage: "doc.plaintext")
-            }
+            Button(action: copyCurrentOriginalImage) { Label(appState.l10n("copy_original_image", fallback: "复制原图"), systemImage: "photo.on.rectangle") }
+            Button { copyArtworkInfo(for: illust) } label: { Label(appState.l10n("copy_artwork_info", fallback: "复制作品信息"), systemImage: "doc.plaintext") }
             Divider()
-            Button(role: .destructive) { appState.muteIllust(illust) } label: {
-                Label(appState.l10n("mute_artwork", fallback: "屏蔽该作品"), systemImage: "eye.slash")
-            }
-            Button(role: .destructive) { appState.muteUser(userId: illust.user.id, name: illust.user.name) } label: {
-                Label(appState.l10n("mute_artist", fallback: "屏蔽该画师"), systemImage: "hand.raised")
-            }
-        } label: {
-            Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold)).frame(width: 28, height: 28)
-        }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            Button(role: .destructive) { appState.muteIllust(illust) } label: { Label(appState.l10n("mute_artwork", fallback: "屏蔽该作品"), systemImage: "eye.slash") }
+            Button(role: .destructive) { appState.muteUser(userId: illust.user.id, name: illust.user.name) } label: { Label(appState.l10n("mute_artist", fallback: "屏蔽该画师"), systemImage: "hand.raised") }
+        } label: { Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold)).frame(width: 28, height: 28) }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
     }
 
     private var keyboardShortcutsBridge: some View {
@@ -374,31 +340,26 @@ struct MacArtworkWorkspaceView: View {
     // MARK: - Detail Loading, History, Stats, Continue Reading & Tag Indexing
 
     private func loadIllustDetail() async {
-        imageTranslationTask?.cancel(); neighborPrefetchTask?.cancel()
-        translationBoxesByPage = [:]; showTranslationOverlay = false; isTranslatingImage = false
-        currentPageCGImage = nil; currentLoadedImagePage = -1
-        isLoading = illust == nil || illust?.id != illustId
-        errorMessage = nil
+        translationSession.resetAll(); neighborPrefetchTask?.cancel()
+        liveZoomScale = 1.0; currentPageCGImage = nil; currentLoadedImagePage = -1
+        isLoading = illust == nil || illust?.id != illustId; errorMessage = nil
+        publishToolbarBridgeIfInline()
 
         let runtime = appState.runtime
         do {
             let detail = try await runtime.api.getIllustDetail(id: illustId)
             guard !Task.isCancelled else { return }
-
             let liveScope = runtime.auth.activeScopeSnapshot
             mangaProgressOrigin = (
                 liveScope,
                 runtime.mangaContinueReadingStore.currentClearEpoch(for: liveScope),
                 runtime.mangaContinueReadingStore.currentDeletionVersion(illustId: detail.id, for: liveScope)
             )
-            lastRecordedMangaPage = -1
-            illust = detail
+            lastRecordedMangaPage = -1; illust = detail
             let clamped = min(max(initialPageIndex, 0), max(0, detail.pageCountNormalized() - 1))
-            pageIndex = clamped
-            isLoading = false
+            pageIndex = clamped; isLoading = false; publishToolbarBridgeIfInline()
 
-            runtime.recordHistory(illust: detail)
-            runtime.recordStatsArtworkView(illust: detail)
+            runtime.recordHistory(illust: detail); runtime.recordStatsArtworkView(illust: detail)
             recordMangaContinueReadingIfNeeded(for: detail, page: clamped)
             if detail.isBookmarked, let accountKey = liveScope.persistenceAccountKey {
                 let inputs = detail.tags.map { BookmarkTagInput(jp: $0.name, translated: $0.translatedName) }
@@ -411,29 +372,21 @@ struct MacArtworkWorkspaceView: View {
     }
 
     private func recordMangaContinueReadingIfNeeded(for detail: PixivIllust, page: Int) {
-        let runtime = appState.runtime
-        let total = detail.pageCountNormalized()
+        let runtime = appState.runtime, total = detail.pageCountNormalized()
         let seriesId = detail.series.flatMap { $0.id > 0 ? $0.id : nil }
         guard seriesId != nil || total >= MangaContinueReadingStore.minimumStandalonePageCount else { return }
-
-        let liveScope = runtime.auth.activeScopeSnapshot
-        let clampedPage = min(max(page, 0), max(0, total - 1))
-        let canonicalCoverURL = [detail.imageUrls.large, detail.imageUrls.medium, detail.imageUrls.squareMedium, detail.detailURL(pageIndex: 0, quality: 1)]
-            .first { !$0.isEmpty && !$0.hasPrefix("/") }
-
+        let liveScope = runtime.auth.activeScopeSnapshot, clampedPage = min(max(page, 0), max(0, total - 1))
+        let cover = [detail.imageUrls.large, detail.imageUrls.medium, detail.imageUrls.squareMedium, detail.detailURL(pageIndex: 0, quality: 1)].first { !$0.isEmpty && !$0.hasPrefix("/") }
         if lastRecordedMangaPage == clampedPage {
-            if let canonicalCoverURL {
-                runtime.mangaContinueReadingStore.updateCoverURL(canonicalCoverURL, forIllustId: detail.id, liveScope: liveScope)
-            }
+            if let cover { runtime.mangaContinueReadingStore.updateCoverURL(cover, forIllustId: detail.id, liveScope: liveScope) }
             return
         }
         lastRecordedMangaPage = clampedPage
-
         let entry = MangaContinueReadingStore.Entry(
             illustId: detail.id, seriesId: seriesId, seriesTitle: detail.series?.title, title: detail.title,
-            authorId: detail.user.id, authorName: detail.user.name, coverURL: canonicalCoverURL,
-            pageIndex: clampedPage, pageCount: total, isNsfw: detail.isNsfw, isR18G: detail.isR18G,
-            isSpoiler: detail.isSpoiler, isAI: detail.isAI, tags: detail.tags.map(\.name), hasContentMetadata: true
+            authorId: detail.user.id, authorName: detail.user.name, coverURL: cover, pageIndex: clampedPage,
+            pageCount: total, isNsfw: detail.isNsfw, isR18G: detail.isR18G, isSpoiler: detail.isSpoiler,
+            isAI: detail.isAI, tags: detail.tags.map(\.name), hasContentMetadata: true
         )
         runtime.mangaContinueReadingStore.record(
             entry, liveScope: liveScope, expectedScope: mangaProgressOrigin?.scope,
@@ -441,76 +394,39 @@ struct MacArtworkWorkspaceView: View {
         )
     }
 
-    // MARK: - Image Load, Neighbor Prefetch & VLM Image Translation
+    // MARK: - Image Load, Neighbor Prefetch & Comic Translation Trigger
 
     private func handleLoadedCGImage(_ cgImage: CGImage, for loadedPage: Int, illust: PixivIllust) {
         guard loadedPage == pageIndex else { return }
-        currentPageCGImage = cgImage
-        currentLoadedImagePage = loadedPage
-        scheduleNeighborPrefetch(around: loadedPage, for: illust)
-    }
-
-    private func scheduleNeighborPrefetch(around activePage: Int, for illust: PixivIllust) {
+        currentPageCGImage = cgImage; currentLoadedImagePage = loadedPage
         neighborPrefetchTask?.cancel()
         let count = illust.pageCountNormalized()
         guard count > 1 else { return }
-        var urls: [String] = []
-        if activePage + 1 < count { urls.append(illust.detailURL(pageIndex: activePage + 1, quality: 1)) }
-        if activePage - 1 >= 0 { urls.append(illust.detailURL(pageIndex: activePage - 1, quality: 1)) }
+        let quality = resolvedDisplayQuality(for: illust)
+        let urls = [loadedPage + 1, loadedPage - 1].filter { $0 >= 0 && $0 < count }.map { illust.detailURL(pageIndex: $0, quality: quality) }
         guard !urls.isEmpty else { return }
-
         let pipeline = appState.runtime.imagePipeline
         neighborPrefetchTask = Task.detached(priority: .utility) {
-            for url in urls {
-                guard !Task.isCancelled else { return }
-                _ = try? await pipeline.fetchImageData(for: url)
-            }
+            for url in urls { guard !Task.isCancelled else { return }; _ = try? await pipeline.fetchImageData(for: url) }
         }
     }
 
     private func handleImageTranslateTap(for illust: PixivIllust) {
-        guard !isTranslatingImage else { return }
-        if !(translationBoxesByPage[pageIndex] ?? []).isEmpty {
-            showTranslationOverlay.toggle()
-            return
+        guard isImageTranslationAvailable else { translationSession.cancel(endAutoSession: true); return }
+        if translationSession.showOverlay || translationSession.isTranslating {
+            translationSession.cancel(endAutoSession: true); return
         }
+        startComicTranslation(for: illust, page: pageIndex, userInitiated: true)
+    }
 
-        let targetPage = pageIndex
-        let context = TranslationContext(artworkTitle: illust.title, knownTags: illust.tags.map(\.name), isR18: illust.isNsfw)
-        isTranslatingImage = true
-        imageTranslationTask?.cancel()
-        imageTranslationTask = Task { @MainActor in
-            defer { isTranslatingImage = false }
-            do {
-                let sourceCGImage: CGImage
-                if currentLoadedImagePage == targetPage, let loaded = currentPageCGImage {
-                    sourceCGImage = loaded
-                } else {
-                    let data = try await appState.runtime.imagePipeline.fetchImageData(for: illust.detailURL(pageIndex: targetPage, quality: 1))
-                    guard !Task.isCancelled, let decoded = MacImageLoaderCache.downsampleToCGImage(data: data, maxPixelSize: 2560) else { return }
-                    sourceCGImage = decoded
-                }
-                let result = try await TranslationService.shared.translateImage(sourceCGImage, context: context)
-                guard !Task.isCancelled, targetPage == pageIndex else { return }
-
-                let boxes = result.blocks.map { block in
-                    MacTranslatedBubbleBox(
-                        id: "\(targetPage)-\(block.id)",
-                        normalizedRect: block.normalizedRect,
-                        translatedText: ComicColorMarkupParser.parse(block.translatedText).plainText,
-                        originalText: block.originalText.isEmpty ? nil : block.originalText
-                    )
-                }
-                translationBoxesByPage[targetPage] = boxes
-                showTranslationOverlay = !boxes.isEmpty
-                if boxes.isEmpty {
-                    appState.showToast(appState.l10n("image_translation_no_text", fallback: "未检测到可翻译文字"))
-                }
-            } catch {
-                guard !Task.isCancelled else { return }
-                appState.showToast(error.localizedDescription, isError: true)
-            }
-        }
+    private func startComicTranslation(for illust: PixivIllust, page: Int, userInitiated: Bool) {
+        let initialCG = (currentLoadedImagePage == page) ? currentPageCGImage : nil
+        translationSession.start(
+            illust: illust, page: page, displayQuality: resolvedDisplayQuality(for: illust),
+            initialImage: initialCG, userInitiated: userInitiated, pipeline: appState.runtime.imagePipeline,
+            noTextMessage: appState.l10n("image_translation_no_text", fallback: "未检测到可翻译文字"),
+            onToast: { msg, isError in appState.showToast(msg, isError: isError) }
+        )
     }
 
     // MARK: - Actions (Bookmark, Context Menu, Copy, PDF Export)
@@ -518,10 +434,7 @@ struct MacArtworkWorkspaceView: View {
     private func toggleBookmark(forcePrivate: Bool?) {
         guard let current = illust, !isUpdatingBookmark else { return }
         isUpdatingBookmark = true
-        Task { @MainActor in
-            defer { isUpdatingBookmark = false }
-            illust?.isBookmarked = await appState.toggleIllustBookmark(current, forcePrivate: forcePrivate)
-        }
+        Task { @MainActor in defer { isUpdatingBookmark = false }; illust?.isBookmarked = await appState.toggleIllustBookmark(current, forcePrivate: forcePrivate) }
     }
 
     private func handleCanvasContextAction(_ action: MacCanvasContextAction) {
@@ -530,25 +443,17 @@ struct MacArtworkWorkspaceView: View {
         case .saveCurrentOriginal:
             let targetPage = pageIndex
             Task { @MainActor in
-                do {
-                    _ = try await appState.runtime.saveArtwork(illustId: illust.id, pageIndex: targetPage)
-                    appState.showToast(appState.l10n("queued_download", fallback: "已加入下载队列"))
-                } catch { appState.showToast(error.localizedDescription, isError: true) }
+                do { _ = try await appState.runtime.saveArtwork(illustId: illust.id, pageIndex: targetPage); appState.showToast(appState.l10n("queued_download", fallback: "已加入下载队列")) }
+                catch { appState.showToast(error.localizedDescription, isError: true) }
             }
-        case .copyCurrentOriginal:
-            copyCurrentOriginalImage()
+        case .copyCurrentOriginal: copyCurrentOriginalImage()
         case .reverseImageSearch:
-            if let url = URL(string: illust.detailURL(pageIndex: pageIndex, quality: 1)) {
-                appState.pendingReverseSearchImageURL = url
-                appState.selectedSection = .reverseSearch
-            }
+            if let url = URL(string: illust.detailURL(pageIndex: pageIndex, quality: 1)) { appState.pendingReverseSearchImageURL = url; appState.selectedSection = .reverseSearch }
         }
     }
-
     private func copyCurrentOriginalImage() {
         guard let illust else { return }
-        let urlString = illust.originalImageURL(at: pageIndex) ?? illust.detailURL(pageIndex: pageIndex, quality: 2)
-        let pipeline = appState.runtime.imagePipeline
+        let urlString = illust.originalImageURL(at: pageIndex) ?? illust.detailURL(pageIndex: pageIndex, quality: 2), pipeline = appState.runtime.imagePipeline
         Task { @MainActor in
             do {
                 let data = try await pipeline.fetchImageData(for: urlString)
@@ -558,82 +463,171 @@ struct MacArtworkWorkspaceView: View {
             } catch { appState.showToast(error.localizedDescription, isError: true) }
         }
     }
-
     private func copyArtworkInfo(for illust: PixivIllust) {
         let tagsLine = illust.tags.map { "#\($0.name)" }.joined(separator: " ")
-        let text = [illust.title, "\(illust.user.name) (ID: \(illust.user.id))", "Illust ID: \(illust.id)", tagsLine.isEmpty ? nil : tagsLine, "https://www.pixiv.net/artworks/\(illust.id)"]
-            .compactMap { $0 }.joined(separator: "\n")
-        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string)
-        appState.showToast(appState.l10n("copied", fallback: "已复制作品信息"))
+        let text = [illust.title, "\(illust.user.name) (ID: \(illust.user.id))", "Illust ID: \(illust.id)", tagsLine.isEmpty ? nil : tagsLine, "https://www.pixiv.net/artworks/\(illust.id)"].compactMap { $0 }.joined(separator: "\n")
+        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string); appState.showToast(appState.l10n("copied", fallback: "已复制作品信息"))
     }
-
     private func exportMultiPagePDF(for illust: PixivIllust) {
-        let count = illust.pageCountNormalized()
-        guard count > 1, !isExportingPDF else { return }
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.pdf]; panel.canCreateDirectories = true
+        let count = illust.pageCountNormalized(); guard count > 1, !isExportingPDF else { return }
+        let panel = NSSavePanel(); panel.allowedContentTypes = [.pdf]; panel.canCreateDirectories = true
         let safeTitle = illust.title.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_").trimmingCharacters(in: .whitespacesAndNewlines)
         panel.nameFieldStringValue = (safeTitle.isEmpty ? "PixAP_\(illust.id)" : "\(safeTitle)_\(illust.id)") + ".pdf"
         guard panel.runModal() == .OK, let destinationURL = panel.url else { return }
-
-        isExportingPDF = true
-        let pipeline = appState.runtime.imagePipeline
+        isExportingPDF = true; let pipeline = appState.runtime.imagePipeline
         let urls = (0..<count).map { illust.originalImageURL(at: $0) ?? illust.detailURL(pageIndex: $0, quality: 2) }
         Task { @MainActor in
             defer { isExportingPDF = false }
             do {
-                let pdf = PDFDocument()
-                var pageNumber = 0
+                let pdf = PDFDocument(); var pageNumber = 0
                 for urlString in urls {
                     guard !Task.isCancelled else { return }
                     let data = try await pipeline.fetchImageData(for: urlString)
-                    if let image = NSImage(data: data), let page = PDFPage(image: image) {
-                        pdf.insert(page, at: pageNumber); pageNumber += 1
-                    }
+                    if let image = NSImage(data: data), let page = PDFPage(image: image) { pdf.insert(page, at: pageNumber); pageNumber += 1 }
                 }
                 guard pageNumber > 0, pdf.write(to: destinationURL) else { throw CocoaError(.fileWriteUnknown) }
-                appState.showToast(appState.l10n("pdf_exported", fallback: "PDF 导出成功"))
-                MacFinderSaveManager.shared.revealFile(at: destinationURL)
+                appState.showToast(appState.l10n("pdf_exported", fallback: "PDF 导出成功")); MacFinderSaveManager.shared.revealFile(at: destinationURL)
             } catch { appState.showToast(error.localizedDescription, isError: true) }
         }
     }
-
-    private func shareItems(for illust: PixivIllust) -> [Any] {
-        var items: [Any] = []
-        if let url = URL(string: "https://www.pixiv.net/artworks/\(illust.id)") { items.append(url) }
-        if !illust.title.isEmpty { items.append(illust.title) }
-        return items
-    }
 }
 
-// MARK: - Native NSSharingServicePicker Single-Click Button
+// MARK: - Comic Page Translation & Auto-Swipe Prefetch Session
 
-private struct MacArtworkShareButton: NSViewRepresentable {
-    let items: [Any]
-    let helpText: String
+@MainActor
+private final class MacComicPageTranslationSession: ObservableObject {
+    @Published private(set) var showOverlay = false
+    @Published private(set) var isTranslating = false
+    @Published private(set) var isAutoSessionActive = false
+    @Published private(set) var cacheRevision: UInt64 = 0
 
-    final class Coordinator: NSObject {
-        var items: [Any] = []
-        @objc func handleClick(_ sender: NSButton) {
-            guard !items.isEmpty else { return }
-            NSSharingServicePicker(items: items).show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
+    private enum CachedPage {
+        case translated([MacComicRenderedBlock], AppLanguagePolicy), noText(AppLanguagePolicy, fromPrefetch: Bool)
+        var targetLanguage: AppLanguagePolicy { switch self { case .translated(_, let l), .noText(let l, _): return l } }
+    }
+    private enum Outcome { case translated([MacComicRenderedBlock], AppLanguagePolicy), noText(AppLanguagePolicy), failed(Error?, Bool), cancelled }
+    private struct InFlight { let id: UUID; let targetLanguage: AppLanguagePolicy; let task: Task<Outcome, Never> }
+
+    private var cacheByPage: [Int: CachedPage] = [:], inFlight: [Int: InFlight] = [:]
+    private var activeTask: Task<Void, Never>?, prefetchTask: Task<Void, Never>?
+    private var generation: UInt64 = 0, cacheEpoch: UInt64 = 0
+
+    var targetLanguage: AppLanguagePolicy { let raw = TranslationSettingsStore.shared.currentLanguage; return raw.isJapanese ? .zhCN : raw }
+    private var autoSwipeEnabled: Bool { TranslationService.shared.isImageTranslationEnabled && TranslationSettingsStore.shared.autoTranslateImagesOnSwipe }
+    private var prefetchCount: Int { autoSwipeEnabled ? min(max(TranslationSettingsStore.shared.imagePrefetchPages, 0), TranslationSettingsStore.maxImagePrefetchPages) : 0 }
+
+    func renderedBlocks(for page: Int) -> [MacComicRenderedBlock] {
+        guard case let .translated(blocks, lang) = cacheByPage[page], lang == targetLanguage else { return [] }; return blocks
+    }
+    func resetAll() { cancel(endAutoSession: true); cacheByPage.removeAll(); cacheEpoch &+= 1; cacheRevision &+= 1 }
+    func cancel(endAutoSession: Bool) {
+        generation &+= 1; activeTask?.cancel(); activeTask = nil; prefetchTask?.cancel(); prefetchTask = nil; isTranslating = false; showOverlay = false
+        if endAutoSession { isAutoSessionActive = false; inFlight.values.forEach { $0.task.cancel() }; inFlight.removeAll() }
+    }
+    func handleLanguageChanged(_ newLang: AppLanguagePolicy) {
+        let eff = newLang.isJapanese ? AppLanguagePolicy.zhCN : newLang
+        if cacheByPage.values.contains(where: { $0.targetLanguage != eff }) { cacheByPage.removeAll(); cacheEpoch &+= 1; cacheRevision &+= 1 }
+        for (idx, e) in inFlight where e.targetLanguage != eff { e.task.cancel(); inFlight.removeValue(forKey: idx) }
+    }
+    func cancelOutOfWindow(currentPage: Int, totalPages: Int, keepCurrent: Bool) {
+        prefetchTask?.cancel(); prefetchTask = nil
+        let allowed: ClosedRange<Int>? = keepCurrent ? currentPage...min(max(currentPage, totalPages - 1), currentPage + prefetchCount) : nil
+        for (idx, e) in inFlight where !(allowed?.contains(idx) ?? false) { e.task.cancel(); inFlight.removeValue(forKey: idx) }
+    }
+
+    // 用户决策：图片翻译采用单次 VLM 端到端翻译与定位 + 客户端局部像素擦除和 CoreText 竖/横排嵌字；开启「自动图片翻译」后支持翻页自动翻译与后台预译 1~5 页。
+    func start(illust: PixivIllust, page: Int, displayQuality: Int, initialImage: CGImage?, userInitiated: Bool, pipeline: PixAPImagePipeline, noTextMessage: String, onToast: @escaping (String, Bool) -> Void) {
+        guard !illust.isUgoira else { return }
+        if userInitiated { isAutoSessionActive = autoSwipeEnabled }
+        generation &+= 1; let gen = generation, lang = targetLanguage
+        activeTask?.cancel(); activeTask = nil; prefetchTask?.cancel(); prefetchTask = nil; showOverlay = true
+        if let hit = cachedOutcome(at: page, lang: lang, retryPrefetchNoText: userInitiated) {
+            isTranslating = false; apply(hit, illust: illust, page: page, quality: displayQuality, userInitiated: userInitiated, pipeline: pipeline, noTextMessage: noTextMessage, onToast: onToast); return
+        }
+        isTranslating = true
+        activeTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let out = await self.runInFlight(illust: illust, page: page, quality: displayQuality, initialImage: initialImage, lang: lang, isCurrent: true, retryNoText: userInitiated, pipeline: pipeline)
+            guard !Task.isCancelled, self.generation == gen else { return }
+            self.activeTask = nil; self.isTranslating = false
+            self.apply(out, illust: illust, page: page, quality: displayQuality, userInitiated: userInitiated, pipeline: pipeline, noTextMessage: noTextMessage, onToast: onToast)
         }
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeNSView(context: Context) -> NSButton {
-        let button = NSButton(frame: NSRect(x: 0, y: 0, width: 28, height: 28))
-        button.isBordered = false; button.bezelStyle = .regularSquare
-        let config = NSImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
-        button.image = NSImage(systemSymbolName: "square.and.arrow.up", accessibilityDescription: helpText)?.withSymbolConfiguration(config)
-        button.contentTintColor = .labelColor
-        button.target = context.coordinator; button.action = #selector(Coordinator.handleClick(_:))
-        button.toolTip = helpText
-        return button
+    func schedulePrefetch(illust: PixivIllust, from page: Int, quality: Int, pipeline: PixAPImagePipeline) {
+        prefetchTask?.cancel(); prefetchTask = nil
+        let total = illust.pageCountNormalized(), count = prefetchCount
+        guard !illust.isUgoira, isAutoSessionActive, showOverlay, total > 1, count > 0, page + 1 <= min(total - 1, page + count) else { return }
+        cancelOutOfWindow(currentPage: page, totalPages: total, keepCurrent: true)
+        let lang = targetLanguage, range = (page + 1)...min(total - 1, page + count)
+        prefetchTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            for idx in range {
+                guard !Task.isCancelled, self.isAutoSessionActive, self.showOverlay, self.prefetchCount > 0 else { return }
+                if let c = self.cacheByPage[idx], c.targetLanguage == lang { continue }
+                if case .failed(_, true) = await self.runInFlight(illust: illust, page: idx, quality: quality, initialImage: nil, lang: lang, isCurrent: false, retryNoText: false, pipeline: pipeline) { return }
+            }
+        }
     }
 
-    func updateNSView(_ nsView: NSButton, context: Context) {
-        context.coordinator.items = items; nsView.toolTip = helpText
+    private func cachedOutcome(at page: Int, lang: AppLanguagePolicy, retryPrefetchNoText: Bool) -> Outcome? {
+        guard let c = cacheByPage[page], c.targetLanguage == lang else { return nil }
+        switch c {
+        case .translated(let b, let l): return .translated(b, l)
+        case .noText(let l, let fromPrefetch): return (retryPrefetchNoText && fromPrefetch) ? nil : .noText(l)
+        }
+    }
+
+    private func apply(_ out: Outcome, illust: PixivIllust, page: Int, quality: Int, userInitiated: Bool, pipeline: PixAPImagePipeline, noTextMessage: String, onToast: (String, Bool) -> Void) {
+        switch out {
+        case .cancelled: return
+        case .translated(_, let lang):
+            guard lang == targetLanguage else { cancel(endAutoSession: !isAutoSessionActive); return }
+            showOverlay = true; schedulePrefetch(illust: illust, from: page, quality: quality, pipeline: pipeline)
+        case .noText:
+            if isAutoSessionActive { if userInitiated { onToast(noTextMessage, false) }; schedulePrefetch(illust: illust, from: page, quality: quality, pipeline: pipeline) }
+            else { showOverlay = false; onToast(noTextMessage, false) }
+        case .failed(let error, let isFatal):
+            if isFatal || !isAutoSessionActive { cancel(endAutoSession: true) }
+            if let error { onToast(error.localizedDescription, true) }
+        }
+    }
+
+    private func runInFlight(illust: PixivIllust, page: Int, quality: Int, initialImage: CGImage?, lang: AppLanguagePolicy, isCurrent: Bool, retryNoText: Bool, pipeline: PixAPImagePipeline) async -> Outcome {
+        if let hit = cachedOutcome(at: page, lang: lang, retryPrefetchNoText: retryNoText) { return hit }
+        if let existing = inFlight[page] {
+            if existing.targetLanguage == lang { return await existing.task.value }
+            existing.task.cancel(); inFlight.removeValue(forKey: page)
+        }
+        let ctx = TranslationContext(artworkTitle: illust.title, knownTags: illust.tags.map(\.name), isR18: illust.isNsfw)
+        let fetchURL = illust.detailURL(pageIndex: page, quality: quality), epoch = cacheEpoch, id = UUID()
+        let task = Task<Outcome, Never> { @MainActor [weak self] in
+            defer { if self?.inFlight[page]?.id == id { self?.inFlight.removeValue(forKey: page) } }
+            let src: CGImage?
+            if let initialImage { src = initialImage } else {
+                do {
+                    let data = try await pipeline.fetchImageData(for: fetchURL); guard !Task.isCancelled else { return .cancelled }
+                    let w = Task.detached(priority: isCurrent ? .userInitiated : .utility) { MacImageLoaderCache.downsampleToCGImage(data: data, maxPixelSize: 2560) }
+                    src = await withTaskCancellationHandler { await w.value } onCancel: { w.cancel() }
+                } catch { return Task.isCancelled ? .cancelled : .failed(error, false) }
+            }
+            guard !Task.isCancelled else { return .cancelled }; guard let src else { return .failed(nil, false) }
+            let blocks: [ImageTranslationBlock]
+            do { blocks = try await TranslationService.shared.translateImage(src, context: ctx).blocks }
+            catch let err as TranslationClientError {
+                let isFatal: Bool = switch err { case .unauthorized, .visionUnsupported: true; default: false }; return .failed(err, isFatal)
+            } catch { return Task.isCancelled ? .cancelled : .failed(error, false) }
+            guard !Task.isCancelled else { return .cancelled }
+            guard !blocks.isEmpty else {
+                if self?.cacheEpoch == epoch { self?.cacheByPage[page] = .noText(lang, fromPrefetch: !isCurrent); self?.cacheRevision &+= 1 }; return .noText(lang)
+            }
+            let w = Task.detached(priority: isCurrent ? .userInitiated : .utility) { MacComicBubbleSurfaceAnalyzer.analyze(blocks: blocks, in: src) }
+            let rendered = await withTaskCancellationHandler { await w.value } onCancel: { w.cancel() }
+            guard !Task.isCancelled else { return .cancelled }
+            if self?.cacheEpoch == epoch { self?.cacheByPage[page] = .translated(rendered, lang); self?.cacheRevision &+= 1 }
+            return .translated(rendered, lang)
+        }
+        inFlight[page] = InFlight(id: id, targetLanguage: lang, task: task)
+        return await task.value
     }
 }

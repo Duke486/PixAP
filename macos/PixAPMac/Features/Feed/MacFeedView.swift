@@ -144,17 +144,21 @@ struct MacFeedView: View {
             } else if novelHasLoaded && novels.isEmpty {
                 emptyPlaceholder
             } else {
-                MacNovelCardGridView(
-                    novels: novels,
-                    rankOffset: nil,
-                    isLoadingMore: isLoadingMoreNovel,
-                    onReachEnd: { fetchNovelFeed(reset: false) },
-                    onAction: { action in
-                        appState.handleNovelAction(action) { id, state in
-                            if let idx = novels.firstIndex(where: { $0.id == id }) { novels[idx].isBookmarked = state }
+                ScrollView(.vertical) {
+                    MacNovelCardGridView(
+                        novels: novels,
+                        rankOffset: nil,
+                        isLoadingMore: isLoadingMoreNovel,
+                        onReachEnd: { fetchNovelFeed(reset: false) },
+                        onAction: { action in
+                            appState.handleNovelAction(action) { id, state in
+                                if let idx = novels.firstIndex(where: { $0.id == id }) { novels[idx].isBookmarked = state }
+                            }
                         }
-                    }
-                )
+                    )
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 20)
+                }
             }
         }
     }
@@ -316,7 +320,7 @@ struct MacFeedView: View {
             )
 
             if !episodes.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
+                MacHorizontalScrollView(stepWidth: 360, showsIndicators: false) {
                     LazyHStack(spacing: 12) {
                         ForEach(episodes) { novel in
                             MacFeedWatchlistNovelCard(novel: novel) { appState.openNovel(novel) }
@@ -517,8 +521,7 @@ struct MacFeedView: View {
                 } else {
                     resolved = nil
                 }
-                let muteSnap = await rt.makeMuteFilterSnapshot()
-                let visible = resp.novels.filter { !muteSnap.isUserMuted(userId: $0.user.id) }
+                let visible = MacHomeNovelFilter.filterNovels(resp.novels, allowAI: false, runtime: rt)
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
                     guard novelGen == gen, rt.auth.activeScopeSnapshot.matchesActiveSession(expected) else { return }

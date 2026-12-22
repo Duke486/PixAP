@@ -14,9 +14,6 @@ struct MacInfuseArtworkShelf: View {
     let showAuthor: Bool
     let onAction: (MacArtworkCardAction) -> Void
 
-    @State private var isShelfHovered: Bool = false
-    @State private var visibleIndices: Set<Int> = []
-
     init(
         illusts: [PixivIllust],
         rowHeight: CGFloat = 216,
@@ -47,111 +44,26 @@ struct MacInfuseArtworkShelf: View {
         max(132, rowHeight - footerHeight)
     }
 
-    private var canScrollLeft: Bool {
-        (visibleIndices.min() ?? 0) > 0
-    }
-
-    private var canScrollRight: Bool {
-        guard !visibleEntries.isEmpty else { return false }
-        let maxVisible = visibleIndices.max() ?? 0
-        return maxVisible < visibleEntries.count - 1
-    }
-
     var body: some View {
         let entries = visibleEntries
 
-        ScrollViewReader { proxy in
-            ZStack {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(alignment: .top, spacing: 12) {
-                        ForEach(Array(entries.enumerated()), id: \.element.illust.id) { index, entry in
-                            MacInfuseArtworkCard(
-                                illust: entry.illust,
-                                decision: entry.decision,
-                                imageHeight: imageHeight,
-                                footerHeight: footerHeight,
-                                showAuthor: showAuthor,
-                                onAction: onAction
-                            )
-                            .id(entry.illust.id)
-                            .onAppear {
-                                visibleIndices.insert(index)
-                            }
-                            .onDisappear {
-                                visibleIndices.remove(index)
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 4)
-                }
-
-                if isShelfHovered && entries.count > 1 {
-                    HStack {
-                        if canScrollLeft {
-                            chevronButton(systemName: "chevron.left") {
-                                scrollStep(delta: -3, entries: entries, proxy: proxy)
-                            }
-                            .padding(.leading, 8)
-                        }
-                        Spacer()
-                        if canScrollRight {
-                            chevronButton(systemName: "chevron.right") {
-                                scrollStep(delta: 3, entries: entries, proxy: proxy)
-                            }
-                            .padding(.trailing, 8)
-                        }
-                    }
-                    .transition(.opacity)
+        MacHorizontalScrollView(stepWidth: 420, showsIndicators: false) {
+            LazyHStack(alignment: .top, spacing: 12) {
+                ForEach(entries, id: \.illust.id) { entry in
+                    MacInfuseArtworkCard(
+                        illust: entry.illust,
+                        decision: entry.decision,
+                        imageHeight: imageHeight,
+                        footerHeight: footerHeight,
+                        showAuthor: showAuthor,
+                        onAction: onAction
+                    )
                 }
             }
-            .frame(height: imageHeight + footerHeight + 8)
-            .onHover { hovering in
-                withAnimation(.easeInOut(duration: 0.16)) {
-                    isShelfHovered = hovering
-                }
-            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 4)
         }
-    }
-
-    private func scrollStep(
-        delta: Int,
-        entries: [(illust: PixivIllust, decision: ContentFilterDecision)],
-        proxy: ScrollViewProxy
-    ) {
-        guard !entries.isEmpty else { return }
-        let targetIndex: Int
-        let anchor: UnitPoint
-        if delta < 0 {
-            let currentFirst = visibleIndices.min() ?? 0
-            targetIndex = max(0, currentFirst + delta)
-            anchor = .leading
-        } else {
-            let currentLast = visibleIndices.max() ?? 0
-            targetIndex = min(entries.count - 1, currentLast + delta)
-            anchor = .trailing
-        }
-        let targetID = entries[targetIndex].illust.id
-        withAnimation(.easeInOut(duration: 0.28)) {
-            proxy.scrollTo(targetID, anchor: anchor)
-        }
-    }
-
-    private func chevronButton(systemName: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(.white)
-                .frame(width: 32, height: 32)
-                .background(.ultraThinMaterial, in: Circle())
-                .environment(\.colorScheme, .dark)
-                .overlay(
-                    Circle()
-                        .strokeBorder(Color.white.opacity(0.22), lineWidth: 1)
-                )
-                .shadow(color: Color.black.opacity(0.28), radius: 6, y: 2)
-        }
-        .buttonStyle(.plain)
+        .frame(height: imageHeight + footerHeight + 8)
     }
 }
 
@@ -268,29 +180,23 @@ private struct MacInfuseArtworkCard: View {
 
     @ViewBuilder
     private var artworkMediaArea: some View {
+        let _ = appState.settingsRevision
         ZStack(alignment: .topTrailing) {
             if decision == .replace {
-                Rectangle()
-                    .fill(colorScheme == .dark ? Color(white: 0.11) : Color(white: 0.90))
-                    .overlay {
-                        Image(systemName: "sparkles")
-                            .font(.system(size: 20, weight: .medium))
-                            .foregroundStyle(.secondary)
-                    }
+                MacNsfwStarMaskOverlay(decision: .replace, seed: illust.id)
+                    .frame(width: cardWidth, height: imageHeight)
+                    .allowsHitTesting(false)
             } else {
                 MacAsyncImageView(urlString: previewURL, maxPixelSize: 640, contentMode: .fill)
                     .frame(width: cardWidth, height: imageHeight)
-
-                if decision == .mask {
-                    Rectangle()
-                        .fill(.ultraThinMaterial)
-                        .environment(\.colorScheme, .dark)
-                        .overlay {
-                            Image(systemName: "sparkles")
-                                .font(.system(size: 20, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.9))
+                    .blur(radius: decision == .mask ? 20 : 0)
+                    .clipped()
+                    .overlay {
+                        if decision == .mask {
+                            MacNsfwStarMaskOverlay(decision: .mask, seed: illust.id)
+                                .allowsHitTesting(false)
                         }
-                }
+                    }
             }
 
             HStack(spacing: 4) {
@@ -301,7 +207,7 @@ private struct MacInfuseArtworkCard: View {
                 if pages > 1 {
                     shelfBadge("\(pages)P")
                 }
-                if illust.isAI {
+                if illust.isAI && appState.runtime.settings.feedAIBadge {
                     shelfBadge("AI", tint: Color.purple.opacity(0.6))
                 }
             }

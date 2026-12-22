@@ -15,9 +15,10 @@ struct MacMainWindowView: View {
     @State private var showTokenLoginSheet = false
     @State private var showManualOAuthSheet = false
     @State private var isHoveringAccountCard = false
+    @State private var isHoveringSettingsButton = false
     @State private var tokenInput = ""
     @State private var downloadJobs: [DownloadJobSnapshot] = []
-    @FocusState private var isSearchFieldFocused: Bool
+    @State private var toolbarShareTrigger = 0
 
     private var lang: AppLanguage {
         _ = appState.settingsRevision
@@ -70,9 +71,6 @@ struct MacMainWindowView: View {
             }
             .environmentObject(appState)
         }
-        .onChange(of: appState.searchFocusRevision) { _, _ in
-            isSearchFieldFocused = true
-        }
         .onChange(of: appState.tokenLoginRequestRevision) { _, _ in
             tokenInput = ""
             showTokenLoginSheet = true
@@ -122,10 +120,41 @@ struct MacMainWindowView: View {
 
             Divider().opacity(0.35)
 
-            sidebarAccountCard
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
+            HStack(spacing: 8) {
+                sidebarAccountCard
+                sidebarSettingsButton
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
         }
+    }
+
+    private var sidebarSettingsButton: some View {
+        SettingsLink {
+            Image(systemName: "gearshape")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(isHoveringSettingsButton ? Color.primary : Color.secondary)
+                .frame(width: 38, height: 46)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(
+                            isHoveringSettingsButton
+                                ? Color.primary.opacity(colorScheme == .dark ? 0.13 : 0.08)
+                                : Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.035)
+                        )
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(
+                            Color.primary.opacity(isHoveringSettingsButton ? 0.16 : 0.08),
+                            lineWidth: 0.75
+                        )
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { isHoveringSettingsButton = $0 }
+        .help(appState.l10n("setting", fallback: "设置"))
     }
 
     private var sidebarAccountCard: some View {
@@ -222,10 +251,6 @@ struct MacMainWindowView: View {
         }
 
         ToolbarItemGroup(placement: .primaryAction) {
-            if appState.selectedSection != .search {
-                toolbarSearchField
-            }
-
             Button {
                 showDownloadsPopover.toggle()
             } label: {
@@ -236,6 +261,38 @@ struct MacMainWindowView: View {
                 downloadsPopoverContent
             }
 
+            if let sharePayload = appState.activeToolbarSharePayload {
+                Button {
+                    toolbarShareTrigger &+= 1
+                } label: {
+                    Image(systemName: "square.and.arrow.up")
+                }
+                .help(appState.l10n("share", fallback: "分享"))
+                .background(
+                    MacToolbarShareAnchorView(
+                        payload: sharePayload,
+                        triggerToken: toolbarShareTrigger,
+                        onFallbackCopy: {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(sharePayload.url.absoluteString, forType: .string)
+                            appState.showToast(appState.l10n("copied", fallback: "已复制链接"))
+                        }
+                    )
+                )
+            }
+
+            if appState.activeToolbarSupportsInspector {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        appState.inspectorVisible.toggle()
+                    }
+                } label: {
+                    Image(systemName: "sidebar.right")
+                        .foregroundStyle(appState.inspectorVisible ? Color.accentColor : Color.primary)
+                }
+                .help(appState.l10n("mac_menu_toggle_inspector", fallback: "切换检查器"))
+            }
+
             if isRefreshablePage {
                 Button {
                     appState.requestRefresh()
@@ -244,11 +301,6 @@ struct MacMainWindowView: View {
                 }
                 .help(appState.l10n("refresh", fallback: "刷新"))
             }
-
-            SettingsLink {
-                Image(systemName: "gearshape")
-            }
-            .help(appState.l10n("setting", fallback: "设置"))
         }
     }
 
@@ -290,36 +342,6 @@ struct MacMainWindowView: View {
                 EmptyView()
             }
         }
-    }
-
-    private var toolbarSearchField: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            TextField(
-                "",
-                text: $appState.searchQuery,
-                prompt: Text(appState.l10n("search", fallback: "搜索"))
-            )
-            .labelsHidden()
-            .textFieldStyle(.plain)
-            .focused($isSearchFieldFocused)
-            .onSubmit { appState.submitSearch() }
-            if !appState.searchQuery.isEmpty {
-                Button { appState.searchQuery = "" } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .frame(width: 210)
-        .background(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06), in: Capsule())
-        .padding(.leading, 6)
     }
 
     // MARK: - Downloads Popover
@@ -394,9 +416,32 @@ struct MacMainWindowView: View {
                 .disabled(!downloadJobs.contains { $0.status == DownloadTaskStatus.completed.rawValue })
             }
             .font(.caption)
+
+            Button {
+                showDownloadsPopover = false
+                appState.selectedSection = .downloads
+            } label: {
+                Text(viewAllDownloadsLabel)
+                    .font(.caption.weight(.medium))
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
         }
         .padding(14)
         .frame(width: 320)
+    }
+
+    private var viewAllDownloadsLabel: String {
+        let fallback: String
+        switch lang {
+        case .enUS: fallback = "View All Downloads"
+        case .zhCN: fallback = "查看全部下载"
+        case .zhTW: fallback = "檢視全部下載"
+        case .ja: fallback = "すべてのダウンロードを表示"
+        case .ko: fallback = "모든 다운로드 보기"
+        }
+        return appState.l10n("mac_view_all_downloads", fallback: fallback)
     }
 
     // MARK: - Detail Workspace
@@ -428,12 +473,16 @@ struct MacMainWindowView: View {
                             MacNovelReaderView(novelId: id, initialTitle: title, isStandaloneWindow: false)
                         case .following:
                             MacFollowingView()
+                        case let .userFollowing(userId, name):
+                            MacFollowingView(targetUserId: userId, targetUserName: name)
                         case let .mangaSeries(id, title):
                             MacSeriesDetailView(kind: .manga, seriesId: id, initialTitle: title)
                         case let .novelSeries(id, title):
                             MacSeriesDetailView(kind: .novel, seriesId: id, initialTitle: title)
                         case let .spotlight(articleId, title):
                             MacSpotlightArticleView(articleId: articleId, initialTitle: title)
+                        case .spotlightList:
+                            MacSpotlightListView()
                         }
                     }
             }
@@ -542,6 +591,40 @@ struct MacMainWindowView: View {
         case .failed: return .red
         case .running: return .accentColor
         default: return .secondary
+        }
+    }
+}
+
+private struct MacToolbarShareAnchorView: NSViewRepresentable {
+    let payload: MacToolbarSharePayload
+    let triggerToken: Int
+    let onFallbackCopy: () -> Void
+
+    final class Coordinator {
+        var lastHandledToken: Int = 0
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        context.coordinator.lastHandledToken = triggerToken
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        guard triggerToken != context.coordinator.lastHandledToken else { return }
+        context.coordinator.lastHandledToken = triggerToken
+        let items: [Any] = payload.title.isEmpty ? [payload.url] : [payload.title, payload.url]
+        let fallback = onFallbackCopy
+        DispatchQueue.main.async {
+            guard nsView.window != nil else {
+                fallback()
+                return
+            }
+            let picker = NSSharingServicePicker(items: items)
+            let edge: NSRectEdge = nsView.isFlipped ? .maxY : .minY
+            picker.show(relativeTo: nsView.bounds, of: nsView, preferredEdge: edge)
         }
     }
 }
