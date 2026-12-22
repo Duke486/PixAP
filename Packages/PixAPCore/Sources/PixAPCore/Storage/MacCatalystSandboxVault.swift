@@ -227,7 +227,7 @@ public enum PixAPKeychainSupport {
             }
             return .notFound
         }
-        #if targetEnvironment(macCatalyst)
+        #if targetEnvironment(macCatalyst) || os(macOS)
         if status == errSecItemNotFound {
             // Migrate any previous ad-hoc fallback entry back into Keychain if entitlements are now present.
             if let fallbackData = fallbackVault.readData(service: service, account: account) {
@@ -264,12 +264,12 @@ public enum PixAPKeychainSupport {
         #if canImport(Security)
         let status = writeKeychainDirect(data, service: service, account: account)
         if status == errSecSuccess {
-            #if targetEnvironment(macCatalyst)
+            #if targetEnvironment(macCatalyst) || os(macOS)
             fallbackVault.deleteData(service: service, account: account)
             #endif
             return true
         }
-        #if targetEnvironment(macCatalyst)
+        #if targetEnvironment(macCatalyst) || os(macOS)
         if MacCatalystSandboxVault.shouldUseFallback(forKeychainStatus: Int32(status)) {
             return fallbackVault.writeData(data, service: service, account: account)
         }
@@ -293,7 +293,7 @@ public enum PixAPKeychainSupport {
             kSecAttrAccount as String: account,
         ]
         let status = SecItemDelete(query as CFDictionary)
-        #if targetEnvironment(macCatalyst)
+        #if targetEnvironment(macCatalyst) || os(macOS)
         fallbackVault.deleteData(service: service, account: account)
         if MacCatalystSandboxVault.shouldUseFallback(forKeychainStatus: Int32(status)) {
             return true
@@ -315,7 +315,7 @@ public enum PixAPKeychainSupport {
             kSecAttrService as String: service,
         ]
         SecItemDelete(query as CFDictionary)
-        #if targetEnvironment(macCatalyst)
+        #if targetEnvironment(macCatalyst) || os(macOS)
         fallbackVault.deleteAllData(service: service)
         #endif
         #endif

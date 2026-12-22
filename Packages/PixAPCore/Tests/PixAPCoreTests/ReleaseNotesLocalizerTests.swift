@@ -253,6 +253,7 @@ final class ReleaseNotesLocalizerTests: XCTestCase {
         let apiOutcome = try await UpdateClient.checkWithOutcome(
             currentVersion: "2.5.0",
             allowAnonymousCounting: false,
+            platform: .ios,
             session: session
         )
         XCTAssertEqual(apiOutcome.info.resolvedReleaseNotes(for: .zhCN), "附件简中")
@@ -267,6 +268,7 @@ final class ReleaseNotesLocalizerTests: XCTestCase {
         let upToDateOutcome = try await UpdateClient.checkWithOutcome(
             currentVersion: "2.6.0",
             allowAnonymousCounting: false,
+            platform: .ios,
             session: session
         )
         XCTAssertFalse(upToDateOutcome.info.hasUpdate)
@@ -278,6 +280,7 @@ final class ReleaseNotesLocalizerTests: XCTestCase {
         let atomOutcome = try await UpdateClient.checkWithOutcome(
             currentVersion: "2.5.0",
             allowAnonymousCounting: false,
+            platform: .ios,
             session: session
         )
         XCTAssertEqual(atomOutcome.info.resolvedReleaseNotes(for: .zhCN), "附件简中")

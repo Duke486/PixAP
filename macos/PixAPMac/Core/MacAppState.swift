@@ -1,0 +1,410 @@
+import AppKit
+import Combine
+import Foundation
+import PixAPCore
+import SwiftUI
+
+/// Central `@MainActor` application state for native macOS 26 PixAP.
+/// Shared across the main window, secondary artwork/novel windows, and Settings scene.
+@MainActor
+final class MacAppState: ObservableObject {
+    @Published private(set) var runtime: PixAPRuntime
+    @Published var settingsRevision: Int = 0
+    @Published var selectedSection: MacSidebarSection = .home {
+        didSet {
+            appLockManager.handleSectionChange(to: selectedSection)
+        }
+    }
+    @Published var homeTab: MacHomeTab = .illust
+    @Published var rankingTab: MacRankingTab = .illust
+    @Published var feedTab: MacFeedTab = .illustManga
+    @Published var bookmarksTab: MacBookmarksTab = .illustManga
+    @Published var searchQuery: String = ""
+    @Published var searchTriggerRevision: Int = 0
+    @Published var searchFocusRevision: Int = 0
+    @Published var refreshRevision: Int = 0
+    @Published var inspectorVisible: Bool = true
+    @Published var isLoggingIn: Bool = false
+    @Published var activeAccount: AccountRecord?
+    @Published var allAccounts: [AccountRecord] = []
+    @Published var accountAvatarImage: NSImage?
+    @Published var isPresentingOOBE: Bool = false
+    @Published var isOOBEDryRun: Bool = false
+    @Published var toast: MacToastItem?
+    @Published var selectedFolderDisplayName: String
+    @Published var pendingArtworkRequest: MacArtworkWindowRequest?
+    @Published var pendingNovelRequest: MacNovelWindowRequest?
+
+    let appLockManager: MacAppLockManager
+
+    private let finderSaveManager: MacFinderSaveManager
+    private let oauthService = MacOAuthLoginService()
+    private var cancellables: Set<AnyCancellable> = []
+    private var notificationObservers: [NSObjectProtocol] = []
+    private var toastDismissTask: Task<Void, Never>?
+    private var avatarLoadTask: Task<Void, Never>?
+
+    init(
+        runtime: PixAPRuntime = .shared,
+        finderSaveManager: MacFinderSaveManager? = nil
+    ) {
+        let resolvedFinderSaveManager = finderSaveManager ?? .shared
+        self.runtime = runtime
+        self.finderSaveManager = resolvedFinderSaveManager
+        self.selectedFolderDisplayName = resolvedFinderSaveManager.selectedFolderDisplayName
+        self.appLockManager = MacAppLockManager(settingsProvider: { PixAPRuntime.shared.settings })
+
+        runtime.bootstrapBackground()
+        configureDownloadSaveHandler(for: runtime)
+        configureTranslationNotices()
+        bindFinderFolderUpdates()
+        observeCoreNotifications()
+        applyInitialWelcomeSection()
+
+        Task { [weak self] in
+            await self?.reloadAccounts()
+        }
+
+        if !runtime.settings.isDemoMode && !runtime.settings.pendingOOBESteps.isEmpty {
+            isOOBEDryRun = false
+            isPresentingOOBE = true
+        }
+    }
+
+    deinit {
+        for observer in notificationObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    // 用户决策：色彩模式固定三档（跟随系统 / 浅色 / 深色），深色模式默认 OLED 纯黑（#000000）。
+    var preferredColorScheme: ColorScheme? {
+        switch runtime.settings.themeMode {
+        case 1: return .light
+        case 2: return .dark
+        default: return nil
+        }
+    }
+
+    var isDemoMode: Bool {
+        runtime.settings.isDemoMode
+    }
+
+    var language: AppLanguage {
+        runtime.settings.language
+    }
+
+    func l10n(_ key: String, fallback: String? = nil) -> String {
+        PixAPL10n.text(key, language: runtime.settings.language, fallback: fallback)
+    }
+
+    // MARK: - User Actions
+
+    func showToast(_ message: String, isError: Bool = false) {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        toastDismissTask?.cancel()
+        let item = MacToastItem(message: trimmed, isError: isError)
+        withAnimation(.spring(duration: 0.28, bounce: 0.08)) {
+            toast = item
+        }
+        toastDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 3_200_000_000)
+            guard !Task.isCancelled else { return }
+            if self?.toast?.id == item.id {
+                withAnimation(.easeOut(duration: 0.22)) {
+                    self?.toast = nil
+                }
+            }
+        }
+    }
+
+    func chooseDownloadFolder() {
+        if finderSaveManager.chooseDownloadFolder() != nil {
+            selectedFolderDisplayName = finderSaveManager.selectedFolderDisplayName
+            showToast(
+                l10n("mac_download_folder_updated", fallback: "已更新下载目录：") + selectedFolderDisplayName
+            )
+        }
+    }
+
+    func revealDownloadFolder() {
+        finderSaveManager.revealDownloadFolder()
+    }
+
+    func toggleDemoMode(_ enabled: Bool) {
+        guard enabled != runtime.settings.isDemoMode else { return }
+        AppSettingsStore.setDemoModeEnabled(enabled)
+        let nextRuntime = PixAPRuntime.resetShared(demoMode: enabled)
+        runtime = nextRuntime
+        configureDownloadSaveHandler(for: nextRuntime)
+        appLockManager.syncWithSettings(nextRuntime.settings)
+        settingsRevision &+= 1
+        refreshRevision &+= 1
+        Task { [weak self] in
+            await self?.reloadAccounts()
+        }
+        let message = enabled
+            ? l10n("demo_mode_enabled_toast", fallback: "已开启演示模式")
+            : l10n("demo_mode_disabled_toast", fallback: "已退出演示模式")
+        showToast(message)
+    }
+
+    func startOAuthLogin() {
+        guard !isLoggingIn else { return }
+        if isDemoMode {
+            showToast(l10n("demo_mode_login_disabled", fallback: "演示模式下无需真实登录"))
+            return
+        }
+        isLoggingIn = true
+        let auth = runtime.auth
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isLoggingIn = false }
+            do {
+                let record = try await self.oauthService.signIn(using: auth, createAccount: false)
+                await self.reloadAccounts()
+                let welcome = self.l10n("login_success", fallback: "登录成功")
+                self.showToast(record.name.isEmpty ? welcome : "\(welcome) · \(record.name)")
+            } catch MacOAuthLoginService.LoginServiceError.cancelled {
+                return
+            } catch {
+                self.showToast(error.localizedDescription, isError: true)
+            }
+        }
+    }
+
+    func loginWithRefreshToken(_ token: String) async -> Bool {
+        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !isLoggingIn else { return false }
+        isLoggingIn = true
+        defer { isLoggingIn = false }
+        do {
+            let record = try await oauthService.signInWithRefreshToken(trimmed, using: runtime.auth)
+            await reloadAccounts()
+            let welcome = l10n("login_success", fallback: "登录成功")
+            showToast(record.name.isEmpty ? welcome : "\(welcome) · \(record.name)")
+            return true
+        } catch {
+            showToast(error.localizedDescription, isError: true)
+            return false
+        }
+    }
+
+    func switchAccount(to account: AccountRecord) {
+        let auth = runtime.auth
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.oauthService.switchAccount(to: account, using: auth)
+            await self.reloadAccounts()
+            self.refreshRevision &+= 1
+        }
+    }
+
+    func signOutActiveAccount() {
+        guard let active = activeAccount else { return }
+        let auth = runtime.auth
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await self.oauthService.removeAccount(active, using: auth)
+                await self.reloadAccounts()
+                self.refreshRevision &+= 1
+                self.showToast(self.l10n("logout", fallback: "已退出登录"))
+            } catch {
+                self.showToast(error.localizedDescription, isError: true)
+            }
+        }
+    }
+
+    func requestRefresh() {
+        refreshRevision &+= 1
+    }
+
+    func requestFocusSearch() {
+        searchFocusRevision &+= 1
+    }
+
+    func submitSearch() {
+        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if selectedSection != .search {
+            selectedSection = .search
+        }
+        searchTriggerRevision &+= 1
+    }
+
+    func openOOBE() {
+        isOOBEDryRun = runtime.settings.pendingOOBESteps.isEmpty
+        isPresentingOOBE = true
+    }
+
+    func handleOpenURL(_ url: URL) {
+        let scheme = url.scheme?.lowercased() ?? ""
+        let host = url.host?.lowercased() ?? ""
+        let pathComponents = url.pathComponents.filter { $0 != "/" }
+
+        // Handle custom `pixap://` deep links
+        if scheme == "pixap" {
+            switch host {
+            case "illust", "artwork", "artworks":
+                if let rawId = pathComponents.first, let illustId = Int(rawId), illustId > 0 {
+                    pendingArtworkRequest = MacArtworkWindowRequest(illustId: illustId)
+                }
+            case "novel", "novels":
+                if let rawId = pathComponents.first, let novelId = Int(rawId), novelId > 0 {
+                    pendingNovelRequest = MacNovelWindowRequest(novelId: novelId)
+                }
+            case "search":
+                let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+                if let query = components?.queryItems?.first(where: { $0.name == "q" || $0.name == "word" })?.value {
+                    searchQuery = query
+                    selectedSection = .search
+                    searchTriggerRevision &+= 1
+                } else {
+                    selectedSection = .search
+                }
+            case "home": selectedSection = .home
+            case "ranking", "rank": selectedSection = .ranking
+            case "feed": selectedSection = .feed
+            case "bookmarks", "bookmark": selectedSection = .bookmarks
+            case "following": selectedSection = .following
+            case "history": selectedSection = .history
+            case "downloads", "download": selectedSection = .downloads
+            case "stats": selectedSection = .stats
+            default:
+                break
+            }
+            return
+        }
+
+        // Handle standard `https://www.pixiv.net/...` links
+        if (scheme == "https" || scheme == "http"), host.contains("pixiv.net") {
+            if let idx = pathComponents.firstIndex(of: "artworks"),
+               pathComponents.indices.contains(idx + 1),
+               let illustId = Int(pathComponents[idx + 1]), illustId > 0 {
+                pendingArtworkRequest = MacArtworkWindowRequest(illustId: illustId)
+                return
+            }
+            if url.path.contains("/novel/show.php"),
+               let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+               let rawId = components.queryItems?.first(where: { $0.name == "id" })?.value,
+               let novelId = Int(rawId), novelId > 0 {
+                pendingNovelRequest = MacNovelWindowRequest(novelId: novelId)
+            }
+        }
+    }
+
+    // MARK: - Account & Avatar Loading
+
+    func reloadAccounts() async {
+        let auth = runtime.auth
+        let accounts = await auth.allAccounts()
+        let active = await auth.activeAccount()
+        allAccounts = accounts
+        activeAccount = active
+        loadActiveAccountAvatar(for: active)
+    }
+
+    private func loadActiveAccountAvatar(for account: AccountRecord?) {
+        avatarLoadTask?.cancel()
+        guard let account, !account.userImage.isEmpty else {
+            accountAvatarImage = nil
+            return
+        }
+
+        let avatarDir = runtime.locations.accountAvatarsDirectory
+        let safeUserId = account.userId.isEmpty ? "current" : account.userId
+        let cachedFileURL = avatarDir.appendingPathComponent("avatar_\(safeUserId).img")
+        if let localData = try? Data(contentsOf: cachedFileURL),
+           let image = NSImage(data: localData) {
+            accountAvatarImage = image
+        }
+
+        let imageURLString = account.userImage
+        let pipeline = runtime.imagePipeline
+        avatarLoadTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let data = try await pipeline.fetchImageData(for: imageURLString)
+                guard !Task.isCancelled else { return }
+                if let image = NSImage(data: data) {
+                    self.accountAvatarImage = image
+                    try? FileManager.default.createDirectory(at: avatarDir, withIntermediateDirectories: true)
+                    try? data.write(to: cachedFileURL, options: [.atomic])
+                }
+            } catch {
+                // Keep cached avatar or placeholder silhouette on transient network error.
+            }
+        }
+    }
+
+    // MARK: - Wiring Helpers
+
+    private func configureDownloadSaveHandler(for targetRuntime: PixAPRuntime) {
+        let saveManager = finderSaveManager
+        Task {
+            await targetRuntime.downloads.setCustomSaveHandler { data, fileName, sanityLevel in
+                try await MainActor.run {
+                    _ = try saveManager.saveImageData(data, relativeFileName: fileName, sanityLevel: sanityLevel)
+                }
+            }
+        }
+    }
+
+    private func configureTranslationNotices() {
+        TranslationService.shared.onCircuitBreakNotice = { [weak self] message in
+            self?.showToast(message, isError: true)
+        }
+    }
+
+    private func bindFinderFolderUpdates() {
+        finderSaveManager.$selectedFolderDisplayName
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] name in
+                self?.selectedFolderDisplayName = name
+            }
+            .store(in: &cancellables)
+    }
+
+    private func observeCoreNotifications() {
+        let center = NotificationCenter.default
+
+        let settingsObs = center.addObserver(
+            forName: .pixapSettingsDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.settingsRevision &+= 1
+                self.appLockManager.syncWithSettings(self.runtime.settings)
+            }
+        }
+        notificationObservers.append(settingsObs)
+
+        let accountObs = center.addObserver(
+            forName: .pixapAccountDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                await self?.reloadAccounts()
+            }
+        }
+        notificationObservers.append(accountObs)
+    }
+
+    private func applyInitialWelcomeSection() {
+        switch runtime.settings.welcomePageType {
+        case "rank":
+            selectedSection = .ranking
+        case "quick_view":
+            selectedSection = runtime.settings.welcomeQuickViewTab == "activity" ? .feed : .bookmarks
+        case "search":
+            selectedSection = .search
+        default:
+            selectedSection = .home
+        }
+    }
+}

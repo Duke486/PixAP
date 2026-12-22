@@ -1813,6 +1813,7 @@ final class PixAPStorageTests: XCTestCase {
             allowAnonymousCounting: true,
             pendingPeriod: [.day, .week, .month],
             anonymousEndpointOverride: mockEndpoint,
+            platform: .ios,
             session: mockSession
         )
         XCTAssertTrue(enabledOutcome.countedViaAnonymousEndpoint)
@@ -1826,6 +1827,7 @@ final class PixAPStorageTests: XCTestCase {
             allowAnonymousCounting: false,
             pendingPeriod: [.day, .week, .month],
             anonymousEndpointOverride: mockEndpoint,
+            platform: .ios,
             session: mockSession
         )
         XCTAssertFalse(disabledOutcome.countedViaAnonymousEndpoint)
@@ -1839,6 +1841,7 @@ final class PixAPStorageTests: XCTestCase {
             allowAnonymousCounting: true,
             pendingPeriod: [.day],
             anonymousEndpointOverride: mockEndpoint,
+            platform: .ios,
             session: mockSession
         )
         XCTAssertFalse(fallbackOutcome.countedViaAnonymousEndpoint)

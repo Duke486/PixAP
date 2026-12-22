@@ -208,7 +208,7 @@ extension AppSettingsStore {
     // 用户决策：移除全平台画流列宽滑块与预览条；Mac 默认自适应（内置 250pt 卡片参考宽，可选 2~6 或自适应，上限 6 列）；
     // iPad 自适应内置 220pt 卡片参考宽（竖屏上限 4 列，横屏上限 6 列）；手机禁用自适应（仅可选数字 2~4 列）。
     public static var defaultCrossAdaptForPlatform: Bool {
-        #if targetEnvironment(macCatalyst)
+        #if targetEnvironment(macCatalyst) || os(macOS)
         return true
         #else
         return false
@@ -216,7 +216,7 @@ extension AppSettingsStore {
     }
 
     public static var defaultAdaptWidthForPlatform: Int {
-        #if targetEnvironment(macCatalyst)
+        #if targetEnvironment(macCatalyst) || os(macOS)
         return Int(macAdaptiveColumnWidth)
         #else
         return Int(padAdaptiveColumnWidth)
@@ -236,7 +236,7 @@ extension AppSettingsStore {
         adapt: Bool,
         fixedCount: Int
     ) -> Int {
-        #if targetEnvironment(macCatalyst)
+        #if targetEnvironment(macCatalyst) || os(macOS)
         return resolveEffectiveColumns(
             isMac: true,
             isPad: true,

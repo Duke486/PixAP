@@ -7,7 +7,7 @@ public enum UpdatePlatform: String, Codable, Equatable, Sendable, CaseIterable {
     case macos = "macos"
 
     public static var current: UpdatePlatform {
-        #if targetEnvironment(macCatalyst)
+        #if targetEnvironment(macCatalyst) || os(macOS)
         return .macos
         #else
         return .ios

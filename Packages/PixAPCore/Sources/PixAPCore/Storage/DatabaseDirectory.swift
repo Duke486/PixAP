@@ -20,7 +20,7 @@ public struct StorageLocations: Sendable, Equatable {
             ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
         self.demoMode = demoMode
-        #if targetEnvironment(macCatalyst)
+        #if targetEnvironment(macCatalyst) || os(macOS)
         self.appGroupDirectory = appGroupDirectory
         #else
         self.appGroupDirectory = appGroupDirectory

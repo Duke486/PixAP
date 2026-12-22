@@ -1,0 +1,575 @@
+import AppKit
+import LocalAuthentication
+import PixAPCore
+import SwiftUI
+
+// MARK: - General Settings Tab
+
+struct MacGeneralSettingsTab: View {
+    @EnvironmentObject private var appState: MacAppState
+
+    @State private var localRevision = 0
+    @State private var showCustomHostSheet = false
+    @State private var customHostInput = ""
+    @State private var showAppLockUnavailableAlert = false
+    @State private var isAuthenticatingLock = false
+    @State private var showAnonymousCountPopover = false
+
+    private var settings: AppSettingsStore { appState.runtime.settings }
+    private var language: AppLanguage { settings.language }
+
+    private func t(_ key: String, _ fallback: String) -> String {
+        macSettingsL10n(key, language: language, fallback: fallback)
+    }
+
+    private func bump() {
+        localRevision &+= 1
+    }
+
+    var body: some View {
+        let _ = appState.settingsRevision
+        let _ = localRevision
+
+        Form {
+            appearanceAndLanguageSection
+            networkSection
+            browsingAndLayoutSection
+            qualitySection
+            downloadsAndBookmarkSection
+            privacyAndSecuritySection
+            otherSection
+        }
+        .formStyle(.grouped)
+        .sheet(isPresented: $showCustomHostSheet) {
+            customImageHostSheet
+        }
+        .alert(t("app_lock_title", "应用锁"), isPresented: $showAppLockUnavailableAlert) {
+            Button(t("ok", "好"), role: .cancel) {}
+        } message: {
+            Text(t("app_lock_unavailable_mac", "请先在系统设置中启用触控 ID 或登录密码"))
+        }
+    }
+
+    // MARK: - Appearance & Language
+
+    private var appearanceAndLanguageSection: some View {
+        Section(t("general", "通用")) {
+            Picker(
+                t("select_language", "语言"),
+                selection: Binding(
+                    get: { settings.languageNum },
+                    set: {
+                        settings.languageNum = $0
+                        bump()
+                    }
+                )
+            ) {
+                ForEach(AppLanguage.allCases, id: \.rawValue) { lang in
+                    Text(lang.displayName).tag(lang.rawValue)
+                }
+            }
+
+            // 用户决策：色彩模式固定三档（跟随系统 / 浅色 / 深色），深色即 OLED 纯黑（#000000），不做独立 AMOLED 开关。
+            Picker(
+                t("theme", "外观主题"),
+                selection: Binding(
+                    get: { settings.themeMode },
+                    set: {
+                        settings.themeMode = $0
+                        bump()
+                    }
+                )
+            ) {
+                Text(t("theme_mode_system", "跟随系统")).tag(0)
+                Text(t("theme_mode_light", "浅色")).tag(1)
+                Text(t("theme_mode_dark", "深色")).tag(2)
+            }
+
+            Picker(
+                t("update_check_frequency", "检查更新"),
+                selection: Binding(
+                    get: { settings.updateCheckFrequency },
+                    set: {
+                        settings.updateCheckFrequency = $0
+                        bump()
+                    }
+                )
+            ) {
+                ForEach(UpdateCheckFrequency.allCases, id: \.self) { freq in
+                    Text(updateFrequencyTitle(freq)).tag(freq)
+                }
+            }
+        }
+    }
+
+    // MARK: - Network
+
+    private var networkSection: some View {
+        Section(t("network", "网络")) {
+            // 用户决策：网络设置仅保留「普通模式（推荐）」与「兼容模式（实验性功能）」，OAuth 与 API 模式保持统一。
+            Picker(
+                t("network", "网络模式"),
+                selection: Binding(
+                    get: { settings.networkMode },
+                    set: { newMode in
+                        settings.networkMode = newMode
+                        let rt = appState.runtime
+                        Task.detached(priority: .utility) {
+                            await rt.network.closeSessions()
+                        }
+                        bump()
+                    }
+                )
+            ) {
+                Text("\(t("network_mode_standard", "普通模式"))（\(t("network_mode_standard_subtitle", "推荐"))）")
+                    .tag(NetworkMode.standard)
+                Text("\(t("network_mode_ech", "兼容模式"))（\(t("network_mode_ech_subtitle", "实验性功能"))）")
+                    .tag(NetworkMode.ech)
+            }
+
+            // 用户决策：图片站点仅保留官方默认（i.pximg.net）与纯用户自定义域名（占位符 cdn.example.com），严禁内置第三方镜像域名。
+            if settings.networkMode.allowsImageSource {
+                let currentHost = settings.rawPictureSource
+                let isDefault = currentHost == AppSettingsStore.defaultImageHost
+
+                LabeledContent(t("image_site", "图片站点")) {
+                    HStack(spacing: 8) {
+                        Text(isDefault ? "\(t("default_title", "默认")) (\(AppSettingsStore.defaultImageHost))" : currentHost)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+
+                        Menu(t("edit", "修改")) {
+                            Button {
+                                settings.rawPictureSource = AppSettingsStore.defaultImageHost
+                                bump()
+                            } label: {
+                                if isDefault {
+                                    Label("\(t("default_title", "默认")) (\(AppSettingsStore.defaultImageHost))", systemImage: "checkmark")
+                                } else {
+                                    Text("\(t("default_title", "默认")) (\(AppSettingsStore.defaultImageHost))")
+                                }
+                            }
+
+                            Button {
+                                customHostInput = isDefault ? "" : currentHost
+                                showCustomHostSheet = true
+                            } label: {
+                                if !isDefault {
+                                    Label("\(t("custom_host", "自定义"))…", systemImage: "checkmark")
+                                } else {
+                                    Text("\(t("custom_host", "自定义"))…")
+                                }
+                            }
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Browsing & Layout
+
+    private var browsingAndLayoutSection: some View {
+        let adaptiveLabel = t("column_adapt_label", "自适应")
+        let maxCols = AppSettingsStore.macMaxArtworkColumns
+        let currentCols = min(max(2, settings.resolvedHCrossCount(preferPadDefaults: true)), maxCols)
+
+        return Section(t("layout_mode", "浏览与布局")) {
+            // 用户决策：Mac 端画流列数统一为 2~6 列或自适应（默认自适应），无列宽滑块。
+            Picker(
+                t("artwork_column_count", "瀑布流列数"),
+                selection: Binding<Int>(
+                    get: { settings.hCrossAdapt ? 0 : currentCols },
+                    set: { value in
+                        let isAdaptive = (value == 0)
+                        settings.crossAdapt = isAdaptive
+                        settings.hCrossAdapt = isAdaptive
+                        if !isAdaptive {
+                            settings.crossCount = value
+                            settings.hCrossCount = value
+                        }
+                        bump()
+                    }
+                )
+            ) {
+                Text(adaptiveLabel).tag(0)
+                ForEach(2...maxCols, id: \.self) { count in
+                    Text("\(count)").tag(count)
+                }
+            }
+
+            // 用户决策：3.0 原生 macOS 允许用户选择是否默认在新窗口打开作品，默认关闭。
+            Toggle(
+                t("mac_open_artwork_new_window", "默认在新窗口打开作品"),
+                isOn: Binding(
+                    get: { settings.macOpenArtworkInNewWindow },
+                    set: {
+                        settings.macOpenArtworkInNewWindow = $0
+                        bump()
+                    }
+                )
+            )
+
+            // 用户决策：3.0 偏好设置「使用标签筛选收藏」（小字：仅对本机浏览过的作品生效），默认开启。
+            Toggle(
+                isOn: Binding(
+                    get: { settings.bookmarkTagFilterEnabled },
+                    set: {
+                        settings.bookmarkTagFilterEnabled = $0
+                        bump()
+                    }
+                )
+            ) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(t("bookmark_tag_filter_toggle", "使用标签筛选收藏"))
+                    Text(t("bookmark_tag_filter_subtitle", "仅对本机浏览过的作品生效"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Toggle(
+                t("show_feed_ai_badge", "画流显示 AI 标记"),
+                isOn: Binding(
+                    get: { settings.feedAIBadge },
+                    set: {
+                        settings.feedAIBadge = $0
+                        bump()
+                    }
+                )
+            )
+        }
+    }
+
+    // MARK: - Image & Manga Quality
+
+    private var qualitySection: some View {
+        let qualityLabels = [
+            t("medium", "中"),
+            t("large", "大"),
+            t("source", "原图"),
+        ]
+
+        return Section(t("artwork_quality", "图片画质")) {
+            Picker(
+                t("feed_preview_quality", "画流预览画质"),
+                selection: Binding(
+                    get: { min(max(0, settings.feedPreviewQuality), 2) },
+                    set: { settings.feedPreviewQuality = $0; bump() }
+                )
+            ) {
+                ForEach(0..<3, id: \.self) { idx in
+                    Text(qualityLabels[idx]).tag(idx)
+                }
+            }
+
+            Picker(
+                t("illustration_detail_page_quality", "插画详情画质"),
+                selection: Binding(
+                    get: { min(max(0, settings.pictureQuality), 2) },
+                    set: { settings.pictureQuality = $0; bump() }
+                )
+            ) {
+                ForEach(0..<3, id: \.self) { idx in
+                    Text(qualityLabels[idx]).tag(idx)
+                }
+            }
+
+            Picker(
+                t("manga_detail_page_quality", "漫画详情画质"),
+                selection: Binding(
+                    get: { min(max(0, settings.mangaQuality), 2) },
+                    set: { settings.mangaQuality = $0; bump() }
+                )
+            ) {
+                ForEach(0..<3, id: \.self) { idx in
+                    Text(qualityLabels[idx]).tag(idx)
+                }
+            }
+        }
+    }
+
+    // MARK: - Downloads & Bookmarks
+
+    private var downloadsAndBookmarkSection: some View {
+        Section(t("download_and_save", "下载与保存")) {
+            LabeledContent(t("finder_save_folder", "下载文件夹")) {
+                HStack(spacing: 8) {
+                    Text(appState.selectedFolderDisplayName)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+
+                    Button(t("mac_choose_folder", "选择文件夹…")) {
+                        appState.chooseDownloadFolder()
+                    }
+                    .controlSize(.small)
+
+                    Button(t("mac_reveal_in_finder", "在访达中显示")) {
+                        appState.revealDownloadFolder()
+                    }
+                    .controlSize(.small)
+                }
+            }
+
+            // 用户决策：偏好设置提供「保存图片时写入作品信息」开关（默认开启），无损写入作品元数据。
+            Toggle(
+                t("save_image_embed_metadata", "保存图片时写入作品信息"),
+                isOn: Binding(
+                    get: { settings.saveImageEmbedMetadata },
+                    set: {
+                        settings.saveImageEmbedMetadata = $0
+                        bump()
+                    }
+                )
+            )
+
+            Picker(
+                t("max_download_task_running_count", "最大同时下载数"),
+                selection: Binding(
+                    get: { settings.maxRunningTask },
+                    set: { settings.maxRunningTask = $0; bump() }
+                )
+            ) {
+                ForEach(1...10, id: \.self) { count in
+                    Text("\(count)").tag(count)
+                }
+            }
+
+            Toggle(
+                t("private_like_by_default", "默认私密收藏"),
+                isOn: Binding(
+                    get: { settings.defaultPrivateLike },
+                    set: { settings.defaultPrivateLike = $0; bump() }
+                )
+            )
+
+            Toggle(
+                t("automatically_download_when_bookmarking", "收藏时自动下载"),
+                isOn: Binding(
+                    get: { settings.saveAfterStar },
+                    set: { settings.saveAfterStar = $0; bump() }
+                )
+            )
+        }
+    }
+
+    // MARK: - Privacy & Security
+
+    private var privacyAndSecuritySection: some View {
+        Section(t("privacy_and_security", "隐私与安全")) {
+            // 用户决策：开启应用锁前校验本机支持触控 ID 或登录密码，关闭前验证身份防止误关。
+            Toggle(
+                t("app_lock_title", "触控 ID / Mac 密码应用锁"),
+                isOn: Binding(
+                    get: { settings.appLockEnabled },
+                    set: { handleAppLockToggle($0) }
+                )
+            )
+            .disabled(isAuthenticatingLock)
+
+            if settings.appLockEnabled {
+                Picker(
+                    t("app_lock_timeout_title", "自动锁定时间"),
+                    selection: Binding(
+                        get: { settings.appLockTimeoutSeconds },
+                        set: { settings.appLockTimeoutSeconds = $0; bump() }
+                    )
+                ) {
+                    Text(t("app_lock_timeout_immediate", "立即")).tag(0)
+                    Text(t("app_lock_timeout_1m", "1 分钟")).tag(60)
+                    Text(t("app_lock_timeout_5m", "5 分钟")).tag(300)
+                }
+            }
+
+            // 用户决策：偏好设置 → 隐私与安全 → 应用锁下方提供「历史与统计锁」，默认开启，关闭前验证身份。
+            Toggle(
+                t("history_stats_lock_title", "历史与统计锁"),
+                isOn: Binding(
+                    get: { settings.historyStatsLockEnabled },
+                    set: { handleHistoryStatsLockToggle($0) }
+                )
+            )
+            .disabled(isAuthenticatingLock)
+        }
+    }
+
+    // MARK: - Other
+
+    private var otherSection: some View {
+        Section(t("other", "其他")) {
+            // 用户决策：默认开启「允许匿名计入用户数」，零 ID、零数据上传，可随时关闭。
+            Toggle(
+                isOn: Binding(
+                    get: { settings.anonymousUsageCountingEnabled },
+                    set: {
+                        settings.anonymousUsageCountingEnabled = $0
+                        bump()
+                    }
+                )
+            ) {
+                HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(t("anonymous_user_count_title", "允许匿名计入用户数"))
+                        Text(t("anonymous_user_count_subtitle", "不会上传任何数据"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Button {
+                        showAnonymousCountPopover = true
+                    } label: {
+                        Image(systemName: "questionmark.circle")
+                            .foregroundStyle(Color.accentColor)
+                    }
+                    .buttonStyle(.plain)
+                    .popover(isPresented: $showAnonymousCountPopover, arrowEdge: .trailing) {
+                        anonymousCountInfoPopover
+                    }
+                }
+            }
+
+            Toggle(
+                t("demo_mode_title", "演示模式"),
+                isOn: Binding(
+                    get: { appState.isDemoMode },
+                    set: { appState.toggleDemoMode($0) }
+                )
+            )
+        }
+    }
+
+    // MARK: - Sheets & Popovers
+
+    private var customImageHostSheet: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(t("custom_host", "自定义图片站点"))
+                .font(.headline)
+
+            Text(t("custom_host_hint", "仅输入域名，例如 cdn.example.com"))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+
+            TextField(AppSettingsStore.customImageHostPlaceholder, text: $customHostInput)
+                .textFieldStyle(.roundedBorder)
+                .font(.body.monospaced())
+
+            HStack {
+                Spacer()
+                Button(t("cancel", "取消")) {
+                    showCustomHostSheet = false
+                }
+                .keyboardShortcut(.cancelAction)
+
+                Button(t("ok", "确定")) {
+                    let trimmed = customHostInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if trimmed.isEmpty {
+                        settings.rawPictureSource = AppSettingsStore.defaultImageHost
+                        bump()
+                        showCustomHostSheet = false
+                    } else if let normalized = AppSettingsStore.normalizePictureSource(trimmed) {
+                        settings.rawPictureSource = normalized
+                        bump()
+                        showCustomHostSheet = false
+                    } else {
+                        appState.showToast(
+                            t("custom_host_invalid", "请输入有效的域名，例如 cdn.example.com"),
+                            isError: true
+                        )
+                    }
+                }
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 380)
+    }
+
+    private var anonymousCountInfoPopover: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(t("anonymous_count_tip_title", "此选项是安全匿名的"))
+                .font(.headline)
+            Label(t("anonymous_count_tip_update_title", "您检查更新会使用户 +1"), systemImage: "arrow.up.circle.fill")
+            Label(t("anonymous_count_tip_nodata_title", "您没有任何数据被发送"), systemImage: "hand.raised.fill")
+            Label(t("anonymous_count_tip_oss_title", "源代码公开完全可审计"), systemImage: "checkmark.seal.fill")
+            Label(t("anonymous_count_tip_toggle_title", "您随时可以完全关闭"), systemImage: "switch.2")
+        }
+        .font(.callout)
+        .padding(16)
+        .frame(width: 280, alignment: .leading)
+    }
+
+    // MARK: - Auth & Formatting Helpers
+
+    private func handleAppLockToggle(_ enabled: Bool) {
+        guard enabled != settings.appLockEnabled, !isAuthenticatingLock else { return }
+        let context = LAContext()
+        var authError: NSError?
+        if enabled {
+            guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError) else {
+                settings.appLockEnabled = false
+                bump()
+                showAppLockUnavailableAlert = true
+                return
+            }
+            settings.appLockEnabled = true
+            bump()
+            return
+        }
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError) else {
+            settings.appLockEnabled = false
+            bump()
+            return
+        }
+        isAuthenticatingLock = true
+        let reason = t("app_lock_disable_reason", "验证身份以关闭应用锁")
+        Task { @MainActor in
+            defer {
+                isAuthenticatingLock = false
+                bump()
+            }
+            if let ok = try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason), ok {
+                settings.appLockEnabled = false
+            }
+        }
+    }
+
+    private func handleHistoryStatsLockToggle(_ enabled: Bool) {
+        guard enabled != settings.historyStatsLockEnabled, !isAuthenticatingLock else { return }
+        if enabled {
+            settings.historyStatsLockEnabled = true
+            bump()
+            return
+        }
+        let context = LAContext()
+        var authError: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError) else {
+            settings.historyStatsLockEnabled = false
+            bump()
+            return
+        }
+        isAuthenticatingLock = true
+        let reason = t("history_stats_lock_disable_reason", "验证身份以关闭历史与统计锁")
+        Task { @MainActor in
+            defer {
+                isAuthenticatingLock = false
+                bump()
+            }
+            if let ok = try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason), ok {
+                settings.historyStatsLockEnabled = false
+            }
+        }
+    }
+
+    private func updateFrequencyTitle(_ frequency: UpdateCheckFrequency) -> String {
+        switch frequency {
+        case .everyLaunch: return t("update_frequency_every_launch", "每次启动")
+        case .sixHours: return t("update_frequency_six_hours", "每 6 小时")
+        case .oneDay: return t("update_frequency_one_day", "一天")
+        case .oneWeek: return t("update_frequency_one_week", "一周")
+        case .never: return t("update_frequency_never", "永不")
+        }
+    }
+}
