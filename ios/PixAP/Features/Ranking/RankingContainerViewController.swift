@@ -18,6 +18,7 @@ final class RankingContainerViewController: UIViewController,
         @Published var isLoading = false
         @Published var errorMessage: String?
         @Published var hasMore = false
+        @Published var isWideLayout: Bool = false
         @Published var revision: Int = 0
     }
 
@@ -680,7 +681,7 @@ final class RankingContainerViewController: UIViewController,
     }
 
     private func applyInsets() {
-        guard isViewLoaded else { return }
+        guard isViewLoaded, transitionCoordinator == nil, presentedViewController == nil else { return }
         let safe = view.safeAreaInsets
         let additional = additionalSafeAreaInsets
         topTabBar.updateTopSafeAreaInset(safe.top)
@@ -702,6 +703,10 @@ final class RankingContainerViewController: UIViewController,
             top: ProgressiveBlurTopTabBar.barContentHeight + subModeHeight,
             left: 0, bottom: 0, right: 0
         )
+        let wideNovel = (view.bounds.width - effectiveLeft - systemRight) >= 680
+        if novelRankModel.isWideLayout != wideNovel {
+            novelRankModel.isWideLayout = wideNovel
+        }
 
         let pad = UIDevice.current.isPadOrMac(for: view.bounds.size)
         let side: CGFloat = pad ? 16 : 12

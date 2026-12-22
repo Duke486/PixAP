@@ -70,15 +70,29 @@ final class FeedArtistAvatarStripView: UIView, UICollectionViewDataSource, UICol
     func configure(
         artists: [CachedFeedArtist],
         selectedArtistId: Int?,
-        language: AppLanguage = PixAPRuntime.shared.settings.language
+        language: AppLanguage = PixAPRuntime.shared.settings.language,
+        animated: Bool = true
     ) {
         self.language = language
         let nextItems: [StripItem] = [.allFeed] + artists.map { .artist($0) } + [.allFollowing]
+        let listChanged = nextItems != items
         let selectionChanged = self.selectedArtistId != selectedArtistId
+        let hadPopulatedItems = items.count > 2
         self.selectedArtistId = selectedArtistId
-        if nextItems != items || selectionChanged {
+        if listChanged || selectionChanged {
             items = nextItems
-            collectionView.reloadData()
+            // 用户决策：动态页顶部画师头像条因切换作品类型或筛选器发生列表变化时，采用淡入淡出平滑过渡。
+            if animated && listChanged && hadPopulatedItems && window != nil && !UIAccessibility.isReduceMotionEnabled {
+                UIView.transition(
+                    with: collectionView,
+                    duration: 0.24,
+                    options: [.transitionCrossDissolve, .allowUserInteraction, .beginFromCurrentState]
+                ) {
+                    self.collectionView.reloadData()
+                }
+            } else {
+                collectionView.reloadData()
+            }
         }
     }
 

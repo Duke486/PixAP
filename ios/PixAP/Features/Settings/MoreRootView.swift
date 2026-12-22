@@ -1254,7 +1254,7 @@ struct MoreRootView: View {
     private func navigation(wide: Bool) -> some View {
         if wide {
             let inset = model.railInset
-            // 用户决策：iPad 横屏分栏下适当加宽「更多」一级栏宽度，保持双卡片与设置条目舒展耐看。
+            // 用户决策：iPad 分栏「更多」采用无宽度截断的双栏布局，左栏紧贴悬浮 Rail 保持宽裕可读宽度（消除昵称/邮箱截断与左侧多余空白），右栏设置页保持居中阅读列宽。
             GeometryReader { geo in
                 let totalWidth = geo.size.width + geo.safeAreaInsets.leading + geo.safeAreaInsets.trailing
                 // `model.railInset` is measured from the physical screen edge and already includes
@@ -1265,23 +1265,49 @@ struct MoreRootView: View {
                 let availableWidth = max(0, geo.size.width - effectiveRailPadding)
                 let isLandscapeWide = geo.size.width > geo.size.height && geo.size.width >= 960
                 let isCompactSplit = availableWidth < 720
-                let fixedColumnWidth: CGFloat = PixAPPlatformCapabilities.isMacCatalyst ? (isCompactSplit ? 276 : 336) : (isLandscapeWide ? 452 : (isCompactSplit ? 304 : 384))
-                ZStack {
-                    Color.pixapGroupedBackground.ignoresSafeArea()
-                    // 用户决策：分栏「更多」栏宽固定不可拖动/折叠（横屏宽画布保持 416pt），防止误触拖拽分割线。
-                    NavigationSplitView(columnVisibility: .constant(.all)) {
-                        MoreMenuListView(model: model, split: true)
-                            .navigationSplitViewColumnWidth(fixedColumnWidth)
-                            .toolbar(removing: .sidebarToggle)
-                    } detail: {
+                if PixAPPlatformCapabilities.isMacCatalyst {
+                    let fixedColumnWidth: CGFloat = isCompactSplit ? 276 : 336
+                    ZStack {
+                        Color.pixapGroupedBackground.ignoresSafeArea()
+                        NavigationSplitView(columnVisibility: .constant(.all)) {
+                            MoreMenuListView(model: model, split: true)
+                                .navigationSplitViewColumnWidth(fixedColumnWidth)
+                                .toolbar(removing: .sidebarToggle)
+                        } detail: {
+                            NavigationStack {
+                                destinationView(model.selected ?? SettingsDestination.quality.rawValue)
+                                    .navigationDestination(for: String.self) { destinationView($0) }
+                            }
+                            .id(model.selected ?? SettingsDestination.quality.rawValue)
+                        }
+                        .navigationSplitViewStyle(.balanced)
+                        .padding(.leading, effectiveRailPadding)
+                    }
+                } else {
+                    let railLead = max(0, effectiveRailPadding - 8)
+                    let sidebarContentWidth: CGFloat = isLandscapeWide ? 408 : (isCompactSplit ? 316 : 364)
+                    HStack(spacing: 0) {
+                        NavigationStack {
+                            MoreMenuListView(model: model, split: true)
+                        }
+                        .padding(.leading, railLead)
+                        .frame(width: railLead + sidebarContentWidth)
+                        .background(Color.pixapGroupedBackground.ignoresSafeArea())
+
+                        Rectangle()
+                            .fill(Color(uiColor: .separator).opacity(0.28))
+                            .frame(width: 0.5)
+                            .ignoresSafeArea()
+
                         NavigationStack {
                             destinationView(model.selected ?? SettingsDestination.quality.rawValue)
                                 .navigationDestination(for: String.self) { destinationView($0) }
                         }
                         .id(model.selected ?? SettingsDestination.quality.rawValue)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color.pixapGroupedBackground.ignoresSafeArea())
                     }
-                    .navigationSplitViewStyle(.balanced)
-                    .padding(.leading, effectiveRailPadding)
+                    .background(Color.pixapGroupedBackground.ignoresSafeArea())
                 }
             }
         } else {

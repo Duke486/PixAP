@@ -94,6 +94,15 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                         self.illustArtists = PixAPRuntime.shared.feedArtistCacheStore.resolvedAvatars(
                             liveFeedArtists: liveArtists, scopeKey: scopeKey, media: .illustManga, limit: limit
                         )
+                        if let stripCell = self.illustCollectionView.cellForItem(
+                            at: IndexPath(item: 0, section: IllustSection.avatarStrip.rawValue)
+                        ) as? FeedArtistAvatarStripCollectionCell {
+                            stripCell.stripView.configure(
+                                artists: self.illustArtists,
+                                selectedArtistId: self.selectedIllustArtist?.userId,
+                                language: PixAPRuntime.shared.settings.language
+                            )
+                        }
                         if reset && !self.artworks.isEmpty {
                             NativeFeedDiskCache.save(
                                 FeedDiskSnapshot(artworks: Array(self.artworks.prefix(40))),
@@ -947,7 +956,7 @@ struct UnifiedNovelFeedListView: View {
                                 .font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 64)
                         } else {
                             let cols = model.isWideLayout
-                                ? [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+                                ? [GridItem(.flexible(), spacing: 12, alignment: .top), GridItem(.flexible(), spacing: 12, alignment: .top)]
                                 : [GridItem(.flexible())]
                             LazyVGrid(columns: cols, spacing: model.isWideLayout ? 12 : 10) {
                                 ForEach(model.novels, id: \.id) { novel in

@@ -13,14 +13,12 @@ struct AITranslationSettingsView: View {
     @State private var apiKeyInput: String = TranslationSettingsStore.shared.snapshot.apiKey
     @State private var lastPersistedAPIKey: String = TranslationSettingsStore.shared.snapshot.apiKey
     @State private var apiKeySaveTask: Task<Void, Never>?
-    @State private var showAPIKey = false
     @State private var isTesting = false
     @State private var testStatusMessage: String?
     @State private var testSucceeded = false
     @State private var isTestingVision = false
     @State private var visionTestMessage: String?
     @State private var visionTestSucceeded = false
-    @State private var showAdvanced = false
     @State private var cacheEntryCount = 0
     @State private var showClearCacheConfirm = false
     @State private var appleDownloadConfig: TranslationSession.Configuration?
@@ -226,53 +224,50 @@ struct AITranslationSettingsView: View {
                 }
 
                 // MARK: - Section 3: Custom AI
+                // 用户决策：AI 翻译配置平铺展示（移除「服务与模型」折叠与「恢复默认」），严格按「API 服务商地址 → API Key → 模型名称 → 最大并发数」排序。
                 Section {
-                    HStack(spacing: 8) {
-                        Group {
-                            if showAPIKey {
-                                TextField(
-                                    l10n("translation_api_key_placeholder", fallback: "输入 API 密钥"),
-                                    text: $apiKeyInput
-                                )
-                                    .macCleanTextField()
-                                    .textInputAutocapitalization(.never)
-                                    .autocorrectionDisabled()
-                                    .font(.callout.monospaced())
-                                    .onSubmit {
-                                        flushAPIKeyInputIfNeeded()
-                                    }
-                            } else {
-                                SecureField(
-                                    l10n("translation_api_key_placeholder", fallback: "输入 API 密钥"),
-                                    text: $apiKeyInput
-                                )
-                                    .macCleanTextField()
-                                    .textInputAutocapitalization(.never)
-                                    .autocorrectionDisabled()
-                                    .font(.callout.monospaced())
-                                    .onSubmit {
-                                        flushAPIKeyInputIfNeeded()
-                                    }
-                            }
-                        }
-                        .onChange(of: apiKeyInput) { _, newValue in
-                            testStatusMessage = nil
-                            visionTestMessage = nil
-                            scheduleAPIKeySave(newValue)
-                        }
+                    AIProviderURLFieldRow(
+                        title: l10n("translation_provider_endpoint_title", fallback: "API 服务商地址"),
+                        placeholder: TranslationConfigSnapshot.defaultBaseURL,
+                        baseURL: $settings.baseURL,
+                        l10n: { l10n($0, fallback: $1) }
+                    )
+                    .listRowBackground(Color.pixapCardBackground)
 
-                        Button {
-                            showAPIKey.toggle()
-                        } label: {
-                            Image(systemName: showAPIKey ? "eye.slash" : "eye")
+                    AIProviderAPIKeyRow(
+                        title: l10n("translation_api_key_label", fallback: "API Key"),
+                        placeholder: l10n("translation_api_key_placeholder", fallback: "输入 API 密钥"),
+                        apiKey: $apiKeyInput,
+                        l10n: { l10n($0, fallback: $1) },
+                        onCommit: { flushAPIKeyInputIfNeeded() }
+                    )
+                    .onChange(of: apiKeyInput) { _, newValue in
+                        testStatusMessage = nil
+                        visionTestMessage = nil
+                        scheduleAPIKeySave(newValue)
+                    }
+                    .listRowBackground(Color.pixapCardBackground)
+
+                    AIProviderModelFieldRow(
+                        title: l10n("translation_model_name", fallback: "模型名称"),
+                        placeholder: TranslationConfigSnapshot.defaultModel,
+                        model: $settings.model,
+                        baseURL: settings.baseURL,
+                        apiKey: apiKeyInput,
+                        isDemoMode: settings.isDemoMode,
+                        l10n: { l10n($0, fallback: $1) },
+                        onBeforeFetch: { flushAPIKeyInputIfNeeded() }
+                    )
+                    .listRowBackground(Color.pixapCardBackground)
+
+                    Stepper(value: $settings.maxConcurrency, in: 2...TranslationConfigSnapshot.maxAllowedConcurrency) {
+                        HStack {
+                            Text(l10n("translation_max_concurrency", fallback: "最大并发数"))
+                            Spacer()
+                            Text("\(settings.maxConcurrency)")
                                 .foregroundStyle(.secondary)
+                                .monospacedDigit()
                         }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel(
-                            showAPIKey
-                                ? l10n("translation_hide_api_key", fallback: "隐藏密钥")
-                                : l10n("translation_show_api_key", fallback: "显示密钥")
-                        )
                     }
                     .listRowBackground(Color.pixapCardBackground)
 
@@ -306,52 +301,6 @@ struct AITranslationSettingsView: View {
                         .listRowBackground(Color.pixapCardBackground)
                     }
 
-                    DisclosureGroup(
-                        l10n("translation_endpoint_and_model", fallback: "服务与模型"),
-                        isExpanded: $showAdvanced
-                    ) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(l10n("translation_endpoint_url", fallback: "服务地址"))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            TextField(TranslationConfigSnapshot.defaultBaseURL, text: $settings.baseURL)
-                                .macCleanTextField()
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .keyboardType(.URL)
-                                .font(.callout.monospaced())
-                        }
-                        .padding(.vertical, 2)
-
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(l10n("translation_model_name", fallback: "模型名称"))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            TextField(TranslationConfigSnapshot.defaultModel, text: $settings.model)
-                                .macCleanTextField()
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .font(.callout.monospaced())
-                        }
-                        .padding(.vertical, 2)
-
-                        Stepper(value: $settings.maxConcurrency, in: 2...TranslationConfigSnapshot.maxAllowedConcurrency) {
-                            HStack {
-                                Text(l10n("translation_max_concurrency", fallback: "最大并发数"))
-                                Spacer()
-                                Text("\(settings.maxConcurrency)")
-                                    .foregroundStyle(.secondary)
-                                    .monospacedDigit()
-                            }
-                        }
-
-                        Button(l10n("translation_reset_defaults", fallback: "恢复默认")) {
-                            settings.resetAdvancedDefaults()
-                        }
-                        .macPlainButtonIfNeeded()
-                        .foregroundStyle(.secondary)
-                    }
-                    .listRowBackground(Color.pixapCardBackground)
                     AITranslationSensitiveSectionsView(settings: settings, l10n: { l10n($0, fallback: $1) })
                 } header: {
                     Text(l10n("translation_custom_ai_section", fallback: "AI翻译"))
@@ -368,8 +317,8 @@ struct AITranslationSettingsView: View {
                     .accessibilityIdentifier("ai-translation-comments-toggle")
 
                     if hasCustomAI {
-                        // 用户决策：图片翻译必须使用支持图片输入的自定义 AI；DS 官方 Flash 默认支持无需探测，
-                        // 其它模型仅在用户尝试打开「翻译图片」时在选项内部执行检测、显示结果并展示「重新检测」按钮，不单独另开一行。
+                        // 用户决策：图片翻译必须使用支持图片输入的自定义 AI；切换服务商期间已开启的开关保持灰态（等同关闭），测试通过后自动亮色恢复生效。
+                        let isPendingVision = settings.isImageTranslationPendingVerification
                         VStack(alignment: .leading, spacing: 8) {
                             Toggle(
                                 isOn: Binding(
@@ -393,10 +342,12 @@ struct AITranslationSettingsView: View {
                                     Image(systemName: "text.viewfinder")
                                 }
                             }
+                            .tint(isPendingVision ? Color.gray : nil)
+                            .opacity(isPendingVision ? 0.58 : 1.0)
                             .disabled(isTestingVision || isTesting)
                             .accessibilityIdentifier("ai-translation-images-toggle")
 
-                            if isTestingVision || visionTestMessage != nil {
+                            if isTestingVision || visionTestMessage != nil || isPendingVision {
                                 HStack(alignment: .center, spacing: 8) {
                                     if isTestingVision {
                                         Label {
@@ -408,16 +359,24 @@ struct AITranslationSettingsView: View {
                                                 .controlSize(.mini)
                                         }
                                         Spacer(minLength: 0)
-                                    } else if let visionTestMessage {
+                                    } else {
+                                        let resolvedMessage: String = {
+                                            if let visionTestMessage { return visionTestMessage }
+                                            if settings.effectiveVisionSupportStatus == .unsupported {
+                                                return l10n("translation_vision_check_unsupported", fallback: "当前模型不支持图片输入")
+                                            }
+                                            return l10n("translation_vision_pending_retest", fallback: "服务商已变更，请先测试连接以恢复生效")
+                                        }()
+                                        let isPositive = visionTestMessage != nil && visionTestSucceeded && !isPendingVision
                                         Label {
-                                            Text(visionTestMessage)
+                                            Text(resolvedMessage)
                                                 .font(.footnote)
-                                                .foregroundStyle(visionTestSucceeded ? Color.secondary : Color.orange)
+                                                .foregroundStyle(isPositive ? Color.secondary : Color.orange)
                                                 .fixedSize(horizontal: false, vertical: true)
                                         } icon: {
-                                            Image(systemName: visionTestSucceeded ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                                            Image(systemName: isPositive ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                                                 .font(.footnote)
-                                                .foregroundStyle(visionTestSucceeded ? .green : .orange)
+                                                .foregroundStyle(isPositive ? .green : .orange)
                                         }
                                         Spacer(minLength: 8)
                                         Button(l10n("translation_retest_vision", fallback: "重新检测")) {
@@ -432,7 +391,7 @@ struct AITranslationSettingsView: View {
                             }
 
                             // 用户决策：开启「翻译图片」后在其内部无横向分割线内联两个无图标子项：
-                            // 「翻页自动翻译」开关（不加副文案）与「预先翻译页数」（无 / 1~5）下拉菜单，文字左侧与带图标设置项严格对齐，且后者依赖前者开启（未开启时置灰禁用）。
+                            // 「翻页自动翻译」开关（不加副文案）与「预先翻译页数」（无 / 1~5）下拉菜单，文字左侧与带图标设置项严格对齐，且后者依赖前者开启（未开启或灰态时置灰禁用）。
                             if settings.translateImages {
                                 VStack(alignment: .leading, spacing: 16) {
                                     Toggle(isOn: $settings.autoTranslateImagesOnSwipe) {
@@ -500,6 +459,8 @@ struct AITranslationSettingsView: View {
                                     .disabled(!settings.autoTranslateImagesOnSwipe)
                                     .opacity(settings.autoTranslateImagesOnSwipe ? 1.0 : 0.45)
                                 }
+                                .disabled(isPendingVision)
+                                .opacity(isPendingVision ? 0.45 : 1.0)
                                 .padding(.top, 8)
                                 .padding(.bottom, 2)
                             }
@@ -963,6 +924,7 @@ struct AITranslationSettingsView: View {
     private func runVisionSupportCheck(enableOnSuccess: Bool) {
         flushAPIKeyInputIfNeeded()
         guard !isTestingVision, hasCustomAI else { return }
+        let wasAlreadyEnabled = settings.translateImages
         isTestingVision = true
         visionTestMessage = nil
         Task {
@@ -980,7 +942,9 @@ struct AITranslationSettingsView: View {
                     PixAPHaptics.notification(.success)
                 } else {
                     visionTestSucceeded = false
-                    settings.translateImages = false
+                    if !wasAlreadyEnabled {
+                        settings.translateImages = false
+                    }
                     visionTestMessage = l10n(
                         "translation_vision_check_unsupported",
                         fallback: "当前模型不支持图片输入"
@@ -989,14 +953,14 @@ struct AITranslationSettingsView: View {
                 }
             } catch let err as TranslationClientError {
                 visionTestSucceeded = false
-                if enableOnSuccess {
+                if enableOnSuccess && !wasAlreadyEnabled {
                     settings.translateImages = false
                 }
                 visionTestMessage = localizedClientErrorMessage(err)
                 PixAPHaptics.notification(.error)
             } catch {
                 visionTestSucceeded = false
-                if enableOnSuccess {
+                if enableOnSuccess && !wasAlreadyEnabled {
                     settings.translateImages = false
                 }
                 visionTestMessage = String(

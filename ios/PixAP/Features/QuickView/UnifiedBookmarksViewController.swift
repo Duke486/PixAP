@@ -41,6 +41,7 @@ final class UnifiedBookmarksViewController: UIViewController,
         @Published var hasMoreNovelWatchlist = false
         @Published var mangaWatchlistError: String?
         @Published var novelWatchlistError: String?
+        @Published var isWideLayout: Bool = false
         @Published var revision: Int = 0
 
         var isLoadingAnyWatchlist: Bool {
@@ -527,7 +528,7 @@ final class UnifiedBookmarksViewController: UIViewController,
     }
 
     func applyInsets() {
-        guard isViewLoaded else { return }
+        guard isViewLoaded, transitionCoordinator == nil, presentedViewController == nil else { return }
         let safe = view.safeAreaInsets
         let windowTopSafe = view.window?.safeAreaInsets.top ?? safe.top
         // Align top tabs with the navigation bar row on iPhone push instead of stacking below a 44pt gap.
@@ -544,6 +545,10 @@ final class UnifiedBookmarksViewController: UIViewController,
         let swiftUIWatchTop = max(0, ProgressiveBlurTopTabBar.barContentHeight + 46 - navBarExtra)
         novelHost?.additionalSafeAreaInsets = UIEdgeInsets(top: swiftUINovelTop, left: 0, bottom: 0, right: 0)
         watchlistHost?.additionalSafeAreaInsets = UIEdgeInsets(top: swiftUIWatchTop, left: 0, bottom: 0, right: 0)
+        let wide = view.bounds.width >= 680
+        if swiftUIModel.isWideLayout != wide {
+            swiftUIModel.isWideLayout = wide
+        }
 
         let pad = UIDevice.current.isPadOrMac(for: view.bounds.size)
         let side: CGFloat = pad ? 16 : 12
@@ -718,85 +723,83 @@ struct UnifiedBookmarksNovelView: View {
     var body: some View {
         let _ = model.revision
         let lang = PixAPRuntime.shared.settings.language
-        GeometryReader { geo in
-            let isWide = geo.size.width >= 680
-            let gridCols = isWide
-                ? [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
-                : [GridItem(.flexible())]
-            ScrollView {
-                Group {
-                    if let err = model.novelErrorMessage,
-                       (model.isNovelMarkersMode ? model.markedNovels.isEmpty : model.novels.isEmpty),
-                       !model.isLoadingNovels {
+        let isWide = model.isWideLayout
+        let gridCols = isWide
+            ? [GridItem(.flexible(), spacing: 12, alignment: .top), GridItem(.flexible(), spacing: 12, alignment: .top)]
+            : [GridItem(.flexible())]
+        ScrollView {
+            Group {
+                if let err = model.novelErrorMessage,
+                   (model.isNovelMarkersMode ? model.markedNovels.isEmpty : model.novels.isEmpty),
+                   !model.isLoadingNovels {
+                    VStack(spacing: 12) {
+                        Text(err).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        Button(PixAPL10n.text("retry", language: lang, fallback: "重试"), action: onRetry)
+                            .buttonStyle(.borderedProminent)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 72)
+                    .padding(.horizontal, 24)
+                } else if model.isNovelMarkersMode {
+                    if model.markedNovels.isEmpty && !model.isLoadingNovels {
+                        Text(PixAPL10n.text("empty_state_generic", language: lang, fallback: "这里什么也没有喵"))
+                            .foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 72)
+                    } else {
+                        LazyVGrid(columns: gridCols, spacing: isWide ? 12 : 10) {
+                            ForEach(model.markedNovels, id: \.novel.id) { item in
+                                NovelCardRowView(
+                                    novel: item.novel, allowAI: true, isLargeCover: isWide, zoomSourceGroup: "bookmarks_novel",
+                                    onTap: { onTapMarker(item) },
+                                    onTapAuthor: { onTapAuthor(item.novel.user) },
+                                    onTapSeries: onTapSeries,
+                                    onToggleBookmark: { isPrivate in onToggleBookmark(item.novel, isPrivate) }
+                                )
+                                .onAppear {
+                                    if item.novel.id == model.markedNovels.last?.novel.id && model.hasMoreNovels {
+                                        onLoadMore()
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.horizontal, isWide ? 16 : 14)
+                    }
+                } else {
+                    if model.novels.isEmpty && !model.isLoadingNovels {
                         VStack(spacing: 12) {
-                            Text(err).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                            Button(PixAPL10n.text("retry", language: lang, fallback: "重试"), action: onRetry)
-                                .buttonStyle(.borderedProminent)
+                            Text(PixAPL10n.text("empty_state_generic", language: lang, fallback: "这里什么也没有喵"))
+                                .foregroundStyle(.secondary)
+                            if model.hasActiveNovelTagFilter && model.hasMoreNovels {
+                                Button(PixAPL10n.text("bookmark_tag_continue_search", language: lang, fallback: "继续查找更多匹配"), action: onContinueTagSearch)
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                            }
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.top, 72)
-                        .padding(.horizontal, 24)
-                    } else if model.isNovelMarkersMode {
-                        if model.markedNovels.isEmpty && !model.isLoadingNovels {
-                            Text(PixAPL10n.text("empty_state_generic", language: lang, fallback: "这里什么也没有喵"))
-                                .foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 72)
-                        } else {
-                            LazyVGrid(columns: gridCols, spacing: isWide ? 12 : 10) {
-                                ForEach(model.markedNovels, id: \.novel.id) { item in
-                                    NovelCardRowView(
-                                        novel: item.novel, allowAI: true, isLargeCover: isWide, zoomSourceGroup: "bookmarks_novel",
-                                        onTap: { onTapMarker(item) },
-                                        onTapAuthor: { onTapAuthor(item.novel.user) },
-                                        onTapSeries: onTapSeries,
-                                        onToggleBookmark: { isPrivate in onToggleBookmark(item.novel, isPrivate) }
-                                    )
-                                    .onAppear {
-                                        if item.novel.id == model.markedNovels.last?.novel.id && model.hasMoreNovels {
-                                            onLoadMore()
-                                        }
-                                    }
-                                }
-                            }
-                            .padding(.horizontal, isWide ? 16 : 14)
-                        }
                     } else {
-                        if model.novels.isEmpty && !model.isLoadingNovels {
-                            VStack(spacing: 12) {
-                                Text(PixAPL10n.text("empty_state_generic", language: lang, fallback: "这里什么也没有喵"))
-                                    .foregroundStyle(.secondary)
-                                if model.hasActiveNovelTagFilter && model.hasMoreNovels {
-                                    Button(PixAPL10n.text("bookmark_tag_continue_search", language: lang, fallback: "继续查找更多匹配"), action: onContinueTagSearch)
-                                        .buttonStyle(.bordered)
-                                        .controlSize(.small)
-                                }
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 72)
-                        } else {
-                            LazyVGrid(columns: gridCols, spacing: isWide ? 12 : 10) {
-                                ForEach(model.novels, id: \.id) { novel in
-                                    NovelCardRowView(
-                                        novel: novel, allowAI: true, isLargeCover: isWide, zoomSourceGroup: "bookmarks_novel",
-                                        onTap: { onTapNovel(novel) },
-                                        onTapAuthor: { onTapAuthor(novel.user) },
-                                        onTapSeries: onTapSeries,
-                                        onToggleBookmark: { isPrivate in onToggleBookmark(novel, isPrivate) }
-                                    )
-                                    .onAppear {
-                                        if novel.id == model.novels.last?.id && model.hasMoreNovels {
-                                            onLoadMore()
-                                        }
+                        LazyVGrid(columns: gridCols, spacing: isWide ? 12 : 10) {
+                            ForEach(model.novels, id: \.id) { novel in
+                                NovelCardRowView(
+                                    novel: novel, allowAI: true, isLargeCover: isWide, zoomSourceGroup: "bookmarks_novel",
+                                    onTap: { onTapNovel(novel) },
+                                    onTapAuthor: { onTapAuthor(novel.user) },
+                                    onTapSeries: onTapSeries,
+                                    onToggleBookmark: { isPrivate in onToggleBookmark(novel, isPrivate) }
+                                )
+                                .onAppear {
+                                    if novel.id == model.novels.last?.id && model.hasMoreNovels {
+                                        onLoadMore()
                                     }
                                 }
                             }
-                            .padding(.horizontal, isWide ? 16 : 14)
                         }
+                        .padding(.horizontal, isWide ? 16 : 14)
                     }
-                    if model.isLoadingNovels { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 20) }
                 }
-                .padding(.top, 8)
-                .padding(.bottom, 16)
+                if model.isLoadingNovels { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 20) }
             }
+            .padding(.top, 8)
+            .padding(.bottom, 16)
         }
     }
 }

@@ -103,11 +103,13 @@ struct MeHeroCardAndTilesView: View {
                             .font(.system(size: 18, weight: .bold))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
+                            .layoutPriority(1)
                         if !account.name.isEmpty && !account.account.isEmpty {
                             Text(handleText)
                                 .font(.system(size: 12.5, weight: .medium))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
+                                .truncationMode(.tail)
                         }
                     }
                 }

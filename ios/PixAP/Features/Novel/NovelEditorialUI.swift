@@ -262,12 +262,18 @@ struct NovelCoverBookView: View {
                     lineWidth: 0.5
                 )
             )
-            .shadow(
-                color: showShadow ? Color.black.opacity(isDark ? 0.36 : 0.12) : .clear,
-                radius: showShadow ? 8 : 0,
-                x: 0,
-                y: showShadow ? 4 : 0
-            )
+            .background {
+                if showShadow {
+                    shape
+                        .fill(Color(uiColor: .secondarySystemFill))
+                        .shadow(
+                            color: Color.black.opacity(isDark ? 0.36 : 0.12),
+                            radius: 8,
+                            x: 0,
+                            y: 4
+                        )
+                }
+            }
 
             if showBadges && (isR18 || isAI) {
                 HStack(spacing: 3) {
@@ -539,21 +545,29 @@ struct NovelEditorialCardContent: View {
                     .clipped()
                     .padding(.top, 2)
                 }
+
+                Spacer(minLength: 0)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(13)
-        .background(Color.pixapCardBackground, in: cardShape)
+        // 用户决策：同行小说卡片高度严格统一（不做瀑布流），并将阴影挂载在纯圆角矩形背景层以消除 `.zoom` 转场离屏光栅化掉帧。
+        .background(
+            cardShape
+                .fill(Color.pixapCardBackground)
+                .shadow(
+                    color: Color.black.opacity(isDark ? 0.22 : 0.035),
+                    radius: isDark ? 8 : 6,
+                    x: 0,
+                    y: 2
+                )
+        )
         .overlay(
             cardShape.strokeBorder(
                 isDark ? Color.white.opacity(0.075) : Color.black.opacity(0.055),
                 lineWidth: 0.5
             )
-        )
-        .shadow(
-            color: Color.black.opacity(isDark ? 0.22 : 0.035),
-            radius: isDark ? 8 : 6,
-            x: 0,
-            y: 2
         )
     }
 }
@@ -652,14 +666,13 @@ struct NovelCloudMarkerEditorialCard: View {
                         .foregroundStyle(.tertiary)
                 }
 
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color(uiColor: .tertiarySystemFill))
-                        Capsule()
-                            .fill(Color.accentColor)
-                            .frame(width: max(8, geo.size.width * progress))
-                    }
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color(uiColor: .tertiarySystemFill))
+                    Capsule()
+                        .fill(Color.accentColor)
+                        .scaleEffect(x: min(max(progress, 0.04), 1.0), y: 1, anchor: .leading)
                 }
+                .clipShape(Capsule())
                 .frame(height: 3.5)
                 .padding(.top, 2)
             }

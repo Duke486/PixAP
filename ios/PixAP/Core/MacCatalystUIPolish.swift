@@ -160,17 +160,13 @@ extension View {
         #endif
     }
 
-    /// Centers grouped settings lists within a comfortable desktop reading column (~820pt)
-    /// when presented in wide Mac split-view detail panes using `.onGeometryChange` + horizontal
+    /// Centers grouped settings lists within a comfortable reading column (~760pt iPad / ~820pt Mac)
+    /// when presented in wide split-view detail panes using `.onGeometryChange` + horizontal
     /// `.contentMargins` so `List` is never wrapped in `GeometryReader` and top margins / scroll-edge
-    /// effects remain intact.
+    /// effects remain intact. Automatically a no-op on narrow iPhone canvases.
     @ViewBuilder
     func macSettingsDetailContainer() -> some View {
-        #if targetEnvironment(macCatalyst)
         self.modifier(MacSettingsDetailContainerModifier())
-        #else
-        self
-        #endif
     }
 
     /// Preserves native symmetric `insetGrouped` horizontal margins in the More sidebar while
@@ -241,12 +237,16 @@ extension View {
     }
 }
 
-#if targetEnvironment(macCatalyst)
 private struct MacSettingsDetailContainerModifier: ViewModifier {
     @State private var containerWidth: CGFloat = 0
 
     private var horizontalMargin: CGFloat? {
-        let extra = floor((containerWidth - 820) / 2)
+        #if targetEnvironment(macCatalyst)
+        let targetMaxWidth: CGFloat = 820
+        #else
+        let targetMaxWidth: CGFloat = 760
+        #endif
+        let extra = floor((containerWidth - targetMaxWidth) / 2)
         return extra > 20 ? extra : nil
     }
 
@@ -262,7 +262,6 @@ private struct MacSettingsDetailContainerModifier: ViewModifier {
             }
     }
 }
-#endif
 
 // MARK: - Mac Clean Inline Menu Picker Row
 

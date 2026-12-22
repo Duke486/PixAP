@@ -411,6 +411,40 @@ struct TranslationConfigSnapshot: Equatable, Sendable {
         }
         return components.url
     }
+
+    /// Resolves the OpenAI-compatible `GET /models` endpoint from any configured `baseURL`.
+    static func resolvedModelsURL(for baseURL: String) -> URL? {
+        let trimmed = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let raw = trimmed.isEmpty ? Self.defaultBaseURL : trimmed
+        var stripped = raw
+        while stripped.hasSuffix("/") {
+            stripped.removeLast()
+        }
+        guard !stripped.isEmpty,
+              var components = URLComponents(string: stripped),
+              let scheme = components.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = components.host,
+              !host.isEmpty else {
+            return nil
+        }
+        var normalizedPath = components.path
+        while normalizedPath.hasSuffix("/") {
+            normalizedPath.removeLast()
+        }
+        if normalizedPath.lowercased().hasSuffix("/chat/completions") {
+            normalizedPath = String(normalizedPath.dropLast("/chat/completions".count))
+        } else if normalizedPath.lowercased().hasSuffix("/models") {
+            components.path = normalizedPath
+            return components.url
+        }
+        if normalizedPath.isEmpty {
+            components.path = "/v1/models"
+        } else {
+            components.path = normalizedPath + "/models"
+        }
+        return components.url
+    }
 }
 
 /// Engine tier namespace included in translation cache keys so Custom AI, Apple on-device offline,

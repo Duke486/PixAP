@@ -738,14 +738,19 @@ final class TranslationSettingsStore: ObservableObject {
         return .unknown
     }
 
+    /// True when the user enabled 「翻译图片」, but the currently configured provider/model
+    /// has not yet passed vision verification. In this dimmed state image translation acts as OFF
+    /// at runtime and automatically lights back up once the provider test succeeds.
+    // 用户决策：切换 AI 服务商期间「翻译图片」保持原开关态但呈灰态（等同关闭），待新服务商测试通过后自动恢复亮色生效，严禁静默关闭锁定。
+    var isImageTranslationPendingVerification: Bool {
+        translateImages && effectiveVisionSupportStatus != .supported
+    }
+
     /// One-shot debug helper: makes the next image-translation toggle / test treat official DS Flash
     /// as unverified so the real vision probe flow can be tested end-to-end.
     func armDebugPretendUnknownDSVisionOnce() {
         debugPretendUnknownDSVisionOnce = true
         recordVisionSupportStatus(.unknown)
-        if translateImages {
-            translateImages = false
-        }
     }
 
     func consumeDebugPretendUnknownDSVisionOnce() {
@@ -758,10 +763,6 @@ final class TranslationSettingsStore: ObservableObject {
         let next = Self.loadVisionSupportStatus(defaults: defaults, demoMode: isDemoMode, baseURL: baseURL, model: model)
         if visionSupportStatus != next {
             visionSupportStatus = next
-        }
-        // If user switched to a model/endpoint that is not confirmed vision-capable, auto-disable image translation.
-        if translateImages && effectiveVisionSupportStatus != .supported {
-            translateImages = false
         }
     }
 

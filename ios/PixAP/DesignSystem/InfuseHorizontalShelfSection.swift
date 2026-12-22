@@ -171,51 +171,62 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
         hideCardAuthorName: Bool = false,
         hasMore: Bool = false,
         isLoadingMore: Bool = false,
-        maxItems: Int = InfuseHorizontalShelfView.defaultMaxItems
+        maxItems: Int = InfuseHorizontalShelfView.defaultMaxItems,
+        animateReorder: Bool = false
     ) {
-        self.nsfwMode = nsfwMode
-        self.showAIBadge = showAIBadge
-        self.pureImageMode = pureImageMode
-        self.hideCardAuthorName = hideCardAuthorName
-        self.hasMore = hasMore
-        self.isLoadingMore = isLoadingMore
-        self.maxItems = max(1, maxItems)
+        self.nsfwMode = nsfwMode; self.showAIBadge = showAIBadge; self.pureImageMode = pureImageMode
+        self.hideCardAuthorName = hideCardAuthorName; self.hasMore = hasMore
+        self.isLoadingMore = isLoadingMore; self.maxItems = max(1, maxItems)
         let adaptiveChanged = self.adaptiveAspectWidth != adaptiveAspectWidth
         self.adaptiveAspectWidth = adaptiveAspectWidth
-
         if tileSize != newTileSize || adaptiveChanged {
-            tileSize = newTileSize
-            collectionHeightConstraint?.constant = newTileSize.height + 12
+            tileSize = newTileSize; collectionHeightConstraint?.constant = newTileSize.height + 12
             collectionLayout.invalidateLayout()
         }
-
         applyHeader(header)
-
         let bounded = Array(newItems.prefix(self.maxItems))
-        let changed = bounded != items
-        items = bounded
+        let oldItems = items; let changed = bounded != oldItems; items = bounded
         if changed {
-            collectionView.reloadData()
-        } else {
-            refreshVisibleCells()
+            if animateReorder && window != nil && !UIAccessibility.isReduceMotionEnabled && applyAnimatedOrderDiff(from: oldItems, to: bounded) {
+                refreshVisibleCells()
+            } else { collectionView.reloadData() }
+        } else { refreshVisibleCells() }
+    }
+
+    // 用户决策：继续阅读返回后等待片刻以流畅动画互换卡片顺序，避免关闭瞬间位置突跳。
+    private func applyAnimatedOrderDiff(from oldItems: [InfuseShelfMediaItem], to newItems: [InfuseShelfMediaItem]) -> Bool {
+        let oldIDs = oldItems.map(\.stableID), newIDs = newItems.map(\.stableID)
+        guard Set(oldIDs).count == oldIDs.count, Set(newIDs).count == newIDs.count, !oldIDs.isEmpty else { return false }
+        let oldIdxMap = Dictionary(uniqueKeysWithValues: oldIDs.enumerated().map { ($1, $0) })
+        let newIdxMap = Dictionary(uniqueKeysWithValues: newIDs.enumerated().map { ($1, $0) })
+        let deletes = oldIDs.enumerated().compactMap { newIdxMap[$1] == nil ? IndexPath(item: $0, section: 0) : nil }
+        let inserts = newIDs.enumerated().compactMap { oldIdxMap[$1] == nil ? IndexPath(item: $0, section: 0) : nil }
+        let moves = newIDs.enumerated().compactMap { newIdx, id -> (IndexPath, IndexPath)? in
+            guard let oldIdx = oldIdxMap[id], oldIdx != newIdx else { return nil }
+            return (IndexPath(item: oldIdx, section: 0), IndexPath(item: newIdx, section: 0))
         }
+        guard !deletes.isEmpty || !inserts.isEmpty || !moves.isEmpty else { return false }
+        UIView.animate(springDuration: 0.44, bounce: 0.14) {
+            self.collectionView.performBatchUpdates {
+                if !deletes.isEmpty { self.collectionView.deleteItems(at: deletes) }
+                if !inserts.isEmpty { self.collectionView.insertItems(at: inserts) }
+                for (from, to) in moves { self.collectionView.moveItem(at: from, to: to) }
+            }
+        }
+        return true
     }
 
     func refreshVisibleCells() {
-        if let cfg = headerConfig {
-            triggerHeaderTranslations(for: cfg)
-        }
+        if let cfg = headerConfig { triggerHeaderTranslations(for: cfg) }
         let cfg = currentFeedConfig()
         for cell in collectionView.visibleCells {
             guard let idx = collectionView.indexPath(for: cell), idx.item < items.count else { continue }
             switch items[idx.item] {
             case .artwork(let art, _, _):
                 if let artCell = cell as? ArtworkGridCell {
-                    artCell.configure(
-                        with: art, config: cfg, hideAuthorName: hideCardAuthorName,
-                        onToggleBookmark: { [weak self] in self?.onToggleArtworkBookmark?(art) },
-                        onPrivateBookmark: { [weak self] in self?.onPrivateArtworkBookmark?(art) }
-                    )
+                    artCell.configure(with: art, config: cfg, hideAuthorName: hideCardAuthorName,
+                                      onToggleBookmark: { [weak self] in self?.onToggleArtworkBookmark?(art) },
+                                      onPrivateBookmark: { [weak self] in self?.onPrivateArtworkBookmark?(art) })
                     artCell.ensureTranslationIfNeeded()
                 }
             case .novel(let nov):
@@ -230,9 +241,7 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
     func updateHorizontalInset(_ horizontalInset: CGFloat) {
         let clamped = max(12, horizontalInset)
         currentHorizontalInset = clamped
-        avatarLeadingConstraint?.constant = clamped
-        textLeadingToEdgeConstraint?.constant = clamped
-        textTrailingConstraint?.constant = -clamped
+        avatarLeadingConstraint?.constant = clamped; textLeadingToEdgeConstraint?.constant = clamped; textTrailingConstraint?.constant = -clamped
         if abs(collectionLayout.sectionInset.left - clamped) > 0.5 {
             collectionLayout.sectionInset = UIEdgeInsets(top: 4, left: clamped, bottom: 8, right: clamped)
             collectionLayout.invalidateLayout()
@@ -247,25 +256,14 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
     func resetScrollPosition() { collectionView.setContentOffset(CGPoint(x: -collectionView.adjustedContentInset.left, y: 0), animated: false) }
 
     func prepareForReuse() {
-        avatarGen += 1
-        headerTranslationGen += 1
-        headerTitleTranslationHandle?.cancel()
-        headerTitleTranslationHandle = nil
-        headerSubtitleTranslationHandle?.cancel()
-        headerSubtitleTranslationHandle = nil
-        NativeArtworkImageLoader.shared.cancel(avatarToken)
-        avatarToken = nil
-        avatarView.image = nil
-        headerConfig = nil
-        items = []
-        hasMore = false
-        isLoadingMore = false
+        avatarGen += 1; headerTranslationGen += 1
+        headerTitleTranslationHandle?.cancel(); headerTitleTranslationHandle = nil
+        headerSubtitleTranslationHandle?.cancel(); headerSubtitleTranslationHandle = nil
+        NativeArtworkImageLoader.shared.cancel(avatarToken); avatarToken = nil; avatarView.image = nil
+        headerConfig = nil; items = []; hasMore = false; isLoadingMore = false
         onTapHeader = nil; onTapAvatar = nil; onTapAction = nil; onLongPressAction = nil
-        onSelectArtwork = nil; onSelectNovel = nil
-        onToggleArtworkBookmark = nil; onPrivateArtworkBookmark = nil
-        onRequestMore = nil
-        collectionView.reloadData()
-        resetScrollPosition()
+        onSelectArtwork = nil; onSelectNovel = nil; onToggleArtworkBookmark = nil; onPrivateArtworkBookmark = nil; onRequestMore = nil
+        collectionView.reloadData(); resetScrollPosition()
     }
 
     /// Returns the live transition media container for native `.zoom` 一镜到底 dismissal/presentation.

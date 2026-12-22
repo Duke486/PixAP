@@ -42,8 +42,9 @@ final class HomeNovelFeedViewController: UIViewController {
     private var activeFetchTask: Task<Void, Never>?
     private var pendingRefetch = false
     private var hasLoadedContinueSession = false
+    private var hasPendingContinueRefresh = false
+    private var pendingContinueReorderTask: Task<Void, Never>?
     private var lastScrollOffsetPastTop: CGFloat = 0
-    private var measuredSwitcherRestY: CGFloat?
 
     var railInset: CGFloat = 0 {
         didSet {
@@ -63,6 +64,7 @@ final class HomeNovelFeedViewController: UIViewController {
 
     deinit {
         activeFetchTask?.cancel()
+        pendingContinueReorderTask?.cancel()
         NotificationCenter.default.removeObserver(self)
     }
 
@@ -79,16 +81,31 @@ final class HomeNovelFeedViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        reloadContinueReading(preserveSessionOrder: true)
+        // Defer continue-reading SQLite read & reorder until after `.zoom` dismissal settles to avoid frame drops.
+        if hasLoadedContinueSession {
+            hasPendingContinueRefresh = true
+        }
         if pendingRefetch {
             pendingRefetch = false
             fetchNovels(reset: true)
         }
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if hasPendingContinueRefresh {
+            scheduleDelayedContinueReadingReorder()
+        }
+    }
+
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        pauseBackgroundLoading()
+        pendingContinueReorderTask?.cancel()
+        pendingContinueReorderTask = nil
+        // Avoid mutating `@Published` state during `.zoom` modal presentation (causes SwiftUI relayout frame drops).
+        if presentedViewController == nil && transitionCoordinator == nil {
+            pauseBackgroundLoading()
+        }
     }
 
     func pauseBackgroundLoading() {
@@ -138,20 +155,13 @@ final class HomeNovelFeedViewController: UIViewController {
             onRetry: { [weak self] in self?.fetchNovels(reset: true) },
             onLoadMore: { [weak self] in self?.fetchNovels(reset: false) },
             onScrollOffsetChanged: { [weak self] offsetPastTop in
-                guard let self else { return }
+                guard let self, self.transitionCoordinator == nil, self.presentedViewController == nil else { return }
                 self.lastScrollOffsetPastTop = offsetPastTop
                 self.floatingModeSwitcher?.handleScroll(
                     topPinnedY: self.view.safeAreaInsets.top + 4,
                     restingOffsetY: self.switcherRestingOffsetY(),
                     scrollOffsetPastTop: offsetPastTop
                 )
-            },
-            onSwitcherRestYChanged: { [weak self] restY in
-                guard let self else { return }
-                if abs((self.measuredSwitcherRestY ?? -1) - restY) > 0.5 {
-                    self.measuredSwitcherRestY = restY
-                    self.applyInsets()
-                }
             }
         )
         let host = UIHostingController(rootView: root)
@@ -190,13 +200,12 @@ final class HomeNovelFeedViewController: UIViewController {
     }
 
     private func switcherRestingOffsetY() -> CGFloat {
-        if let measured = measuredSwitcherRestY { return max(4, measured) }
         if model.continueCards.isEmpty { return 4 }
-        return model.isWideLayout ? 174 : 242
+        return model.isWideLayout ? 186 : 244
     }
 
     private func applyInsets() {
-        guard isViewLoaded else { return }
+        guard isViewLoaded, transitionCoordinator == nil, presentedViewController == nil else { return }
         let safe = view.safeAreaInsets
         let additional = additionalSafeAreaInsets.left
         let systemLeft = max(0, safe.left - additional)
@@ -230,8 +239,8 @@ final class HomeNovelFeedViewController: UIViewController {
 
     // MARK: - Continue Reading Shelf
 
-    // 用户决策：小说继续阅读卡片顺序在当前页面存续期间保持稳定不瞬移；仅在首次加载、下拉刷新或切号时按最新重排，阅读返回时仅原地更新进度。
-    private func reloadContinueReading(preserveSessionOrder: Bool = false) {
+    // 用户决策：小说继续阅读打开返回先保持原位完成一镜到底，返回约 0.38s 后再以弹簧动画顺滑互换顺序并更新进度。
+    private func reloadContinueReading(preserveSessionOrder: Bool = false, animated: Bool = false) {
         let rt = PixAPRuntime.shared
         let recent = Array(((try? rt.novelHistoryStore.all()) ?? []).prefix(10))
         let fresh: [InfuseNovelShelfCard] = recent.map { item in
@@ -262,8 +271,25 @@ final class HomeNovelFeedViewController: UIViewController {
             resolved = fresh
         }
         if resolved != model.continueCards {
-            model.continueCards = resolved
+            if animated && !UIAccessibility.isReduceMotionEnabled {
+                withAnimation(.spring(duration: 0.44, bounce: 0.14)) {
+                    model.continueCards = resolved
+                }
+            } else {
+                model.continueCards = resolved
+            }
             applyInsets()
+        }
+    }
+
+    private func scheduleDelayedContinueReadingReorder() {
+        pendingContinueReorderTask?.cancel()
+        pendingContinueReorderTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 380_000_000)
+            guard !Task.isCancelled, let self, self.isViewLoaded, self.view.window != nil,
+                  self.presentedViewController == nil, self.transitionCoordinator == nil else { return }
+            self.hasPendingContinueRefresh = false
+            self.reloadContinueReading(preserveSessionOrder: false, animated: true)
         }
     }
 
@@ -461,13 +487,12 @@ private struct HomeNovelScrollRootView: View {
     let onRetry: () -> Void
     let onLoadMore: () -> Void
     let onScrollOffsetChanged: (CGFloat) -> Void
-    let onSwitcherRestYChanged: (CGFloat) -> Void
 
     var body: some View {
         let _ = model.revision
         let lang = PixAPRuntime.shared.settings.language
         let gridCols = model.isWideLayout
-            ? [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+            ? [GridItem(.flexible(), spacing: 12, alignment: .top), GridItem(.flexible(), spacing: 12, alignment: .top)]
             : [GridItem(.flexible())]
         ScrollViewReader { proxy in
             ScrollView(.vertical) {
@@ -509,15 +534,9 @@ private struct HomeNovelScrollRootView: View {
                         .padding(.bottom, 10)
                     }
 
-                    // Measured 40pt resting slot for floating `推荐 | 最新` switcher with symmetric 10pt bottom clearance
+                    // Fixed 40pt resting slot for floating `推荐 | 最新` switcher (zero GeometryReader / onGeometryChange feedback during .zoom)
                     Color.clear
                         .frame(height: 40)
-                        .onGeometryChange(for: CGFloat.self) { proxy in
-                            proxy.frame(in: .named("home_novel_scroll_content")).minY
-                        } action: { _, slotMinY in
-                            let relativeY = max(4, slotMinY - model.topSafeInset)
-                            onSwitcherRestYChanged(relativeY)
-                        }
 
                     Group {
                         if model.novels.isEmpty && model.isLoading {
@@ -589,10 +608,24 @@ private struct HomeNovelScrollRootView: View {
     }
 }
 
-// 用户决策：iPhone「继续阅读」小说卡采用全出血封面 + 右上角暗色磨砂进度角标 + 底部进度条；封面走 NovelAsyncImageView 保证本地/演示/Pixiv 远端稳定加载。
+// 用户决策：iPhone「继续阅读」小说卡采用全出血封面 + 右上角暗色磨砂进度角标 + 底部进度条，并接入标题翻译（零 GeometryReader 杜绝转场掉帧）。
 private struct HomeContinueNovelCardView: View {
     let card: InfuseNovelShelfCard
     let onTap: () -> Void
+
+    @State private var translatedTitle: String?
+    @State private var titleHandle: TranslationHandle?
+    @State private var translatedForID: Int?
+    @State private var requestToken: UInt64 = 0
+
+    private var displayTitle: String {
+        guard TranslationService.shared.isFeatureAvailable,
+              let tr = translatedTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !tr.isEmpty else {
+            return card.title
+        }
+        return tr
+    }
 
     var body: some View {
         Button(action: onTap) {
@@ -617,12 +650,10 @@ private struct HomeContinueNovelCardView: View {
                     if let progress = card.progress, progress > 0 {
                         VStack {
                             Spacer()
-                            GeometryReader { geo in
-                                ZStack(alignment: .leading) {
-                                    Color.black.opacity(0.32)
-                                    Color.accentColor
-                                        .frame(width: max(6, geo.size.width * min(max(progress, 0.04), 1.0)))
-                                }
+                            ZStack(alignment: .leading) {
+                                Color.black.opacity(0.32)
+                                Color.accentColor
+                                    .scaleEffect(x: min(max(progress, 0.04), 1.0), y: 1, anchor: .leading)
                             }
                             .frame(height: 3)
                         }
@@ -632,7 +663,7 @@ private struct HomeContinueNovelCardView: View {
                 .clipped()
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(card.title)
+                    Text(displayTitle)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
@@ -656,15 +687,68 @@ private struct HomeContinueNovelCardView: View {
             )
         }
         .buttonStyle(.plain)
+        .onAppear {
+            if translatedForID != card.id { triggerTitleTranslation() }
+        }
+        .onChange(of: card.id) { _, _ in resetAndTranslate() }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapTranslationStateDidChange)) { _ in resetAndTranslate() }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapTranslationCacheDidClear)) { _ in resetAndTranslate() }
+        .onDisappear {
+            requestToken &+= 1
+            titleHandle?.cancel()
+            titleHandle = nil
+        }
+    }
+
+    private func resetAndTranslate() {
+        translatedForID = nil
+        translatedTitle = nil
+        triggerTitleTranslation()
+    }
+
+    private func triggerTitleTranslation() {
+        requestToken &+= 1
+        titleHandle?.cancel()
+        titleHandle = nil
+        translatedForID = card.id
+        guard TranslationService.shared.canTranslate else { return }
+        let raw = card.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return }
+        let expected = requestToken
+        titleHandle = TranslationService.shared.translate(
+            text: raw,
+            priority: .normal,
+            context: TranslationContext(artworkTitle: raw, knownTags: [], isR18: card.isNsfw),
+            debounceMs: 30
+        ) { result in
+            guard requestToken == expected else { return }
+            if case .translated(let out, _) = result, out != raw {
+                translatedTitle = out
+            }
+        }
     }
 }
 
-// 用户决策：iPad 小说「继续阅读」采用横版信息卡（左全高封面、右标题/作者/进度条与百分比/直达阅读按钮）。
+// 用户决策：iPad 小说「继续阅读」采用横版信息卡（左全高封面、右标题/作者/进度条与百分比/直达阅读按钮），接入标题翻译并消除 GeometryReader。
 private struct HomeContinueNovelPadCardView: View {
     let card: InfuseNovelShelfCard
     let language: AppLanguage
     let onTapCard: () -> Void
     let onTapStart: () -> Void
+
+    @State private var translatedTitle: String?
+    @State private var titleHandle: TranslationHandle?
+    @State private var translatedForID: Int?
+    @State private var requestToken: UInt64 = 0
+
+    private var displayTitle: String {
+        guard TranslationService.shared.isFeatureAvailable,
+              let tr = translatedTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !tr.isEmpty else {
+            return card.title
+        }
+        return tr
+    }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -674,7 +758,7 @@ private struct HomeContinueNovelPadCardView: View {
                 .novelZoomSource(id: card.id, group: "home_novel_continue")
 
             VStack(alignment: .leading, spacing: 5) {
-                Text(card.title)
+                Text(displayTitle)
                     .font(.system(size: 15, weight: .bold))
                     .foregroundStyle(.primary)
                     .lineLimit(2)
@@ -690,17 +774,14 @@ private struct HomeContinueNovelPadCardView: View {
                 Spacer(minLength: 2)
 
                 if let progress = card.progress, progress > 0 {
-                    VStack(alignment: .leading, spacing: 4) {
-                        GeometryReader { geo in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(Color(uiColor: .tertiarySystemFill))
-                                Capsule()
-                                    .fill(Color.accentColor)
-                                    .frame(width: max(8, geo.size.width * min(max(progress, 0.04), 1.0)))
-                            }
-                        }
-                        .frame(height: 4)
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color(uiColor: .tertiarySystemFill))
+                        Capsule()
+                            .fill(Color.accentColor)
+                            .scaleEffect(x: min(max(progress, 0.04), 1.0), y: 1, anchor: .leading)
                     }
+                    .clipShape(Capsule())
+                    .frame(height: 4)
                 }
 
                 HStack(spacing: 8) {
@@ -737,5 +818,44 @@ private struct HomeContinueNovelPadCardView: View {
         )
         .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .onTapGesture(perform: onTapCard)
+        .onAppear {
+            if translatedForID != card.id { triggerTitleTranslation() }
+        }
+        .onChange(of: card.id) { _, _ in resetAndTranslate() }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapTranslationStateDidChange)) { _ in resetAndTranslate() }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapTranslationCacheDidClear)) { _ in resetAndTranslate() }
+        .onDisappear {
+            requestToken &+= 1
+            titleHandle?.cancel()
+            titleHandle = nil
+        }
+    }
+
+    private func resetAndTranslate() {
+        translatedForID = nil
+        translatedTitle = nil
+        triggerTitleTranslation()
+    }
+
+    private func triggerTitleTranslation() {
+        requestToken &+= 1
+        titleHandle?.cancel()
+        titleHandle = nil
+        translatedForID = card.id
+        guard TranslationService.shared.canTranslate else { return }
+        let raw = card.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return }
+        let expected = requestToken
+        titleHandle = TranslationService.shared.translate(
+            text: raw,
+            priority: .normal,
+            context: TranslationContext(artworkTitle: raw, knownTags: [], isR18: card.isNsfw),
+            debounceMs: 30
+        ) { result in
+            guard requestToken == expected else { return }
+            if case .translated(let out, _) = result, out != raw {
+                translatedTitle = out
+            }
+        }
     }
 }

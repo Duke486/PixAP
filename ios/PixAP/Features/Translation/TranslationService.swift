@@ -722,7 +722,8 @@ final class TranslationService {
         anchors: [ImageTextAnchor] = []
     ) async throws -> (blocks: [ImageTranslationBlock], usage: TranslationUsageMetrics) {
         let config = settings.snapshot
-        guard config.isFeatureAvailable, config.isEnabled, config.translateImages else {
+        guard config.isFeatureAvailable, config.isEnabled, config.translateImages,
+              settings.effectiveVisionSupportStatus == .supported else {
             throw TranslationClientError.invalidConfiguration("未开启图片翻译")
         }
         guard config.hasAPIKey || config.isDemoMode else {

@@ -54,6 +54,8 @@ final class HomeMangaTabViewController: UIViewController,
     private var artworks: [ArtworkCardItem] = []
     private var continueRecords: [ContinueShelfRecord] = []
     private var hasLoadedContinueSession = false
+    private var hasPendingContinueReorder = false
+    private var pendingContinueReorderTask: Task<Void, Never>?
     private var activeZoomOrigin: ZoomOrigin = .waterfall
     private var activeZoomInitialArtworkID: Int?
     private var nextURL: String?
@@ -99,6 +101,7 @@ final class HomeMangaTabViewController: UIViewController,
 
     deinit {
         activeFetchTask?.cancel()
+        pendingContinueReorderTask?.cancel()
         NotificationCenter.default.removeObserver(self)
     }
 
@@ -199,15 +202,24 @@ final class HomeMangaTabViewController: UIViewController,
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        reloadContinueReading()
+        // Keep session order intact while `.zoom` dismissal lands on the exact original card.
         if pendingRefetch {
             pendingRefetch = false
             fetchFeed(reset: true)
         }
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if hasPendingContinueReorder {
+            scheduleDelayedContinueReadingReorder()
+        }
+    }
+
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        pendingContinueReorderTask?.cancel()
+        pendingContinueReorderTask = nil
         pauseBackgroundLoading()
     }
 
@@ -309,8 +321,8 @@ final class HomeMangaTabViewController: UIViewController,
         }
     }
 
-    // 用户决策：漫画继续阅读卡片顺序在当前页面存续期间保持稳定不瞬移；仅在首次加载、下拉刷新或切号时按最新重排，返回页面时原地刷新进度。
-    private func reloadContinueReading(preserveSessionOrder: Bool = false) {
+    // 用户决策：漫画继续阅读打开返回时先保持原位完成一镜到底，返回约 0.38s 后再以流畅动画互换卡片顺序。
+    private func reloadContinueReading(preserveSessionOrder: Bool = false, animateShelfReorder: Bool = false) {
         let scope = PixAPRuntime.shared.auth.activeScopeSnapshot
         let raw = PixAPRuntime.shared.mangaContinueReadingStore.recentEntries(for: scope, limit: 12)
         let core = NativeCoreService.shared
@@ -350,7 +362,6 @@ final class HomeMangaTabViewController: UIViewController,
         }
         let resolved: [ContinueShelfRecord]
         if preserveSessionOrder && hasLoadedContinueSession {
-            // Preserve exact session order & membership while the page lives so zooming back never jumps to a shifted slot.
             let freshByID = Dictionary(uniqueKeysWithValues: fresh.map { ($0.entry.illustId, $0) })
             resolved = continueRecords.compactMap { freshByID[$0.entry.illustId] }
         } else {
@@ -358,17 +369,54 @@ final class HomeMangaTabViewController: UIViewController,
             resolved = fresh
         }
         if resolved != continueRecords {
+            let hadShelf = PixAPRuntime.shared.settings.mangaContinueReadingEnabled && !continueRecords.isEmpty
             continueRecords = resolved
-            if isViewLoaded && presentedViewController == nil {
+            let hasShelf = PixAPRuntime.shared.settings.mangaContinueReadingEnabled && !continueRecords.isEmpty
+            guard isViewLoaded, presentedViewController == nil else { return }
+            if animateShelfReorder && hadShelf && hasShelf,
+               let shelfCell = collectionView.cellForItem(at: IndexPath(item: 0, section: Section.header.rawValue)) as? InfuseHorizontalShelfCollectionCell {
+                let lang = PixAPRuntime.shared.settings.language
+                let shelfItems: [InfuseShelfMediaItem] = continueRecords.map { rec in
+                    let caption = rec.entry.seriesTitle?.isEmpty == false ? rec.entry.seriesTitle : rec.entry.title
+                    return .artwork(rec.card, progress: rec.entry.progress, caption: caption)
+                }
+                shelfCell.shelfView.configure(
+                    header: InfuseShelfHeaderConfig(
+                        title: PixAPL10n.text("continue_reading", language: lang, fallback: "继续阅读")
+                    ),
+                    items: shelfItems,
+                    tileSize: CGSize(width: 152, height: 224),
+                    adaptiveAspectWidth: true,
+                    nsfwMode: config.effectiveNsfwMode,
+                    showAIBadge: config.showAIBadge,
+                    pureImageMode: config.pureImageMode,
+                    hasMore: false,
+                    animateReorder: true
+                )
+            } else {
                 waterfall.invalidateLayout()
                 collectionView.reloadData()
             }
         }
     }
 
+    private func scheduleDelayedContinueReadingReorder() {
+        pendingContinueReorderTask?.cancel()
+        pendingContinueReorderTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 380_000_000)
+            guard !Task.isCancelled, let self, self.isViewLoaded, self.view.window != nil,
+                  self.presentedViewController == nil, self.transitionCoordinator == nil else { return }
+            self.hasPendingContinueReorder = false
+            self.reloadContinueReading(preserveSessionOrder: false, animateShelfReorder: true)
+        }
+    }
+
     @objc private func handleContinueReadingChanged() {
         guard isViewLoaded else { return }
-        reloadContinueReading(preserveSessionOrder: true)
+        hasPendingContinueReorder = true
+        if view.window != nil && presentedViewController == nil && transitionCoordinator == nil {
+            scheduleDelayedContinueReadingReorder()
+        }
     }
 
     @objc private func handleRefresh() {

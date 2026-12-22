@@ -2308,6 +2308,7 @@ struct NovelCardRowView: View {
     @State private var excerptHandle: TranslationHandle?
     @State private var tagHandles: [TranslationHandle] = []
     @State private var translationRequestToken: UInt64 = 0
+    @State private var hasTriggeredForNovelID: Int?
 
     private var hasTranslatedTitle: Bool {
         guard TranslationService.shared.isFeatureAvailable,
@@ -2376,7 +2377,11 @@ struct NovelCardRowView: View {
         )
         .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .onTapGesture(perform: onTap)
-        .onAppear { triggerTranslations() }
+        .onAppear {
+            if hasTriggeredForNovelID != novel.id {
+                triggerTranslations()
+            }
+        }
         .onChange(of: novel.id) { _, _ in resetAndRetranslate() }
         .onReceive(NotificationCenter.default.publisher(for: .pixapTranslationStateDidChange)) { _ in resetAndRetranslate() }
         .onReceive(NotificationCenter.default.publisher(for: .pixapTranslationCacheDidClear)) { _ in resetAndRetranslate() }
@@ -2386,6 +2391,7 @@ struct NovelCardRowView: View {
     }
 
     private func resetAndRetranslate() {
+        hasTriggeredForNovelID = nil
         translatedTitle = nil
         translatedSeriesTitle = nil
         translatedExcerpt = nil
@@ -2408,6 +2414,7 @@ struct NovelCardRowView: View {
 
     private func triggerTranslations() {
         cancelAllTranslations()
+        hasTriggeredForNovelID = novel.id
         let requestToken = translationRequestToken
         guard TranslationService.shared.canTranslate else { return }
 

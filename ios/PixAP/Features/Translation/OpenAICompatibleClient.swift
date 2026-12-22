@@ -205,7 +205,7 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
        - For [BATCH], output one line per item strictly in `[id] translation` format (same ids, keep ⏎ for internal line breaks).
     """
 
-    private let session: URLSession
+    let session: URLSession
     private let hintLock = NSLock()
     /// Endpoints/models that returned HTTP 400 on optional thinking-disable hints, remembered so we never retry twice.
     private var disableHintsDisabledForKeys: Set<String> = []
