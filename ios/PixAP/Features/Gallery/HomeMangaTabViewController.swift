@@ -66,6 +66,7 @@ final class HomeMangaTabViewController: UIViewController,
     private var pendingRefetch = false
     private weak var activePager: ArtworkPagerViewController?
     private var directDownloadHandler: ArtworkCardDirectDownloadLongPressHandler?
+    private var floatingModeSwitcher: HomeFloatingModeSwitcherOverlay?
 
     var railInset: CGFloat = 0 {
         didSet {
@@ -145,6 +146,13 @@ final class HomeMangaTabViewController: UIViewController,
         errorStateView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(errorStateView)
 
+        let switcher = HomeFloatingModeSwitcherOverlay(hostView: view)
+        switcher.onChange = { [weak self] idx in
+            if let target = FeedMode(rawValue: idx) { self?.switchMode(to: target) }
+        }
+        floatingModeSwitcher = switcher
+        refreshSwitcherTitles()
+
         let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
             collectionView.topAnchor.constraint(equalTo: view.topAnchor),
@@ -202,6 +210,7 @@ final class HomeMangaTabViewController: UIViewController,
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
         applyInsets()
+        updateFloatingSwitcherLayout()
     }
 
     override func viewDidLayoutSubviews() {
@@ -217,6 +226,37 @@ final class HomeMangaTabViewController: UIViewController,
             }
         }
         applyInsets()
+        updateFloatingSwitcherLayout()
+    }
+
+    private func refreshSwitcherTitles() {
+        let lang = PixAPRuntime.shared.settings.language
+        floatingModeSwitcher?.configure(
+            titles: [
+                PixAPL10n.text("recommend", language: lang, fallback: "推荐"),
+                PixAPL10n.text("manga_tab_newest", language: lang, fallback: "最新"),
+            ],
+            selectedIndex: mode.rawValue
+        )
+    }
+
+    private func switcherRestingOffsetY() -> CGFloat {
+        let hasContinue = headerRows.contains(.continueReading)
+        let continueH: CGFloat = hasContinue
+            ? (InfuseHorizontalShelfCollectionCell.preferredHeight(tileHeight: 224, hasAvatar: false) + waterfall.rowSpacing)
+            : 0
+        return waterfall.sectionInsets.top + continueH
+    }
+
+    private func updateFloatingSwitcherLayout() {
+        guard isViewLoaded else { return }
+        floatingModeSwitcher?.syncLayout(
+            topPinnedY: view.safeAreaInsets.top + 4,
+            restingOffsetY: switcherRestingOffsetY(),
+            scrollOffsetPastTop: collectionView.contentOffset.y + collectionView.adjustedContentInset.top,
+            alignLeading: view.bounds.width >= 600,
+            leadingInset: waterfall.sectionInsets.left
+        )
     }
 
     func scrollToTop() {
@@ -235,7 +275,7 @@ final class HomeMangaTabViewController: UIViewController,
     private func liveDisplayConfig() -> FeedDisplayConfig {
         let size = (isViewLoaded && view.bounds.width > 1 && view.bounds.height > 1)
             ? view.bounds.size
-            : view.window?.bounds.size
+            : viewIfLoaded?.window?.bounds.size
         return NativeCoreService.shared.currentDisplayConfig(containerSize: size)
     }
 
@@ -323,6 +363,7 @@ final class HomeMangaTabViewController: UIViewController,
 
     @objc private func handleCoreChanged(_ note: Notification) {
         guard isViewLoaded else { return }
+        refreshSwitcherTitles()
         if note.name == .pixapSettingsDidChange {
             let cat = AppSettingsStore.changeCategory(from: note)
             if cat.requiresLayoutRefresh && !cat.requiresFeedRefetch {
@@ -362,6 +403,7 @@ final class HomeMangaTabViewController: UIViewController,
         let epoch = PixAPRuntime.shared.auth.activeScopeSnapshot.epoch
         tabCache.store(key: "\(mode.rawValue)", items: artworks, nextUrl: nextURL, sourceEpoch: epoch)
         mode = newMode
+        floatingModeSwitcher?.setSelectedIndex(newMode.rawValue, animated: true)
         if let cached = tabCache.load(key: "\(newMode.rawValue)") {
             artworks = cached.items
             nextURL = cached.nextUrl
@@ -542,22 +584,7 @@ final class HomeMangaTabViewController: UIViewController,
                 let cell = collectionView.dequeueReusableCell(
                     withReuseIdentifier: HomeSubModeSwitcherCell.reuseID, for: indexPath
                 ) as! HomeSubModeSwitcherCell
-                let lang = PixAPRuntime.shared.settings.language
-                let titles = [
-                    PixAPL10n.text("recommend", language: lang, fallback: "推荐"),
-                    PixAPL10n.text("manga_tab_newest", language: lang, fallback: "最新"),
-                ]
-                cell.configure(
-                    titles: titles,
-                    selectedIndex: mode.rawValue,
-                    alignLeading: view.bounds.width >= 600,
-                    leadingInset: waterfall.sectionInsets.left
-                )
-                cell.onChange = { [weak self] idx in
-                    if let target = FeedMode(rawValue: idx) {
-                        self?.switchMode(to: target)
-                    }
-                }
+                cell.configureAsSpacer()
                 return cell
             }
 
@@ -609,6 +636,16 @@ final class HomeMangaTabViewController: UIViewController,
 
     func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         (cell as? ArtworkGridCell)?.cancelTranslation()
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView === collectionView else { return }
+        floatingModeSwitcher?.handleScroll(
+            topPinnedY: view.safeAreaInsets.top + 4,
+            restingOffsetY: switcherRestingOffsetY(),
+            scrollOffsetPastTop: scrollView.contentOffset.y + scrollView.adjustedContentInset.top,
+            isUserScrolling: scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating
+        )
     }
 
     // MARK: - WaterfallLayoutDelegate
@@ -680,49 +717,116 @@ final class HomeMangaTabViewController: UIViewController,
     }
 }
 
-/// Compact single-layer Liquid Glass sub-mode switcher (`推荐 | 最新`) shared by 3.0 Home sub-tabs.
+/// Transparent layout spacer cell reserving resting vertical room for `HomeFloatingModeSwitcherOverlay`.
 final class HomeSubModeSwitcherCell: UICollectionViewCell {
     static let reuseID = "HomeSubModeSwitcherCell"
-    static let preferredHeight: CGFloat = 46
-
-    // 用户决策：全项目悬浮分段切换器统一采用单层真液态玻璃 LiquidGlassSegmentedControl。
-    private let segmentedControl = LiquidGlassSegmentedControl()
-    private var centerXConstraint: NSLayoutConstraint!
-    private var leadingConstraint: NSLayoutConstraint!
-    var onChange: ((Int) -> Void)?
+    static let preferredHeight: CGFloat = 44
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
         contentView.backgroundColor = .clear
-        // 用户决策：首页「推荐 / 最新」切换器适度拉宽并降低液态玻璃反光与高光，同时保持单层真液态玻璃。
-        segmentedControl.preferredControlHeight = 36
-        segmentedControl.horizontalItemPadding = 24
-        segmentedControl.apportionsSegmentWidthsByContent = false
-        segmentedControl.subtleGlassStyle = true
-        segmentedControl.translatesAutoresizingMaskIntoConstraints = false
-        segmentedControl.addTarget(self, action: #selector(handleValueChanged), for: .valueChanged)
-        contentView.addSubview(segmentedControl)
-
-        centerXConstraint = segmentedControl.centerXAnchor.constraint(equalTo: contentView.centerXAnchor)
-        leadingConstraint = segmentedControl.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 14)
-        leadingConstraint.isActive = false
-
-        NSLayoutConstraint.activate([
-            centerXConstraint,
-            segmentedControl.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
-            segmentedControl.heightAnchor.constraint(equalToConstant: 36),
-        ])
+        isUserInteractionEnabled = false
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func configure(titles: [String], selectedIndex: Int, alignLeading: Bool, leadingInset: CGFloat) {
+    func configureAsSpacer() {}
+}
+
+/// Shared floating single-layer Liquid Glass switcher (`推荐 | 最新`) for all 3.0 Home tabs.
+/// Follows the confirmed auto-hide rule: rests naturally in-flow, hides smoothly once pinned
+/// at the top while scrolling down content, and immediately reappears on a slight upward scroll.
+// 用户决策：首页各分类「推荐 / 最新」切换器适度拉宽并降低液态玻璃高光；下滑内容触顶后自动隐藏，一旦回拉/上滑一下立即浮现。
+@MainActor
+final class HomeFloatingModeSwitcherOverlay {
+    private let container = PassthroughContainerView()
+    private let segmentedControl = LiquidGlassSegmentedControl()
+    private let topConstraint: NSLayoutConstraint
+    private let centerXConstraint: NSLayoutConstraint
+    private let leadingConstraint: NSLayoutConstraint
+    private var lastOffsetY: CGFloat = 0
+    private var isHiddenByScroll = false
+    var onChange: ((Int) -> Void)?
+
+    init(hostView: UIView) {
+        container.translatesAutoresizingMaskIntoConstraints = false
+        container.backgroundColor = .clear
+        hostView.addSubview(container)
+
+        segmentedControl.preferredControlHeight = 36
+        segmentedControl.horizontalItemPadding = 24
+        segmentedControl.apportionsSegmentWidthsByContent = false
+        segmentedControl.subtleGlassStyle = true
+        segmentedControl.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(segmentedControl)
+
+        topConstraint = container.topAnchor.constraint(equalTo: hostView.topAnchor, constant: 60)
+        centerXConstraint = segmentedControl.centerXAnchor.constraint(equalTo: container.centerXAnchor)
+        leadingConstraint = segmentedControl.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14)
+        leadingConstraint.isActive = false
+        segmentedControl.addTarget(self, action: #selector(handleValueChanged), for: .valueChanged)
+
+        NSLayoutConstraint.activate([
+            topConstraint,
+            container.leadingAnchor.constraint(equalTo: hostView.leadingAnchor),
+            container.trailingAnchor.constraint(equalTo: hostView.trailingAnchor),
+            container.heightAnchor.constraint(equalToConstant: 44),
+            centerXConstraint,
+            segmentedControl.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+            segmentedControl.heightAnchor.constraint(equalToConstant: 36),
+        ])
+    }
+
+    func configure(titles: [String], selectedIndex: Int) {
         segmentedControl.configure(titles: titles, selectedIndex: selectedIndex)
+    }
+
+    func setSelectedIndex(_ index: Int, animated: Bool) {
+        segmentedControl.setSelectedIndex(index, animated: animated)
+    }
+
+    func syncLayout(topPinnedY: CGFloat, restingOffsetY: CGFloat, scrollOffsetPastTop: CGFloat, alignLeading: Bool, leadingInset: CGFloat) {
+        container.superview?.bringSubviewToFront(container)
         leadingConstraint.constant = max(12, leadingInset)
         centerXConstraint.isActive = !alignLeading
         leadingConstraint.isActive = alignLeading
+        let naturalTop = topPinnedY + restingOffsetY - scrollOffsetPastTop
+        topConstraint.constant = max(topPinnedY, naturalTop)
+        lastOffsetY = scrollOffsetPastTop
+        if scrollOffsetPastTop <= restingOffsetY + 6 {
+            setHidden(false, animated: false)
+        }
+    }
+
+    func handleScroll(topPinnedY: CGFloat, restingOffsetY: CGFloat, scrollOffsetPastTop: CGFloat, isUserScrolling: Bool = true) {
+        container.superview?.bringSubviewToFront(container)
+        let naturalTop = topPinnedY + restingOffsetY - scrollOffsetPastTop
+        topConstraint.constant = max(topPinnedY, naturalTop)
+        let delta = scrollOffsetPastTop - lastOffsetY
+        lastOffsetY = scrollOffsetPastTop
+        if scrollOffsetPastTop <= restingOffsetY + 6 {
+            setHidden(false, animated: isUserScrolling)
+        } else if isUserScrolling && delta > 6 {
+            setHidden(true, animated: true)
+        } else if delta < -4 {
+            setHidden(false, animated: true)
+        }
+    }
+
+    private func setHidden(_ hidden: Bool, animated: Bool) {
+        guard isHiddenByScroll != hidden else { return }
+        isHiddenByScroll = hidden
+        let apply = {
+            self.container.alpha = hidden ? 0 : 1
+            self.container.transform = hidden ? CGAffineTransform(translationX: 0, y: -14) : .identity
+        }
+        if animated && !UIAccessibility.isReduceMotionEnabled {
+            UIView.animate(springDuration: 0.24, bounce: 0.04, options: [.allowUserInteraction, .beginFromCurrentState], animations: apply)
+        } else {
+            apply()
+        }
     }
 
     @objc private func handleValueChanged() {

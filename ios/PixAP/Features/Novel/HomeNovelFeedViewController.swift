@@ -4,45 +4,42 @@ import UIKit
 
 /// 3.0 Home → 小说 (Novel) tab embedded inside `HomeContainerViewController`.
 ///
-/// Built on a native self-sizing `UICollectionView` (`UICollectionViewCompositionalLayout` +
-/// `UIHostingConfiguration`) so novel feeds never suffer from `UIHostingController` intrinsic-height
-/// collapse inside `UIScrollView`, while delivering 120Hz cell reuse and identical `推荐 / 最新`
-/// single-layer Liquid Glass switcher chrome across Home Illust / Manga / Novel.
-// 用户决策：3.0 首页「小说」Tab 顶部内置 Infuse 风格「继续阅读」横滑栏，下接「推荐 / 最新」（含 /v1/novel/new）与原生小说卡片列表。
+/// Uses a pure full-frame SwiftUI `ScrollView` + `LazyVStack` (zero `UICollectionViewCompositionalLayout`
+/// self-sizing invalidation crashes, zero `UIHostingController(.intrinsicContentSize)` collapse, zero
+/// giant vertical padding), paired with the shared `HomeFloatingModeSwitcherOverlay` (`推荐 | 最新`).
+// 用户决策：3.0 首页「小说」Tab 顶部内置 Infuse 风格「继续阅读」横滑栏，下接悬浮自动显隐「推荐 / 最新」（含 /v1/novel/new）与原生小说卡片列表。
 @MainActor
-final class HomeNovelFeedViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate {
+final class HomeNovelFeedViewController: UIViewController {
     private enum FeedMode: Int, CaseIterable {
         case recommended = 0
         case newest = 1
     }
 
-    private enum Section: Int, CaseIterable {
-        case header
-        case novels
+    @MainActor
+    final class FeedModel: ObservableObject {
+        @Published var continueCards: [InfuseNovelShelfCard] = []
+        @Published var novels: [PixivNovel] = []
+        @Published var isLoading = false
+        @Published var errorMessage: String?
+        @Published var hasMore = false
+        @Published var revision: Int = 0
+        @Published var topSafeInset: CGFloat = 0
+        @Published var bottomSafeInset: CGFloat = 0
+        @Published var horizontalMargin: CGFloat = 14
+        @Published var scrollToTopToken: Int = 0
     }
 
-    private enum HeaderRow {
-        case continueReading
-        case modeSwitcher
-    }
-
-    private static let novelCellReuseID = "HomeNovelCardHostingCell"
-
-    let collectionView: UICollectionView
-    private let refreshControl = UIRefreshControl()
-    private let loadingIndicator = UIActivityIndicatorView(style: .medium)
-    private let emptyLabel = UILabel()
-    private let errorStateView = NativeErrorStateView()
+    private let model = FeedModel()
+    private var hostController: UIHostingController<HomeNovelScrollRootView>?
+    private var floatingModeSwitcher: HomeFloatingModeSwitcherOverlay?
 
     private var mode: FeedMode = .recommended
-    private var novels: [PixivNovel] = []
     private var nextURLByMode: [FeedMode: String?] = [:]
     private var cachedNovelsByMode: [FeedMode: [PixivNovel]] = [:]
-    private var continueCards: [InfuseNovelShelfCard] = []
-    private var isLoading = false
     private var fetchGeneration = 0
+    private var activeFetchTask: Task<Void, Never>?
     private var pendingRefetch = false
-    private var translationRevision = 0
+    private var lastScrollOffsetPastTop: CGFloat = 0
 
     var railInset: CGFloat = 0 {
         didSet {
@@ -53,54 +50,16 @@ final class HomeNovelFeedViewController: UIViewController, UICollectionViewDataS
     }
 
     var onRequestLogin: (() -> Void)?
-    var primaryScrollView: UIScrollView { collectionView }
+    var primaryScrollView: UIScrollView? { nil }
 
-    private var headerRows: [HeaderRow] {
-        var rows: [HeaderRow] = []
-        if !continueCards.isEmpty { rows.append(.continueReading) }
-        rows.append(.modeSwitcher)
-        return rows
-    }
-
-    init() {
-        let layout = Self.makeLayout()
-        self.collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
-        super.init(nibName: nil, bundle: nil)
-    }
+    init() { super.init(nibName: nil, bundle: nil) }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("Use init()") }
 
-    deinit { NotificationCenter.default.removeObserver(self) }
-
-    private static func makeLayout() -> UICollectionViewCompositionalLayout {
-        UICollectionViewCompositionalLayout { sectionIndex, _ in
-            guard let section = Section(rawValue: sectionIndex) else { return nil }
-            switch section {
-            case .header:
-                let itemSize = NSCollectionLayoutSize(
-                    widthDimension: .fractionalWidth(1.0),
-                    heightDimension: .estimated(120)
-                )
-                let item = NSCollectionLayoutItem(layoutSize: itemSize)
-                let group = NSCollectionLayoutGroup.vertical(layoutSize: itemSize, subitems: [item])
-                let sec = NSCollectionLayoutSection(group: group)
-                sec.interGroupSpacing = 6
-                sec.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 0, bottom: 4, trailing: 0)
-                return sec
-            case .novels:
-                let itemSize = NSCollectionLayoutSize(
-                    widthDimension: .fractionalWidth(1.0),
-                    heightDimension: .estimated(176)
-                )
-                let item = NSCollectionLayoutItem(layoutSize: itemSize)
-                let group = NSCollectionLayoutGroup.vertical(layoutSize: itemSize, subitems: [item])
-                let sec = NSCollectionLayoutSection(group: group)
-                sec.interGroupSpacing = 10
-                sec.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 0, bottom: 16, trailing: 0)
-                return sec
-            }
-        }
+    deinit {
+        activeFetchTask?.cancel()
+        NotificationCenter.default.removeObserver(self)
     }
 
     override func viewDidLoad() {
@@ -135,8 +94,7 @@ final class HomeNovelFeedViewController: UIViewController, UICollectionViewDataS
 
     func scrollToTop() {
         guard isViewLoaded else { return }
-        let insets = collectionView.adjustedContentInset
-        collectionView.setContentOffset(CGPoint(x: -insets.left, y: -insets.top), animated: true)
+        model.scrollToTopToken &+= 1
     }
 
     func refreshForAccountChange() {
@@ -150,76 +108,82 @@ final class HomeNovelFeedViewController: UIViewController, UICollectionViewDataS
     // MARK: - Hierarchy
 
     private func buildHierarchy() {
-        collectionView.translatesAutoresizingMaskIntoConstraints = false
-        collectionView.backgroundColor = .clear
-        collectionView.alwaysBounceVertical = true
-        collectionView.contentInsetAdjustmentBehavior = .never
-        collectionView.dataSource = self
-        collectionView.delegate = self
-        collectionView.register(
-            InfuseHorizontalShelfCollectionCell.self,
-            forCellWithReuseIdentifier: InfuseHorizontalShelfCollectionCell.reuseID
+        let root = HomeNovelScrollRootView(
+            model: model,
+            onTapContinueCard: { [weak self] card in self?.openNovel(novelId: card.id, preloaded: nil) },
+            onTapNovel: { [weak self] novel in self?.openNovel(novelId: novel.id, preloaded: novel) },
+            onTapAuthor: { [weak self] novel in self?.openAuthor(user: novel.user) },
+            onTapSeries: { [weak self] sid in self?.openSeries(seriesId: sid) },
+            onToggleBookmark: { [weak self] novel, isPrivate in self?.toggleNovelBookmark(novel: novel, isPrivate: isPrivate) },
+            onRefresh: { [weak self] in await self?.handlePullToRefresh() },
+            onRetry: { [weak self] in self?.fetchNovels(reset: true) },
+            onLoadMore: { [weak self] in self?.fetchNovels(reset: false) },
+            onScrollOffsetChanged: { [weak self] offsetPastTop in
+                guard let self else { return }
+                self.lastScrollOffsetPastTop = offsetPastTop
+                self.floatingModeSwitcher?.handleScroll(
+                    topPinnedY: self.view.safeAreaInsets.top + 4,
+                    restingOffsetY: self.switcherRestingOffsetY(),
+                    scrollOffsetPastTop: offsetPastTop
+                )
+            }
         )
-        collectionView.register(
-            HomeSubModeSwitcherCell.self,
-            forCellWithReuseIdentifier: HomeSubModeSwitcherCell.reuseID
-        )
-        collectionView.register(UICollectionViewCell.self, forCellWithReuseIdentifier: Self.novelCellReuseID)
-        refreshControl.addTarget(self, action: #selector(handleRefresh), for: .valueChanged)
-        collectionView.refreshControl = refreshControl
-        view.addSubview(collectionView)
+        let host = UIHostingController(rootView: root)
+        host.view.backgroundColor = .clear
+        host.view.translatesAutoresizingMaskIntoConstraints = false
+        host.safeAreaRegions = []
+        addChild(host)
+        view.addSubview(host.view)
+        host.didMove(toParent: self)
+        hostController = host
 
-        loadingIndicator.hidesWhenStopped = true
-        loadingIndicator.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(loadingIndicator)
-
-        emptyLabel.font = .preferredFont(forTextStyle: .callout)
-        emptyLabel.textColor = .secondaryLabel
-        emptyLabel.textAlignment = .center
-        emptyLabel.numberOfLines = 0
-        emptyLabel.isHidden = true
-        emptyLabel.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(emptyLabel)
-
-        errorStateView.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(errorStateView)
-
-        let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
-            collectionView.topAnchor.constraint(equalTo: view.topAnchor),
-            collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-
-            loadingIndicator.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
-            loadingIndicator.topAnchor.constraint(equalTo: safe.topAnchor, constant: 64),
-
-            emptyLabel.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
-            emptyLabel.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
-            emptyLabel.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: 32),
-            emptyLabel.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -32),
-
-            errorStateView.topAnchor.constraint(equalTo: safe.topAnchor, constant: 56),
-            errorStateView.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
-            errorStateView.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
-            errorStateView.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
+            host.view.topAnchor.constraint(equalTo: view.topAnchor),
+            host.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            host.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            host.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
+
+        let switcher = HomeFloatingModeSwitcherOverlay(hostView: view)
+        switcher.onChange = { [weak self] idx in
+            if let target = FeedMode(rawValue: idx) { self?.switchMode(to: target) }
+        }
+        floatingModeSwitcher = switcher
+        refreshSwitcherTitles()
     }
 
-    private func horizontalMargin() -> CGFloat {
-        let additional = additionalSafeAreaInsets.left
-        let systemLeft = max(0, view.safeAreaInsets.left - additional)
-        return max(14, max(systemLeft, additional) + 12)
+    private func refreshSwitcherTitles() {
+        let lang = PixAPRuntime.shared.settings.language
+        floatingModeSwitcher?.configure(
+            titles: [
+                PixAPL10n.text("recommend", language: lang, fallback: "推荐"),
+                PixAPL10n.text("home_novel_tab_newest", language: lang, fallback: "最新"),
+            ],
+            selectedIndex: mode.rawValue
+        )
+    }
+
+    private func switcherRestingOffsetY() -> CGFloat {
+        model.continueCards.isEmpty ? 6 : 244
     }
 
     private func applyInsets() {
         guard isViewLoaded else { return }
         let safe = view.safeAreaInsets
-        let insets = UIEdgeInsets(top: safe.top, left: 0, bottom: safe.bottom + 8, right: 0)
-        if collectionView.contentInset != insets {
-            collectionView.contentInset = insets
-            collectionView.verticalScrollIndicatorInsets = insets
-        }
+        let additional = additionalSafeAreaInsets.left
+        let systemLeft = max(0, safe.left - additional)
+        let hInset = max(14, max(systemLeft, additional) + 12)
+        if abs(model.topSafeInset - safe.top) > 0.5 { model.topSafeInset = safe.top }
+        if abs(model.bottomSafeInset - safe.bottom) > 0.5 { model.bottomSafeInset = safe.bottom }
+        if abs(model.horizontalMargin - hInset) > 0.5 { model.horizontalMargin = hInset }
+
+        floatingModeSwitcher?.syncLayout(
+            topPinnedY: safe.top + 4,
+            restingOffsetY: switcherRestingOffsetY(),
+            scrollOffsetPastTop: lastScrollOffsetPastTop,
+            alignLeading: view.bounds.width >= 600,
+            leadingInset: hInset
+        )
     }
 
     private func observeNotifications() {
@@ -250,19 +214,18 @@ final class HomeNovelFeedViewController: UIViewController, UICollectionViewDataS
                 isNsfw: false
             )
         }
-        if cards != continueCards {
-            continueCards = cards
-            if isViewLoaded {
-                collectionView.reloadData()
-            }
+        if cards != model.continueCards {
+            model.continueCards = cards
+            applyInsets()
         }
     }
 
     // MARK: - Data Fetching
 
-    @objc private func handleRefresh() {
+    private func handlePullToRefresh() async {
         reloadContinueReading()
         fetchNovels(reset: true)
+        await activeFetchTask?.value
     }
 
     private func switchMode(to next: FeedMode) {
@@ -270,24 +233,24 @@ final class HomeNovelFeedViewController: UIViewController, UICollectionViewDataS
             scrollToTop()
             return
         }
-        cachedNovelsByMode[mode] = novels
+        activeFetchTask?.cancel()
+        cachedNovelsByMode[mode] = model.novels
         mode = next
+        floatingModeSwitcher?.setSelectedIndex(next.rawValue, animated: true)
         if let cached = cachedNovelsByMode[next], !cached.isEmpty {
-            novels = cached
-            errorStateView.hide()
-            collectionView.reloadData()
-            updateEmptyState()
+            model.novels = cached
+            model.hasMore = (nextURLByMode[next] ?? nil)?.isEmpty == false
+            model.errorMessage = nil
+            model.isLoading = false
             return
         }
-        novels = []
-        collectionView.reloadData()
+        model.novels = []
         fetchNovels(reset: true)
     }
 
     @objc private func handleTranslationChanged() {
         guard isViewLoaded else { return }
-        translationRevision &+= 1
-        collectionView.reloadData()
+        model.revision &+= 1
     }
 
     @objc private func handleCoreChanged(_ note: Notification) {
@@ -295,9 +258,9 @@ final class HomeNovelFeedViewController: UIViewController, UICollectionViewDataS
         if note.name == .pixapSettingsDidChange {
             let cat = AppSettingsStore.changeCategory(from: note)
             if cat.contains(.language) {
-                translationRevision &+= 1
+                refreshSwitcherTitles()
                 reloadContinueReading()
-                collectionView.reloadData()
+                model.revision &+= 1
             }
             guard cat.requiresFeedRefetch else { return }
         }
@@ -314,166 +277,56 @@ final class HomeNovelFeedViewController: UIViewController, UICollectionViewDataS
     @objc private func handleNovelBookmarkChanged(_ note: Notification) {
         guard let nid = note.userInfo?["novelId"] as? Int,
               let bookmarked = note.userInfo?["bookmarked"] as? Bool else { return }
-        var modifiedIndexPaths: [IndexPath] = []
-        for idx in novels.indices where novels[idx].id == nid {
-            novels[idx].isBookmarked = bookmarked
-            modifiedIndexPaths.append(IndexPath(item: idx, section: Section.novels.rawValue))
-        }
-        if !modifiedIndexPaths.isEmpty {
-            collectionView.reloadItems(at: modifiedIndexPaths)
+        for idx in model.novels.indices where model.novels[idx].id == nid {
+            model.novels[idx].isBookmarked = bookmarked
         }
     }
 
     private func fetchNovels(reset: Bool) {
         if reset {
+            activeFetchTask?.cancel()
             fetchGeneration += 1
-            isLoading = true
-            errorStateView.hide()
-            emptyLabel.isHidden = true
-            if novels.isEmpty { loadingIndicator.startAnimating() }
+            model.isLoading = true
+            model.errorMessage = nil
         } else {
-            guard !isLoading, let next = nextURLByMode[mode] ?? nil, !next.isEmpty else { return }
-            isLoading = true
+            guard !model.isLoading, let next = nextURLByMode[mode] ?? nil, !next.isEmpty else { return }
+            model.isLoading = true
         }
         let gen = fetchGeneration
         let activeMode = mode
         let cursor = reset ? nil : (nextURLByMode[activeMode] ?? nil)
-        Task { [weak self] in
+        activeFetchTask = Task { [weak self] in
             guard let self else { return }
             do {
                 let api = PixAPRuntime.shared.api
                 let resp: PixivNovelListResponse = activeMode == .recommended
                     ? try await api.getNovelRecommended(nextURL: cursor)
                     : try await api.getNewNovels(nextURL: cursor)
+                guard !Task.isCancelled else { return }
                 let visible = NovelContentFilter.filterNovels(resp.novels, allowAI: false)
                 await MainActor.run {
                     guard self.fetchGeneration == gen else { return }
-                    self.isLoading = false
-                    self.loadingIndicator.stopAnimating()
-                    self.refreshControl.endRefreshing()
+                    self.model.isLoading = false
                     self.nextURLByMode[activeMode] = resp.nextUrl
+                    self.model.hasMore = resp.nextUrl?.isEmpty == false
                     if reset {
-                        self.novels = visible
+                        self.model.novels = visible
                     } else {
-                        let existing = Set(self.novels.map(\.id))
-                        self.novels.append(contentsOf: visible.filter { !existing.contains($0.id) })
+                        let existing = Set(self.model.novels.map(\.id))
+                        self.model.novels.append(contentsOf: visible.filter { !existing.contains($0.id) })
                     }
-                    self.cachedNovelsByMode[activeMode] = self.novels
-                    self.collectionView.reloadData()
-                    self.updateEmptyState()
+                    self.cachedNovelsByMode[activeMode] = self.model.novels
                 }
             } catch {
+                guard !Task.isCancelled else { return }
                 await MainActor.run {
                     guard self.fetchGeneration == gen else { return }
-                    self.isLoading = false
-                    self.loadingIndicator.stopAnimating()
-                    self.refreshControl.endRefreshing()
-                    if self.novels.isEmpty {
-                        self.errorStateView.show(message: error.localizedDescription) { [weak self] in
-                            self?.fetchNovels(reset: true)
-                        }
+                    self.model.isLoading = false
+                    if self.model.novels.isEmpty {
+                        self.model.errorMessage = error.localizedDescription
                     }
                 }
             }
-        }
-    }
-
-    private func updateEmptyState() {
-        let lang = PixAPRuntime.shared.settings.language
-        emptyLabel.text = PixAPL10n.text("home_novel_empty", language: lang, fallback: "暂无小说内容")
-        emptyLabel.isHidden = !novels.isEmpty || isLoading || !errorStateView.isHidden
-    }
-
-    // MARK: - UICollectionViewDataSource & Delegate
-
-    func numberOfSections(in collectionView: UICollectionView) -> Int { Section.allCases.count }
-
-    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
-        switch Section(rawValue: section) {
-        case .header: return headerRows.count
-        case .novels: return novels.count
-        case .none: return 0
-        }
-    }
-
-    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
-        let hInset = horizontalMargin()
-        switch Section(rawValue: indexPath.section) {
-        case .header:
-            switch headerRows[indexPath.item] {
-            case .continueReading:
-                let cell = collectionView.dequeueReusableCell(
-                    withReuseIdentifier: InfuseHorizontalShelfCollectionCell.reuseID, for: indexPath
-                ) as! InfuseHorizontalShelfCollectionCell
-                let lang = PixAPRuntime.shared.settings.language
-                cell.shelfView.updateHorizontalInset(hInset)
-                cell.shelfView.configure(
-                    header: InfuseShelfHeaderConfig(
-                        title: PixAPL10n.text("continue_reading", language: lang, fallback: "继续阅读")
-                    ),
-                    items: continueCards.map { .novel($0) },
-                    tileSize: CGSize(width: 126, height: 196),
-                    nsfwMode: PixAPRuntime.shared.settings.nsfwDisplayMode.rawValue,
-                    hasMore: false
-                )
-                cell.shelfView.onSelectNovel = { [weak self] card, _ in
-                    self?.openNovel(novelId: card.id, preloaded: nil)
-                }
-                return cell
-
-            case .modeSwitcher:
-                let cell = collectionView.dequeueReusableCell(
-                    withReuseIdentifier: HomeSubModeSwitcherCell.reuseID, for: indexPath
-                ) as! HomeSubModeSwitcherCell
-                let lang = PixAPRuntime.shared.settings.language
-                let titles = [
-                    PixAPL10n.text("recommend", language: lang, fallback: "推荐"),
-                    PixAPL10n.text("home_novel_tab_newest", language: lang, fallback: "最新"),
-                ]
-                cell.configure(
-                    titles: titles,
-                    selectedIndex: mode.rawValue,
-                    alignLeading: view.bounds.width >= 600,
-                    leadingInset: hInset
-                )
-                cell.onChange = { [weak self] idx in
-                    if let target = FeedMode(rawValue: idx) {
-                        self?.switchMode(to: target)
-                    }
-                }
-                return cell
-            }
-
-        case .novels:
-            let cell = collectionView.dequeueReusableCell(withReuseIdentifier: Self.novelCellReuseID, for: indexPath)
-            let novel = novels[indexPath.item]
-            let rev = translationRevision
-            cell.backgroundConfiguration = .clear()
-            cell.contentConfiguration = UIHostingConfiguration {
-                NovelCardRowView(
-                    novel: novel,
-                    allowAI: false,
-                    onTap: { [weak self] in self?.openNovel(novelId: novel.id, preloaded: novel) },
-                    onTapAuthor: { [weak self] in self?.openAuthor(user: novel.user) },
-                    onTapSeries: { [weak self] sid in self?.openSeries(seriesId: sid) },
-                    onToggleBookmark: { [weak self] isPrivate in self?.toggleNovelBookmark(novel: novel, isPrivate: isPrivate) }
-                )
-                .id("\(novel.id)_\(novel.isBookmarked)_\(rev)")
-            }
-            .margins(.leading, hInset)
-            .margins(.trailing, max(14, view.safeAreaInsets.right + 12))
-            .margins(.vertical, 0)
-            return cell
-
-        case .none:
-            return UICollectionViewCell()
-        }
-    }
-
-    func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
-        if Section(rawValue: indexPath.section) == .novels,
-           indexPath.item >= max(0, novels.count - 5) {
-            fetchNovels(reset: false)
         }
     }
 
@@ -551,6 +404,168 @@ final class HomeNovelFeedViewController: UIViewController, UICollectionViewDataS
                 }
             } catch {
                 await MainActor.run { NativeHUD.showError(error.localizedDescription) }
+            }
+        }
+    }
+}
+
+private struct HomeNovelScrollRootView: View {
+    @ObservedObject var model: HomeNovelFeedViewController.FeedModel
+    let onTapContinueCard: (InfuseNovelShelfCard) -> Void
+    let onTapNovel: (PixivNovel) -> Void
+    let onTapAuthor: (PixivNovel) -> Void
+    let onTapSeries: (Int) -> Void
+    let onToggleBookmark: (PixivNovel, Bool) -> Void
+    let onRefresh: () async -> Void
+    let onRetry: () -> Void
+    let onLoadMore: () -> Void
+    let onScrollOffsetChanged: (CGFloat) -> Void
+
+    var body: some View {
+        let _ = model.revision
+        let lang = PixAPRuntime.shared.settings.language
+        ScrollViewReader { proxy in
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Color.clear
+                        .frame(height: max(0, model.topSafeInset) + 6)
+                        .id("home_novel_top_anchor")
+
+                    if !model.continueCards.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(PixAPL10n.text("continue_reading", language: lang, fallback: "继续阅读"))
+                                .font(.system(size: 17, weight: .bold))
+                                .foregroundStyle(.primary)
+                                .padding(.horizontal, model.horizontalMargin)
+
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                LazyHStack(spacing: 12) {
+                                    ForEach(model.continueCards, id: \.id) { card in
+                                        HomeContinueNovelCardView(card: card) {
+                                            onTapContinueCard(card)
+                                        }
+                                    }
+                                }
+                                .padding(.horizontal, model.horizontalMargin)
+                                .padding(.vertical, 2)
+                            }
+                        }
+                        .padding(.bottom, 10)
+                    }
+
+                    // Exact 44pt resting slot for floating `推荐 | 最新` switcher (zero extra whitespace)
+                    Color.clear.frame(height: 44)
+
+                    LazyVStack(spacing: 10) {
+                        if model.novels.isEmpty && model.isLoading {
+                            ProgressView().padding(.top, 48)
+                        } else if let err = model.errorMessage, model.novels.isEmpty {
+                            VStack(spacing: 12) {
+                                Text(err)
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.center)
+                                Button(PixAPL10n.text("retry", language: lang, fallback: "重试"), action: onRetry)
+                                    .buttonStyle(.borderedProminent)
+                            }
+                            .padding(.top, 48)
+                            .padding(.horizontal, 24)
+                        } else if model.novels.isEmpty {
+                            Text(PixAPL10n.text("home_novel_empty", language: lang, fallback: "暂无小说内容"))
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .padding(.top, 60)
+                        } else {
+                            ForEach(model.novels, id: \.id) { novel in
+                                NovelCardRowView(
+                                    novel: novel,
+                                    allowAI: false,
+                                    onTap: { onTapNovel(novel) },
+                                    onTapAuthor: { onTapAuthor(novel) },
+                                    onTapSeries: onTapSeries,
+                                    onToggleBookmark: { isPrivate in onToggleBookmark(novel, isPrivate) }
+                                )
+                                .padding(.horizontal, model.horizontalMargin)
+                                .onAppear {
+                                    if novel.id == model.novels.last?.id && model.hasMore && !model.isLoading {
+                                        onLoadMore()
+                                    }
+                                }
+                            }
+                            if model.isLoading && !model.novels.isEmpty {
+                                ProgressView().padding(.vertical, 16)
+                            }
+                        }
+                    }
+                    .padding(.top, 6)
+                    .padding(.bottom, max(20, model.bottomSafeInset + 16))
+                }
+            }
+            .refreshable { await onRefresh() }
+            .onScrollGeometryChange(for: CGFloat.self) { geo in
+                geo.contentOffset.y + geo.contentInsets.top
+            } action: { _, newOffset in
+                onScrollOffsetChanged(newOffset)
+            }
+            .onChange(of: model.scrollToTopToken) { _, _ in
+                withAnimation(.easeOut(duration: 0.25)) {
+                    proxy.scrollTo("home_novel_top_anchor", anchor: .top)
+                }
+            }
+        }
+    }
+}
+
+private struct HomeContinueNovelCardView: View {
+    let card: InfuseNovelShelfCard
+    let onTap: () -> Void
+    @State private var coverImage: UIImage?
+
+    var body: some View {
+        Button(action: onTap) {
+            VStack(alignment: .leading, spacing: 6) {
+                ZStack {
+                    Color(uiColor: .secondarySystemFill)
+                    if let coverImage {
+                        Image(uiImage: coverImage)
+                            .resizable()
+                            .scaledToFill()
+                    }
+                }
+                .frame(width: 112, height: 140)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                Text(card.title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                if !card.authorName.isEmpty {
+                    Text(card.authorName)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .padding(6)
+            .frame(width: 124)
+            .background(Color.pixapCardBackground, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .strokeBorder(Color(uiColor: .separator).opacity(0.25), lineWidth: 0.5)
+            )
+        }
+        .buttonStyle(.plain)
+        .task(id: card.id) {
+            if let cached = NativeArtworkImageLoader.shared.cachedImage(
+                path: card.coverPath, url: card.coverURL, blurred: false, maxPixelDimension: 360
+            ) {
+                coverImage = cached
+                return
+            }
+            _ = NativeArtworkImageLoader.shared.loadImage(
+                path: card.coverPath, url: card.coverURL, blurred: false, maxPixelDimension: 360
+            ) { img in
+                if let img { coverImage = img }
             }
         }
     }

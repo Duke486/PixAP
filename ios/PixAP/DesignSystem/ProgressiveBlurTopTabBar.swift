@@ -80,7 +80,7 @@ private final class ExpandedHitTabButton: UIButton {
 @MainActor
 final class ProgressiveBlurTopTabBar: UIView {
     static let barContentHeight: CGFloat = 40
-    static let bottomFeatherExtension: CGFloat = 14
+    static let bottomFeatherExtension: CGFloat = 22
 
     private let edgeInteraction = UIScrollEdgeElementContainerInteraction()
     private let scrimGradientLayer = CAGradientLayer()
@@ -310,7 +310,7 @@ final class ProgressiveBlurTopTabBar: UIView {
 
         scrimGradientLayer.startPoint = CGPoint(x: 0.5, y: 0.0)
         scrimGradientLayer.endPoint = CGPoint(x: 0.5, y: 1.0)
-        scrimGradientLayer.locations = [0.0, 0.58, 0.82, 1.0]
+        scrimGradientLayer.locations = [0.0, 0.70, 0.86, 1.0]
         layer.addSublayer(scrimGradientLayer)
         updateScrimColors()
 
@@ -439,10 +439,11 @@ final class ProgressiveBlurTopTabBar: UIView {
         let isDark = traitCollection.userInterfaceStyle == .dark
         let base: UIColor = isDark ? .black : .pixapGroupedBackground
         let resolved = base.resolvedColor(with: traitCollection)
+        // 用户决策：顶部渐进式模糊白/纯黑遮罩完整覆盖作品类型切换器区域并柔和羽化至底，确保圆体字始终清晰可读且无硬边缘。
         scrimGradientLayer.colors = [
-            resolved.withAlphaComponent(isDark ? 0.88 : 0.90).cgColor,
-            resolved.withAlphaComponent(isDark ? 0.64 : 0.68).cgColor,
-            resolved.withAlphaComponent(isDark ? 0.24 : 0.26).cgColor,
+            resolved.withAlphaComponent(1.0).cgColor,
+            resolved.withAlphaComponent(isDark ? 0.94 : 0.96).cgColor,
+            resolved.withAlphaComponent(isDark ? 0.52 : 0.56).cgColor,
             resolved.withAlphaComponent(0.0).cgColor,
         ]
     }

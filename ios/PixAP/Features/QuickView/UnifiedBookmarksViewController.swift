@@ -145,6 +145,7 @@ final class UnifiedBookmarksViewController: UIViewController,
     var lastIllustScrollY: CGFloat = 0
     var isFloatingSubBarHidden = false
     var subTabSwipeCoordinator: SubTabHorizontalSwipeCoordinator?
+    private let backButton = UIButton(type: .system)
     weak var activePager: ArtworkPagerViewController?
 
     init() { super.init(nibName: nil, bundle: nil) }
@@ -224,6 +225,12 @@ final class UnifiedBookmarksViewController: UIViewController,
 
         reloadLocalTagStrip()
         fetchIllustBookmarks(for: illustRestrict, reset: true)
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        navigationController?.enableSystemEdgeSwipeBack()
+        updateBackButtonVisibility()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -381,6 +388,16 @@ final class UnifiedBookmarksViewController: UIViewController,
             self.subTabSwipeCoordinator?.cancelActiveTransition()
             self.switchTab(to: next)
         }
+        let lang = PixAPRuntime.shared.settings.language
+        backButton.configurePixAPCircleGlass(
+            symbol: "chevron.backward",
+            label: PixAPL10n.text("back", language: lang, fallback: "返回")
+        )
+        backButton.widthAnchor.constraint(equalToConstant: 36).isActive = true
+        backButton.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        backButton.addTarget(self, action: #selector(handleBackTap), for: .touchUpInside)
+        topTabBar.setLeadingAccessory(backButton)
+        updateBackButtonVisibility()
         view.addSubview(topTabBar)
 
         subControl.preferredControlHeight = 36
@@ -430,6 +447,15 @@ final class UnifiedBookmarksViewController: UIViewController,
     }
 
     // MARK: - Chrome, Insets & Floating Bar Scroll Visibility
+
+    private func updateBackButtonVisibility() {
+        let canPop = (navigationController?.viewControllers.count ?? 0) > 1
+        backButton.isHidden = !canPop
+    }
+
+    @objc private func handleBackTap() {
+        navigationController?.popViewController(animated: true)
+    }
 
     func refreshChrome() {
         let lang = PixAPRuntime.shared.settings.language
@@ -652,8 +678,8 @@ struct NativeBookmarksContainerView: View {
     var body: some View {
         BookmarksControllerRepresentable()
             .ignoresSafeArea()
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbar(.hidden, for: .navigationBar)
+            .pixapDisableInteractiveContentPop()
             .accessibilityIdentifier("settings-page-bookmarks")
     }
 }

@@ -61,6 +61,9 @@ final class UnifiedFeedViewController: UIViewController {
         @Published var errorMessage: String?
         @Published var hasMore = false
         @Published var revision: Int = 0
+        @Published var topInset: CGFloat = 0
+        @Published var bottomInset: CGFloat = 0
+        @Published var scrollToTopToken: Int = 0
     }
 
     private let topTabBar = ProgressiveBlurTopTabBar()
@@ -80,13 +83,11 @@ final class UnifiedFeedViewController: UIViewController {
     let illustRefreshControl = UIRefreshControl()
     private var directDownloadHandler: ArtworkCardDirectDownloadLongPressHandler?
 
-    // Novel scroll view + avatar strip + SwiftUI novel cards
-    private let novelScrollView = UIScrollView()
-    let novelStack = UIStackView()
+    // Novel full-frame SwiftUI ScrollView + LazyVStack host (eliminates VStack infinite pagination & collapse)
     let novelAvatarStrip = FeedArtistAvatarStripView()
-    let novelRefreshControl = UIRefreshControl()
     let novelModel = NovelFeedModel()
     var novelHostController: UIHostingController<UnifiedNovelFeedListView>?
+    var lastNovelScrollOffsetPastTop: CGFloat = 0
 
     // Watchlist Infuse shelves collection view
     private let watchlistLayout = UICollectionViewFlowLayout()
@@ -116,8 +117,15 @@ final class UnifiedFeedViewController: UIViewController {
     var inFlightWatchlistDetailKeys: Set<String> = []
     var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
     var isLoggedIn = true
-    var isFetching = false
-    var fetchGeneration = 0
+    var isFetchingIllust = false
+    var isFetchingNovel = false
+    var isFetchingWatchlist = false
+    var illustFetchGen = 0
+    var novelFetchGen = 0
+    var watchlistFetchGen = 0
+    var illustFetchTask: Task<Void, Never>?
+    var novelFetchTask: Task<Void, Never>?
+    var watchlistFetchTask: Task<Void, Never>?
     var bookmarkSync = FeedBookmarkSyncTracker()
     private var subTabSwipeCoordinator: SubTabHorizontalSwipeCoordinator?
     private var lastSyncedBoundsSize: CGSize = .zero
@@ -138,7 +146,12 @@ final class UnifiedFeedViewController: UIViewController {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("Use init()") }
 
-    deinit { NotificationCenter.default.removeObserver(self) }
+    deinit {
+        illustFetchTask?.cancel()
+        novelFetchTask?.cancel()
+        watchlistFetchTask?.cancel()
+        NotificationCenter.default.removeObserver(self)
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -167,7 +180,7 @@ final class UnifiedFeedViewController: UIViewController {
                 self.topTabBar.setSelectedIndex(next.rawValue, animated: true)
                 self.switchTab(to: next)
             },
-            contentViewProvider: { [weak self] in self?.activeScrollView() },
+            contentViewProvider: { [weak self] in self?.activeCanvasView() },
             companionViewsProvider: { [weak self] in
                 guard let self, !self.filterBarContainer.isHidden else { return [] }
                 return [self.filterBarContainer]
@@ -239,7 +252,13 @@ final class UnifiedFeedViewController: UIViewController {
     // MARK: - Shell Forwarding API
 
     func scrollToTop() {
-        guard isViewLoaded, let sv = activeScrollView() else { return }
+        guard isViewLoaded else { return }
+        if selectedTab == .novel {
+            novelModel.scrollToTopToken &+= 1
+            setFilterBarHidden(false, animated: true)
+            return
+        }
+        guard let sv = activeScrollView() else { return }
         let insets = sv.adjustedContentInset
         sv.setContentOffset(CGPoint(x: -insets.left, y: -insets.top), animated: true)
         setFilterBarHidden(false, animated: true)
@@ -303,57 +322,41 @@ final class UnifiedFeedViewController: UIViewController {
     }
 
     private func buildNovelView() {
-        novelScrollView.translatesAutoresizingMaskIntoConstraints = false
-        novelScrollView.backgroundColor = .clear
-        novelScrollView.alwaysBounceVertical = true
-        novelScrollView.contentInsetAdjustmentBehavior = .never
-        novelScrollView.delegate = self
-        novelScrollView.isHidden = true
-        novelRefreshControl.addTarget(self, action: #selector(handleRefresh), for: .valueChanged)
-        novelScrollView.refreshControl = novelRefreshControl
-        view.addSubview(novelScrollView)
-
-        novelStack.axis = .vertical
-        novelStack.spacing = 6
-        novelStack.translatesAutoresizingMaskIntoConstraints = false
-        novelScrollView.addSubview(novelStack)
-
         bindAvatarStripCallbacks(novelAvatarStrip, media: .novel)
-        novelStack.addArrangedSubview(novelAvatarStrip)
-
-        let filterSpacer = UIView()
-        filterSpacer.translatesAutoresizingMaskIntoConstraints = false
-        filterSpacer.heightAnchor.constraint(equalToConstant: 48).isActive = true
-        novelStack.addArrangedSubview(filterSpacer)
-
         let host = UIHostingController(rootView: UnifiedNovelFeedListView(
             model: novelModel,
+            avatarStrip: novelAvatarStrip,
             onTapNovel: { [weak self] novel in self?.openNovel(novel) },
             onTapAuthor: { [weak self] novel in self?.openAuthor(user: novel.user) },
             onTapSeries: { [weak self] sid in self?.openNovelSeries(sid) },
             onToggleBookmark: { [weak self] novel, isPrivate in self?.toggleNovelBookmark(novel: novel, isPrivate: isPrivate) },
-            onRetry: { [weak self] in self?.refreshActiveTab(reset: true) },
-            onLoadMore: { [weak self] in self?.fetchNovelFeed(reset: false) }
+            onRefresh: { [weak self] in
+                guard let self else { return }
+                self.fetchNovelFeed(reset: true)
+                await self.novelFetchTask?.value
+            },
+            onRetry: { [weak self] in self?.fetchNovelFeed(reset: true) },
+            onLoadMore: { [weak self] in self?.fetchNovelFeed(reset: false) },
+            onScrollOffsetChanged: { [weak self] offsetPastTop in
+                guard let self, self.selectedTab == .novel else { return }
+                self.lastNovelScrollOffsetPastTop = offsetPastTop
+                self.handleUnifiedScrollOffset(offsetPastTop: offsetPastTop)
+            }
         ))
         host.view.backgroundColor = .clear
         host.view.translatesAutoresizingMaskIntoConstraints = false
-        host.sizingOptions = [.intrinsicContentSize]
+        host.view.isHidden = true
+        host.safeAreaRegions = []
         addChild(host)
-        novelStack.addArrangedSubview(host.view)
+        view.addSubview(host.view)
         host.didMove(toParent: self)
         novelHostController = host
 
         NSLayoutConstraint.activate([
-            novelScrollView.topAnchor.constraint(equalTo: view.topAnchor),
-            novelScrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            novelScrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            novelScrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-
-            novelStack.topAnchor.constraint(equalTo: novelScrollView.contentLayoutGuide.topAnchor),
-            novelStack.leadingAnchor.constraint(equalTo: novelScrollView.contentLayoutGuide.leadingAnchor),
-            novelStack.trailingAnchor.constraint(equalTo: novelScrollView.contentLayoutGuide.trailingAnchor),
-            novelStack.bottomAnchor.constraint(equalTo: novelScrollView.contentLayoutGuide.bottomAnchor, constant: -16),
-            novelStack.widthAnchor.constraint(equalTo: novelScrollView.frameLayoutGuide.widthAnchor),
+            host.view.topAnchor.constraint(equalTo: view.topAnchor),
+            host.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            host.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            host.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
     }
 
@@ -518,7 +521,15 @@ final class UnifiedFeedViewController: UIViewController {
     private func activeScrollView() -> UIScrollView? {
         switch selectedTab {
         case .illustManga: return illustCollectionView
-        case .novel: return novelScrollView
+        case .novel: return nil
+        case .watchlist: return watchlistCollectionView
+        }
+    }
+
+    private func activeCanvasView() -> UIView? {
+        switch selectedTab {
+        case .illustManga: return illustCollectionView
+        case .novel: return novelHostController?.view
         case .watchlist: return watchlistCollectionView
         }
     }
@@ -527,7 +538,7 @@ final class UnifiedFeedViewController: UIViewController {
         let showFeed = isLoggedIn
         guestContainer.isHidden = showFeed
         illustCollectionView.isHidden = !showFeed || selectedTab != .illustManga
-        novelScrollView.isHidden = !showFeed || selectedTab != .novel
+        novelHostController?.view.isHidden = !showFeed || selectedTab != .novel
         watchlistCollectionView.isHidden = !showFeed || selectedTab != .watchlist
         filterBarContainer.isHidden = !showFeed || selectedTab == .watchlist
         if showFeed {
@@ -558,10 +569,8 @@ final class UnifiedFeedViewController: UIViewController {
             illustCollectionView.contentInset = illustInsets
             illustCollectionView.verticalScrollIndicatorInsets = illustInsets
         }
-        if novelScrollView.contentInset != illustInsets {
-            novelScrollView.contentInset = illustInsets
-            novelScrollView.verticalScrollIndicatorInsets = illustInsets
-        }
+        if abs(novelModel.topInset - topBarBottom) > 0.5 { novelModel.topInset = topBarBottom }
+        if abs(novelModel.bottomInset - (safe.bottom + 12)) > 0.5 { novelModel.bottomInset = safe.bottom + 12 }
         if watchlistCollectionView.contentInset != illustInsets {
             watchlistCollectionView.contentInset = illustInsets
             watchlistCollectionView.verticalScrollIndicatorInsets = illustInsets
@@ -580,16 +589,40 @@ final class UnifiedFeedViewController: UIViewController {
     }
 
     private func updateFilterBarPosition(scrollView: UIScrollView?, animated: Bool) {
-        guard selectedTab != .watchlist, let sv = scrollView else { return }
+        guard selectedTab != .watchlist else { return }
         let topBarBottom = view.safeAreaInsets.top + ProgressiveBlurTopTabBar.barContentHeight
-        let offsetPastTop = sv.contentOffset.y + sv.adjustedContentInset.top
-        let restingGap: CGFloat = selectedTab == .illustManga ? 10 : 8
+        let offsetPastTop: CGFloat
+        if selectedTab == .novel {
+            offsetPastTop = lastNovelScrollOffsetPastTop
+        } else if let sv = scrollView {
+            offsetPastTop = sv.contentOffset.y + sv.adjustedContentInset.top
+        } else {
+            offsetPastTop = 0
+        }
+        let restingGap: CGFloat = 4
         let naturalTop = topBarBottom + FeedArtistAvatarStripView.preferredHeight + restingGap - offsetPastTop
-        let pinnedTop = max(topBarBottom + 4, naturalTop)
-        filterBarTopConstraint?.constant = pinnedTop
-
+        filterBarTopConstraint?.constant = max(topBarBottom + 4, naturalTop)
         if offsetPastTop <= FeedArtistAvatarStripView.preferredHeight + restingGap {
             setFilterBarHidden(false, animated: animated)
+        }
+    }
+
+    private func handleUnifiedScrollOffset(offsetPastTop: CGFloat) {
+        guard selectedTab != .watchlist else { return }
+        let topBarBottom = view.safeAreaInsets.top + ProgressiveBlurTopTabBar.barContentHeight
+        let restingGap: CGFloat = 4
+        let naturalTop = topBarBottom + FeedArtistAvatarStripView.preferredHeight + restingGap - offsetPastTop
+        filterBarTopConstraint?.constant = max(topBarBottom + 4, naturalTop)
+
+        let delta = offsetPastTop - lastScrollOffsetY
+        lastScrollOffsetY = offsetPastTop
+
+        if offsetPastTop <= FeedArtistAvatarStripView.preferredHeight + restingGap + 4 {
+            setFilterBarHidden(false, animated: true)
+        } else if delta > 6 {
+            setFilterBarHidden(true, animated: true)
+        } else if delta < -4 {
+            setFilterBarHidden(false, animated: true)
         }
     }
 
@@ -611,25 +644,7 @@ final class UnifiedFeedViewController: UIViewController {
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard scrollView === activeScrollView(), selectedTab != .watchlist else { return }
-        let topBarBottom = view.safeAreaInsets.top + ProgressiveBlurTopTabBar.barContentHeight
-        let offsetY = scrollView.contentOffset.y
-        let offsetPastTop = offsetY + scrollView.adjustedContentInset.top
-        let restingGap: CGFloat = selectedTab == .illustManga ? 10 : 8
-        let naturalTop = topBarBottom + FeedArtistAvatarStripView.preferredHeight + restingGap - offsetPastTop
-        filterBarTopConstraint?.constant = max(topBarBottom + 4, naturalTop)
-
-        let delta = offsetY - lastScrollOffsetY
-        lastScrollOffsetY = offsetY
-
-        if offsetPastTop <= FeedArtistAvatarStripView.preferredHeight + restingGap + 4 {
-            setFilterBarHidden(false, animated: true)
-        } else if delta > 6 {
-            // Scrolling down content (finger dragging up) -> hide filter bar once pinned
-            setFilterBarHidden(true, animated: true)
-        } else if delta < -4 {
-            // Scrolling up content (finger dragging down) -> reveal immediately
-            setFilterBarHidden(false, animated: true)
-        }
+        handleUnifiedScrollOffset(offsetPastTop: scrollView.contentOffset.y + scrollView.adjustedContentInset.top)
     }
 
     // MARK: - Tab & Filter Switching
@@ -641,20 +656,23 @@ final class UnifiedFeedViewController: UIViewController {
         }
         selectedTab = tab
         illustCollectionView.transform = .identity
-        novelScrollView.transform = .identity
+        novelHostController?.view.transform = .identity
         watchlistCollectionView.transform = .identity
         filterBarHiddenByScroll = false
         filterBarContainer.alpha = 1
         filterBarContainer.transform = .identity
+        lastScrollOffsetY = 0
+        loadingIndicator.stopAnimating()
+        errorStateView.hide()
         updateVisibleCanvas()
         updateFilterBarPosition(scrollView: activeScrollView(), animated: false)
         switch tab {
         case .illustManga:
             if artworks.isEmpty { fetchIllustFeed(reset: true) } else { updateEmptyState() }
         case .novel:
-            if novelModel.novels.isEmpty { fetchNovelFeed(reset: true) } else { updateEmptyState() }
+            if novelModel.novels.isEmpty && !isFetchingNovel { fetchNovelFeed(reset: true) } else { updateEmptyState() }
         case .watchlist:
-            if watchlistRows.isEmpty { fetchWatchlist() } else { updateEmptyState() }
+            if watchlistRows.isEmpty && !isFetchingWatchlist { fetchWatchlist() } else { updateEmptyState() }
         }
     }
 
@@ -664,11 +682,17 @@ final class UnifiedFeedViewController: UIViewController {
             guard next != novelFilter else { return }
             novelFilter = next
             selectedNovelArtist = nil
+            novelModel.novels = []
+            novelModel.errorMessage = nil
+            novelNextURL = nil
             fetchNovelFeed(reset: true)
         } else if selectedTab == .illustManga {
             guard next != illustFilter else { return }
             illustFilter = next
             selectedIllustArtist = nil
+            artworks = []
+            artworkNextURL = nil
+            illustCollectionView.reloadData()
             fetchIllustFeed(reset: true)
         }
     }
@@ -694,7 +718,6 @@ final class UnifiedFeedViewController: UIViewController {
             guard logged else {
                 self.loadingIndicator.stopAnimating()
                 self.illustRefreshControl.endRefreshing()
-                self.novelRefreshControl.endRefreshing()
                 self.watchlistRefreshControl.endRefreshing()
                 return
             }

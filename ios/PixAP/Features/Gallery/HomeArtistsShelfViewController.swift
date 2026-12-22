@@ -32,23 +32,12 @@ final class HomeArtistsShelfViewController: UIViewController,
 
         func formattedSubtitle(language: AppLanguage) -> String? {
             if let bio = bio?.trimmingCharacters(in: .whitespacesAndNewlines), !bio.isEmpty {
-                let singleLine = bio
+                return bio
                     .replacingOccurrences(of: "\r\n", with: " ")
                     .replacingOccurrences(of: "\n", with: " ")
-                return singleLine
             }
-            var parts: [String] = []
             let cleanAccount = account.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !cleanAccount.isEmpty {
-                parts.append("@\(cleanAccount)")
-            } else {
-                parts.append("ID \(userId)")
-            }
-            if !artworks.isEmpty {
-                let unit = PixAPL10n.text("works_count_unit", language: language, fallback: "作品")
-                parts.append("\(artworks.count) \(unit)")
-            }
-            return parts.joined(separator: " · ")
+            return cleanAccount.isEmpty ? "ID \(userId)" : "@\(cleanAccount)"
         }
     }
 
@@ -489,6 +478,7 @@ final class HomeArtistsShelfViewController: UIViewController,
             nsfwMode: settings.nsfwDisplayMode.rawValue,
             showAIBadge: settings.feedAIBadge,
             pureImageMode: NativeCoreService.shared.currentDisplayConfig(containerSize: view.bounds.size).pureImageMode,
+            hideCardAuthorName: true,
             hasMore: row.hasMoreWorks,
             isLoadingMore: row.isLoadingMoreWorks,
             maxItems: InfuseHorizontalShelfView.defaultMaxItems

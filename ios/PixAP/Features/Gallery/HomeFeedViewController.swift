@@ -88,6 +88,7 @@ final class HomeFeedViewController: UIViewController,
     private var artworkPrefetcher: ArtworkFeedPrefetcher?
     private var directDownloadLongPressHandler: ArtworkCardDirectDownloadLongPressHandler?
     private var statusBarSoftEdge: StatusBarSoftEdgeHelper?
+    private var floatingModeSwitcher: HomeFloatingModeSwitcherOverlay?
     private var bookmarkSync = FeedBookmarkSyncTracker()
     let refreshControl = UIRefreshControl()
     let loadingIndicator = TopDropLoadingIndicatorView()
@@ -117,21 +118,21 @@ final class HomeFeedViewController: UIViewController,
         didSet {
             guard railInset != oldValue, isViewLoaded else { return }
             additionalSafeAreaInsets.left = railInset
-            applyContentInsets()
+            applyContentInsets(); if embeddedInHomeContainer { syncHomeFloatingSwitcher(fromScroll: false) }
         }
     }
 
     private var isPad: Bool {
         let size = (isViewLoaded && view.bounds.width > 1 && view.bounds.height > 1)
             ? view.bounds.size
-            : (view.window?.bounds.size ?? .zero)
+            : (viewIfLoaded?.window?.bounds.size ?? .zero)
         return UIDevice.current.isPadOrMac(for: size)
     }
     private var liveContainerWidth: CGFloat {
         if isViewLoaded && view.bounds.width > 1 {
             return view.bounds.width
         }
-        return view.window?.bounds.width ?? (isPad ? 1024 : 390)
+        return viewIfLoaded?.window?.bounds.width ?? (isPad ? 1024 : 390)
     }
     private var isWideCanvas: Bool { liveContainerWidth >= 600 }
     private(set) var hasContent = false
@@ -171,7 +172,8 @@ final class HomeFeedViewController: UIViewController,
 
     // MARK: - Lifecycle
 
-    init() {
+    init(embeddedInHomeContainer: Bool = false) {
+        self.embeddedInHomeContainer = embeddedInHomeContainer
         let layout = WaterfallLayout()
         waterfallLayout = layout
         collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
@@ -203,7 +205,7 @@ final class HomeFeedViewController: UIViewController,
         config = liveDisplayConfig()
         configureCollectionView()
         configureStatusViews()
-        applyContentInsets()
+        applyContentInsets(); if embeddedInHomeContainer { syncHomeFloatingSwitcher(fromScroll: false) }
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(handleTranslationStateChanged), name: .pixapTranslationStateDidChange, object: nil)
         nc.addObserver(self, selector: #selector(handleTranslationStateChanged), name: .pixapTranslationCacheDidClear, object: nil)
@@ -240,7 +242,7 @@ final class HomeFeedViewController: UIViewController,
         moreTitle = PixAPL10n.text("more", language: lang, fallback: "更多")
         recommendTitle = PixAPL10n.text("recommend_for_you", language: lang, fallback: "为你推荐")
         waterfallLayout.defaultColumns = max(1, config.columns)
-        applyContentInsets()
+        applyContentInsets(); if embeddedInHomeContainer { syncHomeFloatingSwitcher(fromScroll: false) }
         waterfallLayout.invalidateLayout()
         collectionView.reloadData()
         fetchFeed(reset: true)
@@ -361,7 +363,7 @@ final class HomeFeedViewController: UIViewController,
 
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
-        applyContentInsets()
+        applyContentInsets(); if embeddedInHomeContainer { syncHomeFloatingSwitcher(fromScroll: false) }
     }
 
     override func viewDidLayoutSubviews() {
@@ -386,7 +388,7 @@ final class HomeFeedViewController: UIViewController,
                 waterfallLayout.invalidateLayout()
             }
         }
-        applyContentInsets()
+        applyContentInsets(); if embeddedInHomeContainer { syncHomeFloatingSwitcher(fromScroll: false) }
 
         // With `.never` adjustment the scroll view keeps a zero offset until it
         // is told otherwise, so place the first row below the top safe area.
@@ -401,12 +403,13 @@ final class HomeFeedViewController: UIViewController,
         guard insets.top > 0 || insets.bottom > 0 else { return }
         didApplyInitialOffset = true
         collectionView.contentOffset = CGPoint(x: -insets.left, y: -insets.top)
+        if embeddedInHomeContainer { syncHomeFloatingSwitcher(fromScroll: false) }
     }
 
     private func liveDisplayConfig() -> FeedDisplayConfig {
         let size = (isViewLoaded && view.bounds.width > 1 && view.bounds.height > 1)
             ? view.bounds.size
-            : view.window?.bounds.size
+            : viewIfLoaded?.window?.bounds.size
         return NativeCoreService.shared.currentDisplayConfig(containerSize: size)
     }
 
@@ -450,7 +453,12 @@ final class HomeFeedViewController: UIViewController,
         collectionView.register(SpotlightCarouselCell.self, forCellWithReuseIdentifier: SpotlightCarouselCell.reuseIdentifier)
         collectionView.register(RecommendedUserStripCell.self, forCellWithReuseIdentifier: RecommendedUserStripCell.reuseIdentifier); collectionView.register(HomeSubModeSwitcherCell.self, forCellWithReuseIdentifier: HomeSubModeSwitcherCell.reuseID)
         view.addSubview(collectionView)
-        if !embeddedInHomeContainer { statusBarSoftEdge = StatusBarSoftEdgeHelper(hostView: view, scrollView: collectionView) }
+        if !embeddedInHomeContainer { statusBarSoftEdge = StatusBarSoftEdgeHelper(hostView: view, scrollView: collectionView) } else {
+            let lang = PixAPRuntime.shared.settings.language
+            floatingModeSwitcher = HomeFloatingModeSwitcherOverlay(hostView: view)
+            floatingModeSwitcher?.configure(titles: [PixAPL10n.text("recommend", language: lang, fallback: "推荐"), PixAPL10n.text("manga_tab_newest", language: lang, fallback: "最新")], selectedIndex: feedMode == .newestIllust ? 1 : 0)
+            floatingModeSwitcher?.onChange = { [weak self] idx in self?.switchFeedMode(to: idx == 1 ? .newestIllust : .recommended) }
+        }
         directDownloadLongPressHandler = ArtworkCardDirectDownloadLongPressHandler(collectionView: collectionView) { [weak self] indexPath in
             guard let self, FeedSection(rawValue: indexPath.section) == .artworks, self.artworks.indices.contains(indexPath.item) else { return nil }
             return self.artworks[indexPath.item]
@@ -865,7 +873,7 @@ final class HomeFeedViewController: UIViewController,
                     collectionView.reloadData()
                 }
                 if !isPaginationAppend {
-                    applyContentInsets()
+                    applyContentInsets(); if embeddedInHomeContainer { syncHomeFloatingSwitcher(fromScroll: false) }
                 }
             }
         }
@@ -1052,8 +1060,8 @@ final class HomeFeedViewController: UIViewController,
             let lang = PixAPRuntime.shared.settings.language
             if embeddedInHomeContainer {
                 let sw = collectionView.dequeueReusableCell(withReuseIdentifier: HomeSubModeSwitcherCell.reuseID, for: indexPath) as! HomeSubModeSwitcherCell
-                sw.configure(titles: [PixAPL10n.text("recommend", language: lang, fallback: "推荐"), PixAPL10n.text("manga_tab_newest", language: lang, fallback: "最新")], selectedIndex: feedMode == .newestIllust ? 1 : 0, alignLeading: view.bounds.width >= 600, leadingInset: leadPad)
-                sw.onChange = { [weak self] idx in self?.switchFeedMode(to: idx == 1 ? .newestIllust : .recommended) }
+                floatingModeSwitcher?.configure(titles: [PixAPL10n.text("recommend", language: lang, fallback: "推荐"), PixAPL10n.text("manga_tab_newest", language: lang, fallback: "最新")], selectedIndex: feedMode == .newestIllust ? 1 : 0)
+                syncHomeFloatingSwitcher(fromScroll: false)
                 return sw
             }
             let cell = collectionView.dequeueReusableCell(withReuseIdentifier: RecommendedUserStripCell.reuseIdentifier, for: indexPath) as! RecommendedUserStripCell
@@ -1177,59 +1185,48 @@ final class HomeFeedViewController: UIViewController,
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        if !didApplyInitialOffset && scrollView.contentOffset.y > 0.5 {
-            didApplyInitialOffset = true
-        }
+        if !didApplyInitialOffset && scrollView.contentOffset.y > 0.5 { didApplyInitialOffset = true }
+        if embeddedInHomeContainer { syncHomeFloatingSwitcher(fromScroll: true) }
         guard !isFetching, !isWaitingForLoadMore, let cursor = nextUrl, !cursor.isEmpty else { return }
         let scrolled = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
         guard scrolled > 0 else { return }
         let remaining = scrollView.contentSize.height - (scrolled + scrollView.bounds.height)
-        if remaining < 700 {
-            fetchFeed(reset: false)
-        }
+        if remaining < 700 { fetchFeed(reset: false) }
     }
 
-    func collectionView(
-        _ collectionView: UICollectionView,
-        didEndDisplaying cell: UICollectionViewCell,
-        forItemAt indexPath: IndexPath
-    ) {
+    private func syncHomeFloatingSwitcher(fromScroll: Bool) {
+        guard let sw = floatingModeSwitcher else { return }
+        let restY: CGFloat
+        if let idx = highlightRows.firstIndex(of: .feedHeader), let attrs = collectionView.layoutAttributesForItem(at: IndexPath(item: idx, section: FeedSection.highlights.rawValue)) {
+            restY = attrs.frame.minY
+        } else {
+            restY = waterfallLayout.sectionInsets.top + (highlightRows.contains(.spotlights) ? SpotlightCarouselCell.preferredHeight(containerWidth: max(200, view.bounds.width)) + waterfallLayout.rowSpacing : 0)
+        }
+        let offY = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
+        let dragging = collectionView.isTracking || collectionView.isDragging || collectionView.isDecelerating
+        fromScroll ? sw.handleScroll(topPinnedY: view.safeAreaInsets.top + 4, restingOffsetY: restY, scrollOffsetPastTop: offY, isUserScrolling: dragging) : sw.syncLayout(topPinnedY: view.safeAreaInsets.top + 4, restingOffsetY: restY, scrollOffsetPastTop: offY, alignLeading: view.bounds.width >= 600, leadingInset: waterfallLayout.sectionInsets.left)
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         (cell as? ArtworkGridCell)?.cancelTranslation()
     }
 
     // MARK: - WaterfallLayoutDelegate
 
-    func waterfallLayout(
-        _ layout: WaterfallLayout,
-        heightForItemAt indexPath: IndexPath,
-        width: CGFloat
-    ) -> CGFloat {
-        guard let feedSection = FeedSection(rawValue: indexPath.section) else {
-            return max(1, width * 1.25)
-        }
+    func waterfallLayout(_ layout: WaterfallLayout, heightForItemAt indexPath: IndexPath, width: CGFloat) -> CGFloat {
+        guard let feedSection = FeedSection(rawValue: indexPath.section) else { return max(1, width * 1.25) }
         switch feedSection {
         case .highlights:
             let rows = highlightRows
-            guard rows.indices.contains(indexPath.item) else {
-                return RecommendedUserStripCell.preferredHeight
-            }
+            guard rows.indices.contains(indexPath.item) else { return RecommendedUserStripCell.preferredHeight }
             switch rows[indexPath.item] {
-            case .loginPrompt:
-                return HomeLoginPromptCell.preferredHeight
-            case .spotlights:
-                return SpotlightCarouselCell.preferredHeight(containerWidth: width)
-            case .feedHeader:
-                return embeddedInHomeContainer ? HomeSubModeSwitcherCell.preferredHeight : RecommendedUserStripCell.preferredHeight
+            case .loginPrompt: return HomeLoginPromptCell.preferredHeight
+            case .spotlights: return SpotlightCarouselCell.preferredHeight(containerWidth: width)
+            case .feedHeader: return embeddedInHomeContainer ? HomeSubModeSwitcherCell.preferredHeight : RecommendedUserStripCell.preferredHeight
             }
         case .artworks:
-            guard artworks.indices.contains(indexPath.item) else {
-                return max(1, width * 1.25)
-            }
-            return ArtworkGridCell.preferredHeight(
-                for: artworks[indexPath.item],
-                width: width,
-                pureImageMode: config.pureImageMode
-            )
+            guard artworks.indices.contains(indexPath.item) else { return max(1, width * 1.25) }
+            return ArtworkGridCell.preferredHeight(for: artworks[indexPath.item], width: width, pureImageMode: config.pureImageMode)
         }
     }
 

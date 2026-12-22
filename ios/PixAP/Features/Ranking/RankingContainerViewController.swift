@@ -63,6 +63,8 @@ final class RankingContainerViewController: UIViewController,
     private var lastSyncedBoundsSize: CGSize = .zero
     private var pendingRefetch = false
     private weak var activePager: ArtworkPagerViewController?
+    private var subModeHiddenByScroll = false
+    private var lastSubModeScrollY: CGFloat = 0
 
     var onRequestLogin: (() -> Void)?
     var railInset: CGFloat = 0 {
@@ -408,7 +410,10 @@ final class RankingContainerViewController: UIViewController,
                 self?.toggleNovelBookmark(novel: novel, isPrivate: isPrivate)
             },
             onRetry: { [weak self] in self?.fetchRanking(reset: true) },
-            onLoadMore: { [weak self] in self?.fetchRanking(reset: false) }
+            onLoadMore: { [weak self] in self?.fetchRanking(reset: false) },
+            onScrollOffsetChanged: { [weak self] offsetPastTop in
+                self?.handleSubModeAutoHideScroll(offsetPastTop: offsetPastTop)
+            }
         )
         let hc = UIHostingController(rootView: root)
         hc.view.backgroundColor = .clear
@@ -617,6 +622,8 @@ final class RankingContainerViewController: UIViewController,
             return
         }
         selectedMedia = media
+        setSubModeBarHidden(false, animated: false)
+        lastSubModeScrollY = 0
         refreshTopBarAndSubModes()
         updateVisibleMediaCanvas()
         applyInsets()
@@ -748,12 +755,43 @@ final class RankingContainerViewController: UIViewController,
             },
             onDismiss: { [weak self] in self?.dismiss(animated: true) }
         ))
+        // 用户决策：榜单重选弹窗固定高度不可拉长，避免拉长手势与标签拖拽排序冲突，并采用液态玻璃半透明呈现。
+        sheet.view.backgroundColor = .clear
         sheet.modalPresentationStyle = .pageSheet
         if let detents = sheet.sheetPresentationController {
-            detents.detents = [.custom(resolver: { _ in 340 }), .medium()]
-            detents.prefersGrabberVisible = true
+            detents.detents = [.custom(resolver: { ctx in min(390, max(310, ctx.maximumDetentValue * 0.46)) })]
+            detents.prefersScrollingExpandsWhenScrolledToEdge = false
+            detents.prefersGrabberVisible = false
         }
         present(sheet, animated: true)
+    }
+
+    // 用户决策：榜单页子榜切换器遵循自动显隐规则（下滑内容隐藏，上滑/回顶立即浮现）。
+    private func handleSubModeAutoHideScroll(offsetPastTop: CGFloat) {
+        guard !subModeScrollView.isHidden else { return }
+        let delta = offsetPastTop - lastSubModeScrollY
+        lastSubModeScrollY = offsetPastTop
+        if offsetPastTop <= 24 {
+            setSubModeBarHidden(false, animated: true)
+        } else if delta > 6 {
+            setSubModeBarHidden(true, animated: true)
+        } else if delta < -4 {
+            setSubModeBarHidden(false, animated: true)
+        }
+    }
+
+    private func setSubModeBarHidden(_ hidden: Bool, animated: Bool) {
+        guard subModeHiddenByScroll != hidden else { return }
+        subModeHiddenByScroll = hidden
+        let apply = {
+            self.subModeScrollView.alpha = hidden ? 0 : 1
+            self.subModeScrollView.transform = hidden ? CGAffineTransform(translationX: 0, y: -14) : .identity
+        }
+        if animated && !UIAccessibility.isReduceMotionEnabled {
+            UIView.animate(springDuration: 0.24, bounce: 0.04, animations: apply)
+        } else {
+            apply()
+        }
     }
 
     @objc private func handleTranslationChanged() {
@@ -902,6 +940,11 @@ final class RankingContainerViewController: UIViewController,
 
     func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         (cell as? ArtworkGridCell)?.cancelTranslation()
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView === artworkCollectionView else { return }
+        handleSubModeAutoHideScroll(offsetPastTop: scrollView.contentOffset.y + scrollView.adjustedContentInset.top)
     }
 
     func waterfallLayout(_ layout: WaterfallLayout, heightForItemAt indexPath: IndexPath, width: CGFloat) -> CGFloat {

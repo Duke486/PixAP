@@ -30,8 +30,7 @@ final class HomeContainerViewController: UIViewController {
 
     private lazy var illustVC: HomeFeedViewController = {
         isIllustLoaded = true
-        let vc = HomeFeedViewController()
-        vc.embeddedInHomeContainer = true
+        let vc = HomeFeedViewController(embeddedInHomeContainer: true)
         vc.railInset = railInset
         vc.onRequestLogin = { [weak self] in self?.onRequestLogin?() }
         vc.onContentReady = { [weak self] in self?.onContentReady?() }

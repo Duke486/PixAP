@@ -107,6 +107,7 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
     private var nsfwMode: String = "mask"
     private var showAIBadge: Bool = true
     private var pureImageMode: Bool = false
+    private var hideCardAuthorName: Bool = false
     private var hasMore: Bool = false
     private var isLoadingMore: Bool = false
     private var maxItems: Int = InfuseHorizontalShelfView.defaultMaxItems
@@ -162,6 +163,7 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
         nsfwMode: String = PixAPRuntime.shared.settings.nsfwDisplayMode.rawValue,
         showAIBadge: Bool = PixAPRuntime.shared.settings.feedAIBadge,
         pureImageMode: Bool = false,
+        hideCardAuthorName: Bool = false,
         hasMore: Bool = false,
         isLoadingMore: Bool = false,
         maxItems: Int = InfuseHorizontalShelfView.defaultMaxItems
@@ -169,6 +171,7 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
         self.nsfwMode = nsfwMode
         self.showAIBadge = showAIBadge
         self.pureImageMode = pureImageMode
+        self.hideCardAuthorName = hideCardAuthorName
         self.hasMore = hasMore
         self.isLoadingMore = isLoadingMore
         self.maxItems = max(1, maxItems)
@@ -204,7 +207,7 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
             case .artwork(let art, _, _):
                 if let artCell = cell as? ArtworkGridCell {
                     artCell.configure(
-                        with: art, config: cfg,
+                        with: art, config: cfg, hideAuthorName: hideCardAuthorName,
                         onToggleBookmark: { [weak self] in self?.onToggleArtworkBookmark?(art) },
                         onPrivateBookmark: { [weak self] in self?.onPrivateArtworkBookmark?(art) }
                     )
@@ -212,7 +215,7 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
                 }
             case .novel(let nov):
                 if let novCell = cell as? InfuseNovelTileCell {
-                    novCell.configure(item: nov, nsfwMode: nsfwMode)
+                    novCell.configure(item: nov, nsfwMode: nsfwMode, hideAuthorName: hideCardAuthorName)
                     novCell.ensureTranslationIfNeeded()
                 }
             }
@@ -330,6 +333,7 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
         titleRowStack.axis = .horizontal
         titleRowStack.alignment = .center
         titleRowStack.spacing = 6
+        titleRowStack.isUserInteractionEnabled = false
         titleRowStack.translatesAutoresizingMaskIntoConstraints = false
         titleRowStack.addArrangedSubview(titleLabel)
         titleRowStack.addArrangedSubview(chevronView)
@@ -346,6 +350,7 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
         textColumnStack.axis = .vertical
         textColumnStack.spacing = 3
         textColumnStack.alignment = .leading
+        textColumnStack.isUserInteractionEnabled = false
         textColumnStack.translatesAutoresizingMaskIntoConstraints = false
         textColumnStack.addArrangedSubview(titleRowStack)
         textColumnStack.addArrangedSubview(subtitleLabel)
@@ -583,6 +588,7 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
             cell.configure(
                 with: item,
                 config: currentFeedConfig(),
+                hideAuthorName: hideCardAuthorName,
                 onToggleBookmark: { [weak self] in self?.onToggleArtworkBookmark?(item) },
                 onPrivateBookmark: { [weak self] in self?.onPrivateArtworkBookmark?(item) }
             )
@@ -591,7 +597,7 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
             let cell = collectionView.dequeueReusableCell(
                 withReuseIdentifier: InfuseNovelTileCell.reuseID, for: indexPath
             ) as! InfuseNovelTileCell
-            cell.configure(item: novel, nsfwMode: nsfwMode)
+            cell.configure(item: novel, nsfwMode: nsfwMode, hideAuthorName: hideCardAuthorName)
             return cell
         }
     }
@@ -925,15 +931,15 @@ private final class InfuseNovelTileCell: UICollectionViewCell {
         }
     }
 
-    func configure(item: InfuseNovelShelfCard, nsfwMode: String) {
+    func configure(item: InfuseNovelShelfCard, nsfwMode: String, hideAuthorName: Bool = false) {
         cancelTranslation()
         representedID = item.id
         representedTitle = item.title
         representedIsR18 = item.isNsfw
         hasResolvedTranslation = false
         titleLabel.text = item.title
-        authorLabel.text = item.authorName
-        authorLabel.isHidden = item.authorName.isEmpty
+        authorLabel.text = hideAuthorName ? nil : item.authorName
+        authorLabel.isHidden = hideAuthorName || item.authorName.isEmpty
         mediaView.configure(
             id: item.id, path: item.coverPath, url: item.coverURL,
             effectiveOverlayMode: item.isNsfw ? nsfwMode : "show",

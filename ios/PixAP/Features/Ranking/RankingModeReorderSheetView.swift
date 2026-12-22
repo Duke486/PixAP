@@ -222,6 +222,7 @@ struct RankingModeReorderSheetView: View {
         .padding(.horizontal, 20)
         .padding(.top, 22)
         .padding(.bottom, 18)
+        .presentationBackground(.ultraThinMaterial)
     }
 }
 
@@ -299,6 +300,7 @@ struct RankingNovelListHostView: View {
     let onToggleBookmark: (PixivNovel, Bool) -> Void
     let onRetry: () -> Void
     let onLoadMore: () -> Void
+    var onScrollOffsetChanged: ((CGFloat) -> Void)? = nil
 
     var body: some View {
         let _ = model.revision
@@ -332,6 +334,11 @@ struct RankingNovelListHostView: View {
             }
             .padding(.top, 6)
             .padding(.bottom, 16)
+        }
+        .onScrollGeometryChange(for: CGFloat.self) { geo in
+            geo.contentOffset.y + geo.contentInsets.top
+        } action: { _, newOffset in
+            onScrollOffsetChanged?(newOffset)
         }
     }
 }

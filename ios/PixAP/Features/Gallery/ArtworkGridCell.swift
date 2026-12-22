@@ -220,6 +220,7 @@ final class ArtworkGridCell: UICollectionViewCell {
         config: FeedDisplayConfig,
         translationPriority: TranslationPriority = .normal,
         translationDebounceMs: Int = 200,
+        hideAuthorName: Bool = false,
         onToggleBookmark: (() -> Void)? = nil,
         onPrivateBookmark: (() -> Void)? = nil
     ) {
@@ -230,6 +231,7 @@ final class ArtworkGridCell: UICollectionViewCell {
             nsfwMode: config.effectiveNsfwMode,
             translationPriority: translationPriority,
             translationDebounceMs: translationDebounceMs,
+            hideAuthorName: hideAuthorName,
             onToggleBookmark: onToggleBookmark,
             onPrivateBookmark: onPrivateBookmark
         )
@@ -242,6 +244,7 @@ final class ArtworkGridCell: UICollectionViewCell {
         nsfwMode: String = "mask",
         translationPriority: TranslationPriority = .normal,
         translationDebounceMs: Int = 200,
+        hideAuthorName: Bool = false,
         onToggleBookmark: (() -> Void)? = nil,
         onPrivateBookmark: (() -> Void)? = nil
     ) {
@@ -256,8 +259,8 @@ final class ArtworkGridCell: UICollectionViewCell {
         authorLabel.font = Self.authorFont
         titleLabel.text = item.title
         titleLabel.isHidden = item.title.isEmpty
-        authorLabel.text = item.authorName
-        authorLabel.isHidden = item.authorName.isEmpty
+        authorLabel.text = hideAuthorName ? nil : item.authorName
+        authorLabel.isHidden = hideAuthorName || item.authorName.isEmpty
         updateBookmarkAppearance()
 
         infoContainer.isHidden = pureImageMode

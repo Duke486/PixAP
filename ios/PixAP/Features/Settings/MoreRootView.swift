@@ -1269,36 +1269,39 @@ struct MoreRootView: View {
 
     @ViewBuilder
     private func destinationView(_ key: String) -> some View {
-        switch SettingsDestination(rawValue: key) ?? .quality {
-        case .bookmarks:
-            NativeBookmarksContainerView(title: model.l10n("me_tile_bookmarks", fallback: "收藏"))
-        case .quality:
-            QualitySettingsView(model: model)
-        case .theme:
-            ThemeSettingsView(model: model)
-        case .shield:
-            ShieldSettingsView(model: model)
-        case .stats:
-            StatsRootView(model: model)
-        case .data:
-            AppDataSettingsView(model: model)
-        case .about:
-            AboutSettingsView(model: model)
-        case .history:
-            NativeHistoryContainerView(title: model.l10n("history_record"))
-        case .jobs:
-            NativeJobsView(title: model.l10n("me_tile_downloads", fallback: "下载"))
-        case .board:
-            NativeBoardView(title: model.l10n("bulletin_board"))
-        case .translation:
-            if translationSettings.isFeatureAvailable {
-                AITranslationSettingsView()
-            } else {
+        Group {
+            switch SettingsDestination(rawValue: key) ?? .quality {
+            case .bookmarks:
+                NativeBookmarksContainerView(title: model.l10n("me_tile_bookmarks", fallback: "收藏"))
+            case .quality:
                 QualitySettingsView(model: model)
+            case .theme:
+                ThemeSettingsView(model: model)
+            case .shield:
+                ShieldSettingsView(model: model)
+            case .stats:
+                StatsRootView(model: model)
+            case .data:
+                AppDataSettingsView(model: model)
+            case .about:
+                AboutSettingsView(model: model)
+            case .history:
+                NativeHistoryContainerView(title: model.l10n("history_record"))
+            case .jobs:
+                NativeJobsView(title: model.l10n("me_tile_downloads", fallback: "下载"))
+            case .board:
+                NativeBoardView(title: model.l10n("bulletin_board"))
+            case .translation:
+                if translationSettings.isFeatureAvailable {
+                    AITranslationSettingsView()
+                } else {
+                    QualitySettingsView(model: model)
+                }
+            case .novelReader:
+                NovelReaderSettingsView(model: model)
             }
-        case .novelReader:
-            NovelReaderSettingsView(model: model)
         }
+        .pixapDisableInteractiveContentPop()
     }
 }
 

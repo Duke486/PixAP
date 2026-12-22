@@ -743,10 +743,10 @@ private final class PixAPEdgeSwipeBackCoordinator: NSObject,
 
     func attach(to host: UIViewController) {
         hostViewController = host
-        if let nav = host as? UINavigationController,
-           let pop = nav.interactivePopGestureRecognizer {
-            pop.isEnabled = true
-            pop.delegate = self
+        if let nav = host as? UINavigationController {
+            if let pop = nav.interactivePopGestureRecognizer { pop.isEnabled = true; pop.delegate = self }
+            // 用户决策：禁用 iOS 26+ 全屏任意位置右滑返回，仅保留标准左边缘滑动返回，避免各横滑页误触发返回。
+            if #available(iOS 26.0, *) { nav.interactiveContentPopGestureRecognizer?.isEnabled = false }
         }
         if allowModalRootEdgeDismiss {
             let edgePan = ensureModalEdgePan()

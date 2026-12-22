@@ -125,6 +125,7 @@ final class SubTabHorizontalSwipeCoordinator: NSObject, UIGestureRecognizerDeleg
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         guard isEnabled(), let hostView else { return false }
+        disableInteractiveContentPopIfNeeded(from: hostView)
         if let hitAreaView {
             let localAnchorPt = touch.location(in: hitAreaView)
             guard hitAreaView.bounds.contains(localAnchorPt) else { return false }
@@ -390,6 +391,22 @@ final class SubTabHorizontalSwipeCoordinator: NSObject, UIGestureRecognizerDeleg
         }
     }
 
+    private func disableInteractiveContentPopIfNeeded(from view: UIView) {
+        guard #available(iOS 26.0, *) else { return }
+        var responder: UIResponder? = view.next
+        var depth = 0
+        while let current = responder, depth < 24 {
+            if let nav = (current as? UINavigationController) ?? (current as? UIViewController)?.navigationController {
+                if nav.interactiveContentPopGestureRecognizer?.isEnabled == true {
+                    nav.interactiveContentPopGestureRecognizer?.isEnabled = false
+                }
+                return
+            }
+            responder = current.next
+            depth += 1
+        }
+    }
+
     private func snapBackCancelledDrag() {
         let viewToReset = activeContentView
         let elementsToReset = activeContentElements
@@ -422,6 +439,41 @@ final class SubTabHorizontalSwipeCoordinator: NSObject, UIGestureRecognizerDeleg
 
 /// Lightweight SwiftUI overlay bridge attaching `SubTabHorizontalSwipeCoordinator` to a SwiftUI
 /// multi-tab container (e.g., `NovelHubView`) without interfering with ScrollView vertical scrolling.
+extension View {
+    /// Disables iOS 26+ full-screen `interactiveContentPopGestureRecognizer` on the enclosing
+    /// `UINavigationController` (preserving standard left-edge `interactivePopGestureRecognizer`)
+    /// so horizontal swipes in Bookmarks, History, Downloads, Stats, etc. never accidentally pop.
+    func pixapDisableInteractiveContentPop() -> some View {
+        background(PixAPDisableInteractiveContentPopBridge().frame(width: 0, height: 0))
+    }
+}
+
+private struct PixAPDisableInteractiveContentPopBridge: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> BridgeVC { BridgeVC() }
+    func updateUIViewController(_ uiViewController: BridgeVC, context: Context) {
+        uiViewController.disableContentPopIfNeeded()
+    }
+
+    final class BridgeVC: UIViewController {
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            disableContentPopIfNeeded()
+        }
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            disableContentPopIfNeeded()
+        }
+
+        func disableContentPopIfNeeded() {
+            guard #available(iOS 26.0, *) else { return }
+            if let nav = navigationController {
+                nav.interactiveContentPopGestureRecognizer?.isEnabled = false
+            }
+        }
+    }
+}
+
 struct SubTabHorizontalSwipeModifier: ViewModifier {
     let isEnabled: Bool
     let canStep: (Int) -> Bool

@@ -889,7 +889,6 @@ extension UnifiedBookmarksViewController {
     func openMangaSeries(seriesId: Int, title: String) {
         let vc = NativeSeriesDetailViewController(seriesId: seriesId, initialTitle: title)
         let nav = UINavigationController(rootViewController: vc)
-        nav.setNavigationBarHidden(true, animated: false)
         nav.modalPresentationStyle = .fullScreen
         nav.enableSystemEdgeSwipeBack()
         present(nav, animated: true)

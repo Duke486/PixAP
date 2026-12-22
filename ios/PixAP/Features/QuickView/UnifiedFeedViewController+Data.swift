@@ -7,23 +7,24 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
 
     func fetchIllustFeed(reset: Bool) {
         if reset {
-            fetchGeneration += 1
-            isFetching = true
+            illustFetchTask?.cancel()
+            illustFetchGen += 1
+            isFetchingIllust = true
             errorStateView.hide()
             emptyLabel.isHidden = true
-            if artworks.isEmpty { loadingIndicator.startAnimating() }
+            if artworks.isEmpty && selectedTab == .illustManga { loadingIndicator.startAnimating() }
         } else {
-            guard !isFetching, let next = artworkNextURL, !next.isEmpty else { return }
-            isFetching = true
+            guard !isFetchingIllust, let next = artworkNextURL, !next.isEmpty else { return }
+            isFetchingIllust = true
         }
-        let gen = fetchGeneration
+        let gen = illustFetchGen
         let filter = illustFilter
         let artistFilter = selectedIllustArtist
         let cursor = reset ? nil : artworkNextURL
         let scopeKey = activeScopeKey()
         let limit = avatarLimit()
 
-        Task { [weak self] in
+        illustFetchTask = Task { [weak self] in
             guard let self else { return }
             do {
                 let api = PixAPRuntime.shared.api
@@ -47,11 +48,12 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                     mapped = filtered.map { core.cardItem(from: $0) }
                     nextURL = resp.nextUrl
                 }
+                guard !Task.isCancelled else { return }
 
                 await MainActor.run {
-                    guard self.fetchGeneration == gen else { return }
-                    self.isFetching = false
-                    self.loadingIndicator.stopAnimating()
+                    guard self.illustFetchGen == gen else { return }
+                    self.isFetchingIllust = false
+                    if self.selectedTab == .illustManga { self.loadingIndicator.stopAnimating() }
                     self.illustRefreshControl.endRefreshing()
                     self.artworkNextURL = nextURL
                     if reset {
@@ -71,12 +73,13 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                     self.updateEmptyState()
                 }
             } catch {
+                guard !Task.isCancelled else { return }
                 await MainActor.run {
-                    guard self.fetchGeneration == gen else { return }
-                    self.isFetching = false
-                    self.loadingIndicator.stopAnimating()
+                    guard self.illustFetchGen == gen else { return }
+                    self.isFetchingIllust = false
+                    if self.selectedTab == .illustManga { self.loadingIndicator.stopAnimating() }
                     self.illustRefreshControl.endRefreshing()
-                    if self.artworks.isEmpty {
+                    if self.artworks.isEmpty && self.selectedTab == .illustManga {
                         self.errorStateView.show(message: error.localizedDescription) { [weak self] in
                             self?.fetchIllustFeed(reset: true)
                         }
@@ -88,23 +91,25 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
 
     func fetchNovelFeed(reset: Bool) {
         if reset {
-            fetchGeneration += 1
-            isFetching = true
+            novelFetchTask?.cancel()
+            novelFetchGen += 1
+            isFetchingNovel = true
             novelModel.isLoading = true
             novelModel.errorMessage = nil
+            novelModel.hasMore = false
         } else {
-            guard !isFetching, let next = novelNextURL, !next.isEmpty else { return }
-            isFetching = true
+            guard !isFetchingNovel, let next = novelNextURL, !next.isEmpty else { return }
+            isFetchingNovel = true
             novelModel.isLoading = true
         }
-        let gen = fetchGeneration
+        let gen = novelFetchGen
         let filter = novelFilter
         let artistFilter = selectedNovelArtist
         let cursor = reset ? nil : novelNextURL
         let scopeKey = activeScopeKey()
         let limit = avatarLimit()
 
-        Task { [weak self] in
+        novelFetchTask = Task { [weak self] in
             guard let self else { return }
             do {
                 let api = PixAPRuntime.shared.api
@@ -116,17 +121,17 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                 } else {
                     resp = try await api.getNovelFollow(restrict: filter.apiRestrict, nextURL: cursor)
                 }
+                guard !Task.isCancelled else { return }
                 let liveArtists = resp.novels.map {
                     CachedFeedArtist(userId: $0.user.id, name: $0.user.name, avatarURL: $0.user.profileImageUrls.medium)
                 }
                 let visible = NovelContentFilter.filterNovels(resp.novels, allowAI: false)
                 await MainActor.run {
-                    guard self.fetchGeneration == gen else { return }
-                    self.isFetching = false
+                    guard self.novelFetchGen == gen else { return }
+                    self.isFetchingNovel = false
                     self.novelModel.isLoading = false
-                    self.novelRefreshControl.endRefreshing()
                     self.novelNextURL = resp.nextUrl
-                    self.novelModel.hasMore = resp.nextUrl?.isEmpty == false
+                    self.novelModel.hasMore = !visible.isEmpty && (resp.nextUrl?.isEmpty == false)
                     if reset {
                         self.novelModel.novels = visible
                     } else {
@@ -143,16 +148,15 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                         selectedArtistId: self.selectedNovelArtist?.userId,
                         language: PixAPRuntime.shared.settings.language
                     )
-                    self.novelHostController?.view.invalidateIntrinsicContentSize()
-                    self.novelStack.setNeedsLayout()
                     self.updateEmptyState()
                 }
             } catch {
+                guard !Task.isCancelled else { return }
                 await MainActor.run {
-                    guard self.fetchGeneration == gen else { return }
-                    self.isFetching = false
+                    guard self.novelFetchGen == gen else { return }
+                    self.isFetchingNovel = false
                     self.novelModel.isLoading = false
-                    self.novelRefreshControl.endRefreshing()
+                    self.novelModel.hasMore = false
                     if self.novelModel.novels.isEmpty {
                         self.novelModel.errorMessage = error.localizedDescription
                     }
@@ -162,33 +166,34 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
     }
 
     func fetchWatchlist() {
-        fetchGeneration += 1
-        isFetching = true
+        watchlistFetchTask?.cancel()
+        watchlistFetchGen += 1
+        isFetchingWatchlist = true
         inFlightWatchlistDetailKeys.removeAll()
         errorStateView.hide()
         emptyLabel.isHidden = true
-        if watchlistRows.isEmpty { loadingIndicator.startAnimating() }
-        let gen = fetchGeneration
+        if watchlistRows.isEmpty && selectedTab == .watchlist { loadingIndicator.startAnimating() }
+        let gen = watchlistFetchGen
 
-        Task { [weak self] in
+        watchlistFetchTask = Task { [weak self] in
             guard let self else { return }
             let api = PixAPRuntime.shared.api
             async let mangaTask = try? api.getWatchlistManga(nextURL: nil)
             async let novelTask = try? api.getWatchlistNovel(nextURL: nil)
             let (mangaResp, novelResp) = await (mangaTask, novelTask)
+            guard !Task.isCancelled else { return }
             let mangaRows = (mangaResp?.series ?? []).map { WatchlistRow.manga($0, episodes: [], loading: false) }
             let novelRows = (novelResp?.series ?? []).map { WatchlistRow.novel($0, episodes: [], loading: false) }
             let combined = mangaRows + novelRows
 
             await MainActor.run {
-                guard self.fetchGeneration == gen else { return }
-                self.isFetching = false
-                self.loadingIndicator.stopAnimating()
+                guard self.watchlistFetchGen == gen else { return }
+                self.isFetchingWatchlist = false
+                if self.selectedTab == .watchlist { self.loadingIndicator.stopAnimating() }
                 self.watchlistRefreshControl.endRefreshing()
                 self.watchlistRows = combined
                 self.watchlistCollectionView.reloadData()
                 self.updateEmptyState()
-                // Preload episodes for the first 3 visible shelves cleanly
                 for row in combined.prefix(3) {
                     self.loadWatchlistEpisodesIfNeeded(for: row.key)
                 }
@@ -199,7 +204,7 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
     private func loadWatchlistEpisodesIfNeeded(for key: String) {
         guard !inFlightWatchlistDetailKeys.contains(key),
               let idx = watchlistRows.firstIndex(where: { $0.key == key }) else { return }
-        let gen = fetchGeneration
+        let gen = watchlistFetchGen
         inFlightWatchlistDetailKeys.insert(key)
 
         switch watchlistRows[idx] {
@@ -213,7 +218,7 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                 let cards = (resp?.illusts ?? []).prefix(10).map { core.cardItem(from: $0) }
                 await MainActor.run {
                     self.inFlightWatchlistDetailKeys.remove(key)
-                    guard self.fetchGeneration == gen,
+                    guard self.watchlistFetchGen == gen,
                           let cur = self.watchlistRows.firstIndex(where: { $0.key == key }) else { return }
                     self.watchlistRows[cur] = .manga(series, episodes: Array(cards), loading: false)
                     self.watchlistCollectionView.reloadItems(at: [IndexPath(item: cur, section: 0)])
@@ -236,7 +241,7 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                 }
                 await MainActor.run {
                     self.inFlightWatchlistDetailKeys.remove(key)
-                    guard self.fetchGeneration == gen,
+                    guard self.watchlistFetchGen == gen,
                           let cur = self.watchlistRows.firstIndex(where: { $0.key == key }) else { return }
                     self.watchlistRows[cur] = .novel(series, episodes: cards, loading: false)
                     self.watchlistCollectionView.reloadItems(at: [IndexPath(item: cur, section: 0)])
@@ -329,7 +334,6 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
     private func openMangaSeries(seriesId: Int, title: String) {
         let vc = NativeSeriesDetailViewController(seriesId: seriesId, initialTitle: title)
         let nav = UINavigationController(rootViewController: vc)
-        nav.setNavigationBarHidden(true, animated: false)
         nav.modalPresentationStyle = .fullScreen
         nav.enableSystemEdgeSwipeBack()
         present(nav, animated: true)
@@ -338,13 +342,20 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
     func updateEmptyState() {
         let lang = PixAPRuntime.shared.settings.language
         let empty: Bool
+        let fetching: Bool
         switch selectedTab {
-        case .illustManga: empty = artworks.isEmpty
-        case .novel: empty = novelModel.novels.isEmpty
-        case .watchlist: empty = watchlistRows.isEmpty
+        case .illustManga:
+            empty = artworks.isEmpty
+            fetching = isFetchingIllust
+        case .novel:
+            emptyLabel.isHidden = true
+            return
+        case .watchlist:
+            empty = watchlistRows.isEmpty
+            fetching = isFetchingWatchlist
         }
         emptyLabel.text = PixAPL10n.text("empty_state_generic", language: lang, fallback: "这里什么也没有喵")
-        emptyLabel.isHidden = !isLoggedIn || !empty || isFetching || !errorStateView.isHidden
+        emptyLabel.isHidden = !isLoggedIn || !empty || fetching || !errorStateView.isHidden
     }
 
     func liveDisplayConfig() -> FeedDisplayConfig {
@@ -479,21 +490,20 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
             switch row {
             case .manga(let series, let episodes, let loading):
                 let (p, u) = NativeCoreService.shared.resolveLocalOrRemote(series.user.profileImageUrls.medium)
-                let lang = settings.language
-                let epSuffix = episodes.isEmpty ? "" : " · \(episodes.count) \(PixAPL10n.text("works_count_unit", language: lang, fallback: "作品"))"
                 cell.shelfView.configure(
                     header: InfuseShelfHeaderConfig(
                         title: series.title,
-                        subtitle: series.user.name + epSuffix,
+                        subtitle: series.user.name,
                         avatarURL: u, avatarPath: p, showsChevron: true,
                         translatableTitle: true
                     ),
                     items: episodes.map { .artwork($0) },
-                    tileSize: CGSize(width: 158, height: 230),
+                    tileSize: CGSize(width: 158, height: 222),
                     adaptiveAspectWidth: true,
                     nsfwMode: settings.nsfwDisplayMode.rawValue,
                     showAIBadge: settings.feedAIBadge,
                     pureImageMode: config.pureImageMode,
+                    hideCardAuthorName: true,
                     hasMore: episodes.isEmpty, isLoadingMore: loading
                 )
                 cell.shelfView.onTapHeader = { [weak self] in self?.openMangaSeries(seriesId: series.id, title: series.title) }
@@ -520,19 +530,18 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                 }
             case .novel(let series, let episodes, let loading):
                 let (p, u) = NativeCoreService.shared.resolveLocalOrRemote(series.user?.profileImageUrls.medium)
-                let lang = settings.language
-                let epSuffix = episodes.isEmpty ? "" : " · \(episodes.count) \(PixAPL10n.text("works_count_unit", language: lang, fallback: "作品"))"
                 let authorBase = series.user?.name ?? ""
                 cell.shelfView.configure(
                     header: InfuseShelfHeaderConfig(
                         title: series.title,
-                        subtitle: authorBase.isEmpty ? nil : authorBase + epSuffix,
+                        subtitle: authorBase.isEmpty ? nil : authorBase,
                         avatarURL: u, avatarPath: p, showsChevron: true,
                         translatableTitle: true
                     ),
                     items: episodes.map { .novel($0) },
-                    tileSize: CGSize(width: 126, height: 196),
+                    tileSize: CGSize(width: 126, height: 186),
                     nsfwMode: settings.nsfwDisplayMode.rawValue,
+                    hideCardAuthorName: true,
                     hasMore: episodes.isEmpty, isLoadingMore: loading
                 )
                 cell.shelfView.onTapHeader = { [weak self] in self?.openNovelSeries(series.id) }
@@ -654,8 +663,8 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
     func waterfallLayout(_ layout: WaterfallLayout, heightForItemAt indexPath: IndexPath, width: CGFloat) -> CGFloat {
         switch IllustSection(rawValue: indexPath.section) {
         case .avatarStrip:
-            // Avatar strip (86pt pinned top) + clear gap (10pt) + floating filter bar (44pt) + breathing room
-            return FeedArtistAvatarStripView.preferredHeight + 56
+            // Avatar strip (84pt pinned top) + tight gap (4pt) + floating filter bar (44pt)
+            return FeedArtistAvatarStripView.preferredHeight + 48
         case .artworks:
             guard artworks.indices.contains(indexPath.item) else { return width * 1.25 }
             return ArtworkGridCell.preferredHeight(for: artworks[indexPath.item], width: width, pureImageMode: config.pureImageMode)
@@ -704,9 +713,9 @@ extension UnifiedFeedViewController: UICollectionViewDelegateFlowLayout {
     ) -> CGSize {
         let tileH: CGFloat
         if watchlistRows.indices.contains(indexPath.item), case .novel = watchlistRows[indexPath.item] {
-            tileH = 196
+            tileH = 186
         } else {
-            tileH = 230
+            tileH = 222
         }
         return CGSize(
             width: max(200, collectionView.bounds.width),
@@ -715,44 +724,88 @@ extension UnifiedFeedViewController: UICollectionViewDelegateFlowLayout {
     }
 }
 
+private struct FeedAvatarStripHostRepresentable: UIViewRepresentable {
+    let stripView: FeedArtistAvatarStripView
+    func makeUIView(context: Context) -> FeedArtistAvatarStripView { stripView }
+    func updateUIView(_ uiView: FeedArtistAvatarStripView, context: Context) {}
+}
+
 struct UnifiedNovelFeedListView: View {
     @ObservedObject var model: UnifiedFeedViewController.NovelFeedModel
+    let avatarStrip: FeedArtistAvatarStripView
     let onTapNovel: (PixivNovel) -> Void
     let onTapAuthor: (PixivNovel) -> Void
     let onTapSeries: (Int) -> Void
     let onToggleBookmark: (PixivNovel, Bool) -> Void
+    let onRefresh: () async -> Void
     let onRetry: () -> Void
     let onLoadMore: () -> Void
+    let onScrollOffsetChanged: (CGFloat) -> Void
 
     var body: some View {
         let _ = model.revision
         let lang = PixAPRuntime.shared.settings.language
-        VStack(spacing: 10) {
-            if model.novels.isEmpty && model.isLoading {
-                ProgressView().padding(.top, 44)
-            } else if let err = model.errorMessage, model.novels.isEmpty {
-                VStack(spacing: 12) {
-                    Text(err).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    Button(PixAPL10n.text("retry", language: lang, fallback: "重试"), action: onRetry)
-                        .buttonStyle(.borderedProminent)
-                }.padding(.top, 48)
-            } else {
-                ForEach(model.novels, id: \.id) { novel in
-                    NovelCardRowView(
-                        novel: novel, allowAI: false,
-                        onTap: { onTapNovel(novel) },
-                        onTapAuthor: { onTapAuthor(novel) },
-                        onTapSeries: onTapSeries,
-                        onToggleBookmark: { isPrivate in onToggleBookmark(novel, isPrivate) }
-                    )
-                    .padding(.horizontal, 14)
-                    .onAppear {
-                        if novel.id == model.novels.last?.id && model.hasMore { onLoadMore() }
+        ScrollViewReader { proxy in
+            ScrollView(.vertical) {
+                VStack(spacing: 0) {
+                    Color.clear
+                        .frame(height: max(0, model.topInset))
+                        .id("feed_novel_top_anchor")
+
+                    FeedAvatarStripHostRepresentable(stripView: avatarStrip)
+                        .frame(height: FeedArtistAvatarStripView.preferredHeight)
+
+                    Color.clear.frame(height: 50)
+
+                    LazyVStack(spacing: 10) {
+                        if model.novels.isEmpty && model.isLoading {
+                            ProgressView().padding(.top, 44)
+                        } else if let err = model.errorMessage, model.novels.isEmpty {
+                            VStack(spacing: 12) {
+                                Text(err).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                                Button(PixAPL10n.text("retry", language: lang, fallback: "重试"), action: onRetry)
+                                    .buttonStyle(.borderedProminent)
+                            }
+                            .padding(.top, 48)
+                            .padding(.horizontal, 24)
+                        } else if model.novels.isEmpty {
+                            Text(PixAPL10n.text("empty_state_generic", language: lang, fallback: "这里什么也没有喵"))
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .padding(.top, 64)
+                        } else {
+                            ForEach(model.novels, id: \.id) { novel in
+                                NovelCardRowView(
+                                    novel: novel, allowAI: false,
+                                    onTap: { onTapNovel(novel) },
+                                    onTapAuthor: { onTapAuthor(novel) },
+                                    onTapSeries: onTapSeries,
+                                    onToggleBookmark: { isPrivate in onToggleBookmark(novel, isPrivate) }
+                                )
+                                .padding(.horizontal, 14)
+                                .onAppear {
+                                    if novel.id == model.novels.last?.id && model.hasMore && !model.isLoading {
+                                        onLoadMore()
+                                    }
+                                }
+                            }
+                            if model.isLoading && !model.novels.isEmpty { ProgressView().padding(.vertical, 16) }
+                        }
                     }
+                    .padding(.bottom, max(20, model.bottomInset + 12))
                 }
-                if model.isLoading && !model.novels.isEmpty { ProgressView().padding(.vertical, 16) }
+            }
+            .refreshable { await onRefresh() }
+            .onScrollGeometryChange(for: CGFloat.self) { geo in
+                geo.contentOffset.y + geo.contentInsets.top
+            } action: { _, newOffset in
+                onScrollOffsetChanged(newOffset)
+            }
+            .onChange(of: model.scrollToTopToken) { _, _ in
+                withAnimation(.easeOut(duration: 0.25)) {
+                    proxy.scrollTo("feed_novel_top_anchor", anchor: .top)
+                }
             }
         }
-        .padding(.bottom, 16)
     }
 }

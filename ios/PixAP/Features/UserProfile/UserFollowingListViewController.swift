@@ -34,12 +34,14 @@ final class UserFollowingListViewController: UIViewController,
     private var lastSafeAreaInsets: UIEdgeInsets = .zero
     private var lastBoundsWidth: CGFloat = 0
 
+    private let topScrimLayer = CAGradientLayer()
     private let topBar = UIView()
     private let backButton = UIButton(type: .system)
-    private let titleGlass = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let titleLabel = UILabel()
     // 铁律：必须使用单层真液态玻璃 LiquidGlassSegmentedControl，严禁退回平面灰底 UISegmentedControl 或双层玻璃套壳。
     private let restrictControl = LiquidGlassSegmentedControl()
+    private var isRestrictHiddenByScroll = false
+    private var lastScrollOffsetY: CGFloat = 0
 
     private let flowLayout = UICollectionViewFlowLayout()
     private lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: flowLayout)
@@ -119,6 +121,11 @@ final class UserFollowingListViewController: UIViewController,
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let scrimH = max(0, view.safeAreaInsets.top) + 64
+        topScrimLayer.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: scrimH)
+        CATransaction.commit()
         applyLayoutMetrics()
     }
 
@@ -182,6 +189,15 @@ final class UserFollowingListViewController: UIViewController,
 
     private func buildTopBar() {
         let lang = PixAPRuntime.shared.settings.language
+        topScrimLayer.startPoint = CGPoint(x: 0.5, y: 0.0)
+        topScrimLayer.endPoint = CGPoint(x: 0.5, y: 1.0)
+        topScrimLayer.locations = [0.0, 0.70, 0.88, 1.0]
+        view.layer.addSublayer(topScrimLayer)
+        updateTopScrimColors()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
+            self.updateTopScrimColors()
+        }
+
         topBar.backgroundColor = .clear
         topBar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(topBar)
@@ -193,8 +209,7 @@ final class UserFollowingListViewController: UIViewController,
         backButton.addTarget(self, action: #selector(handleBack), for: .touchUpInside)
         topBar.addSubview(backButton)
 
-        titleGlass.cornerConfiguration = .capsule()
-        titleGlass.translatesAutoresizingMaskIntoConstraints = false
+        // 用户决策：我的关注页面顶部标题去掉液态玻璃包裹，保持清爽原生纯文本标题。
         switch mode {
         case .following:
             titleLabel.text = String(
@@ -204,44 +219,39 @@ final class UserFollowingListViewController: UIViewController,
         case .relatedArtists:
             titleLabel.text = PixAPL10n.text("related_artists", language: lang, fallback: "相关画师")
         }
-        titleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
+        titleLabel.font = .systemFont(ofSize: 17, weight: .semibold)
         titleLabel.textColor = .label
+        titleLabel.textAlignment = .center
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleGlass.contentView.addSubview(titleLabel)
-        topBar.addSubview(titleGlass)
+        topBar.addSubview(titleLabel)
 
         let safe = view.safeAreaLayoutGuide
-        let titleCenterX = titleGlass.centerXAnchor.constraint(equalTo: topBar.centerXAnchor)
-        titleCenterX.priority = .defaultLow
+        let titleCenterX = titleLabel.centerXAnchor.constraint(equalTo: topBar.centerXAnchor)
+        titleCenterX.priority = .defaultHigh
 
         NSLayoutConstraint.activate([
-            topBar.topAnchor.constraint(equalTo: safe.topAnchor, constant: 6),
+            topBar.topAnchor.constraint(equalTo: safe.topAnchor, constant: 4),
             topBar.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 12),
             topBar.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12),
             topBar.heightAnchor.constraint(equalToConstant: 44),
 
             backButton.leadingAnchor.constraint(equalTo: topBar.leadingAnchor),
             backButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            backButton.widthAnchor.constraint(equalToConstant: 44),
-            backButton.heightAnchor.constraint(equalToConstant: 44),
+            backButton.widthAnchor.constraint(equalToConstant: 40),
+            backButton.heightAnchor.constraint(equalToConstant: 40),
 
             titleCenterX,
-            titleGlass.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            titleGlass.leadingAnchor.constraint(greaterThanOrEqualTo: backButton.trailingAnchor, constant: 10),
-            titleGlass.trailingAnchor.constraint(lessThanOrEqualTo: topBar.trailingAnchor, constant: -10),
-            titleGlass.heightAnchor.constraint(equalToConstant: 38),
-
-            titleLabel.leadingAnchor.constraint(equalTo: titleGlass.contentView.leadingAnchor, constant: 16),
-            titleLabel.trailingAnchor.constraint(equalTo: titleGlass.contentView.trailingAnchor, constant: -16),
-            titleLabel.centerYAnchor.constraint(equalTo: titleGlass.contentView.centerYAnchor),
+            titleLabel.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            titleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: backButton.trailingAnchor, constant: 12),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: topBar.trailingAnchor, constant: -52),
         ])
 
         if showsRestrictControl {
             restrictControl.configure(
                 titles: [
                     PixAPL10n.text("public", language: lang, fallback: "公开"),
-                    PixAPL10n.text("private", language: lang, fallback: "私密"),
+                    PixAPL10n.text("filter_private", language: lang, fallback: "私密"),
                 ],
                 selectedIndex: 0
             )
@@ -256,6 +266,51 @@ final class UserFollowingListViewController: UIViewController,
                 restrictControl.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
                 restrictControl.heightAnchor.constraint(equalToConstant: 36),
             ])
+        }
+    }
+
+    private func updateTopScrimColors() {
+        let isDark = traitCollection.userInterfaceStyle == .dark
+        let base: UIColor = isDark ? .black : .pixapGroupedBackground
+        let resolved = base.resolvedColor(with: traitCollection)
+        topScrimLayer.colors = [
+            resolved.withAlphaComponent(1.0).cgColor,
+            resolved.withAlphaComponent(isDark ? 0.92 : 0.94).cgColor,
+            resolved.withAlphaComponent(isDark ? 0.48 : 0.52).cgColor,
+            resolved.withAlphaComponent(0.0).cgColor,
+        ]
+    }
+
+    // 用户决策：我的关注页面公开/私密筛选条在 iPhone 下滑内容隐藏、上滑/回顶即现，iPad 常显。
+    private func updateRestrictBarForScroll(_ scrollView: UIScrollView) {
+        guard showsRestrictControl, scrollView === collectionView else { return }
+        if isPad {
+            setRestrictBarHidden(false, animated: false)
+            return
+        }
+        let offsetPastTop = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+        let delta = offsetPastTop - lastScrollOffsetY
+        lastScrollOffsetY = offsetPastTop
+        if offsetPastTop <= 20 {
+            setRestrictBarHidden(false, animated: true)
+        } else if delta > 6 {
+            setRestrictBarHidden(true, animated: true)
+        } else if delta < -4 {
+            setRestrictBarHidden(false, animated: true)
+        }
+    }
+
+    private func setRestrictBarHidden(_ hidden: Bool, animated: Bool) {
+        guard isRestrictHiddenByScroll != hidden else { return }
+        isRestrictHiddenByScroll = hidden
+        let apply = {
+            self.restrictControl.alpha = hidden ? 0 : 1
+            self.restrictControl.transform = hidden ? CGAffineTransform(translationX: 0, y: -16) : .identity
+        }
+        if animated && !UIAccessibility.isReduceMotionEnabled {
+            UIView.animate(springDuration: 0.24, bounce: 0.04, animations: apply)
+        } else {
+            apply()
         }
     }
 
@@ -450,6 +505,7 @@ final class UserFollowingListViewController: UIViewController,
     #endif
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        updateRestrictBarForScroll(scrollView)
         let scrolled = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
         guard scrolled > 0 else { return }
         let remaining = scrollView.contentSize.height - (scrolled + scrollView.bounds.height)

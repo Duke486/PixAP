@@ -12,7 +12,7 @@ import UIKit
 /// - Trailing borderless 「全部关注」 button opening the full Following list.
 // 用户决策：动态页顶部画师头像条不加绿点，按当前分栏新作最新排序（区分插画与小说，支持单画师刷屏缓存补齐），iPhone 最多 15 位、iPad 最多 25 位，末尾无边框「全部关注」按钮。
 final class FeedArtistAvatarStripView: UIView, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
-    static let preferredHeight: CGFloat = 86
+    static let preferredHeight: CGFloat = 84
 
     private enum StripItem: Equatable {
         case allFeed
@@ -35,9 +35,9 @@ final class FeedArtistAvatarStripView: UIView, UICollectionViewDataSource, UICol
     override init(frame: CGRect) {
         let fl = UICollectionViewFlowLayout()
         fl.scrollDirection = .horizontal
-        fl.minimumLineSpacing = 8
-        fl.minimumInteritemSpacing = 8
-        fl.sectionInset = UIEdgeInsets(top: 4, left: 14, bottom: 4, right: 14)
+        fl.minimumLineSpacing = 4
+        fl.minimumInteritemSpacing = 4
+        fl.sectionInset = UIEdgeInsets(top: 2, left: 12, bottom: 2, right: 12)
         self.layout = fl
         self.collectionView = UICollectionView(frame: .zero, collectionViewLayout: fl)
         super.init(frame: frame)
@@ -127,8 +127,8 @@ final class FeedArtistAvatarStripView: UIView, UICollectionViewDataSource, UICol
         sizeForItemAt indexPath: IndexPath
     ) -> CGSize {
         switch items[indexPath.item] {
-        case .allFeed, .artist: return CGSize(width: 64, height: 78)
-        case .allFollowing: return CGSize(width: 72, height: 78)
+        case .allFeed, .artist: return CGSize(width: 62, height: 80)
+        case .allFollowing: return CGSize(width: 66, height: 80)
         }
     }
 
@@ -188,14 +188,14 @@ private final class AvatarStripCell: UICollectionViewCell {
     override init(frame: CGRect) {
         super.init(frame: frame)
         ringView.translatesAutoresizingMaskIntoConstraints = false
-        ringView.layer.cornerRadius = 26
+        ringView.layer.cornerRadius = 29
         ringView.clipsToBounds = true
         contentView.addSubview(ringView)
 
         avatarView.translatesAutoresizingMaskIntoConstraints = false
         avatarView.contentMode = .scaleAspectFill
         avatarView.clipsToBounds = true
-        avatarView.layer.cornerRadius = 23
+        avatarView.layer.cornerRadius = 26
         avatarView.backgroundColor = UIColor.secondarySystemFill
         ringView.addSubview(avatarView)
 
@@ -214,18 +214,18 @@ private final class AvatarStripCell: UICollectionViewCell {
         NSLayoutConstraint.activate([
             ringView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 2),
             ringView.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
-            ringView.widthAnchor.constraint(equalToConstant: 52),
-            ringView.heightAnchor.constraint(equalToConstant: 52),
+            ringView.widthAnchor.constraint(equalToConstant: 58),
+            ringView.heightAnchor.constraint(equalToConstant: 58),
 
             avatarView.centerXAnchor.constraint(equalTo: ringView.centerXAnchor),
             avatarView.centerYAnchor.constraint(equalTo: ringView.centerYAnchor),
-            avatarView.widthAnchor.constraint(equalToConstant: 46),
-            avatarView.heightAnchor.constraint(equalToConstant: 46),
+            avatarView.widthAnchor.constraint(equalToConstant: 52),
+            avatarView.heightAnchor.constraint(equalToConstant: 52),
 
             symbolView.centerXAnchor.constraint(equalTo: ringView.centerXAnchor),
             symbolView.centerYAnchor.constraint(equalTo: ringView.centerYAnchor),
 
-            nameLabel.topAnchor.constraint(equalTo: ringView.bottomAnchor, constant: 4),
+            nameLabel.topAnchor.constraint(equalTo: ringView.bottomAnchor, constant: 3),
             nameLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 1),
             nameLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -1),
         ])
