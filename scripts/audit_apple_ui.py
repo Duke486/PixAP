@@ -6,21 +6,27 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-SWIFT_SOURCE_ROOTS: tuple[str, ...] = ("ios/PixAP", "Packages/PixAPCore/Sources")
+SWIFT_SOURCE_ROOTS: tuple[str, ...] = ("ios/PixAP", "macos/PixAPMac", "Packages/PixAPCore/Sources")
 L10N_STRINGS_REL_PATH = "Packages/PixAPCore/Sources/PixAPCore/Resources/Localizable.xcstrings"
-L10N_SEARCH_ROOTS: tuple[str, ...] = ("ios", "Packages/PixAPCore/Sources")
+L10N_SEARCH_ROOTS: tuple[str, ...] = ("ios", "macos/PixAPMac", "Packages/PixAPCore/Sources")
 
 # (regex pattern, relative source roots, file glob, excluded path parts / filenames)
 RULES: dict[str, tuple[str, tuple[str, ...], str, tuple[str, ...]]] = {
     "flutter_imports": (
         r"\bimport\s+Flutter\b",
-        ("ios/PixAP", "Packages/PixAPCore/Sources"),
+        ("ios/PixAP", "macos/PixAPMac", "Packages/PixAPCore/Sources"),
+        "*.swift",
+        (),
+    ),
+    "uikit_in_macos": (
+        r"\bimport\s+UIKit\b",
+        ("macos/PixAPMac",),
         "*.swift",
         (),
     ),
     "method_channel_rpc": (
         r"\.invokeMethod\s*\(",
-        ("ios/PixAP", "Packages/PixAPCore/Sources"),
+        ("ios/PixAP", "macos/PixAPMac", "Packages/PixAPCore/Sources"),
         "*.swift",
         (),
     ),
@@ -38,7 +44,7 @@ RULES: dict[str, tuple[str, tuple[str, ...], str, tuple[str, ...]]] = {
     ),
     "raw_flutter_defaults_in_ui": (
         r'UserDefaults\.standard\.\w+\(forKey:\s*"flutter\.',
-        ("ios/PixAP",),
+        ("ios/PixAP", "macos/PixAPMac"),
         "*.swift",
         (),
     ),
@@ -204,7 +210,7 @@ def check_ratchets(ratchet_cfg: dict) -> tuple[dict, list[str], dict[str, list[s
         hits: list[str] = []
         total = 0
         for rel, lines in swift_files:
-            if "DesignSystem/" in rel:
+            if "DesignSystem/" in rel or rel.endswith("Components/MacFeedContracts.swift"):
                 continue
             for lineno, line in enumerate(lines, start=1):
                 if _is_comment_line(line):

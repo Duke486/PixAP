@@ -294,7 +294,7 @@ struct MacArtworkInspectorView: View {
     // MARK: - Tag Chips Wrap Grid
 
     private var tagsSection: some View {
-        MacInspectorTagFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
+        MacFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
             ForEach(Array(illust.tags.enumerated()), id: \.offset) { _, tag in
                 Button {
                     appState.searchQuery = tag.name
@@ -542,46 +542,5 @@ struct MacArtworkInspectorView: View {
 
     private func formatCompactCount(_ value: Int) -> String {
         value >= 10_000 ? String(format: "%.1f万", Double(value) / 10_000.0) : "\(value)"
-    }
-}
-
-// MARK: - Tag Chips Flow Layout (Zero GeometryReader)
-
-private struct MacInspectorTagFlowLayout: Layout {
-    let horizontalSpacing: CGFloat
-    let verticalSpacing: CGFloat
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let maxWidth = max(120, proposal.width ?? 308)
-        var x: CGFloat = 0
-        var y: CGFloat = 0
-        var rowHeight: CGFloat = 0
-
-        for subview in subviews {
-            let size = subview.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
-            if x > 0 && x + size.width > maxWidth {
-                x = 0; y += rowHeight + verticalSpacing; rowHeight = 0
-            }
-            rowHeight = max(rowHeight, size.height)
-            x += size.width + horizontalSpacing
-        }
-        return CGSize(width: maxWidth, height: y + rowHeight)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let maxWidth = max(120, bounds.width)
-        var x = bounds.minX
-        var y = bounds.minY
-        var rowHeight: CGFloat = 0
-
-        for subview in subviews {
-            let size = subview.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
-            if x > bounds.minX && (x - bounds.minX) + size.width > maxWidth {
-                x = bounds.minX; y += rowHeight + verticalSpacing; rowHeight = 0
-            }
-            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-            rowHeight = max(rowHeight, size.height)
-            x += size.width + horizontalSpacing
-        }
     }
 }

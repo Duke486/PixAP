@@ -326,14 +326,14 @@ jobs:
           fi
           xcodebuild -version
 
-      - name: Build Mac Catalyst Release app
+      - name: Build Native macOS Release app
         run: |
           set -euo pipefail
           xcodebuild \
             -project ios/PixAP.xcodeproj \
             -scheme PixAPMac \
             -configuration Release \
-            -destination 'generic/platform=macOS,variant=Mac Catalyst' \
+            -destination 'generic/platform=macOS' \
             -derivedDataPath "$RUNNER_TEMP/DerivedDataMac" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
@@ -349,7 +349,7 @@ jobs:
           EXPECTED_VERSION: ${{ needs.audit-and-test.outputs.expected_version }}
         run: |
           set -euo pipefail
-          APP_PATH="$RUNNER_TEMP/DerivedDataMac/Build/Products/Release-maccatalyst/PixAP.app"
+          APP_PATH="$RUNNER_TEMP/DerivedDataMac/Build/Products/Release/PixAP.app"
           if [[ ! -d "$APP_PATH" ]]; then
             echo "Built Mac app not found at $APP_PATH" >&2
             exit 1
@@ -412,7 +412,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
           {
-            echo "### PixAP macOS (Beta) Build Summary"
+            echo "### PixAP macOS Build Summary"
             echo ""
             echo "| Field | Value |"
             echo "| --- | --- |"
@@ -559,15 +559,7 @@ jobs:
               --generate-notes
           fi
 
-          if [[ "$MAC_RESULT" == "success" ]]; then
-            # Append macOS limited-support notice to GitHub Release body (filtered out automatically by iOS/iPadOS in-app updater and SideStore source generator).
-            CURRENT_BODY=$(gh release view "$TARGET_TAG" --repo "$GITHUB_REPOSITORY" --json body -q .body)
-            if ! printf '%s' "$CURRENT_BODY" | grep -q 'macOS（有限支持）'; then
-              NOTES_FILE="$RUNNER_TEMP/release-body-with-mac.md"
-              printf '%s\n\n### macOS（有限支持）\n- `PixAP-macOS.dmg` 目前为测试阶段（有限支持），后续会持续完善桌面端体验，当前可能存在部分操作不完美的情况。\n- 首次打开未公证的本地/开源构建时，如系统拦截可在「系统设置 → 隐私与安全性」中选择仍要打开。\n\n### macOS (Limited Support)\n- `PixAP-macOS.dmg` is currently in beta with limited support and will be improved in future updates; some interactions may not be perfect yet.\n' "$CURRENT_BODY" > "$NOTES_FILE"
-              gh release edit "$TARGET_TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$NOTES_FILE"
-            fi
-          fi
+          # 用户决策：原生 macOS 3.0 完成后移除旧 Mac Catalyst「有限支持 / Beta」声明。
 
           {
             echo "### Draft Release Attached"

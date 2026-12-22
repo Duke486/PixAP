@@ -227,9 +227,9 @@ xcodebuild -project ios/PixAP.xcodeproj -scheme PixAP \
   -destination 'generic/platform=iOS' -configuration Release \
   CODE_SIGNING_ALLOWED=NO build
 
-# 3. Mac 빌드 (Mac Catalyst)
+# 3. 네이티브 macOS 빌드 (macOS 26.0+)
 xcodebuild -project ios/PixAP.xcodeproj -scheme PixAPMac \
-  -destination 'platform=macOS,variant=Mac Catalyst' -configuration Release \
+  -destination 'platform=macOS' -configuration Release \
   CODE_SIGNING_ALLOWED=NO build
 ```
 

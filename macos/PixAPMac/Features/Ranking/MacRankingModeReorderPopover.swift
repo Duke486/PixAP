@@ -114,7 +114,7 @@ struct MacRankingModeReorderPopover: View {
             headerBar
 
             ScrollView(.vertical, showsIndicators: false) {
-                MacRankingChipFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+                MacFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
                     ForEach(entries) { entry in
                         let title = category.cleanModeTitle(for: entry.key, language: lang, isDemoMode: isDemoMode)
                         modeChip(entry: entry, title: title)
@@ -286,56 +286,5 @@ private struct MacRankingChipDropDelegate: DropDelegate {
         draggedKey = nil
         onReordered()
         return true
-    }
-}
-
-// MARK: - Compact Wrapping Flow Layout
-
-private struct MacRankingChipFlowLayout: Layout {
-    var horizontalSpacing: CGFloat = 8
-    var verticalSpacing: CGFloat = 8
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let maxWidth = proposal.width ?? .infinity
-        var currentX: CGFloat = 0
-        var currentY: CGFloat = 0
-        var lineHeight: CGFloat = 0
-        var maxUsedWidth: CGFloat = 0
-
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if currentX > 0, currentX + size.width > maxWidth {
-                currentX = 0
-                currentY += lineHeight + verticalSpacing
-                lineHeight = 0
-            }
-            maxUsedWidth = max(maxUsedWidth, currentX + size.width)
-            currentX += size.width + horizontalSpacing
-            lineHeight = max(lineHeight, size.height)
-        }
-        let resolvedWidth = maxWidth.isFinite ? maxWidth : maxUsedWidth
-        return CGSize(width: resolvedWidth, height: currentY + lineHeight)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var currentX = bounds.minX
-        var currentY = bounds.minY
-        var lineHeight: CGFloat = 0
-
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if currentX > bounds.minX, currentX + size.width > bounds.maxX {
-                currentX = bounds.minX
-                currentY += lineHeight + verticalSpacing
-                lineHeight = 0
-            }
-            subview.place(
-                at: CGPoint(x: currentX, y: currentY),
-                anchor: .topLeading,
-                proposal: ProposedViewSize(size)
-            )
-            currentX += size.width + horizontalSpacing
-            lineHeight = max(lineHeight, size.height)
-        }
     }
 }
