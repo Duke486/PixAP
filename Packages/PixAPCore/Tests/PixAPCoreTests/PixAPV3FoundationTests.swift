@@ -726,6 +726,44 @@ final class PixAPV3FoundationTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: keyURL), corruptedBytes, "Corrupted master key must never be overwritten")
     }
 
+    func testMacSandboxVaultDistinguishesReadFailureFromNotFound() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pixap_vault_tristate_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let vault = MacCatalystSandboxVault(rootDirectoryURL: dir, bundleSalt: "test.salt")
+        // Missing entry -> strictly `.notFound`.
+        XCTAssertEqual(
+            PixAPKeychainSupport.readDataOutcome(
+                service: "svc",
+                account: "missing",
+                fallbackVault: vault,
+                useSandboxVaultDirectly: true
+            ),
+            .notFound
+        )
+
+        // Write valid payload, then tamper with the ciphertext file -> MUST return `.failure`, NEVER `.notFound`.
+        XCTAssertTrue(vault.writeData(Data("token-payload".utf8), service: "svc", account: "acc"))
+        let files = try FileManager.default.subpathsOfDirectory(atPath: dir.path).filter { $0.hasSuffix(".bin") }
+        XCTAssertEqual(files.count, 1)
+        let entryURL = dir.appendingPathComponent(files[0])
+        try Data("tampered-ciphertext-bytes".utf8).write(to: entryURL)
+
+        let outcome = PixAPKeychainSupport.readDataOutcome(
+            service: "svc",
+            account: "acc",
+            fallbackVault: vault,
+            useSandboxVaultDirectly: true
+        )
+        if case .failure = outcome {
+            // Expected: prevents AccountStore from treating corruption/I/O errors as empty tokens.
+        } else {
+            XCTFail("Expected .failure on tampered vault entry, got \(outcome)")
+        }
+    }
+
     func testNovelHistoryStoreClearEpochBlocksStaleInsert() throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("pixap_novel_hist_\(UUID().uuidString)", isDirectory: true)

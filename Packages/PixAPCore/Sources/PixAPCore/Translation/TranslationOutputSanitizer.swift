@@ -37,12 +37,35 @@ extension OpenAICompatibleClient {
                 }
             }
 
-            for headerPrefix in ["Target:", "Context:"] {
-                if s.hasPrefix(headerPrefix), !origTrimmed.hasPrefix(headerPrefix),
-                   let nl = s.firstIndex(of: "\n") {
-                    let rest = String(s[s.index(after: nl)...]).trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !rest.isEmpty { s = rest }
-                    break
+            if let nl = s.firstIndex(of: "\n") {
+                let firstLine = String(s[..<nl]).trimmingCharacters(in: .whitespaces)
+                let rest = String(s[s.index(after: nl)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !rest.isEmpty {
+                    let restUpper = rest.uppercased()
+                    let followedByProtocolMarker =
+                        restUpper.hasPrefix("[SINGLE]") ||
+                        restUpper.hasPrefix("[BATCH]") ||
+                        restUpper.hasPrefix("⟦SINGLE⟧") ||
+                        restUpper.hasPrefix("⟦BATCH⟧") ||
+                        restUpper.hasPrefix("[CONTEXT]")
+
+                    if firstLine.hasPrefix("[Context]"), !origTrimmed.hasPrefix("[Context]") {
+                        s = rest
+                    } else if firstLine.hasPrefix("Target:"), !origTrimmed.hasPrefix("Target:") {
+                        let targetValue = firstLine.dropFirst("Target:".count)
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                            .lowercased()
+                        let knownTargetLanguages: Set<String> = [
+                            "natural english", "english", "en", "en-us",
+                            "simplified chinese (简体中文)", "simplified chinese", "chinese", "zh-cn", "zh-hans", "简体中文", "中文",
+                            "traditional chinese (繁體中文)", "traditional chinese", "zh-tw", "zh-hant", "繁體中文",
+                            "japanese", "ja", "ja-jp", "日本語",
+                            "korean (한국어)", "korean", "ko", "ko-kr", "한국어",
+                        ]
+                        if knownTargetLanguages.contains(targetValue) || followedByProtocolMarker {
+                            s = rest
+                        }
+                    }
                 }
             }
 

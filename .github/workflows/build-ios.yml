@@ -305,7 +305,7 @@ jobs:
           retention-days: 30
 
   build-mac:
-    name: Build macOS DMG (Beta)
+    name: Build macOS DMG
     needs: audit-and-test
     if: needs.audit-and-test.outputs.build_mac == 'true'
     runs-on: xcode-27

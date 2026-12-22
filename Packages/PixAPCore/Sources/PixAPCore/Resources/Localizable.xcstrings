@@ -27115,13 +27115,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "非公开"
+            "value": "私密"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "非公開"
+            "value": "私密"
           }
         }
       }
@@ -27359,7 +27359,7 @@
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "預設非公開收藏"
+            "value": "預設私密收藏"
           }
         }
       }

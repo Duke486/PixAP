@@ -376,5 +376,28 @@ final class TranslationCoreTests: XCTestCase {
             ),
             "[1] 第一章"
         )
+        // Strip echoed `[Context]` and known-language `Target:` headers.
+        XCTAssertEqual(
+            OpenAICompatibleClient.sanitizeTranslatedOutput(
+                "Target: Simplified Chinese (简体中文)\n[Context] Title: Demo | Tags: original\n[SINGLE]\n真正的译文",
+                original: "本当の翻訳"
+            ),
+            "真正的译文"
+        )
+        // Never strip legitimate translated lines that happen to start with `Target:` or `Context:`.
+        XCTAssertEqual(
+            OpenAICompatibleClient.sanitizeTranslatedOutput(
+                "Target: Tokyo\nDeparture: Tomorrow morning",
+                original: "目标：东京\n出发时间：明早"
+            ),
+            "Target: Tokyo\nDeparture: Tomorrow morning"
+        )
+        XCTAssertEqual(
+            OpenAICompatibleClient.sanitizeTranslatedOutput(
+                "Context: School club\nMain plot begins here.",
+                original: "背景：社团活动\n主线从这里开始。"
+            ),
+            "Context: School club\nMain plot begins here."
+        )
     }
 }

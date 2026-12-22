@@ -54,22 +54,54 @@ public final class MacCatalystSandboxVault: @unchecked Sendable {
         #endif
     }
 
-    public func readData(service: String, account: String) -> Data? {
-        guard !service.isEmpty, !account.isEmpty else { return nil }
+    public func readDataOutcome(service: String, account: String) -> PixAPKeychainReadResult {
+        guard !service.isEmpty, !account.isEmpty else { return .notFound }
         return lock.withLock {
             let fileURL = entryFileURL(service: service, account: account)
-            guard let sealed = try? Data(contentsOf: fileURL),
-                  let masterKey = loadMasterKeyLocked(createIfMissing: false) else {
-                return nil
+            guard FileManager.default.fileExists(atPath: fileURL.path) else {
+                return .notFound
+            }
+            let sealed: Data
+            do {
+                sealed = try Data(contentsOf: fileURL)
+            } catch {
+                let nsError = error as NSError
+                if (nsError.domain == NSCocoaErrorDomain && nsError.code == CocoaError.fileReadNoSuchFile.rawValue)
+                    || (nsError.domain == NSPOSIXErrorDomain && nsError.code == Int(ENOENT)) {
+                    return .notFound
+                }
+                #if canImport(Security)
+                return .failure(Int32(errSecIO))
+                #else
+                return .failure(-36)
+                #endif
+            }
+            guard let masterKey = loadMasterKeyLocked(createIfMissing: false) else {
+                #if canImport(Security)
+                return .failure(Int32(errSecDecode))
+                #else
+                return .failure(-26275)
+                #endif
             }
             let itemKey = deriveItemKey(masterKey: masterKey, service: service, account: account)
             let aad = authenticatedData(service: service, account: account)
             guard let box = try? AES.GCM.SealedBox(combined: sealed),
                   let plaintext = try? AES.GCM.open(box, using: itemKey, authenticating: aad) else {
-                return nil
+                #if canImport(Security)
+                return .failure(Int32(errSecAuthFailed))
+                #else
+                return .failure(-25293)
+                #endif
             }
+            return .data(plaintext)
+        }
+    }
+
+    public func readData(service: String, account: String) -> Data? {
+        if case .data(let plaintext) = readDataOutcome(service: service, account: account) {
             return plaintext
         }
+        return nil
     }
 
     @discardableResult
@@ -289,8 +321,13 @@ public enum PixAPKeychainSupport {
         #if os(macOS) && !targetEnvironment(macCatalyst)
         let directOverride = useSandboxVaultDirectly
         if directOverride ?? prefersSandboxVaultOnNativeMacOS {
-            if let data = fallbackVault.readData(service: service, account: account) {
+            switch fallbackVault.readDataOutcome(service: service, account: account) {
+            case .data(let data):
                 return .data(data)
+            case .failure(let code):
+                return .failure(code)
+            case .notFound:
+                break
             }
             // One-time lossless migration from legacy Login Keychain -> SandboxVault for upgrading
             // users (skipped when unit tests explicitly inject `useSandboxVaultDirectly: true`).
@@ -323,6 +360,8 @@ public enum PixAPKeychainSupport {
                         return .data(legacyData)
                     } else if status == errSecItemNotFound {
                         UserDefaults.standard.set(true, forKey: markerKey)
+                    } else {
+                        return .failure(Int32(status))
                     }
                 }
             }
@@ -349,19 +388,20 @@ public enum PixAPKeychainSupport {
         #if targetEnvironment(macCatalyst) || os(macOS)
         if status == errSecItemNotFound {
             // Migrate any previous ad-hoc fallback entry back into Keychain if entitlements are now present.
-            if let fallbackData = fallbackVault.readData(service: service, account: account) {
+            switch fallbackVault.readDataOutcome(service: service, account: account) {
+            case .data(let fallbackData):
                 if writeKeychainDirect(fallbackData, service: service, account: account) == errSecSuccess {
                     fallbackVault.deleteData(service: service, account: account)
                 }
                 return .data(fallbackData)
+            case .failure(let code):
+                return .failure(code)
+            case .notFound:
+                return .notFound
             }
-            return .notFound
         }
         if MacCatalystSandboxVault.shouldUseFallback(forKeychainStatus: Int32(status)) {
-            if let fallbackData = fallbackVault.readData(service: service, account: account) {
-                return .data(fallbackData)
-            }
-            return .notFound
+            return fallbackVault.readDataOutcome(service: service, account: account)
         }
         #endif
         if status == errSecItemNotFound {
