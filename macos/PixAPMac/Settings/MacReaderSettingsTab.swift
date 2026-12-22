@@ -16,6 +16,7 @@ struct MacReaderSettingsTab: View {
 
     private func bump() {
         localRevision &+= 1
+        appState.settingsRevision &+= 1
     }
 
     private struct ReaderThemeChoice: Identifiable {
@@ -227,13 +228,17 @@ struct MacReaderSettingsTab: View {
         Section(t("novel_desktop_layout_section", "桌面排版")) {
             Picker(
                 t("novel_desktop_default_layout", "默认桌面布局"),
-                selection: Binding<Bool>(
-                    get: { settings.novelBilingualMode },
-                    set: { settings.novelBilingualMode = $0; bump() }
+                selection: Binding<MacNovelDesktopLayout>(
+                    get: { MacNovelDesktopLayout.load(settings: settings) },
+                    set: {
+                        MacNovelDesktopLayout.save($0, settings: settings)
+                        bump()
+                    }
                 )
             ) {
-                Text(t("novel_layout_centered_single", "居中单栏阅读")).tag(false)
-                Text(t("novel_layout_side_by_side_bilingual", "左右双语对照")).tag(true)
+                ForEach(MacNovelDesktopLayout.allCases) { mode in
+                    Text(mode.title(language: language)).tag(mode)
+                }
             }
         }
     }

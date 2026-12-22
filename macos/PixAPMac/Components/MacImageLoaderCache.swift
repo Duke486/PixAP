@@ -253,6 +253,7 @@ struct MacAsyncImageView: View {
     let urlString: String
     let maxPixelSize: Int
     let contentMode: SwiftUI.ContentMode
+    let onImageLoaded: ((CGSize) -> Void)?
 
     @State private var loadedImage: NSImage?
     @State private var loadedKey: String = ""
@@ -261,11 +262,13 @@ struct MacAsyncImageView: View {
     init(
         urlString: String,
         maxPixelSize: Int = 720,
-        contentMode: SwiftUI.ContentMode = .fill
+        contentMode: SwiftUI.ContentMode = .fill,
+        onImageLoaded: ((CGSize) -> Void)? = nil
     ) {
         self.urlString = urlString
         self.maxPixelSize = maxPixelSize
         self.contentMode = contentMode
+        self.onImageLoaded = onImageLoaded
 
         let isDemo = PixAPRuntime.shared.settings.isDemoMode
         let cached = MacImageLoaderCache.shared.cachedImage(
@@ -320,6 +323,7 @@ struct MacAsyncImageView: View {
                 loadedImage = cached
                 loadedKey = key
                 isVisible = true
+                onImageLoaded?(cached.size)
                 return
             }
 
@@ -338,6 +342,7 @@ struct MacAsyncImageView: View {
             if let fetched {
                 loadedImage = fetched
                 loadedKey = key
+                onImageLoaded?(fetched.size)
                 withAnimation(.easeOut(duration: 0.18)) {
                     isVisible = true
                 }

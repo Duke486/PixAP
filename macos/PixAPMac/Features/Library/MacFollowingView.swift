@@ -106,6 +106,13 @@ struct MacFollowingView: View {
             fetchTask = nil
         }
         .onChange(of: appState.refreshRevision) { _, _ in fetchFollowing(reset: true) }
+        .onChange(of: appState.sectionResetRevision) { _, _ in
+            guard appState.selectedSection == .following, !isViewingOtherUser else { return }
+            if restrict != .publicOnly {
+                restrict = .publicOnly
+                fetchFollowing(reset: true)
+            }
+        }
         .onChange(of: appState.activeAccount?.userId) { _, _ in resetAndReload() }
         .onChange(of: appState.isDemoMode) { _, _ in resetAndReload() }
         .onReceive(NotificationCenter.default.publisher(for: .pixapMuteDidChange)) { _ in

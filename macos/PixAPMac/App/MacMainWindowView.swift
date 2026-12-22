@@ -6,6 +6,7 @@ import SwiftUI
 /// concise sidebar navigation, account popover, downloads popover, and OLED `#000000` dark canvas.
 struct MacMainWindowView: View {
     @EnvironmentObject private var appState: MacAppState
+    @ObservedObject private var updateManager = MacUpdateManager.shared
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openWindow) private var openWindow
 
@@ -16,6 +17,8 @@ struct MacMainWindowView: View {
     @State private var showManualOAuthSheet = false
     @State private var isHoveringAccountCard = false
     @State private var isHoveringSettingsButton = false
+    @State private var hoveredSidebarSection: MacSidebarSection?
+    @State private var mountedSections: Set<MacSidebarSection> = [.home]
     @State private var tokenInput = ""
     @State private var downloadJobs: [DownloadJobSnapshot] = []
     @State private var toolbarShareTrigger = 0
@@ -71,6 +74,26 @@ struct MacMainWindowView: View {
             }
             .environmentObject(appState)
         }
+        .sheet(item: $updateManager.detailSheetInfo) { info in
+            MacUpdateDetailsSheet(
+                info: info,
+                language: lang,
+                currentVersion: updateManager.currentVersion,
+                onIgnore: {
+                    updateManager.ignoreVersion(info.version)
+                }
+            )
+        }
+        .onAppear {
+            mountedSections.insert(appState.selectedSection)
+            updateManager.scheduleLaunchCheckIfNeeded()
+        }
+        .onChange(of: appState.selectedSection) { _, next in
+            mountedSections.insert(next)
+        }
+        .onChange(of: appState.sessionIdentity) { _, _ in
+            mountedSections = [appState.selectedSection]
+        }
         .onChange(of: appState.tokenLoginRequestRevision) { _, _ in
             tokenInput = ""
             showTokenLoginSheet = true
@@ -97,60 +120,145 @@ struct MacMainWindowView: View {
 
     private var sidebarView: some View {
         VStack(spacing: 0) {
-            List(selection: $appState.selectedSection) {
-                ForEach(MacSidebarGroup.allCases) { group in
-                    Section(group.title(language: lang)) {
-                        ForEach(MacSidebarSection.sections(in: group)) { section in
-                            Label(section.title(language: lang), systemImage: section.systemImage)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                                .simultaneousGesture(
-                                    TapGesture().onEnded {
-                                        if appState.selectedSection == section && !appState.navigationPath.isEmpty {
-                                            appState.navigationPath = NavigationPath()
-                                        }
-                                    }
-                                )
-                                .tag(section)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(MacSidebarGroup.allCases) { group in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(group.title(language: lang))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 10)
+                                .padding(.bottom, 3)
+
+                            ForEach(MacSidebarSection.sections(in: group)) { section in
+                                sidebarNavRow(section)
+                            }
                         }
                     }
                 }
+                .padding(.horizontal, 10)
+                .padding(.top, 10)
+                .padding(.bottom, 12)
             }
-            .listStyle(.sidebar)
+
+            if let updateInfo = updateManager.visibleBannerInfo {
+                sidebarUpdateBannerCard(updateInfo)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 8)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
+            sidebarSettingsRow
+                .padding(.horizontal, 10)
+                .padding(.bottom, 8)
 
             Divider().opacity(0.35)
 
-            HStack(spacing: 8) {
-                sidebarAccountCard
-                sidebarSettingsButton
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            sidebarAccountCard
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
         }
     }
 
-    private var sidebarSettingsButton: some View {
-        SettingsLink {
-            Image(systemName: "gearshape")
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(isHoveringSettingsButton ? Color.primary : Color.secondary)
-                .frame(width: 38, height: 46)
+    private func sidebarNavRow(_ section: MacSidebarSection) -> some View {
+        let isSelected = appState.selectedSection == section
+        let isHovered = hoveredSidebarSection == section
+        return Button {
+            appState.selectOrResetSection(section)
+        } label: {
+            Label(section.title(language: lang), systemImage: section.systemImage)
+                .font(.system(size: 13.5, weight: isSelected ? .semibold : .regular))
+                .foregroundStyle(isSelected ? Color.white : Color.primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6.5)
                 .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(
+                            isSelected
+                                ? Color.accentColor
+                                : (isHovered ? Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06) : Color.clear)
+                        )
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            if hovering {
+                hoveredSidebarSection = section
+            } else if hoveredSidebarSection == section {
+                hoveredSidebarSection = nil
+            }
+        }
+    }
+
+    private func sidebarUpdateBannerCard(_ info: ReleaseUpdateInfo) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 6) {
+                Image(systemName: "arrow.down.circle.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(appState.l10n("update_available_title", fallback: "发现新版本"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text(info.tagName)
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(Color.accentColor)
+                }
+                Spacer(minLength: 2)
+                Button {
+                    withAnimation(.easeOut(duration: 0.18)) {
+                        updateManager.dismissBannerForSession()
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .padding(4)
+                }
+                .buttonStyle(.plain)
+            }
+
+            Button {
+                updateManager.detailSheetInfo = info
+            } label: {
+                Text(appState.l10n("view_update_details", fallback: "查看更新"))
+                    .font(.caption.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 4)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+        }
+        .padding(10)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.accentColor.opacity(colorScheme == .dark ? 0.14 : 0.09))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color.accentColor.opacity(0.24), lineWidth: 0.75)
+        )
+    }
+
+    private var sidebarSettingsRow: some View {
+        SettingsLink {
+            Label(appState.l10n("setting", fallback: "设置"), systemImage: "gearshape")
+                .font(.system(size: 13.5, weight: .regular))
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6.5)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(
                             isHoveringSettingsButton
-                                ? Color.primary.opacity(colorScheme == .dark ? 0.13 : 0.08)
-                                : Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.035)
+                                ? Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06)
+                                : Color.clear
                         )
                 )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(
-                            Color.primary.opacity(isHoveringSettingsButton ? 0.16 : 0.08),
-                            lineWidth: 0.75
-                        )
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { isHoveringSettingsButton = $0 }
@@ -181,24 +289,17 @@ struct MacMainWindowView: View {
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 7)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
             .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(
                         isHoveringAccountCard || showAccountPopover
-                            ? Color.primary.opacity(colorScheme == .dark ? 0.13 : 0.08)
-                            : Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.035)
+                            ? Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06)
+                            : Color.clear
                     )
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(
-                        Color.primary.opacity(isHoveringAccountCard || showAccountPopover ? 0.16 : 0.08),
-                        lineWidth: 0.75
-                    )
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { isHoveringAccountCard = $0 }
@@ -491,28 +592,54 @@ struct MacMainWindowView: View {
 
     @ViewBuilder
     private var activeSectionRootView: some View {
-        switch appState.selectedSection {
-        case .home:
-            MacHomeView()
-        case .ranking:
-            MacRankingView()
-        case .feed:
-            MacFeedView()
-        case .search:
-            MacSearchView()
-        case .bookmarks:
-            MacBookmarksView()
-        case .following:
-            MacFollowingView()
-        case .history:
-            MacHistoryView()
-        case .downloads:
-            MacDownloadsView()
-        case .stats:
-            MacStatsDashboardView()
-        case .reverseSearch:
-            MacReverseImageSearchView()
+        ZStack {
+            if mountedSections.contains(.home) {
+                MacHomeView()
+                    .opacity(appState.selectedSection == .home ? 1 : 0)
+                    .allowsHitTesting(appState.selectedSection == .home)
+                    .zIndex(appState.selectedSection == .home ? 1 : 0)
+            }
+            if mountedSections.contains(.ranking) {
+                MacRankingView()
+                    .opacity(appState.selectedSection == .ranking ? 1 : 0)
+                    .allowsHitTesting(appState.selectedSection == .ranking)
+                    .zIndex(appState.selectedSection == .ranking ? 1 : 0)
+            }
+            if mountedSections.contains(.feed) {
+                MacFeedView()
+                    .opacity(appState.selectedSection == .feed ? 1 : 0)
+                    .allowsHitTesting(appState.selectedSection == .feed)
+                    .zIndex(appState.selectedSection == .feed ? 1 : 0)
+            }
+            if mountedSections.contains(.search) {
+                MacSearchView()
+                    .opacity(appState.selectedSection == .search ? 1 : 0)
+                    .allowsHitTesting(appState.selectedSection == .search)
+                    .zIndex(appState.selectedSection == .search ? 1 : 0)
+            }
+            if mountedSections.contains(.bookmarks) {
+                MacBookmarksView()
+                    .opacity(appState.selectedSection == .bookmarks ? 1 : 0)
+                    .allowsHitTesting(appState.selectedSection == .bookmarks)
+                    .zIndex(appState.selectedSection == .bookmarks ? 1 : 0)
+            }
+            if mountedSections.contains(.following) {
+                MacFollowingView()
+                    .opacity(appState.selectedSection == .following ? 1 : 0)
+                    .allowsHitTesting(appState.selectedSection == .following)
+                    .zIndex(appState.selectedSection == .following ? 1 : 0)
+            }
+            if appState.selectedSection == .history {
+                MacHistoryView().zIndex(2)
+            } else if appState.selectedSection == .downloads {
+                MacDownloadsView().zIndex(2)
+            } else if appState.selectedSection == .stats {
+                MacStatsDashboardView().zIndex(2)
+            } else if appState.selectedSection == .reverseSearch {
+                MacReverseImageSearchView().zIndex(2)
+            }
         }
+        .id(appState.sessionIdentity)
     }
 
     // MARK: - Lock Overlays & Toast

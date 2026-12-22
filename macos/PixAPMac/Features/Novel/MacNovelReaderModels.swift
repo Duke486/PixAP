@@ -95,12 +95,59 @@ enum MacNovelTheme: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+// MARK: - Desktop Reading Layout (Single / Two-Column / Side-by-Side Bilingual)
+
+// 用户决策：桌面端小说阅读支持单栏、双栏（书页双栏排布）、双语对照三档布局。
+enum MacNovelDesktopLayout: String, CaseIterable, Identifiable, Sendable {
+    case single
+    case twoColumn
+    case bilingual
+
+    private static let defaultsKey = "pixap.mac.novel_desktop_layout"
+
+    var id: String { rawValue }
+
+    var symbolName: String {
+        switch self {
+        case .single: return "rectangle"
+        case .twoColumn: return "book.pages"
+        case .bilingual: return "rectangle.split.2x1"
+        }
+    }
+
+    func title(language: AppLanguage) -> String {
+        switch self {
+        case .single:
+            return PixAPL10n.text("novel_layout_single", language: language, fallback: "单栏")
+        case .twoColumn:
+            return PixAPL10n.text("novel_layout_two_column", language: language, fallback: "双栏")
+        case .bilingual:
+            return PixAPL10n.text("novel_layout_side_by_side_bilingual", language: language, fallback: "双语对照")
+        }
+    }
+
+    @MainActor
+    static func load(settings: AppSettingsStore) -> MacNovelDesktopLayout {
+        if let raw = UserDefaults.standard.string(forKey: defaultsKey),
+           let parsed = MacNovelDesktopLayout(rawValue: raw) {
+            return parsed
+        }
+        return settings.novelBilingualMode ? .bilingual : .single
+    }
+
+    @MainActor
+    static func save(_ layout: MacNovelDesktopLayout, settings: AppSettingsStore) {
+        UserDefaults.standard.set(layout.rawValue, forKey: defaultsKey)
+        settings.novelBilingualMode = (layout == .bilingual)
+    }
+}
+
 // MARK: - Novel Font Resolver
 
 enum MacNovelFontResolver {
     static func font(family: String, size: Double, bold: Bool) -> Font {
         let clampedSize = CGFloat(min(max(size, 12), 32))
-        let weight: Font.Weight = bold ? .medium : .regular
+        let weight: Font.Weight = bold ? .bold : .regular
 
         switch family {
         case "serif":
@@ -108,7 +155,10 @@ enum MacNovelFontResolver {
         case "rounded":
             return .system(size: clampedSize, weight: weight, design: .rounded)
         case "kaiti":
-            for candidate in ["STKaiti", "Kaiti SC", "BiauKai", "Songti SC"] {
+            let candidates = bold
+                ? ["STKaitiSC-Bold", "Kaiti SC Bold", "STSongti-SC-Bold", "Songti SC Bold", "STKaiti", "Kaiti SC"]
+                : ["STKaiti", "Kaiti SC", "BiauKai", "Songti SC"]
+            for candidate in candidates {
                 if NSFont(name: candidate, size: clampedSize) != nil {
                     return .custom(candidate, size: clampedSize).weight(weight)
                 }
@@ -152,7 +202,9 @@ enum MacNovelInlineRun: Equatable, Sendable {
 enum MacNovelReaderBlock: Identifiable, Equatable, Sendable {
     case chapter(id: Int, title: String, pageIndex: Int, segmentIndex: Int)
     case pageBreak(id: Int, pageNumber: Int)
-    case paragraph(id: Int, runs: [MacNovelInlineRun], plainText: String, pageIndex: Int)
+    /// Grouped literary scene block preserving every original paragraph line break (`lines`)
+    /// while giving translation & Story Bible cohesive ~380–580 char dialogue/narrative context.
+    case paragraph(id: Int, lines: [[MacNovelInlineRun]], plainText: String, pageIndex: Int)
     case pixivImage(id: Int, illustId: Int, pageIndex: Int, previewURL: String?)
     case uploadedImage(id: Int, imageId: String, url: String)
 
@@ -215,21 +267,60 @@ struct MacNovelParsedDocument: Equatable, Sendable {
 }
 
 enum MacNovelBlockParser {
+    /// Target size for grouping contiguous prose/dialogue lines into a single coherent translation unit.
+    /// Splits preferentially on blank lines once `softSplitChars` is reached, and never exceeds `hardCapChars`.
+    private static let softSplitChars = 240
+    private static let hardCapChars = 560
+    private static let maxLinesPerGroup = 10
+
     static func buildDocument(from segments: [NovelParsedSegment]) -> MacNovelParsedDocument {
         var blocks: [MacNovelReaderBlock] = []
         var chapters: [MacNovelChapterItem] = []
         var nextBlockId = 1
         var currentPageIndex = 0
-        var pendingRuns: [MacNovelInlineRun] = []
+        var pendingLineRuns: [MacNovelInlineRun] = []
 
-        func flushParagraph() {
-            guard !pendingRuns.isEmpty else { return }
-            let plain = buildPlainText(from: pendingRuns).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !plain.isEmpty {
-                blocks.append(.paragraph(id: nextBlockId, runs: pendingRuns, plainText: plain, pageIndex: currentPageIndex))
+        var groupedLines: [[MacNovelInlineRun]] = []
+        var groupedPlainLines: [String] = []
+        var groupedCharCount = 0
+
+        func flushGroup() {
+            guard !groupedLines.isEmpty else { return }
+            let combinedPlain = groupedPlainLines.joined(separator: "\n")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !combinedPlain.isEmpty {
+                blocks.append(
+                    .paragraph(
+                        id: nextBlockId,
+                        lines: groupedLines,
+                        plainText: combinedPlain,
+                        pageIndex: currentPageIndex
+                    )
+                )
                 nextBlockId += 1
             }
-            pendingRuns.removeAll(keepingCapacity: true)
+            groupedLines.removeAll(keepingCapacity: true)
+            groupedPlainLines.removeAll(keepingCapacity: true)
+            groupedCharCount = 0
+        }
+
+        func flushLine(isBlankSeparator: Bool) {
+            if !pendingLineRuns.isEmpty {
+                let plain = buildPlainText(from: pendingLineRuns).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !plain.isEmpty {
+                    let projected = groupedCharCount + plain.count + (groupedPlainLines.isEmpty ? 0 : 1)
+                    if !groupedLines.isEmpty && (projected > hardCapChars || groupedLines.count >= maxLinesPerGroup) {
+                        flushGroup()
+                    }
+                    groupedLines.append(pendingLineRuns)
+                    groupedPlainLines.append(plain)
+                    groupedCharCount += plain.count + (groupedPlainLines.count > 1 ? 1 : 0)
+                }
+                pendingLineRuns.removeAll(keepingCapacity: true)
+            }
+            if isBlankSeparator && groupedCharCount >= softSplitChars {
+                flushGroup()
+            }
         }
 
         for (segIdx, segment) in segments.enumerated() {
@@ -238,22 +329,24 @@ enum MacNovelBlockParser {
                 let normalized = raw.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
                 let lines = normalized.split(separator: "\n", omittingEmptySubsequences: false)
                 for (lineOffset, subLine) in lines.enumerated() {
-                    if lineOffset > 0 {
-                        flushParagraph()
-                    }
                     let text = String(subLine)
+                    if lineOffset > 0 {
+                        let isBlank = pendingLineRuns.isEmpty && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        flushLine(isBlankSeparator: isBlank)
+                    }
                     if !text.isEmpty {
-                        pendingRuns.append(.text(text))
+                        pendingLineRuns.append(.text(text))
                     }
                 }
             case let .ruby(base, reading):
-                pendingRuns.append(.ruby(base: base, reading: reading))
+                pendingLineRuns.append(.ruby(base: base, reading: reading))
             case let .link(title, url):
-                pendingRuns.append(.link(title: title, url: url))
+                pendingLineRuns.append(.link(title: title, url: url))
             case let .pageJump(pageNumber):
-                pendingRuns.append(.pageJump(pageNumber: pageNumber))
+                pendingLineRuns.append(.pageJump(pageNumber: pageNumber))
             case let .chapter(title):
-                flushParagraph()
+                flushLine(isBlankSeparator: true)
+                flushGroup()
                 let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !cleanTitle.isEmpty {
                     let blockId = nextBlockId
@@ -262,21 +355,25 @@ enum MacNovelBlockParser {
                     chapters.append(MacNovelChapterItem(id: chapters.count, blockId: blockId, title: cleanTitle, pageIndex: currentPageIndex))
                 }
             case .newPage:
-                flushParagraph()
+                flushLine(isBlankSeparator: true)
+                flushGroup()
                 currentPageIndex += 1
                 blocks.append(.pageBreak(id: nextBlockId, pageNumber: currentPageIndex + 1))
                 nextBlockId += 1
             case let .pixivImage(illustId, pageIndex, previewURL):
-                flushParagraph()
+                flushLine(isBlankSeparator: true)
+                flushGroup()
                 blocks.append(.pixivImage(id: nextBlockId, illustId: illustId, pageIndex: pageIndex, previewURL: previewURL))
                 nextBlockId += 1
             case let .uploadedImage(imageId, url):
-                flushParagraph()
+                flushLine(isBlankSeparator: true)
+                flushGroup()
                 blocks.append(.uploadedImage(id: nextBlockId, imageId: imageId, url: url))
                 nextBlockId += 1
             }
         }
-        flushParagraph()
+        flushLine(isBlankSeparator: true)
+        flushGroup()
 
         return MacNovelParsedDocument(
             blocks: blocks,

@@ -139,7 +139,8 @@ public final class TranslationService {
         switch cache.lookupMemorySync(key: key) {
         case .positive(let cached):
             usage.recordLocalCacheHit()
-            completion(.translated(text: cached, fromCache: true))
+            let sanitized = OpenAICompatibleClient.sanitizeTranslatedOutput(cached, original: trimmed)
+            completion(.translated(text: sanitized, fromCache: true))
             return .noop
         case .negative:
             completion(.fallbackOriginal)
@@ -163,7 +164,8 @@ public final class TranslationService {
             case .positive(let cached):
                 guard !(handle?.isCancelled ?? true), !Task.isCancelled else { return }
                 self.usage.recordLocalCacheHit()
-                completion(.translated(text: cached, fromCache: true))
+                let sanitized = OpenAICompatibleClient.sanitizeTranslatedOutput(cached, original: trimmed)
+                completion(.translated(text: sanitized, fromCache: true))
                 return
             case .negative:
                 guard !(handle?.isCancelled ?? true), !Task.isCancelled else { return }
@@ -643,7 +645,10 @@ public final class TranslationService {
         for pair in pairs {
             for key in pair.keys {
                 if let translated = hits[key], !translated.isEmpty {
-                    resolved[pair.text] = translated
+                    let sanitized = OpenAICompatibleClient.sanitizeTranslatedOutput(translated, original: pair.text)
+                    if !sanitized.isEmpty {
+                        resolved[pair.text] = sanitized
+                    }
                     break
                 }
             }

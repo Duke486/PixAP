@@ -83,7 +83,7 @@ struct MacSearchView: View {
                 suggestionsPopover
                     .frame(width: searchCapsuleWidth > 180 ? searchCapsuleWidth : nil, alignment: .leading)
                     .padding(.top, 60)
-                    .padding(.leading, 18)
+                    .padding(.leading, hasActiveSearch ? 62 : 18)
                     .padding(.trailing, 18)
                     .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
                     .zIndex(11)
@@ -114,6 +114,13 @@ struct MacSearchView: View {
         .onChange(of: appState.refreshRevision) { _, _ in
             if hasActiveSearch { executeSearch(query: submittedQuery, reset: true) } else { loadTrendingTags(force: true) }
         }
+        .onChange(of: appState.sectionResetRevision) { _, _ in
+            guard appState.selectedSection == .search else { return }
+            returnToSearchHome()
+            if scope != .illust {
+                scope = .illust
+            }
+        }
         .onChange(of: scope) { _, _ in
             loadHistory()
             if hasActiveSearch { executeSearch(query: submittedQuery, reset: true) } else { loadTrendingTagsIfNeeded() }
@@ -124,6 +131,22 @@ struct MacSearchView: View {
 
     private var searchHeaderBar: some View {
         HStack(spacing: 10) {
+            if hasActiveSearch {
+                Button {
+                    returnToSearchHome()
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 34, height: 34)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .help(PixAPL10n.text("back", language: lang, fallback: "返回"))
+                .transition(.scale(scale: 0.85).combined(with: .opacity))
+            }
+
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
                 TextField(PixAPL10n.text("search_placeholder_v3", language: lang, fallback: "搜索作品、标签、画师或粘贴链接"), text: $inputText)
@@ -155,11 +178,11 @@ struct MacSearchView: View {
                         }
                     }
                 } label: {
-                    HStack(spacing: 4) {
-                        Text(scope.title(language: lang)).font(.subheadline.weight(.semibold))
-                        Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
-                    }
-                    .foregroundStyle(Color.accentColor).padding(.horizontal, 6).padding(.vertical, 3)
+                    Text("\(scope.title(language: lang)) \(Image(systemName: "chevron.down"))")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
@@ -198,6 +221,7 @@ struct MacSearchView: View {
             }
         }
         .padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 10)
+        .animation(.easeOut(duration: 0.18), value: hasActiveSearch)
     }
 
     // MARK: - Liquid Glass History & Autocomplete Popover
@@ -322,7 +346,7 @@ struct MacSearchView: View {
                         Button(PixAPL10n.text("retry", language: lang, fallback: "重试")) { loadTrendingTags(force: true) }.buttonStyle(.glass)
                     }.frame(maxWidth: .infinity).padding(.vertical, 40)
                 } else {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 164, maximum: 220), spacing: 12)], spacing: 12) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 220, maximum: 300), spacing: 14)], spacing: 14) {
                         if isNovel {
                             ForEach(novelTrendTags, id: \.tag) { item in
                                 MacSearchTrendTagCard(tag: item.tag, translated: item.translatedName, coverURL: item.coverURL ?? "") {
@@ -382,6 +406,25 @@ struct MacSearchView: View {
     private func dismissSuggestions() {
         isSearchFocused = false
         withAnimation(.easeOut(duration: 0.14)) { showSuggestions = false }
+    }
+
+    private func returnToSearchHome() {
+        searchTask?.cancel()
+        autocompleteTask?.cancel()
+        searchGen &+= 1
+        dismissSuggestions()
+        inputText = ""
+        appState.searchQuery = ""
+        submittedQuery = ""
+        illustResults = []
+        novelResults = []
+        artistResults = []
+        nextURL = nil
+        isSearching = false
+        isLoadingMore = false
+        searchError = nil
+        autocompleteTags = []
+        loadTrendingTagsIfNeeded()
     }
 
     @discardableResult

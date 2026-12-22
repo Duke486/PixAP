@@ -91,6 +91,12 @@ struct MacHistoryView: View {
         .onChange(of: appState.refreshRevision) { _, _ in
             reloadHistory()
         }
+        .onChange(of: appState.sectionResetRevision) { _, _ in
+            guard appState.selectedSection == .history else { return }
+            selectedTab = .illust
+            isSearchVisible = false
+            searchQuery = ""
+        }
         .onChange(of: appState.settingsRevision) { _, _ in
             reloadHistory()
         }
@@ -161,63 +167,70 @@ struct MacHistoryView: View {
 
             Spacer(minLength: 8)
 
-            Button {
-                withAnimation(.easeInOut(duration: 0.18)) {
-                    isSearchVisible.toggle()
-                    if !isSearchVisible {
-                        searchQuery = ""
-                        isSearchFieldFocused = false
-                    } else {
-                        isSearchFieldFocused = true
+            HStack(spacing: 8) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        isSearchVisible.toggle()
+                        if !isSearchVisible {
+                            searchQuery = ""
+                            isSearchFieldFocused = false
+                        } else {
+                            isSearchFieldFocused = true
+                        }
                     }
-                }
-            } label: {
-                Image(systemName: isSearchVisible ? "magnifyingglass.circle.fill" : "magnifyingglass")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(isSearchVisible ? Color.accentColor : Color.primary)
-                    .frame(width: 30, height: 30)
-            }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .circle)
-            .help(l10n("search", fallback: "搜索"))
-
-            Menu {
-                Button(role: .destructive) {
-                    pendingClearScope = .illust
                 } label: {
-                    Label(l10n("history_clear_illust", fallback: "清空插画历史"), systemImage: "photo")
+                    Image(systemName: isSearchVisible ? "magnifyingglass.circle.fill" : "magnifyingglass")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(isSearchVisible ? Color.accentColor : Color.primary)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Circle())
                 }
+                .buttonStyle(.plain)
+                .frame(width: 32, height: 32)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .help(l10n("search", fallback: "搜索"))
 
-                Button(role: .destructive) {
-                    pendingClearScope = .novel
-                } label: {
-                    Label(l10n("history_clear_novel", fallback: "清空小说历史"), systemImage: "book")
-                }
-
-                Divider()
-
-                Button(role: .destructive) {
-                    pendingClearScope = .all
-                } label: {
-                    Label(l10n("history_clear_all", fallback: "清空全部历史"), systemImage: "trash")
-                }
-            } label: {
-                Group {
-                    if isClearing {
-                        ProgressView().controlSize(.mini)
-                    } else {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 14, weight: .medium))
+                Menu {
+                    Button(role: .destructive) {
+                        pendingClearScope = .illust
+                    } label: {
+                        Label(l10n("history_clear_illust", fallback: "清空插画历史"), systemImage: "photo")
                     }
+
+                    Button(role: .destructive) {
+                        pendingClearScope = .novel
+                    } label: {
+                        Label(l10n("history_clear_novel", fallback: "清空小说历史"), systemImage: "book")
+                    }
+
+                    Divider()
+
+                    Button(role: .destructive) {
+                        pendingClearScope = .all
+                    } label: {
+                        Label(l10n("history_clear_all", fallback: "清空全部历史"), systemImage: "trash")
+                    }
+                } label: {
+                    Group {
+                        if isClearing {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: 13.5, weight: .medium))
+                                .foregroundStyle(Color.primary)
+                        }
+                    }
+                    .frame(width: 32, height: 32)
+                    .contentShape(Circle())
                 }
-                .frame(width: 30, height: 30)
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(width: 32, height: 32)
+                .contentShape(Circle())
+                .glassEffect(.regular.interactive(), in: .circle)
+                .disabled(isClearing)
+                .help(l10n("clear_history", fallback: "清空历史"))
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .glassEffect(.regular.interactive(), in: .circle)
-            .disabled(isClearing)
-            .help(l10n("clear_history", fallback: "清空历史"))
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)

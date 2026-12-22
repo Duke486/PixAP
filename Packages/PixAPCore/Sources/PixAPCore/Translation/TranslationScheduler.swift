@@ -214,7 +214,8 @@ public actor TranslationScheduler {
             switch await cache.lookup(key: cacheKey, includeDisk: !effectiveConfig.usesDemoMock) {
             case .positive(let translated):
                 onLocalCacheHit()
-                completion(.translated(text: translated, fromCache: true))
+                let sanitized = OpenAICompatibleClient.sanitizeTranslatedOutput(translated, original: text)
+                completion(.translated(text: sanitized, fromCache: true))
                 return
             case .negative:
                 completion(.fallbackOriginal)

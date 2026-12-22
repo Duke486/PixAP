@@ -209,8 +209,8 @@ public final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendab
     2. Render Pixiv slang naturally (落書き/rkgk->随手涂鸦, 差分->差分图, ワンドロ->一小时速写, うちの子->自家OC, 立ち絵->立绘, ラフ->草稿, 線画->线稿, 厚塗り->厚涂, 推し->本命/推, 尊い->太绝了, 無断転載禁止->禁止无授权转载).
     3. Preserve ⟦U0⟧ placeholders, @handles, URLs, emojis, kaomoji, hashtags, and line breaks verbatim.
     4. Output ONLY the translation with zero explanations or markdown fences:
-       - For [SINGLE], output only the translated text.
-       - For [BATCH], output one line per item strictly in `[id] translation` format (same ids, keep ⏎ for internal line breaks).
+       - For [SINGLE], output ONLY the translated text itself—NEVER echo `[SINGLE]`, `[BATCH]`, `Target:`, or `[id]` prefixes.
+       - For [BATCH], output one line per item strictly in `[id] translation` format (same ids, keep ⏎ for internal line breaks; never echo `[BATCH]`).
     """
 
     public let session: URLSession
@@ -325,8 +325,9 @@ public final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendab
                     while let nlIdx = lineBuffer.firstIndex(of: "\n") {
                         let rawLine = String(lineBuffer[..<nlIdx])
                         lineBuffer = String(lineBuffer[lineBuffer.index(after: nlIdx)...])
-                        if let (id, text) = Self.parseIndexedLine(rawLine),
+                        if let (id, parsedText) = Self.parseIndexedLine(rawLine),
                            let orig = originalByID[id] {
+                            let text = Self.sanitizeTranslatedOutput(parsedText, original: orig)
                             if TranslationRefusalDetector.looksLikeRefusal(original: orig, output: text) {
                                 streamedRefused.insert(id)
                             } else if streamedTranslations[id] == nil {
@@ -359,7 +360,7 @@ public final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendab
         }
 
         if isSingle, let item = items.first {
-            let text = stripCodeFences(raw.content).trimmingCharacters(in: .whitespacesAndNewlines)
+            let text = Self.sanitizeTranslatedOutput(raw.content, original: item.text)
             if TranslationRefusalDetector.looksLikeRefusal(original: item.text, output: text) {
                 if config.appleNativeFallbackEnabled,
                    let fallbackText = await AppleNativeTranslationEngine.shared.translateText(item.text, targetLanguage: targetLanguage) {
@@ -379,8 +380,9 @@ public final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendab
         // Flush any remaining partial line without trailing newline
         let tail = lineBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
         if !tail.isEmpty,
-           let (id, text) = Self.parseIndexedLine(tail),
+           let (id, parsedText) = Self.parseIndexedLine(tail),
            let orig = originalByID[id] {
+            let text = Self.sanitizeTranslatedOutput(parsedText, original: orig)
             if TranslationRefusalDetector.looksLikeRefusal(original: orig, output: text) {
                 streamedRefused.insert(id)
             } else if streamedTranslations[id] == nil {
@@ -1797,7 +1799,8 @@ public final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendab
 
         // 1) Primary line-delimited `[id] translation` format
         for line in cleaned.components(separatedBy: .newlines) {
-            if let (id, text) = Self.parseIndexedLine(line), let orig = originalByID[id] {
+            if let (id, parsedText) = Self.parseIndexedLine(line), let orig = originalByID[id] {
+                let text = Self.sanitizeTranslatedOutput(parsedText, original: orig)
                 if TranslationRefusalDetector.looksLikeRefusal(original: orig, output: text) {
                     refused.insert(id)
                 } else {
@@ -1817,8 +1820,8 @@ public final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendab
                 let id: Int? = (entry["id"] as? Int) ?? (entry["id"] as? String).flatMap(Int.init)
                 guard let id,
                       let rawText = (entry["t"] as? String) ?? (entry["text"] as? String) else { continue }
-                let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
                 let orig = originalByID[id] ?? ""
+                let text = Self.sanitizeTranslatedOutput(rawText, original: orig)
                 if TranslationRefusalDetector.looksLikeRefusal(original: orig, output: text) {
                     refused.insert(id)
                 } else {

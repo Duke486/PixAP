@@ -366,13 +366,19 @@ struct MacSearchTrendTagCard: View {
     let onTap: () -> Void
 
     var body: some View {
+        let cleanedTranslated = translated?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let hasPixivTranslation = !cleanedTranslated.isEmpty
+            && cleanedTranslated.caseInsensitiveCompare(tag) != .orderedSame
+
         Button(action: onTap) {
-            ZStack(alignment: .bottomLeading) {
-                Group {
+            Color.clear
+                .frame(height: 162)
+                .frame(maxWidth: .infinity)
+                .overlay {
                     if filterDecision == .replace {
                         Color.clear
                     } else if !coverURL.isEmpty {
-                        MacAsyncImageView(urlString: coverURL, maxPixelSize: 420, contentMode: .fill)
+                        MacAsyncImageView(urlString: coverURL, maxPixelSize: 560, contentMode: .fill)
                     } else {
                         LinearGradient(
                             colors: [Color.accentColor.opacity(0.32), Color.accentColor.opacity(0.10)],
@@ -381,37 +387,51 @@ struct MacSearchTrendTagCard: View {
                         )
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
                 .macContentFilterOverlay(decision: filterDecision, seed: filterSeed)
-
-                LinearGradient(
-                    colors: [.clear, .black.opacity(0.28), .black.opacity(0.78)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("#\(tag)").font(.subheadline.weight(.bold)).foregroundStyle(.white).lineLimit(1)
-                    if let translated, !translated.isEmpty, translated != tag {
-                        Text(translated).font(.caption2).foregroundStyle(.white.opacity(0.82)).lineLimit(1)
+                .overlay(alignment: .bottomLeading) {
+                    ZStack(alignment: .bottomLeading) {
+                        LinearGradient(
+                            colors: [.clear, .black.opacity(0.28), .black.opacity(0.80)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        VStack(alignment: .leading, spacing: 2) {
+                            if hasPixivTranslation {
+                                Text("#\(cleanedTranslated)")
+                                    .font(.subheadline.weight(.bold))
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
+                                Text(tag)
+                                    .font(.caption2)
+                                    .foregroundStyle(.white.opacity(0.82))
+                                    .lineLimit(1)
+                            } else {
+                                MacTranslatedText(tag, prefix: "#", priority: .normal, context: .none, debounceMs: 30)
+                                    .font(.subheadline.weight(.bold))
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
+                            }
+                        }
+                        .padding(12)
                     }
+                    .allowsHitTesting(false)
                 }
-                .padding(10)
-            }
-            .frame(height: 118)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08), lineWidth: 0.75)
-            )
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08), lineWidth: 0.75)
+                )
         }
         .buttonStyle(.plain)
+        .help("#\(tag)")
     }
 }
 
-/// Auto-sized Liquid Glass search history & autocomplete popover (capped at `maxHeight: 340`).
+/// Auto-sized search history & autocomplete popover (capped at `maxHeight: 340`).
 struct MacSearchSuggestionsPopover: View {
     @Environment(\.colorScheme) private var colorScheme
+    @State private var hoveredRowKey: String?
 
     let inputText: String
     let language: AppLanguage
@@ -432,17 +452,33 @@ struct MacSearchSuggestionsPopover: View {
                     .font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.horizontal, 6)
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(autocompleteTags.prefix(10), id: \.name) { tag in
+                        let rowKey = "ac_\(tag.name)"
+                        let isHovered = hoveredRowKey == rowKey
                         Button { onSelectQuery(tag.name, tag.translatedName ?? "") } label: {
                             HStack(spacing: 8) {
                                 Image(systemName: "magnifyingglass").font(.caption).foregroundStyle(.secondary)
-                                Text(tag.name).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
-                                if let tr = tag.translatedName, !tr.isEmpty, tr != tag.name {
-                                    Text(tr).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                }
+                                Text(tag.name)
+                                    .font(.system(size: 13.5, weight: .regular))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                MacTranslatedSecondaryHint(tag.name, existingTranslation: tag.translatedName, priority: .high)
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
                                 Spacer()
                             }
-                            .padding(.horizontal, 10).padding(.vertical, 6).contentShape(Rectangle())
-                        }.buttonStyle(.plain)
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .background(
+                                isHovered ? Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06) : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            )
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .onHover { hovering in
+                            if hovering { hoveredRowKey = rowKey }
+                            else if hoveredRowKey == rowKey { hoveredRowKey = nil }
+                        }
                     }
                 }
             }
@@ -457,14 +493,24 @@ struct MacSearchSuggestionsPopover: View {
                 }.padding(.horizontal, 6)
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(matchingHistory.prefix(10), id: \.name) { item in
+                        let rowKey = "hist_\(item.name)"
+                        let isHovered = hoveredRowKey == rowKey
                         HStack(spacing: 8) {
                             Button { onSelectQuery(item.name, item.translatedName) } label: {
                                 HStack(spacing: 8) {
                                     Image(systemName: "clock").font(.caption).foregroundStyle(.secondary)
-                                    Text(item.name).font(.subheadline).foregroundStyle(.primary).lineLimit(1)
-                                    if !item.translatedName.isEmpty && item.translatedName != item.name {
-                                        Text(item.translatedName).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                    }
+                                    Text(item.name)
+                                        .font(.system(size: 13.5, weight: .regular))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                    MacTranslatedSecondaryHint(
+                                        item.name,
+                                        existingTranslation: item.translatedName.isEmpty ? nil : item.translatedName,
+                                        priority: .high
+                                    )
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
                                     Spacer()
                                 }.contentShape(Rectangle())
                             }.buttonStyle(.plain)
@@ -473,6 +519,14 @@ struct MacSearchSuggestionsPopover: View {
                             }.buttonStyle(.plain)
                         }
                         .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(
+                            isHovered ? Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        )
+                        .onHover { hovering in
+                            if hovering { hoveredRowKey = rowKey }
+                            else if hoveredRowKey == rowKey { hoveredRowKey = nil }
+                        }
                     }
                 }
             } else if trimmed.isEmpty {
@@ -491,15 +545,11 @@ struct MacSearchSuggestionsPopover: View {
             ScrollView(.vertical) { bodyContent }.frame(maxHeight: 340)
         }
         .frame(maxHeight: 340, alignment: .top)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(colorScheme == .dark ? Color(white: 0.11).opacity(0.92) : Color(nsColor: .windowBackgroundColor).opacity(0.94))
-        )
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.18 : 0.10), lineWidth: 0.75)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.09), lineWidth: 0.75)
         )
-        .shadow(color: .black.opacity(colorScheme == .dark ? 0.42 : 0.14), radius: 20, y: 8)
+        .shadow(color: .black.opacity(colorScheme == .dark ? 0.36 : 0.12), radius: 16, y: 6)
     }
 }

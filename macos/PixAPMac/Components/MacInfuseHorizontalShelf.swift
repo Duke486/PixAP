@@ -116,11 +116,28 @@ private struct MacInfuseArtworkCard: View {
 
             HStack(alignment: .center, spacing: 4) {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(illust.title.isEmpty ? "#\(illust.id)" : illust.title)
+                    if illust.title.isEmpty {
+                        Text("#\(illust.id)")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(showAuthor ? 1 : 2)
+                            .multilineTextAlignment(.leading)
+                    } else {
+                        MacTranslatedText(
+                            illust.title,
+                            priority: .normal,
+                            context: TranslationContext(
+                                artworkTitle: nil,
+                                knownTags: illust.tags.map(\.name),
+                                isR18: illust.isNsfw
+                            ),
+                            debounceMs: 30
+                        )
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(showAuthor ? 1 : 2)
                         .multilineTextAlignment(.leading)
+                    }
 
                     if showAuthor {
                         Button {

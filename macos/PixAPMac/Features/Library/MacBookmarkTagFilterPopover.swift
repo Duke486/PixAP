@@ -42,6 +42,7 @@ struct MacBookmarkTagFilterPopover: View {
         return current.visibleTags.filter { entry in
             entry.tag.jp.localizedCaseInsensitiveContains(query)
                 || (entry.tag.translated?.localizedCaseInsensitiveContains(query) == true)
+                || (MacTranslatedText.cachedSync(entry.tag.jp)?.localizedCaseInsensitiveContains(query) == true)
         }
     }
 
@@ -56,7 +57,7 @@ struct MacBookmarkTagFilterPopover: View {
         let visibleList = displayedTags(from: current)
         let activeCount = current.includedTags.count + current.excludedTags.count
 
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             headerRow(matchingCount: current.matchingWorkCount, activeCount: activeCount)
 
             if !allTags.isEmpty {
@@ -70,7 +71,7 @@ struct MacBookmarkTagFilterPopover: View {
                 emptySearchNotice
             } else {
                 ScrollView {
-                    MacFlowLayout(horizontalSpacing: 8, verticalSpacing: 9) {
+                    MacFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
                         ForEach(visibleList) { item in
                             tagChip(item)
                         }
@@ -85,8 +86,9 @@ struct MacBookmarkTagFilterPopover: View {
 
             footerLegend
         }
-        .padding(16)
-        .frame(width: 460, height: 440)
+        .padding(14)
+        .frame(width: 390)
+        .frame(minHeight: 260, idealHeight: 420, maxHeight: 460)
         .onChange(of: matchAll) { _, newValue in
             let reconciled = BookmarkTagFilterEngine.reconcile(
                 allTags: allTags,
@@ -135,6 +137,7 @@ struct MacBookmarkTagFilterPopover: View {
                         .foregroundStyle(Color.red)
                 }
                 .buttonStyle(.plain)
+                .focusEffectDisabled()
             }
 
             let doneBase = l10n("done", fallback: "完成")
@@ -145,6 +148,7 @@ struct MacBookmarkTagFilterPopover: View {
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
+            .focusEffectDisabled()
         }
     }
 
@@ -168,10 +172,11 @@ struct MacBookmarkTagFilterPopover: View {
                         .foregroundStyle(.tertiary)
                 }
                 .buttonStyle(.plain)
+                .focusEffectDisabled()
             }
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 7)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
         .background(
             colorScheme == .dark ? Color.white.opacity(0.08) : Color.primary.opacity(0.055),
             in: RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -225,6 +230,7 @@ struct MacBookmarkTagFilterPopover: View {
                 )
         }
         .buttonStyle(.plain)
+        .focusEffectDisabled()
     }
 
     // MARK: - Tactile Tag Chip
@@ -276,42 +282,43 @@ struct MacBookmarkTagFilterPopover: View {
         return Button {
             handleTagTap(tag.jp)
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 if entry.state == .include {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 10.5, weight: .bold))
+                        .font(.system(size: 9.5, weight: .bold))
                 } else if entry.state == .exclude {
                     Image(systemName: "xmark")
-                        .font(.system(size: 10.5, weight: .bold))
+                        .font(.system(size: 9.5, weight: .bold))
                 }
 
-                Text("#\(tag.jp)")
-                    .font(.system(size: 13, weight: entry.state == .none ? .medium : .semibold))
-                    .lineLimit(1)
-
-                if let translated {
-                    Text(translated)
-                        .font(.system(size: 12))
-                        .foregroundStyle(entry.state == .none ? .secondary : fgColor.opacity(0.82))
-                        .lineLimit(1)
+                Group {
+                    if let translated {
+                        Text("#\(translated)")
+                    } else {
+                        MacTranslatedText(tag.jp, prefix: "#", priority: .high, debounceMs: 20)
+                    }
                 }
+                .font(.system(size: 12, weight: .medium))
+                .lineLimit(1)
 
                 Text("\(entry.dynamicWorkCount)")
-                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                    .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
                     .foregroundStyle(badgeFg)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1.5)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
                     .background(badgeBg, in: Capsule())
             }
             .foregroundStyle(fgColor)
-            .padding(.horizontal, 11)
-            .padding(.vertical, 6.5)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4.5)
             .background(fillColor, in: Capsule())
             .overlay(
                 Capsule().strokeBorder(borderColor, lineWidth: entry.state == .none ? 0.6 : 1.0)
             )
         }
         .buttonStyle(.plain)
+        .focusEffectDisabled()
+        .help("#\(tag.jp)")
     }
 
     // MARK: - Empty States & Footer

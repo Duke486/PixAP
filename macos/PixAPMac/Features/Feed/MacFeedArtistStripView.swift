@@ -308,7 +308,10 @@ struct MacFeedWatchlistHeaderView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Button(action: onOpenSeries) {
                     HStack(spacing: 6) {
-                        Text(title).font(.headline).foregroundStyle(.primary).lineLimit(1)
+                        MacTranslatedText(title, priority: .normal, debounceMs: 30)
+                            .font(.headline)
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
                         Text(badge).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
                             .padding(.horizontal, 6).padding(.vertical, 2)
                             .background(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06), in: Capsule())
@@ -344,7 +347,10 @@ struct MacFeedWatchlistNovelCard: View {
                     .frame(width: 72, height: 96)
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(novel.title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(2)
+                    MacTranslatedText(novel.title, priority: .normal, debounceMs: 30)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
                     if !novel.tags.isEmpty {
                         Text(novel.tags.prefix(3).map { "#\($0.translatedName ?? $0.name)" }.joined(separator: " "))
                             .font(.caption2).foregroundStyle(.secondary).lineLimit(1)

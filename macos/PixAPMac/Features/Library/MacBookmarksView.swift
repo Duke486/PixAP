@@ -37,9 +37,20 @@ struct MacBookmarksView: View {
     @EnvironmentObject private var appState: MacAppState
     @Environment(\.colorScheme) private var colorScheme
 
+    private struct IllustBookmarkCacheEntry {
+        var items: [PixivIllust]
+        var nextURL: String?
+    }
+
+    private struct NovelBookmarkCacheEntry {
+        var items: [PixivNovel]
+        var nextURL: String?
+    }
+
     // Illust / Manga Bookmarks
     @State private var illustVisibility: MacBookmarkVisibility = .publicOnly
     @State private var illusts: [PixivIllust] = []; @State private var illustNextURL: String?
+    @State private var illustCache: [MacBookmarkVisibility: IllustBookmarkCacheEntry] = [:]
     @State private var isLoadingIllust = false; @State private var isLoadingMoreIllust = false
     @State private var illustError: String?; @State private var illustLoaded = false
     @State private var illustGen: UInt64 = 0; @State private var illustTask: Task<Void, Never>?
@@ -51,6 +62,7 @@ struct MacBookmarksView: View {
     @State private var novelSubTab: MacNovelBookmarkSubTab = .favorites
     @State private var novelVisibility: MacBookmarkVisibility = .publicOnly
     @State private var novels: [PixivNovel] = []; @State private var novelNextURL: String?
+    @State private var novelCache: [MacBookmarkVisibility: NovelBookmarkCacheEntry] = [:]
     @State private var isLoadingNovel = false; @State private var isLoadingMoreNovel = false
     @State private var novelError: String?; @State private var novelLoaded = false
     @State private var novelGen: UInt64 = 0; @State private var novelTask: Task<Void, Never>?
@@ -110,13 +122,33 @@ struct MacBookmarksView: View {
         .onAppear { loadActiveTabIfNeeded() }
         .onDisappear { cancelTasks() }
         .onChange(of: appState.bookmarksTab) { _, _ in loadActiveTabIfNeeded() }
-        .onChange(of: illustVisibility) { _, _ in fetchIllustBookmarks(reset: true) }
-        .onChange(of: novelSubTab) { _, tab in
-            if tab == .favorites, !novelLoaded { fetchNovelBookmarks(reset: true) }
-            if tab == .markers, !markersLoaded { fetchNovelMarkers(reset: true) }
+        .onChange(of: appState.sectionResetRevision) { _, _ in
+            guard appState.selectedSection == .bookmarks else { return }
+            illustVisibility = .publicOnly
+            novelVisibility = .publicOnly
+            novelSubTab = .favorites
+            illustIncludedTags.removeAll()
+            illustExcludedTags.removeAll()
+            novelIncludedTags.removeAll()
+            novelExcludedTags.removeAll()
+            showIllustTagPopover = false
+            showNovelTagPopover = false
         }
-        .onChange(of: novelVisibility) { _, _ in
-            if novelSubTab == .favorites { fetchNovelBookmarks(reset: true) }
+        .onChange(of: illustVisibility) { _, newVisibility in
+            switchIllustVisibility(to: newVisibility)
+        }
+        .onChange(of: novelSubTab) { _, tab in
+            if tab == .favorites { restoreOrFetchNovelVisibility(novelVisibility) }
+            if tab == .markers, !markersLoaded, !isLoadingMarkers { fetchNovelMarkers(reset: true) }
+        }
+        .onChange(of: novelVisibility) { _, newVisibility in
+            if novelSubTab == .favorites {
+                switchNovelVisibility(to: newVisibility)
+            } else if let cached = novelCache[newVisibility] {
+                novels = cached.items; novelNextURL = cached.nextURL; novelLoaded = true; novelError = nil
+            } else {
+                novels = []; novelNextURL = nil; novelLoaded = false; novelError = nil
+            }
         }
         .onChange(of: appState.refreshRevision) { _, _ in reloadActiveTab() }
         .onChange(of: appState.activeAccount?.userId) { _, _ in resetAllAndReload() }
@@ -126,55 +158,64 @@ struct MacBookmarksView: View {
     // MARK: - Illust & Manga Bookmarks
 
     private var illustBookmarksContent: some View {
+        VStack(spacing: 0) {
+            illustHeaderBar
+            illustBookmarksBody
+        }
+    }
+
+    @ViewBuilder
+    private var illustBookmarksBody: some View {
         let displayed = filteredIllusts
-        return Group {
-            if isLoadingIllust && illusts.isEmpty {
-                VStack(spacing: 0) { illustHeaderBar; loadingView }
-            } else if let error = illustError, illusts.isEmpty {
-                VStack(spacing: 0) { illustHeaderBar; errorView(error) { fetchIllustBookmarks(reset: true) } }
-            } else if illustLoaded && displayed.isEmpty {
-                VStack(spacing: 0) { illustHeaderBar; emptyView }
-            } else {
-                MacWaterfallCollectionView(
-                    illusts: displayed,
-                    rankOffset: nil,
-                    isLoadingMore: isLoadingMoreIllust,
-                    allowAI: true,
-                    headerView: AnyView(illustHeaderBar),
-                    onReachEnd: { fetchIllustBookmarks(reset: false) },
-                    onAction: { action in
-                        appState.handleArtworkAction(
-                            action,
-                            onBookmarkChanged: { id, state in
-                                if let idx = illusts.firstIndex(where: { $0.id == id }) { illusts[idx].isBookmarked = state }
-                                refreshTagIndexSnapshot(mediaType: .illustManga)
-                            },
-                            onMuted: { _ in
-                                Task {
-                                    let filtered = await appState.runtime.filterMuted(illusts, allowAI: true)
-                                    await MainActor.run { illusts = filtered }
+        if isLoadingIllust && illusts.isEmpty {
+            loadingView
+        } else if let error = illustError, illusts.isEmpty {
+            errorView(error) { fetchIllustBookmarks(reset: true) }
+        } else if illustLoaded && displayed.isEmpty {
+            emptyView
+        } else {
+            MacWaterfallCollectionView(
+                illusts: displayed,
+                rankOffset: nil,
+                isLoadingMore: isLoadingMoreIllust,
+                allowAI: true,
+                headerView: nil,
+                onReachEnd: { fetchIllustBookmarks(reset: false) },
+                onAction: { action in
+                    appState.handleArtworkAction(
+                        action,
+                        onBookmarkChanged: { id, state in
+                            if let idx = illusts.firstIndex(where: { $0.id == id }) {
+                                illusts[idx].isBookmarked = state
+                                illustCache[illustVisibility] = IllustBookmarkCacheEntry(items: illusts, nextURL: illustNextURL)
+                            }
+                            refreshTagIndexSnapshot(mediaType: .illustManga)
+                        },
+                        onMuted: { _ in
+                            let currentVisibility = illustVisibility
+                            Task {
+                                let filtered = await appState.runtime.filterMuted(illusts, allowAI: true)
+                                await MainActor.run {
+                                    guard illustVisibility == currentVisibility else { return }
+                                    illusts = filtered
+                                    illustCache[currentVisibility] = IllustBookmarkCacheEntry(items: filtered, nextURL: illustNextURL)
                                 }
                             }
-                        )
-                    }
-                )
-            }
+                        }
+                    )
+                }
+            )
         }
     }
 
     private var illustHeaderBar: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
-                Picker("", selection: $illustVisibility) {
-                    ForEach(MacBookmarkVisibility.allCases) { mode in
-                        Text(mode.title(language: lang)).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 148)
-
-                Spacer(minLength: 12)
+                glassSegmentedCapsule(
+                    options: MacBookmarkVisibility.allCases,
+                    selection: $illustVisibility,
+                    title: { $0.title(language: lang) }
+                )
 
                 if tagFilterEnabled {
                     tagFilterButton(
@@ -188,6 +229,8 @@ struct MacBookmarksView: View {
                         )
                     }
                 }
+
+                Spacer(minLength: 0)
             }
             if tagFilterEnabled && (!illustIncludedTags.isEmpty || !illustExcludedTags.isEmpty) {
                 activeTagSummaryStrip(
@@ -197,7 +240,8 @@ struct MacBookmarksView: View {
                 )
             }
         }
-        .padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 8)
+        .padding(.horizontal, 22)
+        .padding(.vertical, 10)
     }
 
     // MARK: - Novel Bookmarks & Markers
@@ -212,26 +256,18 @@ struct MacBookmarksView: View {
     private var novelHeaderBar: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
-                Picker("", selection: $novelSubTab) {
-                    ForEach(MacNovelBookmarkSubTab.allCases) { tab in
-                        Text(tab.title(language: lang)).tag(tab)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 148)
-
-                Spacer(minLength: 12)
+                glassSegmentedCapsule(
+                    options: MacNovelBookmarkSubTab.allCases,
+                    selection: $novelSubTab,
+                    title: { $0.title(language: lang) }
+                )
 
                 if novelSubTab == .favorites {
-                    Picker("", selection: $novelVisibility) {
-                        ForEach(MacBookmarkVisibility.allCases) { mode in
-                            Text(mode.title(language: lang)).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(width: 148)
+                    glassSegmentedCapsule(
+                        options: MacBookmarkVisibility.allCases,
+                        selection: $novelVisibility,
+                        title: { $0.title(language: lang) }
+                    )
 
                     if tagFilterEnabled {
                         tagFilterButton(
@@ -246,6 +282,8 @@ struct MacBookmarksView: View {
                         }
                     }
                 }
+
+                Spacer(minLength: 0)
             }
             if novelSubTab == .favorites && tagFilterEnabled && (!novelIncludedTags.isEmpty || !novelExcludedTags.isEmpty) {
                 activeTagSummaryStrip(
@@ -255,7 +293,8 @@ struct MacBookmarksView: View {
                 )
             }
         }
-        .padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 8)
+        .padding(.horizontal, 22)
+        .padding(.vertical, 10)
     }
 
     @ViewBuilder
@@ -275,12 +314,15 @@ struct MacBookmarksView: View {
                     onReachEnd: { fetchNovelBookmarks(reset: false) },
                     onAction: { action in
                         appState.handleNovelAction(action) { id, state in
-                            if let idx = novels.firstIndex(where: { $0.id == id }) { novels[idx].isBookmarked = state }
+                            if let idx = novels.firstIndex(where: { $0.id == id }) {
+                                novels[idx].isBookmarked = state
+                                novelCache[novelVisibility] = NovelBookmarkCacheEntry(items: novels, nextURL: novelNextURL)
+                            }
                             refreshTagIndexSnapshot(mediaType: .novel)
                         }
                     }
                 )
-                .padding(.horizontal, 18).padding(.bottom, 22)
+                .padding(.horizontal, 22).padding(.bottom, 24)
             }
         }
     }
@@ -303,7 +345,7 @@ struct MacBookmarksView: View {
                             }
                     }
                 }
-                .padding(.horizontal, 18).padding(.bottom, 22)
+                .padding(.horizontal, 22).padding(.bottom, 24)
                 if isLoadingMoreMarkers { ProgressView().controlSize(.small).padding(.vertical, 12) }
             }
         }
@@ -346,6 +388,34 @@ struct MacBookmarksView: View {
 
     // MARK: - Shared Controls & Placeholders
 
+    private func glassSegmentedCapsule<Option: Identifiable & Hashable>(
+        options: [Option],
+        selection: Binding<Option>,
+        title: @escaping (Option) -> String
+    ) -> some View {
+        HStack(spacing: 2) {
+            ForEach(options) { option in
+                let selected = selection.wrappedValue == option
+                Button {
+                    guard selection.wrappedValue != option else { return }
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        selection.wrappedValue = option
+                    }
+                } label: {
+                    Text(title(option))
+                        .font(.subheadline.weight(selected ? .semibold : .medium))
+                        .foregroundStyle(selected ? Color.white : Color.primary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 5)
+                        .background(selected ? Color.accentColor : Color.clear, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .glassEffect(.regular, in: .capsule)
+    }
+
     private func tagFilterButton<PopoverContent: View>(
         activeCount: Int,
         isPresented: Binding<Bool>,
@@ -366,7 +436,7 @@ struct MacBookmarksView: View {
                 }
             }
             .foregroundStyle(isActive ? Color.white : Color.primary)
-            .padding(.horizontal, 12).padding(.vertical, 5)
+            .padding(.horizontal, 13).padding(.vertical, 7)
         }
         .buttonStyle(.plain)
         .glassEffect(isActive ? .regular.tint(Color.accentColor).interactive() : .regular.interactive(), in: .capsule)
@@ -378,30 +448,45 @@ struct MacBookmarksView: View {
         excluded: Binding<Set<String>>,
         allTags: [IndexedBookmarkTag]
     ) -> some View {
-        let displayByJP = Dictionary(uniqueKeysWithValues: allTags.map { ($0.jp, ($0.translated?.isEmpty == false ? $0.translated! : $0.jp)) })
+        let translatedByJP: [String: String] = Dictionary(uniqueKeysWithValues: allTags.compactMap { tag in
+            guard let tr = tag.translated?.trimmingCharacters(in: .whitespacesAndNewlines), !tr.isEmpty else { return nil }
+            return (tag.jp, tr)
+        })
         return MacHorizontalScrollView(stepWidth: 260, showsIndicators: false) {
             HStack(spacing: 6) {
                 ForEach(included.wrappedValue.sorted(), id: \.self) { jp in
                     Button { included.wrappedValue.remove(jp) } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "checkmark").font(.caption2.weight(.bold))
-                            Text(displayByJP[jp] ?? jp).font(.caption.weight(.medium))
+                            if let translated = translatedByJP[jp] {
+                                Text(translated).font(.caption.weight(.medium))
+                            } else {
+                                MacTranslatedText(jp, priority: .high, debounceMs: 20).font(.caption.weight(.medium))
+                            }
                             Image(systemName: "xmark.circle.fill").font(.caption2).opacity(0.75)
                         }
                         .foregroundStyle(Color.accentColor)
                         .padding(.horizontal, 9).padding(.vertical, 4).background(Color.accentColor.opacity(0.14), in: Capsule())
-                    }.buttonStyle(.plain)
+                    }
+                    .buttonStyle(.plain)
+                    .help("#\(jp)")
                 }
                 ForEach(excluded.wrappedValue.sorted(), id: \.self) { jp in
                     Button { excluded.wrappedValue.remove(jp) } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "minus.circle").font(.caption2.weight(.bold))
-                            Text(displayByJP[jp] ?? jp).font(.caption.weight(.medium))
+                            if let translated = translatedByJP[jp] {
+                                Text(translated).font(.caption.weight(.medium))
+                            } else {
+                                MacTranslatedText(jp, priority: .high, debounceMs: 20).font(.caption.weight(.medium))
+                            }
                             Image(systemName: "xmark.circle.fill").font(.caption2).opacity(0.75)
                         }
                         .foregroundStyle(Color.red)
                         .padding(.horizontal, 9).padding(.vertical, 4).background(Color.red.opacity(0.14), in: Capsule())
-                    }.buttonStyle(.plain)
+                    }
+                    .buttonStyle(.plain)
+                    .help("#\(jp)")
                 }
                 Button(l10n("clear", fallback: "清空")) {
                     included.wrappedValue.removeAll(); excluded.wrappedValue.removeAll()
@@ -452,10 +537,10 @@ struct MacBookmarksView: View {
         switch appState.bookmarksTab {
         case .illustManga:
             refreshTagIndexSnapshot(mediaType: .illustManga)
-            if !illustLoaded && !isLoadingIllust { fetchIllustBookmarks(reset: true) }
+            restoreOrFetchIllustVisibility(illustVisibility)
         case .novel:
             refreshTagIndexSnapshot(mediaType: .novel)
-            if novelSubTab == .favorites && !novelLoaded && !isLoadingNovel { fetchNovelBookmarks(reset: true) }
+            if novelSubTab == .favorites { restoreOrFetchNovelVisibility(novelVisibility) }
             if novelSubTab == .markers && !markersLoaded && !isLoadingMarkers { fetchNovelMarkers(reset: true) }
         case .watchlist:
             break
@@ -465,10 +550,56 @@ struct MacBookmarksView: View {
     private func reloadActiveTab() {
         guard activeUserId != nil else { return }
         switch appState.bookmarksTab {
-        case .illustManga: fetchIllustBookmarks(reset: true)
+        case .illustManga:
+            illustCache.removeValue(forKey: illustVisibility)
+            fetchIllustBookmarks(reset: true)
         case .novel:
-            if novelSubTab == .favorites { fetchNovelBookmarks(reset: true) } else { fetchNovelMarkers(reset: true) }
-        case .watchlist: break
+            if novelSubTab == .favorites {
+                novelCache.removeValue(forKey: novelVisibility)
+                fetchNovelBookmarks(reset: true)
+            } else {
+                fetchNovelMarkers(reset: true)
+            }
+        case .watchlist:
+            break
+        }
+    }
+
+    private func switchIllustVisibility(to visibility: MacBookmarkVisibility) {
+        illustTask?.cancel(); illustTask = nil; illustGen &+= 1
+        isLoadingIllust = false; isLoadingMoreIllust = false; illustError = nil
+        if let cached = illustCache[visibility] {
+            illusts = cached.items; illustNextURL = cached.nextURL; illustLoaded = true
+        } else {
+            illusts = []; illustNextURL = nil; illustLoaded = false
+            fetchIllustBookmarks(reset: true)
+        }
+    }
+
+    private func restoreOrFetchIllustVisibility(_ visibility: MacBookmarkVisibility) {
+        if let cached = illustCache[visibility] {
+            illusts = cached.items; illustNextURL = cached.nextURL; illustLoaded = true; illustError = nil
+        } else if !illustLoaded && !isLoadingIllust {
+            fetchIllustBookmarks(reset: true)
+        }
+    }
+
+    private func switchNovelVisibility(to visibility: MacBookmarkVisibility) {
+        novelTask?.cancel(); novelTask = nil; novelGen &+= 1
+        isLoadingNovel = false; isLoadingMoreNovel = false; novelError = nil
+        if let cached = novelCache[visibility] {
+            novels = cached.items; novelNextURL = cached.nextURL; novelLoaded = true
+        } else {
+            novels = []; novelNextURL = nil; novelLoaded = false
+            fetchNovelBookmarks(reset: true)
+        }
+    }
+
+    private func restoreOrFetchNovelVisibility(_ visibility: MacBookmarkVisibility) {
+        if let cached = novelCache[visibility] {
+            novels = cached.items; novelNextURL = cached.nextURL; novelLoaded = true; novelError = nil
+        } else if !novelLoaded && !isLoadingNovel {
+            fetchNovelBookmarks(reset: true)
         }
     }
 
@@ -478,6 +609,7 @@ struct MacBookmarksView: View {
 
     private func resetAllAndReload() {
         cancelTasks()
+        illustCache.removeAll(); novelCache.removeAll()
         illusts = []; illustNextURL = nil; illustLoaded = false; illustIncludedTags = []; illustExcludedTags = []
         novels = []; novelNextURL = nil; novelLoaded = false; novelIncludedTags = []; novelExcludedTags = []
         markedNovels = []; localBookmarksByNovelId = [:]; markersNextURL = nil; markersLoaded = false
@@ -492,7 +624,8 @@ struct MacBookmarksView: View {
             guard !isLoadingIllust, !isLoadingMoreIllust, let next = illustNextURL, !next.isEmpty else { return }
             isLoadingMoreIllust = true
         }
-        let gen = illustGen; let cursor = reset ? nil : illustNextURL; let restrict = illustVisibility.rawValue
+        let gen = illustGen; let cursor = reset ? nil : illustNextURL
+        let targetVisibility = illustVisibility; let restrict = targetVisibility.rawValue
         let rt = appState.runtime; let expected = rt.auth.activeScopeSnapshot
 
         illustTask = Task {
@@ -506,9 +639,11 @@ struct MacBookmarksView: View {
                 await MainActor.run {
                     guard illustGen == gen, rt.auth.activeScopeSnapshot.matchesActiveSession(expected) else { return }
                     isLoadingIllust = false; isLoadingMoreIllust = false; illustLoaded = true
-                    illustNextURL = (resp.nextUrl?.isEmpty == false) ? resp.nextUrl : nil
+                    let resolvedNextURL = (resp.nextUrl?.isEmpty == false) ? resp.nextUrl : nil
+                    illustNextURL = resolvedNextURL
                     if reset { illusts = filtered }
                     else { let seen = Set(illusts.map(\.id)); illusts.append(contentsOf: filtered.filter { !seen.contains($0.id) }) }
+                    illustCache[targetVisibility] = IllustBookmarkCacheEntry(items: illusts, nextURL: resolvedNextURL)
                     refreshTagIndexSnapshot(mediaType: .illustManga)
                 }
             } catch {
@@ -529,7 +664,8 @@ struct MacBookmarksView: View {
             guard !isLoadingNovel, !isLoadingMoreNovel, let next = novelNextURL, !next.isEmpty else { return }
             isLoadingMoreNovel = true
         }
-        let gen = novelGen; let cursor = reset ? nil : novelNextURL; let restrict = novelVisibility.rawValue
+        let gen = novelGen; let cursor = reset ? nil : novelNextURL
+        let targetVisibility = novelVisibility; let restrict = targetVisibility.rawValue
         let rt = appState.runtime; let expected = rt.auth.activeScopeSnapshot
 
         novelTask = Task {
@@ -543,9 +679,11 @@ struct MacBookmarksView: View {
                 await MainActor.run {
                     guard novelGen == gen, rt.auth.activeScopeSnapshot.matchesActiveSession(expected) else { return }
                     isLoadingNovel = false; isLoadingMoreNovel = false; novelLoaded = true
-                    novelNextURL = (resp.nextUrl?.isEmpty == false) ? resp.nextUrl : nil
+                    let resolvedNextURL = (resp.nextUrl?.isEmpty == false) ? resp.nextUrl : nil
+                    novelNextURL = resolvedNextURL
                     if reset { novels = filtered }
                     else { let seen = Set(novels.map(\.id)); novels.append(contentsOf: filtered.filter { !seen.contains($0.id) }) }
+                    novelCache[targetVisibility] = NovelBookmarkCacheEntry(items: novels, nextURL: resolvedNextURL)
                     refreshTagIndexSnapshot(mediaType: .novel)
                 }
             } catch {

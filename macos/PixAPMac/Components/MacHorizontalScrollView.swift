@@ -34,7 +34,10 @@ struct MacHorizontalScrollView<Content: View>: View {
     @State private var isHovered: Bool = false
     @State private var isLeftHovered: Bool = false
     @State private var isRightHovered: Bool = false
-    @State private var wheelMonitor: Any?
+    @State private var eventMonitor: Any?
+    @State private var dragStartScreenX: CGFloat?
+    @State private var dragStartOffsetX: CGFloat = 0
+    @State private var isDraggingHorizontally: Bool = false
 
     init(
         stepWidth: CGFloat = 340,
@@ -50,6 +53,7 @@ struct MacHorizontalScrollView<Content: View>: View {
         ScrollView(.horizontal, showsIndicators: showsIndicators) {
             content
         }
+        .fixedSize(horizontal: false, vertical: true)
         .scrollPosition($scrollPosition)
         .onScrollGeometryChange(for: MacHScrollMetrics.self) { geo in
             MacHScrollMetrics(
@@ -78,10 +82,12 @@ struct MacHorizontalScrollView<Content: View>: View {
             withAnimation(.easeInOut(duration: 0.16)) {
                 isHovered = hovering
             }
-            updateWheelMonitor(active: hovering)
+            updateEventMonitor(active: hovering || isDraggingHorizontally)
         }
         .onDisappear {
-            updateWheelMonitor(active: false)
+            dragStartScreenX = nil
+            isDraggingHorizontally = false
+            updateEventMonitor(active: false)
         }
     }
 
@@ -133,25 +139,69 @@ struct MacHorizontalScrollView<Content: View>: View {
         }
     }
 
-    private func updateWheelMonitor(active: Bool) {
+    private func updateEventMonitor(active: Bool) {
         if active {
-            guard wheelMonitor == nil else { return }
-            wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
-                guard metrics.maxOffsetX > 2,
-                      event.modifierFlags.contains(.shift),
-                      abs(event.scrollingDeltaY) > 0.1,
-                      abs(event.scrollingDeltaX) < 0.1
-                else {
+            guard eventMonitor == nil else { return }
+            eventMonitor = NSEvent.addLocalMonitorForEvents(
+                matching: [.scrollWheel, .leftMouseDown, .leftMouseDragged, .leftMouseUp]
+            ) { event in
+                switch event.type {
+                case .scrollWheel:
+                    guard isHovered,
+                          metrics.maxOffsetX > 2,
+                          event.modifierFlags.contains(.shift),
+                          abs(event.scrollingDeltaY) > 0.1,
+                          abs(event.scrollingDeltaX) < 0.1
+                    else {
+                        return event
+                    }
+                    let scale: CGFloat = event.hasPreciseScrollingDeltas ? 1.0 : 18.0
+                    let target = min(max(0, metrics.offsetX - event.scrollingDeltaY * scale), metrics.maxOffsetX)
+                    scrollPosition.scrollTo(x: target)
+                    return nil
+
+                case .leftMouseDown:
+                    guard isHovered, !isLeftHovered, !isRightHovered, metrics.maxOffsetX > 2 else {
+                        dragStartScreenX = nil
+                        isDraggingHorizontally = false
+                        return event
+                    }
+                    dragStartScreenX = NSEvent.mouseLocation.x
+                    dragStartOffsetX = metrics.offsetX
+                    isDraggingHorizontally = false
+                    return event
+
+                case .leftMouseDragged:
+                    guard let startX = dragStartScreenX, metrics.maxOffsetX > 2 else {
+                        return event
+                    }
+                    let dx = NSEvent.mouseLocation.x - startX
+                    if !isDraggingHorizontally && abs(dx) > 5 {
+                        isDraggingHorizontally = true
+                    }
+                    if isDraggingHorizontally {
+                        let target = min(max(0, dragStartOffsetX - dx), metrics.maxOffsetX)
+                        scrollPosition.scrollTo(x: target)
+                        return nil
+                    }
+                    return event
+
+                case .leftMouseUp:
+                    let wasDragging = isDraggingHorizontally
+                    dragStartScreenX = nil
+                    isDraggingHorizontally = false
+                    if !isHovered {
+                        updateEventMonitor(active: false)
+                    }
+                    return wasDragging ? nil : event
+
+                default:
                     return event
                 }
-                let scale: CGFloat = event.hasPreciseScrollingDeltas ? 1.0 : 18.0
-                let target = min(max(0, metrics.offsetX - event.scrollingDeltaY * scale), metrics.maxOffsetX)
-                scrollPosition.scrollTo(x: target)
-                return nil
             }
-        } else if let monitor = wheelMonitor {
+        } else if let monitor = eventMonitor {
             NSEvent.removeMonitor(monitor)
-            wheelMonitor = nil
+            eventMonitor = nil
         }
     }
 }

@@ -264,7 +264,8 @@ struct MacArtworkWorkspaceView: View {
                     Group {
                         if translationSession.isTranslating { ProgressView().controlSize(.small) }
                         else {
-                            Text("文A").font(.system(size: 14, weight: .semibold))
+                            Image(systemName: "translate")
+                                .font(.system(size: 16, weight: .medium))
                                 .foregroundStyle(translationSession.showOverlay && (!activeRenderedBlocks.isEmpty || translationSession.isAutoSessionActive) ? Color.accentColor : Color.primary)
                         }
                     }.frame(minWidth: 28, minHeight: 28)

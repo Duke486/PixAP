@@ -538,14 +538,20 @@ struct MacStatsReplayView: View {
     private var bottomControls: some View {
         HStack {
             Button { stepPage(-1) } label: { Label(p("stats_replay_prev", en: "Previous", zhCN: "上一页", zhTW: "上一頁", ja: "前へ", ko: "이전"), systemImage: "chevron.left") }
-                .buttonStyle(.glass).disabled(currentPage == 0)
+                .buttonStyle(.glass)
+                .focusEffectDisabled()
+                .disabled(currentPage == 0)
             Spacer()
             Text(p("stats_replay_key_hint", en: "← / → Navigate · Esc Close", zhCN: "← / → 翻页 · Esc 关闭", zhTW: "← / → 翻頁 · Esc 關閉", ja: "← / → ページ移動 · Esc 閉じる", ko: "← / → 이동 · Esc 닫기")).font(.caption).foregroundStyle(.white.opacity(0.48))
             Spacer()
             if currentPage < totalPages - 1 {
-                Button { stepPage(1) } label: { Label(p("stats_replay_next", en: "Next", zhCN: "下一页", zhTW: "下一頁", ja: "次へ", ko: "다음"), systemImage: "chevron.right") }.buttonStyle(.glassProminent)
+                Button { stepPage(1) } label: { Label(p("stats_replay_next", en: "Next", zhCN: "下一页", zhTW: "下一頁", ja: "次へ", ko: "다음"), systemImage: "chevron.right") }
+                    .buttonStyle(.glassProminent)
+                    .focusEffectDisabled()
             } else {
-                Button { onDismiss() } label: { Text(t("done", "完成")) }.buttonStyle(.glass)
+                Button { onDismiss() } label: { Text(t("done", "完成")) }
+                    .buttonStyle(.glass)
+                    .focusEffectDisabled()
             }
         }
     }

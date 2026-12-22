@@ -347,4 +347,36 @@ final class TranslationCoreTests: XCTestCase {
         XCTAssertEqual(NovelTextMetadataHelper.formattedCount(12_345), formatter.string(from: 12_345))
         XCTAssertEqual(NovelTextMetadataHelper.formattedCount(1_000_000), formatter.string(from: 1_000_000))
     }
+
+    func testSanitizeTranslatedOutputStripsEchoedProtocolMarkers() {
+        XCTAssertEqual(
+            OpenAICompatibleClient.sanitizeTranslatedOutput(
+                "[SINGLE]\n对本命 CP 真是感激不尽啊...",
+                original: "推しCPありがとう..."
+            ),
+            "对本命 CP 真是感激不尽啊..."
+        )
+        XCTAssertEqual(
+            OpenAICompatibleClient.sanitizeTranslatedOutput(
+                "[1] 爷爷也说过，对可爱的孩子要给糖吃嘛",
+                original: "可愛い子には飴をあげろとじっちゃんも言ってたし"
+            ),
+            "爷爷也说过，对可爱的孩子要给糖吃嘛"
+        )
+        XCTAssertEqual(
+            OpenAICompatibleClient.sanitizeTranslatedOutput(
+                "Target: Simplified Chinese\n[SINGLE]\n第一行⏎第二行",
+                original: "一行目\n二行目"
+            ),
+            "第一行\n第二行"
+        )
+        // Preserve legitimate bracket prefixes when original text actually begins with brackets.
+        XCTAssertEqual(
+            OpenAICompatibleClient.sanitizeTranslatedOutput(
+                "[1] 第一章",
+                original: "[1] 第一章"
+            ),
+            "[1] 第一章"
+        )
+    }
 }

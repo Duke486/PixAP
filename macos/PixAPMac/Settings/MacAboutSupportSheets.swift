@@ -275,6 +275,14 @@ struct MacAboutDebugMenuSheet: View {
                 }
 
                 Section(t("debug_menu_section_update", "更新与诊断")) {
+                    Toggle(
+                        t("debug_simulate_sidebar_update", "假装有新版本（侧边栏更新提示）"),
+                        isOn: Binding(
+                            get: { MacUpdateManager.shared.debugSimulateUpdate },
+                            set: { MacUpdateManager.shared.setDebugSimulateUpdate($0) }
+                        )
+                    )
+
                     Button(t("debug_simulate_update", "模拟新版本更新弹窗")) {
                         onSimulateUpdate(buildSimulatedUpdateInfo())
                     }
@@ -345,6 +353,7 @@ struct MacUpdateDetailsSheet: View {
     let info: ReleaseUpdateInfo
     let language: AppLanguage
     let currentVersion: String
+    var onIgnore: (() -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
 
@@ -399,6 +408,13 @@ struct MacUpdateDetailsSheet: View {
             Divider()
 
             HStack {
+                if let onIgnore {
+                    Button(t("ignore_this_version", "忽略此版本")) {
+                        onIgnore()
+                        dismiss()
+                    }
+                    .buttonStyle(.bordered)
+                }
                 Spacer()
                 Button(t("download_update", "前往下载")) {
                     let target = info.macDownloadURL ?? info.htmlURL

@@ -130,13 +130,22 @@ struct MacNovelOutlineSidebar: View {
 
     @ViewBuilder
     private var seriesEpisodesList: some View {
+        let activeEpisode = seriesEpisodes.first(where: { $0.id == activeNovelId })
         if let seriesTitle, !seriesTitle.isEmpty {
-            Text(seriesTitle)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(theme.secondaryTextColor)
-                .lineLimit(2)
-                .padding(.horizontal, 4)
-                .padding(.bottom, 4)
+            MacTranslatedText(
+                seriesTitle,
+                priority: .high,
+                context: TranslationContext(
+                    artworkTitle: activeEpisode?.title ?? seriesTitle,
+                    knownTags: activeEpisode?.tags.map(\.name) ?? [],
+                    isR18: activeEpisode?.isR18 ?? false
+                )
+            )
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(theme.secondaryTextColor)
+            .lineLimit(2)
+            .padding(.horizontal, 4)
+            .padding(.bottom, 4)
         }
 
         ForEach(Array(seriesEpisodes.enumerated()), id: \.element.id) { index, episode in
@@ -150,11 +159,26 @@ struct MacNovelOutlineSidebar: View {
                         .foregroundStyle(isCurrent ? Color.accentColor : theme.secondaryTextColor)
                         .frame(width: 26, alignment: .leading)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(episode.title.isEmpty ? "#\(episode.id)" : episode.title)
-                            .font(.subheadline.weight(isCurrent ? .semibold : .regular))
-                            .foregroundStyle(isCurrent ? Color.accentColor : theme.primaryTextColor)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
+                        Group {
+                            if episode.title.isEmpty {
+                                Text("#\(episode.id)")
+                            } else {
+                                MacTranslatedText(
+                                    episode.title,
+                                    priority: .normal,
+                                    context: TranslationContext(
+                                        artworkTitle: episode.title,
+                                        knownTags: episode.tags.map(\.name),
+                                        isR18: episode.isR18
+                                    ),
+                                    debounceMs: 30
+                                )
+                            }
+                        }
+                        .font(.subheadline.weight(isCurrent ? .semibold : .regular))
+                        .foregroundStyle(isCurrent ? Color.accentColor : theme.primaryTextColor)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
                         Text(String(
                             format: appState.l10n("novel_word_count_format", fallback: "%d 字"),
                             episode.textLength
@@ -496,7 +520,8 @@ struct MacNovelInspectorView: View {
     }
 
     private func seriesLinkButton(seriesId: Int, seriesTitle: String) -> some View {
-        Button {
+        let context = TranslationContext(artworkTitle: novel.title, knownTags: novel.tags.map(\.name), isR18: novel.isR18)
+        return Button {
             if let windowNavigator {
                 windowNavigator(.novelSeries(id: seriesId, title: seriesTitle))
             } else {
@@ -505,7 +530,9 @@ struct MacNovelInspectorView: View {
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "books.vertical").font(.caption)
-                Text(seriesTitle).font(.caption.weight(.medium)).lineLimit(1)
+                MacTranslatedText(seriesTitle, priority: .high, context: context)
+                    .font(.caption.weight(.medium))
+                    .lineLimit(1)
                 Spacer()
                 Image(systemName: "chevron.right").font(.caption2)
             }
@@ -551,17 +578,25 @@ struct MacNovelInspectorView: View {
     }
 
     private var tagsSection: some View {
-        MacFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
+        let tagContext = TranslationContext(artworkTitle: novel.title, knownTags: [], isR18: novel.isR18)
+        return MacFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
             ForEach(Array(novel.tags.enumerated()), id: \.offset) { _, tag in
+                let pixivTranslated = tag.translatedName?.trimmingCharacters(in: .whitespacesAndNewlines)
                 Button {
                     appState.searchQuery = tag.name
                     appState.selectedSection = .search
                     appState.submitSearch()
                 } label: {
                     HStack(spacing: 3) {
-                        Text("#\(tag.name)").font(.caption2.weight(.medium)).foregroundStyle(Color.accentColor)
-                        if let tr = tag.translatedName, !tr.isEmpty, tr.caseInsensitiveCompare(tag.name) != .orderedSame {
-                            Text(tr).font(.caption2).foregroundStyle(theme.secondaryTextColor)
+                        if let tr = pixivTranslated, !tr.isEmpty {
+                            Text("#\(tag.name)").font(.caption2.weight(.medium)).foregroundStyle(Color.accentColor)
+                            if tr.caseInsensitiveCompare(tag.name) != .orderedSame {
+                                Text(tr).font(.caption2).foregroundStyle(theme.secondaryTextColor)
+                            }
+                        } else {
+                            MacTranslatedText(tag.name, prefix: "#", priority: .high, context: tagContext)
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(Color.accentColor)
                         }
                     }
                     .lineLimit(1)
@@ -569,6 +604,7 @@ struct MacNovelInspectorView: View {
                     .background(theme.cardSurfaceColor, in: Capsule())
                 }
                 .buttonStyle(.plain)
+                .help("#\(tag.name)")
             }
         }
     }

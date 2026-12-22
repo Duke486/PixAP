@@ -7,6 +7,7 @@ import SwiftUI
 struct MacHomeView: View {
     @EnvironmentObject private var appState: MacAppState
     @Environment(\.colorScheme) private var colorScheme
+    @State private var mountedTabs: Set<MacHomeTab> = [.illust]
 
     // 用户决策：深色模式默认 OLED 纯黑（#000000），不做独立 AMOLED 开关。
     private var canvasBackground: Color {
@@ -14,17 +15,35 @@ struct MacHomeView: View {
     }
 
     var body: some View {
-        Group {
-            switch appState.homeTab {
-            case .illust:
+        ZStack {
+            if mountedTabs.contains(.illust) {
                 MacHomeIllustTabView()
-            case .manga:
-                MacHomeMangaTabView()
-            case .novel:
-                MacHomeNovelTabView()
-            case .artist:
-                MacHomeArtistsView()
+                    .opacity(appState.homeTab == .illust ? 1 : 0)
+                    .allowsHitTesting(appState.homeTab == .illust)
+                    .zIndex(appState.homeTab == .illust ? 1 : 0)
             }
+            if mountedTabs.contains(.manga) {
+                MacHomeMangaTabView()
+                    .opacity(appState.homeTab == .manga ? 1 : 0)
+                    .allowsHitTesting(appState.homeTab == .manga)
+                    .zIndex(appState.homeTab == .manga ? 1 : 0)
+            }
+            if mountedTabs.contains(.novel) {
+                MacHomeNovelTabView()
+                    .opacity(appState.homeTab == .novel ? 1 : 0)
+                    .allowsHitTesting(appState.homeTab == .novel)
+                    .zIndex(appState.homeTab == .novel ? 1 : 0)
+            }
+            if mountedTabs.contains(.artist) {
+                MacHomeArtistsView()
+                    .opacity(appState.homeTab == .artist ? 1 : 0)
+                    .allowsHitTesting(appState.homeTab == .artist)
+                    .zIndex(appState.homeTab == .artist ? 1 : 0)
+            }
+        }
+        .onAppear { mountedTabs.insert(appState.homeTab) }
+        .onChange(of: appState.homeTab) { _, next in
+            mountedTabs.insert(next)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(canvasBackground)
@@ -219,6 +238,17 @@ private struct MacHomeIllustTabView: View {
             loadSpotlights()
             loadFeed(reset: true)
         }
+        .onChange(of: appState.sectionResetRevision) { _, _ in
+            guard appState.selectedSection == .home else { return }
+            if mode != .recommended {
+                mode = .recommended
+                if let cached = cachedByMode[.recommended], !cached.isEmpty {
+                    illusts = cached
+                } else {
+                    loadFeed(reset: true)
+                }
+            }
+        }
         .onChange(of: appState.settingsRevision) { _, _ in
             refilterCachedIllusts()
             loadSpotlights()
@@ -319,7 +349,7 @@ private struct MacHomeIllustTabView: View {
                 .allowsHitTesting(false)
 
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(badge.label)
+                    MacTranslatedText(badge.label, priority: .normal, debounceMs: 30)
                         .font(.system(size: 10.5, weight: .bold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 8)
@@ -331,14 +361,14 @@ private struct MacHomeIllustTabView: View {
                     Spacer(minLength: 8)
 
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(parsed.headline)
+                        MacTranslatedText(parsed.headline, priority: .normal, debounceMs: 30)
                             .font(.system(size: 15, weight: .bold))
                             .foregroundStyle(.white)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
 
                         if let subtitle = parsed.subtitle, !subtitle.isEmpty {
-                            Text(subtitle)
+                            MacTranslatedText(subtitle, priority: .normal, debounceMs: 30)
                                 .font(.system(size: 12.5, weight: .medium))
                                 .foregroundStyle(.white.opacity(0.84))
                                 .lineLimit(1)

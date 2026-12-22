@@ -190,7 +190,7 @@ struct MacHomeMangaTabView: View {
                         .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08), lineWidth: 0.75)
                 )
 
-                Text(entry.seriesTitle ?? entry.title)
+                MacTranslatedText(entry.seriesTitle ?? entry.title, priority: .normal, debounceMs: 30)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1)

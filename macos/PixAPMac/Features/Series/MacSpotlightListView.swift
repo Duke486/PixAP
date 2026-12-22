@@ -36,7 +36,7 @@ struct MacSpotlightListView: View {
     }
 
     private let gridColumns: [GridItem] = [
-        GridItem(.adaptive(minimum: 340, maximum: 540), spacing: 16),
+        GridItem(.adaptive(minimum: 250, maximum: 320), spacing: 16),
     ]
 
     var body: some View {
@@ -45,17 +45,6 @@ struct MacSpotlightListView: View {
             contentBody
         }
         .navigationTitle(PixAPL10n.text("spotlight", language: lang, fallback: "亮点特辑"))
-        .toolbar {
-            ToolbarItem(placement: .automatic) {
-                Button {
-                    loadArticles(reset: true)
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-                .disabled(isLoading)
-                .help(PixAPL10n.text("refresh", language: lang, fallback: "刷新"))
-            }
-        }
         .onAppear {
             if !hasLoaded && !isLoading {
                 loadArticles(reset: true)
@@ -131,7 +120,6 @@ struct MacSpotlightListView: View {
                 .padding(.horizontal, 22)
                 .padding(.top, 16)
                 .padding(.bottom, 28)
-                .frame(maxWidth: 1120)
                 .frame(maxWidth: .infinity)
 
                 if isLoadingMore {
@@ -147,7 +135,6 @@ struct MacSpotlightListView: View {
         let style = MacSpotlightBadgeStyle.resolve(for: article)
         let parsed = MacSpotlightBadgeStyle.parseTitles(for: article)
         let pub = article.shortPublishDate
-        let metaText = pub.isEmpty ? style.label : "\(style.label) · \(pub)"
 
         return Button {
             openArticle(article)
@@ -161,7 +148,7 @@ struct MacSpotlightListView: View {
                         }
                         .clipped()
 
-                    Text(style.label)
+                    MacTranslatedText(style.label, priority: .normal, debounceMs: 30)
                         .font(.system(size: 10.5, weight: .bold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 8)
@@ -172,19 +159,21 @@ struct MacSpotlightListView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(metaText)
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(style.color)
-                        .lineLimit(1)
+                    if !pub.isEmpty {
+                        Text(pub)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
 
-                    Text(parsed.headline)
+                    MacTranslatedText(parsed.headline, priority: .normal, debounceMs: 30)
                         .font(.system(size: 14.5, weight: .bold))
                         .foregroundStyle(.primary)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
 
                     if let subtitle = parsed.subtitle, !subtitle.isEmpty {
-                        Text(subtitle)
+                        MacTranslatedText(subtitle, priority: .normal, debounceMs: 30)
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -194,7 +183,7 @@ struct MacSpotlightListView: View {
                 .padding(.top, 10)
                 .padding(.bottom, 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .frame(minHeight: 88, alignment: .topLeading)
+                .frame(minHeight: 82, alignment: .topLeading)
             }
             .background(cardSurface)
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))

@@ -126,17 +126,21 @@ struct MacNovelTypographyPopover: View {
 
             Divider()
 
-            // Desktop Bilingual Layout Mode
+            // Desktop Reading Layout Mode (Single / Two-Column / Side-by-Side Bilingual)
             VStack(alignment: .leading, spacing: 6) {
                 Text(appState.l10n("novel_desktop_layout_section", fallback: "桌面布局"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Picker("", selection: Binding<Bool>(
-                    get: { settings.novelBilingualMode },
-                    set: { settings.novelBilingualMode = $0; bump() }
+                Picker("", selection: Binding<MacNovelDesktopLayout>(
+                    get: { MacNovelDesktopLayout.load(settings: settings) },
+                    set: {
+                        MacNovelDesktopLayout.save($0, settings: settings)
+                        bump()
+                    }
                 )) {
-                    Text(appState.l10n("novel_layout_centered_single", fallback: "居中单栏")).tag(false)
-                    Text(appState.l10n("novel_layout_side_by_side_bilingual", fallback: "左右双语对照")).tag(true)
+                    ForEach(MacNovelDesktopLayout.allCases) { mode in
+                        Text(mode.title(language: lang)).tag(mode)
+                    }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()

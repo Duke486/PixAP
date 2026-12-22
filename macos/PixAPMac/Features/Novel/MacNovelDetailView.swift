@@ -111,7 +111,7 @@ struct MacNovelDetailView: View {
                     if !cleanSynopsis.isEmpty { synopsisCard }
                     if !novel.tags.isEmpty { tagsSection(novel) }
                     if !chapters.isEmpty {
-                        chapterOutlineCard
+                        chapterOutlineCard(novel)
                     } else if seriesEpisodes.count > 1 {
                         seriesEpisodesCard(novel)
                     }
@@ -132,7 +132,7 @@ struct MacNovelDetailView: View {
         VStack(spacing: 16) {
             coverShowcase(novel)
             if novel.series.hasValidSeries, let sid = novel.series.id, let title = novel.series.title, !title.isEmpty {
-                seriesPillButton(seriesId: sid, title: title)
+                seriesPillButton(seriesId: sid, title: title, novel: novel)
             }
             primaryReadButton
             actionRow(novel)
@@ -174,13 +174,16 @@ struct MacNovelDetailView: View {
         .frame(height: 258)
     }
 
-    private func seriesPillButton(seriesId: Int, title: String) -> some View {
-        Button {
+    private func seriesPillButton(seriesId: Int, title: String, novel: PixivNovel) -> some View {
+        let context = TranslationContext(artworkTitle: novel.title, knownTags: novel.tags.map(\.name), isR18: novel.isR18)
+        return Button {
             navigate(.novelSeries(id: seriesId, title: title)) { appState.openNovelSeries(id: seriesId, title: title) }
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: "books.vertical").font(.system(size: 11.5, weight: .semibold))
-                Text(title).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
+                MacTranslatedText(title, priority: .high, context: context)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .lineLimit(1)
                 Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).opacity(0.7)
             }
             .foregroundStyle(Color.accentColor)
@@ -386,27 +389,38 @@ struct MacNovelDetailView: View {
     }
 
     private func tagsSection(_ novel: PixivNovel) -> some View {
-        MacFlowLayout(horizontalSpacing: 7, verticalSpacing: 7) {
+        let tagContext = TranslationContext(artworkTitle: novel.title, knownTags: [], isR18: novel.isR18)
+        return MacFlowLayout(horizontalSpacing: 7, verticalSpacing: 7) {
             ForEach(Array(novel.tags.enumerated()), id: \.offset) { _, tag in
+                let pixivTranslated = tag.translatedName?.trimmingCharacters(in: .whitespacesAndNewlines)
                 Button {
                     appState.searchQuery = tag.name; appState.selectedSection = .search; appState.submitSearch()
                 } label: {
                     HStack(spacing: 4) {
-                        Text("#\(tag.name)").font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor)
-                        if let tr = tag.translatedName, !tr.isEmpty, tr.caseInsensitiveCompare(tag.name) != .orderedSame {
-                            Text(tr).font(.caption).foregroundStyle(.secondary)
+                        if let tr = pixivTranslated, !tr.isEmpty {
+                            Text("#\(tag.name)").font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor)
+                            if tr.caseInsensitiveCompare(tag.name) != .orderedSame {
+                                Text(tr).font(.caption).foregroundStyle(.secondary)
+                            }
+                        } else {
+                            MacTranslatedText(tag.name, prefix: "#", priority: .high, context: tagContext)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Color.accentColor)
                         }
                     }
                     .lineLimit(1).padding(.horizontal, 10).padding(.vertical, 5)
                     .background(cardSurface, in: Capsule())
                     .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.75))
-                }.buttonStyle(.plain)
+                }
+                .buttonStyle(.plain)
+                .help("#\(tag.name)")
             }
         }
     }
 
-    private var chapterOutlineCard: some View {
+    private func chapterOutlineCard(_ novel: PixivNovel) -> some View {
         let preview = Array(chapters.prefix(10))
+        let context = TranslationContext(artworkTitle: novel.title, knownTags: novel.tags.map(\.name), isR18: novel.isR18)
         return editorialCard {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
@@ -419,7 +433,10 @@ struct MacNovelDetailView: View {
                         Button { jumpToChapter(chapter) } label: {
                             HStack(spacing: 10) {
                                 Text(String(format: "%02d", idx + 1)).font(.caption.weight(.semibold).monospacedDigit()).foregroundStyle(.tertiary).frame(width: 24, alignment: .leading)
-                                Text(chapter.title).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
+                                MacTranslatedText(chapter.title, priority: .normal, context: context, debounceMs: 30)
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
                                 Spacer()
                                 Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
                             }.padding(.vertical, 9).contentShape(Rectangle())
@@ -453,7 +470,25 @@ struct MacNovelDetailView: View {
                         } label: {
                             HStack(spacing: 10) {
                                 Text(String(format: "%02d", idx + 1)).font(.caption.weight(.semibold).monospacedDigit()).foregroundStyle(isCurrent ? Color.accentColor : .secondary).frame(width: 24, alignment: .leading)
-                                Text(ep.title.isEmpty ? "#\(ep.id)" : ep.title).font(.subheadline.weight(isCurrent ? .semibold : .medium)).foregroundStyle(isCurrent ? Color.accentColor : .primary).lineLimit(1)
+                                Group {
+                                    if ep.title.isEmpty {
+                                        Text("#\(ep.id)")
+                                    } else {
+                                        MacTranslatedText(
+                                            ep.title,
+                                            priority: .normal,
+                                            context: TranslationContext(
+                                                artworkTitle: ep.title,
+                                                knownTags: ep.tags.map(\.name),
+                                                isR18: ep.isR18
+                                            ),
+                                            debounceMs: 30
+                                        )
+                                    }
+                                }
+                                .font(.subheadline.weight(isCurrent ? .semibold : .medium))
+                                .foregroundStyle(isCurrent ? Color.accentColor : .primary)
+                                .lineLimit(1)
                                 Spacer()
                                 if isCurrent {
                                     Text(l10n("novel_toc_current_badge", fallback: "当前")).font(.caption2.weight(.semibold)).foregroundStyle(Color.accentColor)

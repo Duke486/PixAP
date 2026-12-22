@@ -149,7 +149,7 @@ struct MacHomeNovelTabView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
 
             VStack(alignment: .leading, spacing: 5) {
-                Text(card.title)
+                MacTranslatedText(card.title, priority: .normal, debounceMs: 30)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(2)

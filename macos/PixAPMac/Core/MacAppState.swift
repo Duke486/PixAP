@@ -21,6 +21,8 @@ final class MacAppState: ObservableObject {
         }
     }
     @Published var navigationPath = NavigationPath()
+    @Published var sessionIdentity: UUID = UUID()
+    @Published var sectionResetRevision: Int = 0
     @Published var pendingReverseSearchImageURL: URL?
     @Published var activeToolbarSharePayload: MacToolbarSharePayload?
     @Published var activeToolbarSupportsInspector: Bool = false
@@ -330,8 +332,37 @@ final class MacAppState: ObservableObject {
         return NSImage(data: data)
     }
 
+    func selectOrResetSection(_ section: MacSidebarSection) {
+        if selectedSection != section {
+            selectedSection = section
+            return
+        }
+        // 用户决策：重复点击当前导航栏项目时，立即退回该栏的根页与默认首页签。
+        if !navigationPath.isEmpty {
+            navigationPath = NavigationPath()
+        }
+        activeToolbarSharePayload = nil
+        activeToolbarSupportsInspector = false
+        switch section {
+        case .home:
+            homeTab = .illust
+        case .ranking:
+            rankingTab = .illust
+        case .feed:
+            feedTab = .illustManga
+        case .bookmarks:
+            bookmarksTab = .illustManga
+        default:
+            break
+        }
+        sectionResetRevision &+= 1
+    }
+
     private func resetAfterAccountMutation() {
         navigationPath = NavigationPath()
+        sessionIdentity = UUID()
+        activeToolbarSharePayload = nil
+        activeToolbarSupportsInspector = false
         MacImageLoaderCache.shared.clearMemoryCache()
     }
 

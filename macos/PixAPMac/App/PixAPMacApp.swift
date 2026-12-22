@@ -167,13 +167,7 @@ private struct PixAPMacCommands: Commands {
     }
 
     private func selectOrPopToRoot(_ section: MacSidebarSection) {
-        if appState.selectedSection == section {
-            if !appState.navigationPath.isEmpty {
-                appState.navigationPath = NavigationPath()
-            }
-        } else {
-            appState.selectedSection = section
-        }
+        appState.selectOrResetSection(section)
     }
 }
 

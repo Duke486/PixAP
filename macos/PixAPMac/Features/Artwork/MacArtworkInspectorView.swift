@@ -89,6 +89,9 @@ struct MacArtworkInspectorView: View {
             resetAndTriggerTranslations()
             await loadRelatedWorks()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapTranslationStateDidChange)) { _ in
+            resetAndTriggerTranslations()
+        }
         .onDisappear { cancelTranslations() }
     }
 
@@ -214,10 +217,23 @@ struct MacArtworkInspectorView: View {
 
             if let series = illust.series, series.id > 0, !series.title.isEmpty {
                 Button { navigateToSeries(series) } label: {
-                    Label(series.title, systemImage: "books.vertical")
-                        .font(.caption.weight(.medium)).foregroundStyle(Color.accentColor).lineLimit(1)
-                        .padding(.horizontal, 9).padding(.vertical, 4)
-                        .background(Color.accentColor.opacity(0.12), in: Capsule())
+                    Label {
+                        MacTranslatedText(
+                            series.title,
+                            priority: .high,
+                            context: TranslationContext(
+                                artworkTitle: illust.title,
+                                knownTags: illust.tags.map(\.name),
+                                isR18: illust.isNsfw
+                            ),
+                            enabled: showTranslatedText
+                        )
+                    } icon: {
+                        Image(systemName: "books.vertical")
+                    }
+                    .font(.caption.weight(.medium)).foregroundStyle(Color.accentColor).lineLimit(1)
+                    .padding(.horizontal, 9).padding(.vertical, 4)
+                    .background(Color.accentColor.opacity(0.12), in: Capsule())
                 }
                 .buttonStyle(.plain)
             }
@@ -305,10 +321,24 @@ struct MacArtworkInspectorView: View {
                 } label: {
                     HStack(spacing: 4) {
                         Text("#\(tag.name)").font(.caption.weight(.medium)).foregroundStyle(Color.accentColor)
-                        if let translated = tag.translatedName?.trimmingCharacters(in: .whitespacesAndNewlines),
-                           !translated.isEmpty,
-                           translated.caseInsensitiveCompare(tag.name) != .orderedSame {
-                            Text(translated).font(.caption).foregroundStyle(.secondary)
+                        let officialTranslation = tag.translatedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                        if !officialTranslation.isEmpty {
+                            if officialTranslation.caseInsensitiveCompare(tag.name) != .orderedSame {
+                                Text(officialTranslation).font(.caption).foregroundStyle(.secondary)
+                            }
+                        } else {
+                            MacTranslatedSecondaryHint(
+                                tag.name,
+                                existingTranslation: nil,
+                                priority: .high,
+                                context: TranslationContext(
+                                    artworkTitle: illust.title,
+                                    knownTags: [],
+                                    isR18: illust.isNsfw
+                                )
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                         }
                     }
                     .lineLimit(1)
@@ -374,22 +404,58 @@ struct MacArtworkInspectorView: View {
                     .font(.caption).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity).padding(.vertical, 14)
             } else {
-                let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
-                LazyVGrid(columns: columns, spacing: 8) {
-                    ForEach(relatedIllusts.prefix(24)) { item in relatedWorkTile(item) }
+                let items = Array(relatedIllusts.prefix(24))
+                let cols = distributedRelatedColumns(items)
+                HStack(alignment: .top, spacing: 8) {
+                    LazyVStack(spacing: 8) {
+                        ForEach(cols.left) { item in relatedWorkTile(item) }
+                    }
+                    .frame(maxWidth: .infinity)
+                    LazyVStack(spacing: 8) {
+                        ForEach(cols.right) { item in relatedWorkTile(item) }
+                    }
+                    .frame(maxWidth: .infinity)
                 }
             }
         }
     }
 
+    private func relatedAspectRatio(for item: PixivIllust) -> CGFloat {
+        guard item.width > 0, item.height > 0 else { return 0.78 }
+        return min(max(CGFloat(item.width) / CGFloat(item.height), 0.52), 1.9)
+    }
+
+    private func distributedRelatedColumns(_ items: [PixivIllust]) -> (left: [PixivIllust], right: [PixivIllust]) {
+        var left: [PixivIllust] = []
+        var right: [PixivIllust] = []
+        var leftHeight: CGFloat = 0
+        var rightHeight: CGFloat = 0
+        for item in items {
+            let h = 1.0 / relatedAspectRatio(for: item)
+            if leftHeight <= rightHeight {
+                left.append(item)
+                leftHeight += h
+            } else {
+                right.append(item)
+                rightHeight += h
+            }
+        }
+        return (left, right)
+    }
+
     private func relatedWorkTile(_ item: PixivIllust) -> some View {
         let decision = appState.runtime.evaluateContentFilter(for: item)
-        let thumbURL = item.imageUrls.squareMedium.isEmpty ? item.imageUrls.medium : item.imageUrls.squareMedium
+        let thumbURL = item.imageUrls.medium.isEmpty ? item.imageUrls.squareMedium : item.imageUrls.medium
+        let ratio = relatedAspectRatio(for: item)
 
         return Button { navigateToRelated(item) } label: {
             ZStack(alignment: .topTrailing) {
-                MacAsyncImageView(urlString: thumbURL, maxPixelSize: 360, contentMode: .fill)
-                    .frame(height: 146).frame(maxWidth: .infinity).clipped()
+                Color.clear
+                    .aspectRatio(ratio, contentMode: .fit)
+                    .overlay {
+                        MacAsyncImageView(urlString: thumbURL, maxPixelSize: 420, contentMode: .fill)
+                    }
+                    .clipped()
                     .macContentFilterOverlay(decision: decision, seed: item.id)
 
                 if decision == .show && item.pageCountNormalized() > 1 {
@@ -407,7 +473,7 @@ struct MacArtworkInspectorView: View {
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
-        .help(item.title)
+        .help(MacTranslatedText.cachedSync(item.title) ?? item.title)
     }
 
     // MARK: - Actions & Networking

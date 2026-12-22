@@ -238,7 +238,7 @@ struct MacSeriesDetailView: View {
                         }
                     }
 
-                    Text(resolvedTitle)
+                    MacTranslatedText(resolvedTitle, priority: .critical)
                         .font(.title2.weight(.bold))
                         .foregroundStyle(.primary)
                         .textSelection(.enabled)
@@ -282,7 +282,7 @@ struct MacSeriesDetailView: View {
 
             if !resolvedCaption.isEmpty {
                 Divider().opacity(0.3)
-                Text(resolvedCaption)
+                MacTranslatedText(resolvedCaption, priority: .high, isLongText: true)
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)

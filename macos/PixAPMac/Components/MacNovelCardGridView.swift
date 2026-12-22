@@ -143,11 +143,28 @@ private struct MacNovelGridCard: View {
             VStack(alignment: .leading, spacing: 5) {
                 topMetaRow
 
-                Text(novel.title.isEmpty ? "#\(novel.id)" : novel.title)
+                if novel.title.isEmpty {
+                    Text("#\(novel.id)")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                } else {
+                    MacTranslatedText(
+                        novel.title,
+                        priority: .normal,
+                        context: TranslationContext(
+                            artworkTitle: nil,
+                            knownTags: novel.tags.map(\.name),
+                            isR18: novel.isR18
+                        ),
+                        debounceMs: 30
+                    )
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
+                }
 
                 Button {
                     onAction(.openArtist(userId: novel.user.id, name: novel.user.name))
@@ -164,30 +181,55 @@ private struct MacNovelGridCard: View {
                 .buttonStyle(.plain)
 
                 if !cleanExcerpt.isEmpty {
-                    Text(cleanExcerpt)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    MacTranslatedText(
+                        cleanExcerpt,
+                        priority: .normal,
+                        context: TranslationContext(
+                            artworkTitle: novel.title,
+                            knownTags: novel.tags.map(\.name),
+                            isR18: novel.isR18
+                        ),
+                        debounceMs: 40
+                    )
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
                 }
 
                 if !visibleTags.isEmpty {
                     HStack(spacing: 5) {
                         ForEach(visibleTags, id: \.name) { tag in
-                            let text = (tag.translatedName?.isEmpty == false ? tag.translatedName! : tag.name)
-                            Text("#\(text)")
-                                .font(.system(size: 10.5, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(
-                                    Capsule()
-                                        .fill(
-                                            colorScheme == .dark
-                                                ? Color.white.opacity(0.08)
-                                                : Color.black.opacity(0.05)
-                                        )
-                                )
+                            let officialTranslation = tag.translatedName?.trimmingCharacters(in: .whitespacesAndNewlines)
+                            Group {
+                                if let officialTranslation, !officialTranslation.isEmpty {
+                                    Text("#\(officialTranslation)")
+                                } else {
+                                    MacTranslatedText(
+                                        tag.name,
+                                        prefix: "#",
+                                        priority: .normal,
+                                        context: TranslationContext(
+                                            artworkTitle: novel.title,
+                                            knownTags: [],
+                                            isR18: novel.isR18
+                                        ),
+                                        debounceMs: 40
+                                    )
+                                }
+                            }
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(
+                                Capsule()
+                                    .fill(
+                                        colorScheme == .dark
+                                            ? Color.white.opacity(0.08)
+                                            : Color.black.opacity(0.05)
+                                    )
+                            )
                         }
                     }
                 }
@@ -270,9 +312,18 @@ private struct MacNovelGridCard: View {
                         HStack(spacing: 3) {
                             Image(systemName: "books.vertical")
                                 .font(.system(size: 9.5, weight: .semibold))
-                            Text(seriesTitle)
-                                .font(.system(size: 10.5, weight: .medium))
-                                .lineLimit(1)
+                            MacTranslatedText(
+                                seriesTitle,
+                                priority: .normal,
+                                context: TranslationContext(
+                                    artworkTitle: novel.title,
+                                    knownTags: novel.tags.map(\.name),
+                                    isR18: novel.isR18
+                                ),
+                                debounceMs: 30
+                            )
+                            .font(.system(size: 10.5, weight: .medium))
+                            .lineLimit(1)
                         }
                         .foregroundStyle(Color.accentColor)
                     }

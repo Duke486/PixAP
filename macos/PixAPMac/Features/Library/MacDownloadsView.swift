@@ -79,6 +79,10 @@ struct MacDownloadsView: View {
         .task(id: "\(appState.refreshRevision)-\(appState.isDemoMode)-\(appState.activeAccount?.userId ?? "")") {
             await pollDownloadQueueLoop()
         }
+        .onChange(of: appState.sectionResetRevision) { _, _ in
+            guard appState.selectedSection == .downloads else { return }
+            filter = .all
+        }
     }
 
     // MARK: - Header Toolbar

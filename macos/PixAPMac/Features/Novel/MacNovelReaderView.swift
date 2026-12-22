@@ -5,11 +5,12 @@ import SwiftUI
 // MARK: - Native macOS 26 Desktop Novel Reader
 
 /// Pure native macOS 26 Desktop Novel Reader featuring smooth desktop scrolling (NO page-curl
-/// simulation), centered single-column & wide side-by-side bilingual layouts, collapsible left
-/// outline sidebar, collapsible right Info/Comments Inspector (`⌥⌘I`), 3 synchronized themes
-/// (Paper / Sepia / Pure OLED Black `#000000`), streaming `NovelTranslationEngine` + Story Bible
-/// progress, local bookmarks, and keyboard navigation (`←/→`, `⌘+`/`⌘-`).
-// 用户决策：macOS 桌面端小说阅读采用流畅滚屏 + 居中单栏/宽屏左右双语对照 + 可折叠大纲与检查器，不做桌面端仿真翻页。
+/// simulation), Single / Two-Column / Side-by-Side Bilingual layouts, collapsible left TOC
+/// outline sidebar, default-collapsed right Info/Comments Inspector (`⌥⌘I`), 3 synchronized
+/// themes (Paper / Sepia / Pure OLED Black `#000000`), non-streaming viewport-windowed
+/// `NovelTranslationEngine` + Story Bible continuity, local bookmarks, and keyboard shortcuts.
+// 用户决策：macOS 桌面端小说阅读支持单栏/双栏/双语对照三档布局，进入阅读默认收起右侧栏，
+// 采用非流式视口窗口按需分段上下文翻译（绝不一路翻到底、不触发流式重绘卡顿）。
 struct MacNovelReaderView: View {
     @EnvironmentObject private var appState: MacAppState
     @Environment(\.colorScheme) private var systemColorScheme
@@ -29,26 +30,40 @@ struct MacNovelReaderView: View {
     @State private var errorMessage: String?
 
     @State private var showOutlineSidebar = false
+    @State private var showInspector = false
     @State private var showTypographyPopover = false
     @State private var isUpdatingBookmark = false
 
-    // Scroll & Progress State
+    // Scroll & Viewport Tracking State
     @State private var scrollProgressRatio: Double = 0
     @State private var currentBlockId: Int = 1
+    @State private var visibleBlockIDs: Set<Int> = []
     @State private var pendingScrollTargetBlockId: Int?
     @State private var lastPersistedProgressTime: Date = .distantPast
     @State private var resumeGuard: (scope: AuthSessionManager.ActiveAccountScopeSnapshot, clearEpoch: UInt64, deletionVersion: UInt64)?
 
-    // Streaming Translation & Story Bible State
+    // Non-Streaming Viewport-Windowed Translation & Story Bible State
     @State private var showTranslation = false
     @State private var isTranslating = false
     @State private var translatedTitle: String?
     @State private var translatedChapters: [Int: String] = [:]
     @State private var translatedBlocks: [Int: String] = [:]
+    @State private var completedBlockIDs: Set<Int> = []
+    @State private var failedBlockIDs: Set<Int> = []
+    @State private var activeBatchBlockIDs: Set<Int> = []
+    @State private var retranslatingBlockIDs: Set<Int> = []
+    @State private var requestedChapterIDs: Set<Int> = []
     @State private var storyBible: NovelStoryBible?
+    @State private var translationGeneration: Int = 0
     @State private var translationHandle: TranslationHandle?
     @State private var titleHandle: TranslationHandle?
     @State private var chapterHandles: [TranslationHandle] = []
+    @State private var blockRetranslateHandles: [Int: TranslationHandle] = [:]
+    @State private var scrollTranslateDebounceTask: Task<Void, Never>?
+
+    private static let lookBehindBlocks = 1
+    private static let lookAheadBlocks = 2
+    private static let maxWindowBlocks = 4
 
     init(novelId: Int, initialTitle: String? = nil, isStandaloneWindow: Bool = false) {
         self.novelId = novelId
@@ -66,7 +81,10 @@ struct MacNovelReaderView: View {
         MacNovelTheme(settingValue: settings.novelReaderTheme, systemColorScheme: systemColorScheme)
     }
 
-    private var isSideBySideBilingual: Bool { settings.novelBilingualMode }
+    private var layoutMode: MacNovelDesktopLayout {
+        _ = appState.settingsRevision
+        return MacNovelDesktopLayout.load(settings: settings)
+    }
 
     private var canTranslate: Bool {
         _ = (
@@ -83,6 +101,10 @@ struct MacNovelReaderView: View {
         if let t = webData?.title, !t.isEmpty { return t }
         if let initialTitle, !initialTitle.isEmpty { return initialTitle }
         return "Novel #\(activeNovelId)"
+    }
+
+    private var hasBookmarkAtCurrentBlock: Bool {
+        localBookmarks.contains(where: { $0.blockId == currentBlockId })
     }
 
     private var resolvedPrevEpisode: (id: Int, title: String)? {
@@ -143,7 +165,7 @@ struct MacNovelReaderView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(theme.backgroundColor)
 
-                if appState.inspectorVisible, let novel {
+                if showInspector, let novel {
                     MacNovelInspectorView(
                         novel: novel,
                         theme: theme,
@@ -155,8 +177,8 @@ struct MacNovelReaderView: View {
             }
         }
         .background(theme.backgroundColor)
-        .animation(.spring(duration: 0.26, bounce: 0.05), value: showOutlineSidebar)
-        .animation(.spring(duration: 0.26, bounce: 0.05), value: appState.inspectorVisible)
+        .animation(.spring(duration: 0.24, bounce: 0.04), value: showOutlineSidebar)
+        .animation(.spring(duration: 0.24, bounce: 0.04), value: showInspector)
         .navigationTitle(resolvedTitle)
         .background(keyboardShortcutsBridge)
         .onChange(of: novelId) { _, next in if activeNovelId != next { switchToEpisode(id: next) } }
@@ -167,28 +189,38 @@ struct MacNovelReaderView: View {
     // MARK: - Top Reader Control Bar
 
     private var readerControlBar: some View {
-        HStack(spacing: 10) {
+        let lang = settings.language
+        let currentLayout = layoutMode
+
+        return HStack(spacing: 10) {
             Button { showOutlineSidebar.toggle() } label: {
-                Image(systemName: "sidebar.leading").foregroundStyle(showOutlineSidebar ? Color.accentColor : theme.primaryTextColor)
+                Image(systemName: "list.bullet")
+                    .foregroundStyle(showOutlineSidebar ? Color.accentColor : theme.primaryTextColor)
             }
-            .buttonStyle(.glass).help(appState.l10n("novel_toc", fallback: "大纲与目录"))
+            .buttonStyle(.glass)
+            .help(appState.l10n("novel_toc", fallback: "目录与大纲"))
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(showTranslation ? (translatedTitle ?? resolvedTitle) : resolvedTitle)
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(theme.primaryTextColor).lineLimit(1)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(theme.primaryTextColor)
+                    .lineLimit(1)
 
                 HStack(spacing: 8) {
                     Text("\(Int((scrollProgressRatio * 100).rounded()))%")
-                        .font(.caption2.monospacedDigit()).foregroundStyle(theme.secondaryTextColor)
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(theme.secondaryTextColor)
                     if isTranslating {
                         HStack(spacing: 4) {
                             ProgressView().controlSize(.mini)
-                            Text("\(translatedBlocks.count)/\(max(1, document.translatableParagraphs.count))")
-                                .font(.caption2.monospacedDigit()).foregroundStyle(Color.accentColor)
+                            Text(appState.l10n("translating", fallback: "翻译中"))
+                                .font(.caption2)
+                                .foregroundStyle(Color.accentColor)
                         }
                     } else if showTranslation, let bible = storyBible, !bible.glossary.isEmpty {
                         Label("\(bible.glossary.count)", systemImage: "book.closed")
-                            .font(.caption2.monospacedDigit()).foregroundStyle(Color.accentColor)
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(Color.accentColor)
                             .help(appState.l10n("novel_story_bible_title", fallback: "已锁定术语记忆"))
                     }
                 }
@@ -196,31 +228,41 @@ struct MacNovelReaderView: View {
 
             Spacer(minLength: 8)
 
-            Button {
-                settings.novelBilingualMode.toggle()
-                appState.settingsRevision &+= 1
-                if settings.novelBilingualMode && !showTranslation && canTranslate { toggleTranslation(forceRefresh: false) }
+            Menu {
+                ForEach(MacNovelDesktopLayout.allCases) { option in
+                    Button {
+                        applyLayoutMode(option)
+                    } label: {
+                        HStack {
+                            Label(option.title(language: lang), systemImage: option.symbolName)
+                            if option == currentLayout {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
             } label: {
-                Label(
-                    isSideBySideBilingual ? appState.l10n("novel_layout_side_by_side_bilingual", fallback: "双语对照") : appState.l10n("novel_layout_centered_single", fallback: "单栏阅读"),
-                    systemImage: isSideBySideBilingual ? "rectangle.split.2x1" : "rectangle"
-                )
-                .font(.caption.weight(.medium))
+                Label(currentLayout.title(language: lang), systemImage: currentLayout.symbolName)
+                    .font(.caption.weight(.medium))
             }
-            .buttonStyle(.glass).help(appState.l10n("novel_desktop_default_layout", fallback: "切换居中单栏 / 宽屏双语对照"))
+            .menuStyle(.borderlessButton)
+            .buttonStyle(.glass)
+            .fixedSize()
+            .help(appState.l10n("novel_desktop_default_layout", fallback: "切换单栏 / 双栏 / 双语对照"))
 
             if canTranslate {
-                Button { toggleTranslation(forceRefresh: false) } label: {
+                Button { toggleTranslation(forceRefreshViewport: false) } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "translate")
-                        Text(showTranslation ? appState.l10n("translation_on", fallback: "译文中") : appState.l10n("translate", fallback: "翻译")).font(.caption.weight(.medium))
+                        Text(showTranslation ? appState.l10n("translation_on", fallback: "译文中") : appState.l10n("translate", fallback: "翻译"))
+                            .font(.caption.weight(.medium))
                     }
                     .foregroundStyle(showTranslation ? Color.accentColor : theme.primaryTextColor)
                 }
                 .buttonStyle(.glass)
                 .contextMenu {
-                    Button { toggleTranslation(forceRefresh: true) } label: {
-                        Label(appState.l10n("retranslate_novel", fallback: "重新翻译本章"), systemImage: "arrow.clockwise")
+                    Button { toggleTranslation(forceRefreshViewport: true) } label: {
+                        Label(appState.l10n("retranslate_viewport", fallback: "重新翻译当前区域"), systemImage: "arrow.clockwise")
                     }
                 }
             }
@@ -228,14 +270,20 @@ struct MacNovelReaderView: View {
             Button { showTypographyPopover.toggle() } label: {
                 Image(systemName: "textformat.size").foregroundStyle(theme.primaryTextColor)
             }
-            .buttonStyle(.glass).help(appState.l10n("novel_reader_typography_section", fallback: "排版与主题"))
-            .popover(isPresented: $showTypographyPopover, arrowEdge: .bottom) { MacNovelTypographyPopover().environmentObject(appState) }
+            .buttonStyle(.glass)
+            .help(appState.l10n("novel_reader_typography_section", fallback: "排版与主题"))
+            .popover(isPresented: $showTypographyPopover, arrowEdge: .bottom) {
+                MacNovelTypographyPopover().environmentObject(appState)
+            }
 
             if let novel {
                 Button { toggleNovelBookmark(forcePrivate: nil) } label: {
-                    Image(systemName: novel.isBookmarked ? "heart.fill" : "heart").foregroundStyle(novel.isBookmarked ? Color.pink : theme.primaryTextColor)
+                    Image(systemName: novel.isBookmarked ? "heart.fill" : "heart")
+                        .foregroundStyle(novel.isBookmarked ? Color.pink : theme.primaryTextColor)
                 }
-                .buttonStyle(.glass).disabled(isUpdatingBookmark).help(appState.l10n("bookmark", fallback: "收藏"))
+                .buttonStyle(.glass)
+                .disabled(isUpdatingBookmark)
+                .help(appState.l10n("bookmark", fallback: "收藏"))
                 .contextMenu {
                     Button { toggleNovelBookmark(forcePrivate: true) } label: {
                         Label(appState.l10n("private_bookmark", fallback: "私密收藏"), systemImage: "lock.heart")
@@ -249,23 +297,38 @@ struct MacNovelReaderView: View {
             }
 
             Button(action: addLocalReadingMarker) {
-                Image(systemName: "bookmark.badge.plus").foregroundStyle(theme.primaryTextColor)
+                Image(systemName: hasBookmarkAtCurrentBlock ? "bookmark.fill" : "bookmark")
+                    .foregroundStyle(hasBookmarkAtCurrentBlock ? Color.accentColor : theme.primaryTextColor)
             }
-            .buttonStyle(.glass).help(appState.l10n("add_local_bookmark", fallback: "添加阅读书签"))
+            .buttonStyle(.glass)
+            .help(appState.l10n("add_local_bookmark", fallback: "添加阅读书签"))
 
             if !isStandaloneWindow {
                 Button { appState.pendingNovelRequest = MacNovelWindowRequest(novelId: activeNovelId, title: resolvedTitle) } label: {
                     Image(systemName: "macwindow.badge.plus").foregroundStyle(theme.primaryTextColor)
                 }
-                .buttonStyle(.glass).help(appState.l10n("mac_open_in_new_window", fallback: "在新窗口中打开"))
+                .buttonStyle(.glass)
+                .help(appState.l10n("mac_open_in_new_window", fallback: "在新窗口中打开"))
             }
 
-            Button { appState.inspectorVisible.toggle() } label: {
-                Image(systemName: "sidebar.trailing").foregroundStyle(appState.inspectorVisible ? Color.accentColor : theme.primaryTextColor)
+            Button { showInspector.toggle() } label: {
+                Image(systemName: "sidebar.trailing")
+                    .foregroundStyle(showInspector ? Color.accentColor : theme.primaryTextColor)
             }
-            .buttonStyle(.glass).help(appState.l10n("mac_menu_toggle_inspector", fallback: "切换检查器") + " (⌥⌘I)")
+            .buttonStyle(.glass)
+            .help(appState.l10n("mac_menu_toggle_inspector", fallback: "切换检查器") + " (⌥⌘I)")
         }
-        .padding(.horizontal, 14).padding(.vertical, 8).background(theme.chromeSurfaceColor)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(theme.chromeSurfaceColor)
+    }
+
+    private func applyLayoutMode(_ next: MacNovelDesktopLayout) {
+        MacNovelDesktopLayout.save(next, settings: settings)
+        appState.settingsRevision &+= 1
+        if next == .bilingual && !showTranslation && canTranslate {
+            toggleTranslation(forceRefreshViewport: false)
+        }
     }
 
     // MARK: - Reading Canvas Host
@@ -299,25 +362,40 @@ struct MacNovelReaderView: View {
             MacNovelReadingCanvasView(
                 theme: theme,
                 settings: settings,
+                layoutMode: layoutMode,
                 novel: novel,
                 webData: webData,
                 document: document,
                 resolvedTitle: resolvedTitle,
-                isSideBySideBilingual: isSideBySideBilingual,
                 showTranslation: showTranslation,
-                isTranslating: isTranslating,
+                canTranslate: canTranslate,
                 translatedTitle: translatedTitle,
                 translatedChapters: translatedChapters,
                 translatedBlocks: translatedBlocks,
+                activeTranslatingBlockIDs: activeBatchBlockIDs.union(retranslatingBlockIDs),
                 prevEpisode: resolvedPrevEpisode,
                 nextEpisode: resolvedNextEpisode,
                 pendingScrollTargetBlockId: $pendingScrollTargetBlockId,
-                onVisibleBlockChanged: { currentBlockId = $0 },
+                onBlockAppear: { blockId in
+                    visibleBlockIDs.insert(blockId)
+                    currentBlockId = visibleBlockIDs.min() ?? blockId
+                    scheduleViewportTranslationAfterScrollSettle()
+                },
+                onBlockDisappear: { blockId in
+                    visibleBlockIDs.remove(blockId)
+                    if let firstVisible = visibleBlockIDs.min() {
+                        currentBlockId = firstVisible
+                    }
+                },
                 onScrollProgressChanged: { ratio in
                     scrollProgressRatio = ratio
                     persistCurrentProgress(force: false)
+                    scheduleViewportTranslationAfterScrollSettle()
                 },
-                onSelectEpisode: { switchToEpisode(id: $0) }
+                onSelectEpisode: { switchToEpisode(id: $0) },
+                onRetranslateBlock: { blockId, text in
+                    retranslateSingleBlock(id: blockId, plainText: text)
+                }
             )
         }
     }
@@ -337,7 +415,7 @@ struct MacNovelReaderView: View {
             Button("") { adjustFontSize(by: 1) }.keyboardShortcut("+", modifiers: .command)
             Button("") { adjustFontSize(by: 1) }.keyboardShortcut("=", modifiers: .command)
             Button("") { adjustFontSize(by: -1) }.keyboardShortcut("-", modifiers: .command)
-            Button("") { appState.inspectorVisible.toggle() }.keyboardShortcut("i", modifiers: [.command, .option])
+            Button("") { showInspector.toggle() }.keyboardShortcut("i", modifiers: [.command, .option])
         }
         .labelsHidden().frame(width: 0, height: 0).opacity(0.001).allowsHitTesting(false)
     }
@@ -349,7 +427,7 @@ struct MacNovelReaderView: View {
         appState.settingsRevision &+= 1
     }
 
-    // MARK: - Loading, Persistence, Bookmarking & Streaming Translation
+    // MARK: - Loading, Persistence & Bookmarking
 
     private func switchToEpisode(id: Int) {
         guard id > 0, id != activeNovelId else { return }
@@ -365,6 +443,10 @@ struct MacNovelReaderView: View {
         translatedTitle = nil
         translatedChapters = [:]
         translatedBlocks = [:]
+        completedBlockIDs = []
+        failedBlockIDs = []
+        requestedChapterIDs = []
+        visibleBlockIDs = []
         showTranslation = false
 
         let runtime = appState.runtime
@@ -501,7 +583,8 @@ struct MacNovelReaderView: View {
             translatedTitle = cached.translatedTitle
             translatedChapters = cached.translatedChapters
             translatedBlocks = cached.translatedBlocks
-            if isSideBySideBilingual && !cached.translatedBlocks.isEmpty {
+            completedBlockIDs = Set(cached.translatedBlocks.keys)
+            if layoutMode == .bilingual && !cached.translatedBlocks.isEmpty {
                 showTranslation = true
             }
         }
@@ -519,66 +602,220 @@ struct MacNovelReaderView: View {
         )
     }
 
-    private func toggleTranslation(forceRefresh: Bool) {
-        guard let novel else { return }
-        if !forceRefresh && showTranslation {
+    // MARK: - Non-Streaming Viewport-Windowed Translation
+
+    private func toggleTranslation(forceRefreshViewport: Bool) {
+        guard novel != nil else { return }
+        if !forceRefreshViewport && showTranslation {
             showTranslation = false
             cancelTranslations()
             return
         }
         showTranslation = true
-        if !forceRefresh && translatedBlocks.count >= document.translatableParagraphs.count && !translatedBlocks.isEmpty {
-            return
+        if forceRefreshViewport {
+            let windowIDs = Set(targetViewportProseWindow().map(\.id))
+            completedBlockIDs.subtract(windowIDs)
+            failedBlockIDs.subtract(windowIDs)
+            for id in windowIDs {
+                translatedBlocks.removeValue(forKey: id)
+            }
         }
-        startStreamingTranslation(for: novel, forceRefresh: forceRefresh)
+        translateVisibleWindowIfNeeded(forceRefresh: forceRefreshViewport)
     }
 
-    private func startStreamingTranslation(for novel: PixivNovel, forceRefresh: Bool) {
-        cancelTranslations()
-        isTranslating = true
+    private func scheduleViewportTranslationAfterScrollSettle() {
+        guard showTranslation, canTranslate else { return }
+        scrollTranslateDebounceTask?.cancel()
+        scrollTranslateDebounceTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 280_000_000)
+            guard !Task.isCancelled, showTranslation else { return }
+            translateVisibleWindowIfNeeded(forceRefresh: false)
+        }
+    }
+
+    /// Computes a strictly bounded viewport slice (`[minVisible - 1 ... maxVisible + 2]`,
+    /// capped at `maxWindowBlocks` grouped scene blocks) so scrolling never runs away
+    /// translating to the bottom of the novel.
+    private func targetViewportProseWindow() -> [(id: Int, text: String)] {
+        let allProse = document.translatableParagraphs
+        guard !allProse.isEmpty else { return [] }
+
+        let visibleIndices: [Int] = allProse.enumerated().compactMap { idx, entry in
+            visibleBlockIDs.contains(entry.id) ? idx : nil
+        }
+
+        let minVisIdx: Int
+        let maxVisIdx: Int
+        if let first = visibleIndices.min(), let last = visibleIndices.max() {
+            minVisIdx = first
+            maxVisIdx = last
+        } else if let anchor = allProse.firstIndex(where: { $0.id >= currentBlockId }) {
+            minVisIdx = anchor
+            maxVisIdx = anchor
+        } else {
+            minVisIdx = 0
+            maxVisIdx = 0
+        }
+
+        let startIdx = max(0, minVisIdx - Self.lookBehindBlocks)
+        let rawEndIdx = min(allProse.count - 1, maxVisIdx + Self.lookAheadBlocks)
+        let cappedEndIdx = min(rawEndIdx, startIdx + Self.maxWindowBlocks - 1)
+        guard startIdx <= cappedEndIdx else { return [] }
+        return Array(allProse[startIdx...cappedEndIdx])
+    }
+
+    private func translateVisibleWindowIfNeeded(forceRefresh: Bool) {
+        guard showTranslation, canTranslate, let novel else {
+            isTranslating = false
+            return
+        }
+
         let targetId = novel.id
-        let meta = makeTranslationMetadata(for: novel)
         let ctx = TranslationContext(artworkTitle: novel.title, knownTags: novel.tags.map(\.name), isR18: novel.isR18)
 
-        if !novel.title.isEmpty {
+        // 1) Title (once)
+        if translatedTitle == nil && titleHandle == nil && !novel.title.isEmpty {
             titleHandle = TranslationService.shared.translate(text: novel.title, priority: .critical, context: ctx) { result in
                 guard activeNovelId == targetId else { return }
                 if case let .translated(text, _) = result { translatedTitle = text }
             }
         }
 
-        for (chapId, chapTitle) in document.chapterTitlePairs {
-            let h = TranslationService.shared.translate(text: chapTitle, priority: .high, context: ctx) { result in
+        // 2) Only chapter headings near current viewport (never 50 off-screen chapters at once)
+        for (idx, chapter) in document.chapters.enumerated() where !requestedChapterIDs.contains(chapter.blockId) {
+            let nearViewport = visibleBlockIDs.isEmpty
+                ? (idx < 3)
+                : (visibleBlockIDs.contains(chapter.blockId) || abs(chapter.blockId - currentBlockId) <= 4)
+            guard nearViewport else { continue }
+            requestedChapterIDs.insert(chapter.blockId)
+            let chapBlockId = chapter.blockId
+            let h = TranslationService.shared.translate(text: chapter.title, priority: .high, context: ctx) { result in
                 guard activeNovelId == targetId else { return }
-                if case let .translated(text, _) = result { translatedChapters[chapId] = text }
+                if case let .translated(text, _) = result { translatedChapters[chapBlockId] = text }
             }
             chapterHandles.append(h)
         }
 
-        translationHandle = TranslationService.shared.translateNovelBlocks(
-            document.translatableParagraphs,
+        // 3) Strictly bounded prose window (non-streaming: ONLY commits completed blocks when `isFinal == true`)
+        let windowProse = targetViewportProseWindow()
+        let remainingProse = windowProse.filter { entry in
+            (forceRefresh || (!completedBlockIDs.contains(entry.id) && !failedBlockIDs.contains(entry.id)))
+                && !retranslatingBlockIDs.contains(entry.id)
+        }
+
+        guard !remainingProse.isEmpty else {
+            if translationHandle == nil || activeBatchBlockIDs.isSubset(of: completedBlockIDs) {
+                translationHandle = nil
+                activeBatchBlockIDs.removeAll()
+                isTranslating = false
+            }
+            return
+        }
+
+        let targetIDs = Set(remainingProse.map(\.id))
+        // If an in-flight batch already covers part of the current viewport, let it finish instead of thrashing.
+        if !forceRefresh && translationHandle != nil && isTranslating && !activeBatchBlockIDs.isDisjoint(with: targetIDs) {
+            return
+        }
+
+        translationGeneration &+= 1
+        let gen = translationGeneration
+        translationHandle?.cancel()
+        translationHandle = nil
+        activeBatchBlockIDs = targetIDs
+        isTranslating = true
+
+        let meta = makeTranslationMetadata(for: novel)
+        var completedInBatch = Set<Int>()
+        var finishedSync = false
+
+        let handle = TranslationService.shared.translateNovelBlocks(
+            remainingProse,
             metadata: meta,
             forceRefresh: forceRefresh,
-            onBlockUpdate: { blockID, text, _ in
-                guard activeNovelId == targetId else { return }
-                translatedBlocks[blockID] = text
+            onBlockUpdate: { blockID, text, isFinal in
+                // 用户决策：彻底关闭小说流式渲染更新，仅在整段/整块完成 (`isFinal == true`) 时一次性提交，杜绝 UI 掉帧卡死。
+                guard isFinal, activeNovelId == targetId, translationGeneration == gen else { return }
+                let cleaned = OpenAICompatibleClient.sanitizeTranslatedOutput(text, original: "")
+                guard !cleaned.isEmpty else { return }
+                translatedBlocks[blockID] = cleaned
+                completedBlockIDs.insert(blockID)
+                failedBlockIDs.remove(blockID)
+                completedInBatch.insert(blockID)
             },
             onAllFinished: {
-                guard activeNovelId == targetId else { return }
+                finishedSync = true
+                guard activeNovelId == targetId, translationGeneration == gen else { return }
+                let unfinished = targetIDs.subtracting(completedInBatch)
+                if !unfinished.isEmpty {
+                    failedBlockIDs.formUnion(unfinished)
+                }
+                translationHandle = nil
+                activeBatchBlockIDs.removeAll()
                 isTranslating = false
+
                 Task {
                     let config = TranslationService.shared.settings.snapshot
                     let scopeKey = NovelMemoryStore.scopeKey(novelId: targetId, seriesId: novel.series.id, targetLanguage: config.targetLanguage)
-                    storyBible = await NovelMemoryStore.shared.load(scopeKey: scopeKey, retentionDays: config.novelMemoryRetentionDays)
+                    let loaded = await NovelMemoryStore.shared.load(scopeKey: scopeKey, retentionDays: config.novelMemoryRetentionDays)
+                    guard activeNovelId == targetId else { return }
+                    storyBible = loaded
                 }
             }
         )
+        if !finishedSync && translationGeneration == gen {
+            translationHandle = handle
+        }
+    }
+
+    private func retranslateSingleBlock(id blockId: Int, plainText: String) {
+        guard canTranslate, let novel else { return }
+        let trimmed = plainText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
+        showTranslation = true
+        blockRetranslateHandles[blockId]?.cancel()
+        blockRetranslateHandles.removeValue(forKey: blockId)
+        retranslatingBlockIDs.insert(blockId)
+        completedBlockIDs.remove(blockId)
+        failedBlockIDs.remove(blockId)
+
+        let targetId = novel.id
+        let meta = makeTranslationMetadata(for: novel)
+        var finishedSync = false
+        let handle = TranslationService.shared.translateNovelBlocks(
+            [(id: blockId, text: trimmed)],
+            metadata: meta,
+            forceRefresh: true,
+            onBlockUpdate: { updatedId, text, isFinal in
+                guard isFinal, activeNovelId == targetId, updatedId == blockId else { return }
+                let cleaned = OpenAICompatibleClient.sanitizeTranslatedOutput(text, original: trimmed)
+                guard !cleaned.isEmpty else { return }
+                translatedBlocks[blockId] = cleaned
+                completedBlockIDs.insert(blockId)
+                failedBlockIDs.remove(blockId)
+            },
+            onAllFinished: {
+                finishedSync = true
+                blockRetranslateHandles.removeValue(forKey: blockId)
+                retranslatingBlockIDs.remove(blockId)
+            }
+        )
+        if !finishedSync {
+            blockRetranslateHandles[blockId] = handle
+        }
     }
 
     private func cancelTranslations() {
+        scrollTranslateDebounceTask?.cancel()
+        scrollTranslateDebounceTask = nil
+        translationGeneration &+= 1
         translationHandle?.cancel(); translationHandle = nil
         titleHandle?.cancel(); titleHandle = nil
         chapterHandles.forEach { $0.cancel() }; chapterHandles.removeAll()
+        blockRetranslateHandles.values.forEach { $0.cancel() }; blockRetranslateHandles.removeAll()
+        activeBatchBlockIDs.removeAll()
+        retranslatingBlockIDs.removeAll()
         isTranslating = false
     }
 

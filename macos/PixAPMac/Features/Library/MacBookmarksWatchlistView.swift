@@ -2,6 +2,26 @@ import AppKit
 import PixAPCore
 import SwiftUI
 
+@MainActor
+private final class MacWatchlistMemoryCache {
+    static let shared = MacWatchlistMemoryCache()
+    var scopeKey: String = ""
+    var mangaSeries: [PixivWatchlistMangaSeries] = []
+    var novelSeries: [PixivNovelWatchlistItem] = []
+    var mangaWatchNextURL: String?
+    var novelWatchNextURL: String?
+    var hasLoaded = false
+
+    func clear() {
+        scopeKey = ""
+        mangaSeries = []
+        novelSeries = []
+        mangaWatchNextURL = nil
+        novelWatchNextURL = nil
+        hasLoaded = false
+    }
+}
+
 /// Visual 3-up / cover series grid for Bookmarks → 追更 (`全部 / 漫画 / 小说`).
 struct MacBookmarksWatchlistView: View {
     @EnvironmentObject private var appState: MacAppState
@@ -29,6 +49,7 @@ struct MacBookmarksWatchlistView: View {
 
     private var lang: AppLanguage { _ = appState.settingsRevision; return appState.language }
     private var cardSurface: Color { colorScheme == .dark ? Color(white: 0.085) : Color(nsColor: .controlBackgroundColor) }
+    private var cacheScopeKey: String { "\(appState.activeAccount?.userId ?? "")|\(appState.isDemoMode ? 1 : 0)" }
 
     private var visibleMangaSeries: [PixivWatchlistMangaSeries] {
         watchlistFilter == .novel ? [] : mangaSeries
@@ -40,17 +61,34 @@ struct MacBookmarksWatchlistView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                ForEach(MacWatchlistFilter.allCases) { filter in
-                    MacFeedPillButton(title: filter.title(language: lang), isSelected: watchlistFilter == filter) {
-                        guard watchlistFilter != filter else { return }
-                        withAnimation(.easeInOut(duration: 0.18)) { watchlistFilter = filter }
+            HStack(spacing: 0) {
+                HStack(spacing: 2) {
+                    ForEach(MacWatchlistFilter.allCases) { filter in
+                        let selected = watchlistFilter == filter
+                        Button {
+                            guard watchlistFilter != filter else { return }
+                            withAnimation(.easeInOut(duration: 0.18)) { watchlistFilter = filter }
+                        } label: {
+                            Text(filter.title(language: lang))
+                                .font(.subheadline.weight(selected ? .semibold : .medium))
+                                .foregroundStyle(selected ? Color.white : Color.primary)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 5)
+                                .background(selected ? Color.accentColor : Color.clear, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
-                Spacer()
+                .padding(3)
+                .glassEffect(.regular, in: .capsule)
+
+                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 12)
+            .padding(.horizontal, 22)
+            .padding(.top, 10)
+            .padding(.bottom, 12)
+            .frame(maxWidth: 1240, alignment: .leading)
+            .frame(maxWidth: .infinity)
 
             if isLoading && mangaSeries.isEmpty && novelSeries.isEmpty {
                 VStack { Spacer(); ProgressView(); Spacer() }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -73,45 +111,52 @@ struct MacBookmarksWatchlistView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    LazyVGrid(
-                        columns: [GridItem(.adaptive(minimum: 340, maximum: 500), spacing: 16)],
-                        spacing: 16
-                    ) {
-                        ForEach(visibleMangaSeries) { item in
-                            mangaWatchlistCard(item)
-                                .onAppear {
-                                    loadMangaSeriesCoversIfNeeded(seriesId: item.id, fallbackURL: item.url)
-                                    if item.id == visibleMangaSeries.last?.id, mangaWatchNextURL != nil {
-                                        fetchWatchlist(reset: false)
+                    VStack(spacing: 0) {
+                        LazyVGrid(
+                            columns: [GridItem(.adaptive(minimum: 340, maximum: 520), spacing: 16)],
+                            spacing: 16
+                        ) {
+                            ForEach(visibleMangaSeries) { item in
+                                mangaWatchlistCard(item)
+                                    .onAppear {
+                                        loadMangaSeriesCoversIfNeeded(seriesId: item.id, fallbackURL: item.url)
+                                        if item.id == visibleMangaSeries.last?.id, mangaWatchNextURL != nil {
+                                            fetchWatchlist(reset: false)
+                                        }
                                     }
-                                }
-                        }
-                        ForEach(visibleNovelSeries) { item in
-                            novelWatchlistCard(item)
-                                .onAppear {
-                                    if item.id == visibleNovelSeries.last?.id, novelWatchNextURL != nil {
-                                        fetchWatchlist(reset: false)
+                            }
+                            ForEach(visibleNovelSeries) { item in
+                                novelWatchlistCard(item)
+                                    .onAppear {
+                                        if item.id == visibleNovelSeries.last?.id, novelWatchNextURL != nil {
+                                            fetchWatchlist(reset: false)
+                                        }
                                     }
-                                }
+                            }
                         }
-                    }
-                    .padding(.horizontal, 18)
-                    .padding(.bottom, 24)
+                        .padding(.horizontal, 22)
+                        .padding(.bottom, 24)
 
-                    if isLoadingMore {
-                        ProgressView().controlSize(.small).padding(.vertical, 12)
+                        if isLoadingMore {
+                            ProgressView().controlSize(.small).padding(.vertical, 12)
+                        }
                     }
+                    .frame(maxWidth: 1240)
+                    .frame(maxWidth: .infinity)
                 }
             }
         }
         .onAppear {
-            if !hasLoaded && !isLoading { fetchWatchlist(reset: true) }
+            restoreFromCacheOrFetch()
         }
         .onDisappear {
             fetchTask?.cancel()
             fetchTask = nil
         }
-        .onChange(of: appState.refreshRevision) { _, _ in fetchWatchlist(reset: true) }
+        .onChange(of: appState.refreshRevision) { _, _ in
+            MacWatchlistMemoryCache.shared.clear()
+            fetchWatchlist(reset: true)
+        }
         .onChange(of: appState.activeAccount?.userId) { _, _ in resetAndReload() }
         .onChange(of: appState.isDemoMode) { _, _ in resetAndReload() }
     }
@@ -129,32 +174,40 @@ struct MacBookmarksWatchlistView: View {
 
     private func mangaWatchlistCard(_ series: PixivWatchlistMangaSeries) -> some View {
         let fallbackDecision = fallbackMaskDecision(maskText: series.maskText)
-        let thumbs: [WatchlistCoverItem] = mangaSeriesCovers[series.id] ?? (series.url.map {
+        let rawThumbs: [WatchlistCoverItem] = mangaSeriesCovers[series.id] ?? (series.url.map {
             [WatchlistCoverItem(url: $0, decision: fallbackDecision, seed: series.id)]
         } ?? [])
+        let thumbs = rawThumbs.filter { !$0.url.isEmpty }
         return VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                ForEach(0..<3, id: \.self) { idx in
+            Group {
+                if thumbs.isEmpty {
                     ZStack {
                         Rectangle().fill(colorScheme == .dark ? Color(white: 0.11) : Color.primary.opacity(0.05))
-                        if thumbs.indices.contains(idx), !thumbs[idx].url.isEmpty {
-                            let item = thumbs[idx]
-                            Group {
-                                if item.decision == .replace {
-                                    Color.clear
-                                } else {
-                                    MacAsyncImageView(urlString: item.url, maxPixelSize: 360, contentMode: .fill)
-                                }
-                            }
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .macContentFilterOverlay(decision: item.decision, seed: item.seed)
-                        } else if idx == 0 && thumbs.isEmpty {
-                            Image(systemName: "books.vertical").font(.title3).foregroundStyle(.tertiary)
-                        }
+                        Image(systemName: "books.vertical").font(.title3).foregroundStyle(.tertiary)
                     }
                     .frame(maxWidth: .infinity)
-                    .frame(height: 128)
-                    .clipped()
+                    .frame(height: 132)
+                } else {
+                    HStack(spacing: 0) {
+                        ForEach(Array(thumbs.prefix(3).enumerated()), id: \.offset) { _, item in
+                            Color.clear
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 132)
+                                .overlay {
+                                    if item.decision == .replace {
+                                        Color.clear
+                                    } else {
+                                        MacAsyncImageView(
+                                            urlString: item.url,
+                                            maxPixelSize: thumbs.count == 1 ? 520 : 380,
+                                            contentMode: .fill
+                                        )
+                                    }
+                                }
+                                .clipped()
+                                .macContentFilterOverlay(decision: item.decision, seed: item.seed)
+                        }
+                    }
                 }
             }
             seriesCardFooter(
@@ -180,25 +233,23 @@ struct MacBookmarksWatchlistView: View {
         let cover = series.url ?? ""
         let coverDecision = fallbackMaskDecision(maskText: series.maskText)
         return VStack(spacing: 0) {
-            ZStack {
-                if coverDecision == .replace {
-                    Color.clear
-                } else if !cover.isEmpty {
-                    MacAsyncImageView(urlString: cover, maxPixelSize: 480, contentMode: .fill)
-                        .blur(radius: 14)
-                        .scaleEffect(1.1)
-                        .overlay(Color.black.opacity(0.32))
-                    MacAsyncImageView(urlString: cover, maxPixelSize: 360, contentMode: .fit)
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .padding(.vertical, 10)
-                } else {
-                    Rectangle().fill(Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04))
-                    Image(systemName: "book.closed").font(.title2).foregroundStyle(.secondary)
+            Color.clear
+                .frame(maxWidth: .infinity)
+                .frame(height: 132)
+                .overlay {
+                    if coverDecision == .replace {
+                        Color.clear
+                    } else if !cover.isEmpty {
+                        MacAsyncImageView(urlString: cover, maxPixelSize: 520, contentMode: .fill)
+                    } else {
+                        ZStack {
+                            Rectangle().fill(Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04))
+                            Image(systemName: "book.closed").font(.title2).foregroundStyle(.secondary)
+                        }
+                    }
                 }
-            }
-            .frame(height: 128)
-            .clipped()
-            .macContentFilterOverlay(decision: coverDecision, seed: series.id)
+                .clipped()
+                .macContentFilterOverlay(decision: coverDecision, seed: series.id)
 
             seriesCardFooter(
                 title: series.title,
@@ -238,7 +289,9 @@ struct MacBookmarksWatchlistView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    MacTranslatedText(title, priority: .normal, debounceMs: 30)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
                     Text(badge)
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.secondary)
@@ -264,8 +317,23 @@ struct MacBookmarksWatchlistView: View {
 
     // MARK: - Fetching
 
+    private func restoreFromCacheOrFetch() {
+        let cache = MacWatchlistMemoryCache.shared
+        if cache.hasLoaded && cache.scopeKey == cacheScopeKey {
+            mangaSeries = cache.mangaSeries
+            novelSeries = cache.novelSeries
+            mangaWatchNextURL = cache.mangaWatchNextURL
+            novelWatchNextURL = cache.novelWatchNextURL
+            hasLoaded = true
+            errorMessage = nil
+        } else if !hasLoaded && !isLoading {
+            fetchWatchlist(reset: true)
+        }
+    }
+
     private func resetAndReload() {
         fetchTask?.cancel()
+        MacWatchlistMemoryCache.shared.clear()
         mangaSeries = []; novelSeries = []; mangaSeriesCovers = [:]; loadingSeriesPreviewIds = []
         mangaWatchNextURL = nil; novelWatchNextURL = nil; hasLoaded = false; errorMessage = nil
         fetchWatchlist(reset: true)
@@ -305,6 +373,14 @@ struct MacBookmarksWatchlistView: View {
                 }
                 if mResp == nil && nResp == nil && reset {
                     errorMessage = l10n("load_failed", fallback: "加载追更列表失败")
+                } else {
+                    let cache = MacWatchlistMemoryCache.shared
+                    cache.scopeKey = cacheScopeKey
+                    cache.mangaSeries = mangaSeries
+                    cache.novelSeries = novelSeries
+                    cache.mangaWatchNextURL = mangaWatchNextURL
+                    cache.novelWatchNextURL = novelWatchNextURL
+                    cache.hasLoaded = true
                 }
             }
         }

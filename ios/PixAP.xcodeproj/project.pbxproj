@@ -217,6 +217,8 @@
 		D30600000000000300000003 /* MacComicBubbleSurfaceAnalyzer.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30600000000000200000003 /* MacComicBubbleSurfaceAnalyzer.swift */; };
 		D30600000000000300000004 /* MacComicTypesetBubbleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30600000000000200000004 /* MacComicTypesetBubbleView.swift */; };
 		D30600000000000300000005 /* MacSpotlightListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30600000000000200000005 /* MacSpotlightListView.swift */; };
+		D30700000000000300000001 /* MacUpdateManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30700000000000200000001 /* MacUpdateManager.swift */; };
+		D30700000000000300000002 /* MacTranslatedText.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30700000000000200000002 /* MacTranslatedText.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -454,6 +456,8 @@
 		D30600000000000200000003 /* MacComicBubbleSurfaceAnalyzer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacComicBubbleSurfaceAnalyzer.swift; sourceTree = "<group>"; };
 		D30600000000000200000004 /* MacComicTypesetBubbleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacComicTypesetBubbleView.swift; sourceTree = "<group>"; };
 		D30600000000000200000005 /* MacSpotlightListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSpotlightListView.swift; sourceTree = "<group>"; };
+		D30700000000000200000001 /* MacUpdateManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacUpdateManager.swift; sourceTree = "<group>"; };
+		D30700000000000200000002 /* MacTranslatedText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacTranslatedText.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -710,6 +714,7 @@
 				D30100000000000200000007 /* MacCatalystDataMigrator.swift */,
 				D30100000000000200000008 /* MacFinderSaveManager.swift */,
 				D30100000000000200000009 /* MacOAuthLoginService.swift */,
+				D30700000000000200000001 /* MacUpdateManager.swift */,
 			);
 			path = Core;
 			sourceTree = "<group>";
@@ -742,6 +747,7 @@
 				D30200000000000200000008 /* MacWaterfallLayout.swift */,
 				D30600000000000200000001 /* MacNsfwStarMaskView.swift */,
 				D30600000000000200000002 /* MacHorizontalScrollView.swift */,
+				D30700000000000200000002 /* MacTranslatedText.swift */,
 			);
 			path = Components;
 			sourceTree = "<group>";
@@ -1240,6 +1246,8 @@
 				D30600000000000300000003 /* MacComicBubbleSurfaceAnalyzer.swift in Sources */,
 				D30600000000000300000004 /* MacComicTypesetBubbleView.swift in Sources */,
 				D30600000000000300000005 /* MacSpotlightListView.swift in Sources */,
+				D30700000000000300000001 /* MacUpdateManager.swift in Sources */,
+				D30700000000000300000002 /* MacTranslatedText.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

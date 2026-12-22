@@ -298,6 +298,7 @@ struct MacAboutSettingsTab: View {
                 }
                 settings.lastUpdateCheckAt = Date()
                 latestUpdateInfo = outcome.info
+                MacUpdateManager.shared.updateCachedRelease(outcome.info)
                 if outcome.info.hasUpdate {
                     updateStatusText = String(format: t("update_available_format", "发现新版本 %@"), outcome.info.tagName)
                 } else {

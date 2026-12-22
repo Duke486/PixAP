@@ -168,6 +168,10 @@ final class MacArtworkCollectionItem: NSCollectionViewItem {
     private var currentLanguage: AppLanguage = .zhCN
     private var currentImageKey: String = ""
     private var imageLoadTask: Task<Void, Never>?
+    private var titleTranslationHandle: TranslationHandle?
+    private var boundIllustId: Int = 0
+    private var boundRawTitle: String = ""
+    private var translationStateObserver: NSObjectProtocol?
     private var onAction: ((MacArtworkCardAction) -> Void)?
     private var isHovered: Bool = false
 
@@ -175,6 +179,7 @@ final class MacArtworkCollectionItem: NSCollectionViewItem {
         view = rootView
         setupHierarchy()
         setupInteractions()
+        setupTranslationObserver()
         applyThemeStyling()
     }
 
@@ -182,6 +187,10 @@ final class MacArtworkCollectionItem: NSCollectionViewItem {
         super.prepareForReuse()
         imageLoadTask?.cancel()
         imageLoadTask = nil
+        titleTranslationHandle?.cancel()
+        titleTranslationHandle = nil
+        boundIllustId = 0
+        boundRawTitle = ""
         currentImageKey = ""
         currentIllust = nil
         currentDecision = .show
@@ -194,6 +203,10 @@ final class MacArtworkCollectionItem: NSCollectionViewItem {
 
     deinit {
         imageLoadTask?.cancel()
+        titleTranslationHandle?.cancel()
+        if let translationStateObserver {
+            NotificationCenter.default.removeObserver(translationStateObserver)
+        }
     }
 
     // MARK: - Public Configuration
@@ -210,8 +223,11 @@ final class MacArtworkCollectionItem: NSCollectionViewItem {
         self.currentLanguage = runtime.settings.language
         self.onAction = onAction
 
-        titleLabel.stringValue = illust.title.isEmpty ? "#\(illust.id)" : illust.title
-        titleLabel.toolTip = illust.title
+        titleTranslationHandle?.cancel()
+        titleTranslationHandle = nil
+        boundIllustId = illust.id
+        boundRawTitle = illust.title
+        applyTitleTranslation(for: illust)
 
         let authorName = illust.user.name.isEmpty ? "Pixiv" : illust.user.name
         authorButton.title = authorName
@@ -428,6 +444,77 @@ final class MacArtworkCollectionItem: NSCollectionViewItem {
         }
         rootView.onContextMenuRequested = { [weak self] in self?.buildContextMenu() }
         rootView.onAppearanceChanged = { [weak self] in self?.applyThemeStyling() }
+    }
+
+    private func setupTranslationObserver() {
+        guard translationStateObserver == nil else { return }
+        translationStateObserver = NotificationCenter.default.addObserver(
+            forName: .pixapTranslationStateDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleTranslationStateChanged()
+            }
+        }
+    }
+
+    private func applyTitleTranslation(for illust: PixivIllust) {
+        titleTranslationHandle?.cancel()
+        titleTranslationHandle = nil
+
+        let rawTitle = illust.title
+        let fallbackTitle = rawTitle.isEmpty ? "#\(illust.id)" : rawTitle
+
+        guard !rawTitle.isEmpty else {
+            titleLabel.stringValue = fallbackTitle
+            titleLabel.toolTip = rawTitle
+            return
+        }
+
+        if let cached = MacTranslatedText.cachedSync(rawTitle) {
+            titleLabel.stringValue = cached
+            titleLabel.toolTip = cached
+            return
+        }
+
+        titleLabel.stringValue = fallbackTitle
+        titleLabel.toolTip = rawTitle
+
+        guard TranslationService.shared.canTranslate else { return }
+
+        let targetIllustId = illust.id
+        titleTranslationHandle = TranslationService.shared.translate(
+            text: rawTitle,
+            priority: .normal,
+            context: TranslationContext(
+                artworkTitle: nil,
+                knownTags: illust.tags.map(\.name),
+                isR18: illust.isNsfw
+            ),
+            debounceMs: 30
+        ) { [weak self] result in
+            guard let self, self.boundIllustId == targetIllustId else { return }
+            if case let .translated(translated, _) = result {
+                let cleaned = translated.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !cleaned.isEmpty {
+                    self.titleLabel.stringValue = cleaned
+                    self.titleLabel.toolTip = cleaned
+                }
+            }
+        }
+    }
+
+    private func handleTranslationStateChanged() {
+        guard boundIllustId != 0, !boundRawTitle.isEmpty else { return }
+        if let illust = currentIllust, illust.id == boundIllustId {
+            applyTitleTranslation(for: illust)
+        } else if !TranslationService.shared.canTranslate {
+            titleTranslationHandle?.cancel()
+            titleTranslationHandle = nil
+            titleLabel.stringValue = boundRawTitle
+            titleLabel.toolTip = boundRawTitle
+        }
     }
 
     private var isDarkAppearance: Bool {

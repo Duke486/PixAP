@@ -7,11 +7,29 @@ struct MacFeedView: View {
     @EnvironmentObject private var appState: MacAppState
     @Environment(\.colorScheme) private var colorScheme
 
+    private struct FeedCacheKey: Hashable {
+        let scope: MacFeedScopeFilter
+        let artistId: Int?
+    }
+
+    private struct IllustPageCache {
+        var items: [PixivIllust]
+        var nextURL: String?
+    }
+
+    private struct NovelPageCache {
+        var items: [PixivNovel]
+        var nextURL: String?
+    }
+
+    @State private var mountedTabs: Set<MacFeedTab> = []
+
     // Illust / Manga feed state
     @State private var illustScope: MacFeedScopeFilter = .all
     @State private var selectedIllustArtist: CachedFeedArtist?
     @State private var illusts: [PixivIllust] = []
     @State private var illustNextURL: String?
+    @State private var illustCache: [FeedCacheKey: IllustPageCache] = [:]
     @State private var illustArtists: [CachedFeedArtist] = []
     @State private var isLoadingIllust = false
     @State private var isLoadingMoreIllust = false
@@ -25,6 +43,7 @@ struct MacFeedView: View {
     @State private var selectedNovelArtist: CachedFeedArtist?
     @State private var novels: [PixivNovel] = []
     @State private var novelNextURL: String?
+    @State private var novelCache: [FeedCacheKey: NovelPageCache] = [:]
     @State private var novelArtists: [CachedFeedArtist] = []
     @State private var isLoadingNovel = false
     @State private var isLoadingMoreNovel = false
@@ -56,16 +75,38 @@ struct MacFeedView: View {
     private var visibleMangaWatchlist: [PixivWatchlistMangaSeries] { watchlistFilter == .novel ? [] : mangaWatchlist }
     private var visibleNovelWatchlist: [PixivNovelWatchlistItem] { watchlistFilter == .manga ? [] : novelWatchlist }
 
+    private var currentIllustCacheKey: FeedCacheKey {
+        FeedCacheKey(scope: illustScope, artistId: selectedIllustArtist?.userId)
+    }
+
+    private var currentNovelCacheKey: FeedCacheKey {
+        FeedCacheKey(scope: novelScope, artistId: selectedNovelArtist?.userId)
+    }
+
     var body: some View {
         ZStack {
             canvasBackground.ignoresSafeArea()
-            switch appState.feedTab {
-            case .illustManga: illustFeedContent
-            case .novel: novelFeedContent
-            case .watchlist: watchlistContent
+            if mountedTabs.contains(.illustManga) {
+                illustFeedContent
+                    .opacity(appState.feedTab == .illustManga ? 1 : 0)
+                    .allowsHitTesting(appState.feedTab == .illustManga)
+                    .zIndex(appState.feedTab == .illustManga ? 1 : 0)
+            }
+            if mountedTabs.contains(.novel) {
+                novelFeedContent
+                    .opacity(appState.feedTab == .novel ? 1 : 0)
+                    .allowsHitTesting(appState.feedTab == .novel)
+                    .zIndex(appState.feedTab == .novel ? 1 : 0)
+            }
+            if mountedTabs.contains(.watchlist) {
+                watchlistContent
+                    .opacity(appState.feedTab == .watchlist ? 1 : 0)
+                    .allowsHitTesting(appState.feedTab == .watchlist)
+                    .zIndex(appState.feedTab == .watchlist ? 1 : 0)
             }
         }
         .onAppear {
+            mountedTabs.insert(appState.feedTab)
             hydrateCachedAvatarStrips()
             loadActiveTabIfNeeded()
         }
@@ -74,7 +115,35 @@ struct MacFeedView: View {
             novelTask?.cancel()
             watchlistTask?.cancel()
         }
-        .onChange(of: appState.feedTab) { _, _ in loadActiveTabIfNeeded() }
+        .onChange(of: appState.feedTab) { _, next in
+            mountedTabs.insert(next)
+            loadActiveTabIfNeeded()
+        }
+        .onChange(of: appState.sectionResetRevision) { _, _ in
+            guard appState.selectedSection == .feed else { return }
+            let illustChanged = selectedIllustArtist != nil || illustScope != .all
+            let novelChanged = selectedNovelArtist != nil || novelScope != .all
+            selectedIllustArtist = nil
+            selectedNovelArtist = nil
+            if illustScope != .all { illustScope = .all }
+            if novelScope != .all { novelScope = .all }
+            mountedTabs.insert(appState.feedTab)
+            if illustChanged {
+                switchIllustFeedContext()
+            }
+            if novelChanged {
+                if let cached = novelCache[FeedCacheKey(scope: .all, artistId: nil)] {
+                    novels = cached.items
+                    novelNextURL = cached.nextURL
+                    novelHasLoaded = true
+                    novelError = nil
+                } else {
+                    novels = []
+                    novelNextURL = nil
+                    novelHasLoaded = false
+                }
+            }
+        }
         .onChange(of: appState.refreshRevision) { _, _ in reloadActiveTab() }
         .onChange(of: appState.activeAccount?.userId) { _, _ in resetAllTabsAndReload() }
         .onChange(of: appState.isDemoMode) { _, _ in resetAllTabsAndReload() }
@@ -103,11 +172,15 @@ struct MacFeedView: View {
                             action,
                             onBookmarkChanged: { id, state in
                                 if let idx = illusts.firstIndex(where: { $0.id == id }) { illusts[idx].isBookmarked = state }
+                                updateCachedIllustBookmark(id: id, isBookmarked: state)
                             },
                             onMuted: { _ in
                                 Task {
                                     let filtered = await appState.runtime.filterMuted(illusts, allowAI: false)
-                                    await MainActor.run { illusts = filtered }
+                                    await MainActor.run {
+                                        illusts = filtered
+                                        illustCache[currentIllustCacheKey] = IllustPageCache(items: filtered, nextURL: illustNextURL)
+                                    }
                                 }
                             }
                         )
@@ -123,7 +196,7 @@ struct MacFeedView: View {
             selectedArtist: $selectedIllustArtist,
             transitionKey: "illust-\(illustScope.rawValue)-\(artistKey(illustArtists))",
             selection: $illustScope
-        ) { fetchIllustFeed(reset: true) }
+        ) { switchIllustFeedContext() }
     }
 
     // MARK: - Novel Feed
@@ -135,7 +208,7 @@ struct MacFeedView: View {
                 selectedArtist: $selectedNovelArtist,
                 transitionKey: "novel-\(novelScope.rawValue)-\(artistKey(novelArtists))",
                 selection: $novelScope
-            ) { fetchNovelFeed(reset: true) }
+            ) { switchNovelFeedContext() }
 
             if isLoadingNovel && novels.isEmpty {
                 loadingPlaceholder
@@ -153,6 +226,7 @@ struct MacFeedView: View {
                         onAction: { action in
                             appState.handleNovelAction(action) { id, state in
                                 if let idx = novels.firstIndex(where: { $0.id == id }) { novels[idx].isBookmarked = state }
+                                updateCachedNovelBookmark(id: id, isBookmarked: state)
                             }
                         }
                     )
@@ -405,13 +479,70 @@ struct MacFeedView: View {
     }
 
     private func resetAllTabsAndReload() {
+        illustTask?.cancel(); novelTask?.cancel(); watchlistTask?.cancel()
         selectedIllustArtist = nil; selectedNovelArtist = nil
-        illusts = []; illustNextURL = nil; illustArtists = []; illustHasLoaded = false
-        novels = []; novelNextURL = nil; novelArtists = []; novelHasLoaded = false
+        illusts = []; illustNextURL = nil; illustCache.removeAll(); illustArtists = []; illustHasLoaded = false
+        novels = []; novelNextURL = nil; novelCache.removeAll(); novelArtists = []; novelHasLoaded = false
         mangaWatchlist = []; novelWatchlist = []; mangaEpisodes = [:]; novelEpisodes = [:]
         loadingSeriesKeys = []; watchlistHasLoaded = false; followingPrimedScopeKey = nil
         hydrateCachedAvatarStrips()
         reloadActiveTab()
+    }
+
+    private func switchIllustFeedContext() {
+        let key = currentIllustCacheKey
+        if let cached = illustCache[key] {
+            illustTask?.cancel()
+            illusts = cached.items
+            illustNextURL = cached.nextURL
+            illustError = nil
+            illustHasLoaded = true
+            isLoadingIllust = false
+            isLoadingMoreIllust = false
+            fetchIllustFeed(reset: true, silent: true)
+        } else {
+            illusts = []
+            illustNextURL = nil
+            illustHasLoaded = false
+            fetchIllustFeed(reset: true, silent: false)
+        }
+    }
+
+    private func switchNovelFeedContext() {
+        let key = currentNovelCacheKey
+        if let cached = novelCache[key] {
+            novelTask?.cancel()
+            novels = cached.items
+            novelNextURL = cached.nextURL
+            novelError = nil
+            novelHasLoaded = true
+            isLoadingNovel = false
+            isLoadingMoreNovel = false
+            fetchNovelFeed(reset: true, silent: true)
+        } else {
+            novels = []
+            novelNextURL = nil
+            novelHasLoaded = false
+            fetchNovelFeed(reset: true, silent: false)
+        }
+    }
+
+    private func updateCachedIllustBookmark(id: Int, isBookmarked: Bool) {
+        for key in Array(illustCache.keys) {
+            if var entry = illustCache[key], let idx = entry.items.firstIndex(where: { $0.id == id }) {
+                entry.items[idx].isBookmarked = isBookmarked
+                illustCache[key] = entry
+            }
+        }
+    }
+
+    private func updateCachedNovelBookmark(id: Int, isBookmarked: Bool) {
+        for key in Array(novelCache.keys) {
+            if var entry = novelCache[key], let idx = entry.items.firstIndex(where: { $0.id == id }) {
+                entry.items[idx].isBookmarked = isBookmarked
+                novelCache[key] = entry
+            }
+        }
     }
 
     private func primeFollowingCacheIfNeeded(scopeKey: String, expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot) {
@@ -429,14 +560,17 @@ struct MacFeedView: View {
         }
     }
 
-    private func fetchIllustFeed(reset: Bool) {
+    private func fetchIllustFeed(reset: Bool, silent: Bool = false) {
         if reset {
-            illustTask?.cancel(); illustGen &+= 1; isLoadingIllust = true; isLoadingMoreIllust = false; illustError = nil
+            illustTask?.cancel(); illustGen &+= 1
+            if !silent || illusts.isEmpty { isLoadingIllust = true }
+            isLoadingMoreIllust = false; illustError = nil
         } else {
             guard !isLoadingIllust, !isLoadingMoreIllust, let next = illustNextURL, !next.isEmpty else { return }
             isLoadingMoreIllust = true
         }
         let gen = illustGen; let scope = illustScope; let artistFilter = selectedIllustArtist
+        let cacheKey = FeedCacheKey(scope: scope, artistId: artistFilter?.userId)
         let cursor = reset ? nil : illustNextURL
         let rt = appState.runtime; let expected = rt.auth.activeScopeSnapshot; let scopeKey = expected.scopeKey
         if reset { primeFollowingCacheIfNeeded(scopeKey: scopeKey, expectedScope: expected) }
@@ -477,25 +611,30 @@ struct MacFeedView: View {
                         let seen = Set(illusts.map(\.id))
                         illusts.append(contentsOf: filtered.filter { !seen.contains($0.id) })
                     }
+                    illustCache[cacheKey] = IllustPageCache(items: illusts, nextURL: illustNextURL)
                 }
             } catch {
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
                     guard illustGen == gen else { return }
-                    isLoadingIllust = false; isLoadingMoreIllust = false; illustHasLoaded = true; illustError = error.localizedDescription
+                    isLoadingIllust = false; isLoadingMoreIllust = false; illustHasLoaded = true
+                    if illusts.isEmpty { illustError = error.localizedDescription }
                 }
             }
         }
     }
 
-    private func fetchNovelFeed(reset: Bool) {
+    private func fetchNovelFeed(reset: Bool, silent: Bool = false) {
         if reset {
-            novelTask?.cancel(); novelGen &+= 1; isLoadingNovel = true; isLoadingMoreNovel = false; novelError = nil
+            novelTask?.cancel(); novelGen &+= 1
+            if !silent || novels.isEmpty { isLoadingNovel = true }
+            isLoadingMoreNovel = false; novelError = nil
         } else {
             guard !isLoadingNovel, !isLoadingMoreNovel, let next = novelNextURL, !next.isEmpty else { return }
             isLoadingMoreNovel = true
         }
         let gen = novelGen; let scope = novelScope; let artistFilter = selectedNovelArtist
+        let cacheKey = FeedCacheKey(scope: scope, artistId: artistFilter?.userId)
         let cursor = reset ? nil : novelNextURL
         let rt = appState.runtime; let expected = rt.auth.activeScopeSnapshot; let scopeKey = expected.scopeKey
         if reset { primeFollowingCacheIfNeeded(scopeKey: scopeKey, expectedScope: expected) }
@@ -536,13 +675,14 @@ struct MacFeedView: View {
                         let seen = Set(novels.map(\.id))
                         novels.append(contentsOf: visible.filter { !seen.contains($0.id) })
                     }
+                    novelCache[cacheKey] = NovelPageCache(items: novels, nextURL: novelNextURL)
                 }
             } catch {
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
                     guard novelGen == gen else { return }
                     isLoadingNovel = false; isLoadingMoreNovel = false; novelHasLoaded = true
-                    novelNextURL = nil; novelError = error.localizedDescription
+                    if novels.isEmpty { novelNextURL = nil; novelError = error.localizedDescription }
                 }
             }
         }
