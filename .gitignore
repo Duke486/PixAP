@@ -105,3 +105,6 @@ msic
 
 # Local agent instructions (kept private on local machine)
 /AGENTS.md
+
+# Local 3.0 web prototype (non-shipped design scratchpad)
+/prototype-v3/

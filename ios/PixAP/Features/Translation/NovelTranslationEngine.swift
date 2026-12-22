@@ -830,7 +830,7 @@ final class NovelTranslationEngine: Sendable {
                             systemPrompt: Self.advancedNovelSystemPrompt,
                             userPrompt: userPrompt,
                             config: config,
-                            temperature: forceRefresh ? 0.45 : 0.25
+                            temperature: forceRefresh ? 0.45 : 0.25, isSensitive: metadata.isR18
                         ) { delta in
                             let accumulated = streamBuffer.append(delta)
                             let visible = Self.visibleProsePrefix(from: accumulated)
@@ -1230,7 +1230,7 @@ final class NovelTranslationEngine: Sendable {
                         systemPrompt: Self.standardNovelSystemPrompt,
                         userPrompt: userPrompt,
                         config: config,
-                        temperature: forceRefresh ? 0.45 : 0.25
+                        temperature: forceRefresh ? 0.45 : 0.25, isSensitive: metadata.isR18
                     ) { delta in
                         let accumulated = streamBuffer.append(delta)
                         if throttle.shouldEmit() {

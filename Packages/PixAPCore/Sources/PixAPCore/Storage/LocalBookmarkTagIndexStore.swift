@@ -1,0 +1,411 @@
+import Foundation
+
+// MARK: - Local Bookmark Tag Index Store (`bookmark_tag_index.db`, WAL + FULL)
+
+// 用户决策：退役旧版独立「收藏标签」入口，改为在收藏作品或打开已收藏作品时静默将标签（日文原名 + 最新译文）写入本地索引；
+// 同名标签在不同作品收藏时存在不同译文，以最新一次写入为准；由偏好设置「使用标签筛选收藏（仅对本机浏览过的作品生效）」控制前端显隐。
+
+public enum BookmarkIndexMediaType: String, Codable, CaseIterable, Sendable {
+    case illustManga = "illust_manga"
+    case novel = "novel"
+}
+
+public struct BookmarkTagInput: Equatable, Sendable {
+    public let jp: String
+    public let translated: String?
+
+    public init(jp: String, translated: String? = nil) {
+        self.jp = jp
+        self.translated = translated
+    }
+}
+
+public struct IndexedBookmarkTag: Codable, Equatable, Sendable, Identifiable {
+    public var id: String { jp }
+    public let jp: String
+    public let translated: String?
+    public let workCount: Int
+    public let updatedAtMs: Int64
+
+    public init(jp: String, translated: String?, workCount: Int, updatedAtMs: Int64) {
+        self.jp = jp
+        self.translated = translated
+        self.workCount = workCount
+        self.updatedAtMs = updatedAtMs
+    }
+}
+
+public struct LocalBookmarkTagIndexSnapshot: Codable, Equatable, Sendable {
+    public struct LexiconEntry: Codable, Equatable, Sendable {
+        public let accountKey: String
+        public let jp: String
+        public let translated: String
+        public let updatedAtMs: Int64
+
+        public init(accountKey: String, jp: String, translated: String, updatedAtMs: Int64) {
+            self.accountKey = accountKey
+            self.jp = jp
+            self.translated = translated
+            self.updatedAtMs = updatedAtMs
+        }
+    }
+
+    public struct MappingEntry: Codable, Equatable, Sendable {
+        public let accountKey: String
+        public let mediaType: String
+        public let workId: Int
+        public let jp: String
+        public let updatedAtMs: Int64
+
+        public init(accountKey: String, mediaType: String, workId: Int, jp: String, updatedAtMs: Int64) {
+            self.accountKey = accountKey
+            self.mediaType = mediaType
+            self.workId = workId
+            self.jp = jp
+            self.updatedAtMs = updatedAtMs
+        }
+    }
+
+    public let schemaVersion: Int
+    public let lexicon: [LexiconEntry]
+    public let mappings: [MappingEntry]
+
+    public init(schemaVersion: Int = 1, lexicon: [LexiconEntry], mappings: [MappingEntry]) {
+        self.schemaVersion = schemaVersion
+        self.lexicon = lexicon
+        self.mappings = mappings
+    }
+}
+
+/// Strictly account- and DemoMode-scoped SQLite store indexing bookmarked works' tags locally
+/// whenever the user bookmarks a work or opens an already-bookmarked work on this device.
+public final class LocalBookmarkTagIndexStore: @unchecked Sendable {
+    public static let filename = "bookmark_tag_index.db"
+
+    private let path: String
+    private let lock = NSLock()
+    private var database: SQLiteConnection?
+
+    public init(locations: StorageLocations) {
+        self.path = locations.databaseDirectory.appendingPathComponent(Self.filename).path
+    }
+
+    public init(path: String) {
+        self.path = path
+    }
+
+    private func openDatabaseLocked() throws -> SQLiteConnection {
+        if let database { return database }
+        let db = try SQLiteConnection(path: path, journalPolicy: .walFull)
+        try db.transaction {
+            try db.execute("""
+                CREATE TABLE IF NOT EXISTS bookmark_tag_lexicon (
+                    account_key TEXT NOT NULL,
+                    tag_jp TEXT NOT NULL,
+                    tag_translated TEXT NOT NULL DEFAULT '',
+                    updated_at_ms INTEGER NOT NULL,
+                    PRIMARY KEY (account_key, tag_jp)
+                );
+            """)
+            try db.execute("""
+                CREATE TABLE IF NOT EXISTS bookmark_tag_work_map (
+                    account_key TEXT NOT NULL,
+                    media_type TEXT NOT NULL,
+                    work_id INTEGER NOT NULL,
+                    tag_jp TEXT NOT NULL,
+                    updated_at_ms INTEGER NOT NULL,
+                    PRIMARY KEY (account_key, media_type, work_id, tag_jp)
+                );
+            """)
+            try db.execute("""
+                CREATE INDEX IF NOT EXISTS idx_bm_tag_map_lookup
+                ON bookmark_tag_work_map(account_key, media_type, tag_jp);
+            """)
+            try db.execute("""
+                CREATE INDEX IF NOT EXISTS idx_bm_tag_map_work
+                ON bookmark_tag_work_map(account_key, media_type, work_id);
+            """)
+        }
+        self.database = db
+        return db
+    }
+
+    public func close() {
+        lock.withLock {
+            database?.close()
+            database = nil
+        }
+    }
+
+    /// Silently records or refreshes all tags for a bookmarked work.
+    /// - If a tag has a non-empty translation, the latest translation always wins.
+    /// - If a tag's translation is nil/empty on a subsequent browse, any previously stored non-empty translation is preserved.
+    public func indexWorkTags(
+        accountKey: String,
+        mediaType: BookmarkIndexMediaType,
+        workId: Int,
+        tags: [BookmarkTagInput],
+        updatedAtMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+    ) throws {
+        let safeAccount = accountKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !safeAccount.isEmpty, workId > 0 else { return }
+
+        // Deduplicate by JP tag within the same work; latest non-empty translation in the array wins.
+        var normalizedOrder: [String] = []
+        var translationByJP: [String: String] = [:]
+        for raw in tags {
+            let jp = raw.jp.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !jp.isEmpty else { continue }
+            if translationByJP[jp] == nil {
+                normalizedOrder.append(jp)
+                translationByJP[jp] = ""
+            }
+            if let tr = raw.translated?.trimmingCharacters(in: .whitespacesAndNewlines), !tr.isEmpty {
+                translationByJP[jp] = tr
+            }
+        }
+
+        try lock.withLock {
+            let db = try openDatabaseLocked()
+            try db.transaction {
+                try db.execute(
+                    "DELETE FROM bookmark_tag_work_map WHERE account_key = ? AND media_type = ? AND work_id = ?;",
+                    params: [.text(safeAccount), .text(mediaType.rawValue), .int(workId)]
+                )
+                for jp in normalizedOrder {
+                    let translated = translationByJP[jp] ?? ""
+                    try db.execute(
+                        """
+                        INSERT INTO bookmark_tag_work_map (account_key, media_type, work_id, tag_jp, updated_at_ms)
+                        VALUES (?, ?, ?, ?, ?);
+                        """,
+                        params: [
+                            .text(safeAccount),
+                            .text(mediaType.rawValue),
+                            .int(workId),
+                            .text(jp),
+                            .int(updatedAtMs),
+                        ]
+                    )
+                    try db.execute(
+                        """
+                        INSERT INTO bookmark_tag_lexicon (account_key, tag_jp, tag_translated, updated_at_ms)
+                        VALUES (?, ?, ?, ?)
+                        ON CONFLICT(account_key, tag_jp) DO UPDATE SET
+                            tag_translated = CASE
+                                WHEN excluded.tag_translated <> '' THEN excluded.tag_translated
+                                ELSE bookmark_tag_lexicon.tag_translated
+                            END,
+                            updated_at_ms = CASE
+                                WHEN excluded.updated_at_ms > bookmark_tag_lexicon.updated_at_ms THEN excluded.updated_at_ms
+                                ELSE bookmark_tag_lexicon.updated_at_ms
+                            END;
+                        """,
+                        params: [
+                            .text(safeAccount),
+                            .text(jp),
+                            .text(translated),
+                            .int(updatedAtMs),
+                        ]
+                    )
+                }
+            }
+        }
+    }
+
+    /// Removes a work from the local index (e.g. when unbookmarked) and prunes orphaned lexicon tags.
+    public func removeWork(
+        accountKey: String,
+        mediaType: BookmarkIndexMediaType,
+        workId: Int
+    ) throws {
+        let safeAccount = accountKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !safeAccount.isEmpty, workId > 0 else { return }
+        try lock.withLock {
+            let db = try openDatabaseLocked()
+            try db.transaction {
+                try db.execute(
+                    "DELETE FROM bookmark_tag_work_map WHERE account_key = ? AND media_type = ? AND work_id = ?;",
+                    params: [.text(safeAccount), .text(mediaType.rawValue), .int(workId)]
+                )
+                try db.execute(
+                    """
+                    DELETE FROM bookmark_tag_lexicon
+                    WHERE account_key = ?
+                      AND NOT EXISTS (
+                          SELECT 1 FROM bookmark_tag_work_map m
+                          WHERE m.account_key = bookmark_tag_lexicon.account_key
+                            AND m.tag_jp = bookmark_tag_lexicon.tag_jp
+                      );
+                    """,
+                    params: [.text(safeAccount)]
+                )
+            }
+        }
+    }
+
+    /// Returns all locally indexed tags for the given account and media type, ordered by frequency then recency.
+    public func indexedTags(
+        accountKey: String,
+        mediaType: BookmarkIndexMediaType
+    ) throws -> [IndexedBookmarkTag] {
+        let safeAccount = accountKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !safeAccount.isEmpty else { return [] }
+        return try lock.withLock {
+            let db = try openDatabaseLocked()
+            let rows = try db.query(
+                """
+                SELECT m.tag_jp AS tag_jp,
+                       COALESCE(l.tag_translated, '') AS tag_translated,
+                       COUNT(DISTINCT m.work_id) AS work_count,
+                       MAX(m.updated_at_ms) AS latest_ms
+                FROM bookmark_tag_work_map m
+                LEFT JOIN bookmark_tag_lexicon l
+                  ON l.account_key = m.account_key AND l.tag_jp = m.tag_jp
+                WHERE m.account_key = ? AND m.media_type = ?
+                GROUP BY m.tag_jp
+                ORDER BY work_count DESC, latest_ms DESC, m.tag_jp ASC;
+                """,
+                params: [.text(safeAccount), .text(mediaType.rawValue)]
+            )
+            return rows.compactMap { row in
+                guard let jp = row.string("tag_jp"), !jp.isEmpty else { return nil }
+                let rawTranslated = row.string("tag_translated") ?? ""
+                let translated = rawTranslated.isEmpty ? nil : rawTranslated
+                return IndexedBookmarkTag(
+                    jp: jp,
+                    translated: translated,
+                    workCount: row.int("work_count") ?? 0,
+                    updatedAtMs: row.int64("latest_ms") ?? 0
+                )
+            }
+        }
+    }
+
+    /// Returns all indexed work IDs for `(accountKey, mediaType, tagJP)`.
+    public func workIds(
+        accountKey: String,
+        mediaType: BookmarkIndexMediaType,
+        tagJP: String
+    ) throws -> Set<Int> {
+        let safeAccount = accountKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let jp = tagJP.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !safeAccount.isEmpty, !jp.isEmpty else { return [] }
+        return try lock.withLock {
+            let db = try openDatabaseLocked()
+            let rows = try db.query(
+                """
+                SELECT work_id FROM bookmark_tag_work_map
+                WHERE account_key = ? AND media_type = ? AND tag_jp = ?;
+                """,
+                params: [.text(safeAccount), .text(mediaType.rawValue), .text(jp)]
+            )
+            return Set(rows.compactMap { $0.int("work_id") })
+        }
+    }
+
+    public func clearAccount(_ accountKey: String) throws {
+        let safeAccount = accountKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !safeAccount.isEmpty else { return }
+        try lock.withLock {
+            let db = try openDatabaseLocked()
+            try db.transaction {
+                try db.execute(
+                    "DELETE FROM bookmark_tag_work_map WHERE account_key = ?;",
+                    params: [.text(safeAccount)]
+                )
+                try db.execute(
+                    "DELETE FROM bookmark_tag_lexicon WHERE account_key = ?;",
+                    params: [.text(safeAccount)]
+                )
+            }
+        }
+    }
+
+    public func exportJSON() throws -> Data {
+        let snapshot = try lock.withLock { () -> LocalBookmarkTagIndexSnapshot in
+            let db = try openDatabaseLocked()
+            let lexRows = try db.query(
+                "SELECT account_key, tag_jp, tag_translated, updated_at_ms FROM bookmark_tag_lexicon;"
+            )
+            let mapRows = try db.query(
+                "SELECT account_key, media_type, work_id, tag_jp, updated_at_ms FROM bookmark_tag_work_map;"
+            )
+            let lexicon = lexRows.compactMap { row -> LocalBookmarkTagIndexSnapshot.LexiconEntry? in
+                guard let ak = row.string("account_key"), let jp = row.string("tag_jp") else { return nil }
+                return .init(
+                    accountKey: ak,
+                    jp: jp,
+                    translated: row.string("tag_translated") ?? "",
+                    updatedAtMs: row.int64("updated_at_ms") ?? 0
+                )
+            }
+            let mappings = mapRows.compactMap { row -> LocalBookmarkTagIndexSnapshot.MappingEntry? in
+                guard let ak = row.string("account_key"),
+                      let mt = row.string("media_type"),
+                      let wid = row.int("work_id"),
+                      let jp = row.string("tag_jp") else { return nil }
+                return .init(
+                    accountKey: ak,
+                    mediaType: mt,
+                    workId: wid,
+                    jp: jp,
+                    updatedAtMs: row.int64("updated_at_ms") ?? 0
+                )
+            }
+            return LocalBookmarkTagIndexSnapshot(lexicon: lexicon, mappings: mappings)
+        }
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.sortedKeys]
+        return try enc.encode(snapshot)
+    }
+
+    public func importJSON(_ data: Data) throws {
+        let snapshot = try JSONDecoder().decode(LocalBookmarkTagIndexSnapshot.self, from: data)
+        try lock.withLock {
+            let db = try openDatabaseLocked()
+            try db.transaction {
+                for item in snapshot.lexicon {
+                    try db.execute(
+                        """
+                        INSERT INTO bookmark_tag_lexicon (account_key, tag_jp, tag_translated, updated_at_ms)
+                        VALUES (?, ?, ?, ?)
+                        ON CONFLICT(account_key, tag_jp) DO UPDATE SET
+                            tag_translated = CASE
+                                WHEN excluded.updated_at_ms >= bookmark_tag_lexicon.updated_at_ms AND excluded.tag_translated <> ''
+                                    THEN excluded.tag_translated
+                                WHEN bookmark_tag_lexicon.tag_translated = '' AND excluded.tag_translated <> ''
+                                    THEN excluded.tag_translated
+                                ELSE bookmark_tag_lexicon.tag_translated
+                            END,
+                            updated_at_ms = MAX(bookmark_tag_lexicon.updated_at_ms, excluded.updated_at_ms);
+                        """,
+                        params: [
+                            .text(item.accountKey),
+                            .text(item.jp),
+                            .text(item.translated),
+                            .int(item.updatedAtMs),
+                        ]
+                    )
+                }
+                for m in snapshot.mappings {
+                    try db.execute(
+                        """
+                        INSERT INTO bookmark_tag_work_map (account_key, media_type, work_id, tag_jp, updated_at_ms)
+                        VALUES (?, ?, ?, ?, ?)
+                        ON CONFLICT(account_key, media_type, work_id, tag_jp) DO UPDATE SET
+                            updated_at_ms = MAX(bookmark_tag_work_map.updated_at_ms, excluded.updated_at_ms);
+                        """,
+                        params: [
+                            .text(m.accountKey),
+                            .text(m.mediaType),
+                            .int(m.workId),
+                            .text(m.jp),
+                            .int(m.updatedAtMs),
+                        ]
+                    )
+                }
+            }
+        }
+    }
+}

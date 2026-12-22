@@ -75,6 +75,7 @@
 		A6010002270000A100000001 /* HistoryNovelListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6010001270000A100000001 /* HistoryNovelListView.swift */; };
 		A70100022700000100000001 /* TranslationModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000100000001 /* TranslationModels.swift */; };
 		A70100022700000200000001 /* TranslationKeychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000200000001 /* TranslationKeychain.swift */; };
+		A70100022700001200000001 /* TranslationSensitiveRoutingBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700001200000001 /* TranslationSensitiveRoutingBridge.swift */; };
 		A70100022700000300000001 /* LocalTextFilter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000300000001 /* LocalTextFilter.swift */; };
 		A70100022700000400000001 /* TranslationCacheStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000400000001 /* TranslationCacheStore.swift */; };
 		A70100022700000500000001 /* TranslationChunker.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000500000001 /* TranslationChunker.swift */; };
@@ -135,6 +136,7 @@
 		B1040001270000A100000001 /* HistoryNovelListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6010001270000A100000001 /* HistoryNovelListView.swift */; };
 		B10400012700001E00000001 /* TranslationModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000100000001 /* TranslationModels.swift */; };
 		B10400012700001F00000001 /* TranslationKeychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000200000001 /* TranslationKeychain.swift */; };
+		B1040001270000C100000001 /* TranslationSensitiveRoutingBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700001200000001 /* TranslationSensitiveRoutingBridge.swift */; };
 		B10400012700002000000001 /* LocalTextFilter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000300000001 /* LocalTextFilter.swift */; };
 		B10400012700002100000001 /* TranslationCacheStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000400000001 /* TranslationCacheStore.swift */; };
 		B10400012700002200000001 /* TranslationChunker.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000500000001 /* TranslationChunker.swift */; };
@@ -357,6 +359,7 @@
 		A6010001270000A100000001 /* HistoryNovelListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HistoryNovelListView.swift; path = Features/History/HistoryNovelListView.swift; sourceTree = "<group>"; };
 		A70100012700000100000001 /* TranslationModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TranslationModels.swift; path = Features/Translation/TranslationModels.swift; sourceTree = "<group>"; };
 		A70100012700000200000001 /* TranslationKeychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TranslationKeychain.swift; path = Features/Translation/TranslationKeychain.swift; sourceTree = "<group>"; };
+		A70100012700001200000001 /* TranslationSensitiveRoutingBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TranslationSensitiveRoutingBridge.swift; path = Features/Translation/TranslationSensitiveRoutingBridge.swift; sourceTree = "<group>"; };
 		A70100012700000300000001 /* LocalTextFilter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LocalTextFilter.swift; path = Features/Translation/LocalTextFilter.swift; sourceTree = "<group>"; };
 		A70100012700000400000001 /* TranslationCacheStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TranslationCacheStore.swift; path = Features/Translation/TranslationCacheStore.swift; sourceTree = "<group>"; };
 		A70100012700000500000001 /* TranslationChunker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TranslationChunker.swift; path = Features/Translation/TranslationChunker.swift; sourceTree = "<group>"; };
@@ -545,6 +548,7 @@
 				A6010001270000A100000001 /* HistoryNovelListView.swift */,
 				A70100012700000100000001 /* TranslationModels.swift */,
 				A70100012700000200000001 /* TranslationKeychain.swift */,
+				A70100012700001200000001 /* TranslationSensitiveRoutingBridge.swift */,
 				A70100012700000300000001 /* LocalTextFilter.swift */,
 				A70100012700000400000001 /* TranslationCacheStore.swift */,
 				A70100012700000500000001 /* TranslationChunker.swift */,
@@ -839,6 +843,7 @@
 				A6010002270000A100000001 /* HistoryNovelListView.swift in Sources */,
 				A70100022700000100000001 /* TranslationModels.swift in Sources */,
 				A70100022700000200000001 /* TranslationKeychain.swift in Sources */,
+				A70100022700001200000001 /* TranslationSensitiveRoutingBridge.swift in Sources */,
 				A70100022700000300000001 /* LocalTextFilter.swift in Sources */,
 				A70100022700000400000001 /* TranslationCacheStore.swift in Sources */,
 				A70100022700000500000001 /* TranslationChunker.swift in Sources */,
@@ -973,6 +978,7 @@
 				B1040001270000A100000001 /* HistoryNovelListView.swift in Sources */,
 				B10400012700001E00000001 /* TranslationModels.swift in Sources */,
 				B10400012700001F00000001 /* TranslationKeychain.swift in Sources */,
+				B1040001270000C100000001 /* TranslationSensitiveRoutingBridge.swift in Sources */,
 				B10400012700002000000001 /* LocalTextFilter.swift in Sources */,
 				B10400012700002100000001 /* TranslationCacheStore.swift in Sources */,
 				B10400012700002200000001 /* TranslationChunker.swift in Sources */,

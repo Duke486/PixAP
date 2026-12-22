@@ -243,19 +243,14 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
 
         // 用户决策：接入 Apple 原生端侧 Translation 框架作为无远程 AI 时的离线默认源，以及远程翻译受限或失败时的端侧离线回退。
         if config.usesAppleNativeOnly {
-            let translated = await AppleNativeTranslationEngine.shared.translateBatch(
-                items: items,
-                targetLanguage: targetLanguage,
-                onPartialItem: onPartialItem
-            )
-            return TranslationBatchResponse(
-                translationsByID: translated,
-                refusedIDs: [],
-                usage: .zero,
-                appleFallbackIDs: Set(translated.keys)
-            )
+            let translated = await AppleNativeTranslationEngine.shared.translateBatch(items: items, targetLanguage: targetLanguage, onPartialItem: onPartialItem)
+            return TranslationBatchResponse(translationsByID: translated, refusedIDs: [], usage: .zero, appleFallbackIDs: Set(translated.keys))
         }
-
+        var config = config
+        switch await resolveBatchRoute(items: items, targetLanguage: targetLanguage, isSensitive: context.isR18, config: config, onPartialItem: onPartialItem) {
+        case .proceed(let routed): config = routed
+        case .earlyReturn(let early): return early
+        }
         guard let endpoint = config.resolvedEndpointURL else {
             if config.appleNativeFallbackEnabled {
                 let fallback = await AppleNativeTranslationEngine.shared.translateBatch(
@@ -424,20 +419,20 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
         systemPrompt: String,
         userPrompt: String,
         config: TranslationConfigSnapshot,
-        temperature: Double = 0.3,
+        temperature: Double = 0.3, isSensitive: Bool = false,
         onDelta: @Sendable (String) -> Void
     ) async throws -> (content: String, usage: TranslationUsageMetrics, usedAppleOffline: Bool) {
         let excerpt = Self.extractNovelExcerpt(from: userPrompt)
-
         // 用户决策：接入 Apple 原生端侧 Translation 框架作为无远程 AI 时的离线默认源，以及远程翻译受限或失败时的端侧离线回退。
         if config.usesAppleNativeOnly {
-            if let local = await AppleNativeTranslationEngine.shared.translateText(excerpt, targetLanguage: config.targetLanguage) {
-                onDelta(local)
-                return (local, .zero, true)
-            }
+            if let local = await AppleNativeTranslationEngine.shared.translateText(excerpt, targetLanguage: config.targetLanguage) { onDelta(local); return (local, .zero, true) }
             throw TranslationClientError.invalidConfiguration("Apple 系统离线语言包未安装")
         }
-
+        var config = config
+        switch try await resolveStreamRoute(excerpt: excerpt, isSensitive: isSensitive, config: config, onDelta: onDelta) {
+        case .proceed(let routed): config = routed
+        case .earlyReturn(let content, let usage, let usedApple): return (content, usage, usedApple)
+        }
         guard let endpoint = config.resolvedEndpointURL else {
             if config.appleNativeFallbackEnabled,
                let local = await AppleNativeTranslationEngine.shared.translateText(excerpt, targetLanguage: config.targetLanguage) {
@@ -639,6 +634,7 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
             return (sampleBlocks, TranslationUsageMetrics(promptTokens: 420, promptCacheHitTokens: 0, completionTokens: 64))
         }
 
+        let config = try resolveImageRoute(isSensitive: context.isR18, config: config)
         guard let endpoint = config.resolvedEndpointURL else {
             throw TranslationClientError.invalidConfiguration("无效的服务地址")
         }

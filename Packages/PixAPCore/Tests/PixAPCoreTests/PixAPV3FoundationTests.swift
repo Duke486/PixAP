@@ -1,0 +1,382 @@
+import XCTest
+@testable import PixAPCore
+
+final class PixAPV3FoundationTests: XCTestCase {
+    private func makeTempDirectory() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pixap-v3-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: dir)
+        }
+        return dir
+    }
+
+    private func makeIsolatedDefaults() -> UserDefaults {
+        let suite = "com.duke486.pixap.v3tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        addTeardownBlock {
+            defaults.removePersistentDomain(forName: suite)
+        }
+        return defaults
+    }
+
+    // MARK: - 1. LocalBookmarkTagIndexStore
+
+    func testBookmarkTagIndexLatestTranslationWinsAndPreservesNonEmpty() throws {
+        let dir = try makeTempDirectory()
+        let store = LocalBookmarkTagIndexStore(
+            path: dir.appendingPathComponent(LocalBookmarkTagIndexStore.filename).path
+        )
+        defer { store.close() }
+
+        try store.indexWorkTags(
+            accountKey: "acct_1",
+            mediaType: .illustManga,
+            workId: 101,
+            tags: [
+                BookmarkTagInput(jp: "青空", translated: "蓝天"),
+                BookmarkTagInput(jp: "透明感", translated: "透明感"),
+            ],
+            updatedAtMs: 1_000
+        )
+
+        // Newer artwork translates "青空" differently -> latest translation wins.
+        try store.indexWorkTags(
+            accountKey: "acct_1",
+            mediaType: .illustManga,
+            workId: 102,
+            tags: [
+                BookmarkTagInput(jp: "青空", translated: "晴空"),
+            ],
+            updatedAtMs: 2_000
+        )
+
+        // Third artwork has no translation for "青空" -> existing non-empty translation is preserved.
+        try store.indexWorkTags(
+            accountKey: "acct_1",
+            mediaType: .illustManga,
+            workId: 103,
+            tags: [
+                BookmarkTagInput(jp: "青空", translated: nil),
+            ],
+            updatedAtMs: 3_000
+        )
+
+        // Account isolation check
+        try store.indexWorkTags(
+            accountKey: "acct_2",
+            mediaType: .illustManga,
+            workId: 201,
+            tags: [BookmarkTagInput(jp: "青空", translated: "账号二译文")],
+            updatedAtMs: 4_000
+        )
+
+        let tags1 = try store.indexedTags(accountKey: "acct_1", mediaType: .illustManga)
+        XCTAssertEqual(tags1.count, 2)
+        XCTAssertEqual(tags1[0].jp, "青空")
+        XCTAssertEqual(tags1[0].translated, "晴空")
+        XCTAssertEqual(tags1[0].workCount, 3)
+
+        let workIds = try store.workIds(accountKey: "acct_1", mediaType: .illustManga, tagJP: "青空")
+        XCTAssertEqual(workIds, Set([101, 102, 103]))
+
+        // Unbookmark work 101 -> "透明感" is orphaned and pruned, "青空" remains with 2 works
+        try store.removeWork(accountKey: "acct_1", mediaType: .illustManga, workId: 101)
+        let afterRemove = try store.indexedTags(accountKey: "acct_1", mediaType: .illustManga)
+        XCTAssertEqual(afterRemove.map(\.jp), ["青空"])
+        XCTAssertEqual(afterRemove[0].workCount, 2)
+
+        // Account 2 untouched
+        let tags2 = try store.indexedTags(accountKey: "acct_2", mediaType: .illustManga)
+        XCTAssertEqual(tags2.first?.translated, "账号二译文")
+    }
+
+    func testBookmarkTagIndexFullBackupRoundTrip() throws {
+        let dir = try makeTempDirectory()
+        let srcDefaults = makeIsolatedDefaults()
+        let dstDefaults = makeIsolatedDefaults()
+
+        let srcSettings = AppSettingsStore(defaults: srcDefaults, appGroupDefaults: nil, isDemoMode: false)
+        let srcStore = LocalBookmarkTagIndexStore(path: dir.appendingPathComponent("src.db").path)
+        defer { srcStore.close() }
+
+        srcSettings.bookmarkTagFilterEnabled = true
+        srcSettings.mangaRankingModeList = ["week_manga", "day_manga"]
+        srcSettings.novelRankingModeList = ["week", "day"]
+        srcSettings.macOpenArtworkInNewWindow = true
+        srcSettings.aiAllowSensitiveTranslation = true
+        srcSettings.aiRouteSensitiveToSecondary = true
+        srcSettings.aiSecondaryBaseURL = "https://secondary.example.com/v1"
+        srcSettings.aiSecondaryModel = "secondary-model"
+
+        try srcStore.indexWorkTags(
+            accountKey: "u1",
+            mediaType: .novel,
+            workId: 501,
+            tags: [BookmarkTagInput(jp: "星空", translated: "星空奇幻")],
+            updatedAtMs: 5_000
+        )
+
+        let backupData = try srcSettings.exportFullBackupJSON(bookmarkTagIndexStore: srcStore)
+
+        let dstSettings = AppSettingsStore(defaults: dstDefaults, appGroupDefaults: nil, isDemoMode: false)
+        let dstStore = LocalBookmarkTagIndexStore(path: dir.appendingPathComponent("dst.db").path)
+        defer { dstStore.close() }
+
+        _ = try dstSettings.importFullBackupJSON(backupData, bookmarkTagIndexStore: dstStore)
+
+        XCTAssertTrue(dstSettings.bookmarkTagFilterEnabled)
+        XCTAssertEqual(dstSettings.mangaRankingModeList, ["week_manga", "day_manga"])
+        XCTAssertEqual(dstSettings.novelRankingModeList, ["week", "day"])
+        XCTAssertTrue(dstSettings.macOpenArtworkInNewWindow)
+        XCTAssertTrue(dstSettings.aiAllowSensitiveTranslation)
+        XCTAssertTrue(dstSettings.aiRouteSensitiveToSecondary)
+        // Security invariant: base URLs are never exported/restored from backup JSON.
+        XCTAssertEqual(dstSettings.aiSecondaryBaseURL, "")
+        XCTAssertEqual(dstSettings.aiSecondaryModel, "secondary-model")
+
+        let restoredTags = try dstStore.indexedTags(accountKey: "u1", mediaType: .novel)
+        XCTAssertEqual(restoredTags.count, 1)
+        XCTAssertEqual(restoredTags[0].jp, "星空")
+        XCTAssertEqual(restoredTags[0].translated, "星空奇幻")
+    }
+
+    // MARK: - 2. FeedArtistCacheStore
+
+    func testFeedArtistOrderingAndSingleAuthorFloodFallback() {
+        let defaults = makeIsolatedDefaults()
+        let cache = FeedArtistCacheStore(defaults: defaults)
+        let scope = "live:12345"
+
+        let a1 = CachedFeedArtist(userId: 1, name: "A1", avatarURL: "u1")
+        let a2 = CachedFeedArtist(userId: 2, name: "A2", avatarURL: "u2")
+        let a3 = CachedFeedArtist(userId: 3, name: "A3", avatarURL: "u3")
+        let a4 = CachedFeedArtist(userId: 4, name: "A4", avatarURL: "u4")
+
+        cache.recordFollowingArtists([a1, a2, a3, a4], scopeKey: scope)
+        cache.recordFeedArtists([a3, a2], scopeKey: scope, media: .illustManga)
+        cache.recordFeedArtists([a4], scopeKey: scope, media: .novel)
+
+        // Single-author flood on illust feed (only a1 appears on page 1) -> falls back to historical [a3, a2] then following [a4]
+        let illustOrdered = cache.resolvedAvatars(
+            liveFeedArtists: [a1, a1, a1],
+            scopeKey: scope,
+            media: .illustManga,
+            limit: 3
+        )
+        XCTAssertEqual(illustOrdered.map(\.userId), [1, 3, 2])
+
+        // Novel feed is ordered independently (a2 posted newest novel -> [a2, a4, a1, a3])
+        let novelOrdered = cache.resolvedAvatars(
+            liveFeedArtists: [a2],
+            scopeKey: scope,
+            media: .novel,
+            limit: 10
+        )
+        XCTAssertEqual(novelOrdered.map(\.userId), [2, 4, 1, 3])
+
+        // Removing an unfollowed artist purges across media buckets
+        cache.removeArtist(userId: 3, scopeKey: scope)
+        let afterUnfollow = cache.resolvedAvatars(
+            liveFeedArtists: [a1],
+            scopeKey: scope,
+            media: .illustManga,
+            limit: 10
+        )
+        XCTAssertFalse(afterUnfollow.map(\.userId).contains(3))
+    }
+
+    // MARK: - 3. MangaContinueReadingStore
+
+    func testMangaContinueReadingStoreEligibilityAndEpochGuards() {
+        let defaults = makeIsolatedDefaults()
+        let store = MangaContinueReadingStore(defaults: defaults)
+        let scope = AuthSessionManager.ActiveAccountScopeSnapshot(
+            isDemoMode: false,
+            userId: "42",
+            accountCount: 1,
+            accountStoreReadable: true,
+            epoch: 1
+        )
+
+        // Short standalone manga (3 pages, no series) is ignored
+        let shortStandalone = MangaContinueReadingStore.Entry(
+            illustId: 10,
+            seriesId: nil,
+            title: "Short 4-koma",
+            authorName: "Author",
+            pageIndex: 1,
+            pageCount: 3
+        )
+        XCTAssertFalse(store.record(shortStandalone, liveScope: scope))
+
+        // Serialized manga (even 3 pages) is recorded
+        let seriesEp1 = MangaContinueReadingStore.Entry(
+            illustId: 20,
+            seriesId: 901,
+            seriesTitle: "Series A",
+            title: "Ep 1",
+            authorName: "Author",
+            pageIndex: 1,
+            pageCount: 3,
+            updatedAtMs: 1_000
+        )
+        XCTAssertTrue(store.record(seriesEp1, liveScope: scope))
+
+        // Newer episode in same series replaces Ep 1
+        let seriesEp2 = MangaContinueReadingStore.Entry(
+            illustId: 21,
+            seriesId: 901,
+            seriesTitle: "Series A",
+            title: "Ep 2",
+            authorName: "Author",
+            pageIndex: 0,
+            pageCount: 4,
+            updatedAtMs: 2_000
+        )
+        XCTAssertTrue(store.record(seriesEp2, liveScope: scope))
+        XCTAssertEqual(store.recentEntries(for: scope).map(\.illustId), [21])
+
+        // Long standalone manga recorded, then auto-removed once finished on last page
+        let longManga = MangaContinueReadingStore.Entry(
+            illustId: 30,
+            seriesId: nil,
+            title: "Long One-Shot",
+            authorName: "Author",
+            pageIndex: 4,
+            pageCount: 16,
+            updatedAtMs: 3_000
+        )
+        XCTAssertTrue(store.record(longManga, liveScope: scope))
+        XCTAssertEqual(store.recentEntries(for: scope).map(\.illustId), [30, 21])
+
+        let finishedLongManga = MangaContinueReadingStore.Entry(
+            illustId: 30,
+            seriesId: nil,
+            title: "Long One-Shot",
+            authorName: "Author",
+            pageIndex: 15,
+            pageCount: 16,
+            updatedAtMs: 4_000
+        )
+        XCTAssertTrue(store.record(finishedLongManga, liveScope: scope))
+        XCTAssertEqual(store.recentEntries(for: scope).map(\.illustId), [21])
+
+        // Epoch guard blocks stale writes after clearAll
+        let epochBeforeClear = store.currentClearEpoch(for: scope)
+        store.clearAll(for: scope)
+        XCTAssertFalse(
+            store.record(seriesEp2, liveScope: scope, expectedScope: scope, expectedClearEpoch: epochBeforeClear)
+        )
+        XCTAssertTrue(store.recentEntries(for: scope).isEmpty)
+    }
+
+    // MARK: - 4. Fresh Install vs Existing User Defaults & Sensitive Routing
+
+    func testSensitiveAITranslationFreshInstallVsExistingUserDefault() {
+        // Brand-new installation -> default OFF
+        let freshDefaults = makeIsolatedDefaults()
+        let freshSettings = AppSettingsStore(defaults: freshDefaults, appGroupDefaults: nil, isDemoMode: false)
+        XCTAssertFalse(freshSettings.aiAllowSensitiveTranslation)
+        XCTAssertFalse(freshSettings.aiRouteSensitiveToSecondary)
+        XCTAssertFalse(freshSettings.bookmarkTagFilterEnabled)
+
+        // Existing 2.x installation (already has completed OOBE / language / network keys) -> default ON
+        let existingDefaults = makeIsolatedDefaults()
+        existingDefaults.set(["language", "network_v2"], forKey: "pixap.oobe_completed_steps")
+        let upgradedSettings = AppSettingsStore(defaults: existingDefaults, appGroupDefaults: nil, isDemoMode: false)
+        XCTAssertTrue(upgradedSettings.aiAllowSensitiveTranslation)
+        XCTAssertFalse(upgradedSettings.aiRouteSensitiveToSecondary)
+    }
+
+    func testSensitiveTranslationRouterDecisions() {
+        let primary = AIProviderEndpointConfig(baseURL: "https://primary.example/v1", model: "m1", apiKey: "k1")
+        let secondary = AIProviderEndpointConfig(baseURL: "https://secondary.example/v1", model: "m2", apiKey: "k2")
+        let incompleteSecondary = AIProviderEndpointConfig(baseURL: "https://secondary.example/v1", model: "m2", apiKey: "")
+
+        // Non-sensitive always goes to primary
+        XCTAssertEqual(
+            SensitiveTranslationRouter.resolve(
+                isSensitive: false,
+                allowSensitiveAI: false,
+                routeSensitiveToSecondary: true,
+                primary: primary,
+                secondary: secondary
+            ),
+            .usePrimary(primary)
+        )
+
+        // Sensitive + disallowed -> blockedByPolicy
+        XCTAssertEqual(
+            SensitiveTranslationRouter.resolve(
+                isSensitive: true,
+                allowSensitiveAI: false,
+                routeSensitiveToSecondary: true,
+                primary: primary,
+                secondary: secondary
+            ),
+            .blockedByPolicy
+        )
+
+        // Sensitive + allowed + route secondary OFF -> primary
+        XCTAssertEqual(
+            SensitiveTranslationRouter.resolve(
+                isSensitive: true,
+                allowSensitiveAI: true,
+                routeSensitiveToSecondary: false,
+                primary: primary,
+                secondary: secondary
+            ),
+            .usePrimary(primary)
+        )
+
+        // Sensitive + allowed + route secondary ON + configured -> secondary
+        XCTAssertEqual(
+            SensitiveTranslationRouter.resolve(
+                isSensitive: true,
+                allowSensitiveAI: true,
+                routeSensitiveToSecondary: true,
+                primary: primary,
+                secondary: secondary
+            ),
+            .useSecondary(secondary)
+        )
+
+        // Sensitive + allowed + route secondary ON + incomplete -> secondaryNotConfigured (never leaks to primary!)
+        XCTAssertEqual(
+            SensitiveTranslationRouter.resolve(
+                isSensitive: true,
+                allowSensitiveAI: true,
+                routeSensitiveToSecondary: true,
+                primary: primary,
+                secondary: incompleteSecondary
+            ),
+            .secondaryNotConfigured
+        )
+    }
+
+    // MARK: - 5. DemoMode 3.0 APIs
+
+    func testDemoModeV3NovelAndRecommendedArtistAPIs() async throws {
+        let dir = try makeTempDirectory()
+        let defaults = makeIsolatedDefaults()
+        let runtime = PixAPRuntime(
+            demoModeOverride: true,
+            defaults: defaults,
+            documentsDirectory: dir,
+            cachesDirectory: dir.appendingPathComponent("caches")
+        )
+        defer { runtime.closeAllDatabases() }
+
+        let newNovels = try await runtime.api.getNewNovels()
+        XCTAssertFalse(newNovels.novels.isEmpty)
+
+        let friendNovels = try await runtime.api.getMyPixivNovels()
+        XCTAssertFalse(friendNovels.novels.isEmpty)
+
+        let recArtists = try await runtime.api.getUserRecommended(nextURL: nil)
+        XCTAssertFalse(recArtists.userPreviews.isEmpty)
+    }
+}

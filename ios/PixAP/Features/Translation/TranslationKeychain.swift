@@ -579,7 +579,12 @@ final class TranslationSettingsStore: ObservableObject {
             apiKey: cachedAPIKey,
             isDemoMode: isDemoMode,
             appleNativeFallbackEnabled: appleNativeFallbackEnabled,
-            hasInstalledAppleOfflinePack: hasInstalledAppleOfflinePack
+            hasInstalledAppleOfflinePack: hasInstalledAppleOfflinePack,
+            allowSensitiveAI: allowSensitiveAI,
+            routeSensitiveToSecondary: routeSensitiveToSecondary,
+            secondaryBaseURL: secondaryBaseURL,
+            secondaryModel: secondaryModel,
+            secondaryAPIKey: loadSecondaryAPIKey()
         )
     }
 

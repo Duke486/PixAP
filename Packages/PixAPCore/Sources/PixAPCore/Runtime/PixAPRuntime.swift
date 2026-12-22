@@ -168,6 +168,9 @@ public final class PixAPRuntime: @unchecked Sendable {
     public let novelHistoryStore: NovelHistoryStore
     public let novelViewerStore: NovelViewerStore
     public let novelBookmarkStore: NovelLocalBookmarkStore
+    public let bookmarkTagIndexStore: LocalBookmarkTagIndexStore
+    public let feedArtistCacheStore: FeedArtistCacheStore
+    public let mangaContinueReadingStore: MangaContinueReadingStore
     public let browsingStatsStore: BrowsingStatsStore
     /// Physically isolated mock statistics database used only when Debug Menu's
     /// "Temporarily replace with rich mock statistics" toggle is active (never touches real user stats).
@@ -224,6 +227,9 @@ public final class PixAPRuntime: @unchecked Sendable {
         self.novelHistoryStore = NovelHistoryStore(locations: locations)
         self.novelViewerStore = NovelViewerStore(locations: locations)
         self.novelBookmarkStore = NovelLocalBookmarkStore(locations: locations)
+        self.bookmarkTagIndexStore = LocalBookmarkTagIndexStore(locations: locations)
+        self.feedArtistCacheStore = FeedArtistCacheStore(defaults: defaults)
+        self.mangaContinueReadingStore = MangaContinueReadingStore(defaults: defaults)
         self.browsingStatsStore = BrowsingStatsStore(locations: locations)
         let mockStatsPath = locations.cachesDirectory
             .appendingPathComponent("browsing_stats_debug_mock.db")
@@ -343,6 +349,7 @@ public final class PixAPRuntime: @unchecked Sendable {
         glanceStore.close()
         novelHistoryStore.close()
         novelViewerStore.close()
+        bookmarkTagIndexStore.close()
         novelBookmarkStore.close()
         browsingStatsStore.close()
         mockBrowsingStatsStore.close()

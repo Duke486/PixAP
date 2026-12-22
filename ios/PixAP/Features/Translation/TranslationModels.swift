@@ -213,6 +213,12 @@ struct TranslationConfigSnapshot: Equatable, Sendable {
     // 用户决策：接入 Apple 原生端侧 Translation 框架作为无远程 AI 时的离线默认源，以及远程翻译受限或失败时的端侧离线回退。
     let appleNativeFallbackEnabled: Bool
     let hasInstalledAppleOfflinePack: Bool
+    // 用户决策：翻译设置新增「允许 AI 翻译特定/敏感内容」（新装关/老用户开）及「发至另一个 AI 服务」双服务商路由。
+    let allowSensitiveAI: Bool
+    let routeSensitiveToSecondary: Bool
+    let secondaryBaseURL: String
+    let secondaryModel: String
+    let secondaryAPIKey: String
 
     init(
         isEnabled: Bool,
@@ -229,7 +235,12 @@ struct TranslationConfigSnapshot: Equatable, Sendable {
         apiKey: String,
         isDemoMode: Bool,
         appleNativeFallbackEnabled: Bool = true,
-        hasInstalledAppleOfflinePack: Bool = false
+        hasInstalledAppleOfflinePack: Bool = false,
+        allowSensitiveAI: Bool = true,
+        routeSensitiveToSecondary: Bool = false,
+        secondaryBaseURL: String = "",
+        secondaryModel: String = "",
+        secondaryAPIKey: String = ""
     ) {
         self.isEnabled = isEnabled
         self.translateComments = translateComments
@@ -246,6 +257,11 @@ struct TranslationConfigSnapshot: Equatable, Sendable {
         self.isDemoMode = isDemoMode
         self.appleNativeFallbackEnabled = appleNativeFallbackEnabled
         self.hasInstalledAppleOfflinePack = hasInstalledAppleOfflinePack
+        self.allowSensitiveAI = allowSensitiveAI
+        self.routeSensitiveToSecondary = routeSensitiveToSecondary
+        self.secondaryBaseURL = secondaryBaseURL
+        self.secondaryModel = secondaryModel
+        self.secondaryAPIKey = secondaryAPIKey
     }
 
     var isFeatureAvailable: Bool {
@@ -287,6 +303,49 @@ struct TranslationConfigSnapshot: Equatable, Sendable {
             return .appleOffline
         }
         return .ai
+    }
+
+    /// Resolves whether a request should use primary AI, secondary AI, or be blocked from remote AI.
+    func routeDecision(isSensitive: Bool) -> SensitiveTranslationRouteDecision {
+        let primary = AIProviderEndpointConfig(baseURL: baseURL, model: model, apiKey: apiKey)
+        let secondary = AIProviderEndpointConfig(
+            baseURL: secondaryBaseURL,
+            model: secondaryModel,
+            apiKey: secondaryAPIKey
+        )
+        return SensitiveTranslationRouter.resolve(
+            isSensitive: isSensitive,
+            allowSensitiveAI: allowSensitiveAI,
+            routeSensitiveToSecondary: routeSensitiveToSecondary,
+            primary: primary,
+            secondary: secondary
+        )
+    }
+
+    /// Returns a copy bound to a specific remote AI provider endpoint (e.g. secondary sensitive provider).
+    func applying(provider: AIProviderEndpointConfig) -> TranslationConfigSnapshot {
+        TranslationConfigSnapshot(
+            isEnabled: isEnabled,
+            translateComments: translateComments,
+            translateImages: translateImages,
+            autoTranslateImagesOnSwipe: autoTranslateImagesOnSwipe,
+            imagePrefetchPages: imagePrefetchPages,
+            novelAdvancedTranslationEnabled: novelAdvancedTranslationEnabled,
+            novelMemoryRetentionDays: novelMemoryRetentionDays,
+            baseURL: provider.baseURL,
+            model: provider.model,
+            maxConcurrency: maxConcurrency,
+            targetLanguage: targetLanguage,
+            apiKey: provider.apiKey,
+            isDemoMode: isDemoMode,
+            appleNativeFallbackEnabled: appleNativeFallbackEnabled,
+            hasInstalledAppleOfflinePack: hasInstalledAppleOfflinePack,
+            allowSensitiveAI: allowSensitiveAI,
+            routeSensitiveToSecondary: routeSensitiveToSecondary,
+            secondaryBaseURL: secondaryBaseURL,
+            secondaryModel: secondaryModel,
+            secondaryAPIKey: secondaryAPIKey
+        )
     }
 
     /// Returns a copy downgraded to Apple on-device offline translation only (zero network calls).

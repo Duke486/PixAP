@@ -1170,7 +1170,7 @@ public actor PixivAPIClient {
 
     // MARK: - Core HTTP + Single-Flight Token Refresh Execution
 
-    private func getJSON<T: Decodable>(path: String, query: [String: String], requiresAuth: Bool = true) async throws -> T {
+    func getJSON<T: Decodable>(path: String, query: [String: String], requiresAuth: Bool = true) async throws -> T {
         guard var comps = URLComponents(string: Self.baseURL + path) else { throw PixAPTransportError.invalidURL(path) }
         if !query.isEmpty {
             comps.queryItems = query.sorted(by: { $0.key < $1.key }).map { URLQueryItem(name: $0.key, value: $0.value) }

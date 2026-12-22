@@ -497,6 +497,7 @@ public final class AppSettingsStore: @unchecked Sendable {
 
     private func runMigrationsIfNeeded() {
         lock.withLock {
+            let hadPreV3 = detectPreExistingInstallationBeforeMigrationsUnlocked(legacyMigrationDoneKey: Self.legacyFlutterMigrationDoneKey)
             // 1) Network mode migration from legacy `network_mode` / `disable_bypass_sni` / removed `compat`
             // 用户决策：老版本持久化为 compat 的用户升级后自动切换为 standard（普通模式），并将 OAuth 与 API 网络模式统一为同一配置。
             let apiKey = k("network_mode_app_api_pixiv_net")
@@ -575,6 +576,7 @@ public final class AppSettingsStore: @unchecked Sendable {
                 defaults.set(ContentFilterRule.show.rawValue, forKey: k(filterKey))
                 if filterKey == "filter_rule_r18" { defaults.set(NsfwDisplayMode.show.rawValue, forKey: k("nsfw_display_mode")) }
             }
+            runV3MigrationsUnlocked(hadPreExistingInstallation: hadPreV3)
         }
     }
 
@@ -2065,7 +2067,7 @@ public final class AppSettingsStore: @unchecked Sendable {
         public var tagHistoryJSONBase64: String?
         public var illustHistoryJSONBase64: String?
         public var novelHistoryJSONBase64: String?
-        public var browsingStatsJSONBase64: String?
+        public var browsingStatsJSONBase64: String?; public var v3Fields: AppSettingsV3BackupFields?
 
         enum CodingKeys: String, CodingKey {
             case schemaVersion
@@ -2138,7 +2140,7 @@ public final class AppSettingsStore: @unchecked Sendable {
             case tagHistoryJSONBase64
             case illustHistoryJSONBase64
             case novelHistoryJSONBase64
-            case browsingStatsJSONBase64
+            case browsingStatsJSONBase64, v3Fields
         }
 
         public init(
@@ -2217,7 +2219,7 @@ public final class AppSettingsStore: @unchecked Sendable {
             tagHistoryJSONBase64: String? = nil,
             illustHistoryJSONBase64: String? = nil,
             novelHistoryJSONBase64: String? = nil,
-            browsingStatsJSONBase64: String? = nil
+            browsingStatsJSONBase64: String? = nil, v3Fields: AppSettingsV3BackupFields? = nil
         ) {
             self.schemaVersion = schemaVersion
             self.exportedAt = exportedAt
@@ -2293,7 +2295,7 @@ public final class AppSettingsStore: @unchecked Sendable {
             self.tagHistoryJSONBase64 = tagHistoryJSONBase64
             self.illustHistoryJSONBase64 = illustHistoryJSONBase64
             self.novelHistoryJSONBase64 = novelHistoryJSONBase64
-            self.browsingStatsJSONBase64 = browsingStatsJSONBase64
+            self.browsingStatsJSONBase64 = browsingStatsJSONBase64; self.v3Fields = v3Fields
         }
 
         /// Backward-compatible decoder supporting v1 / v2 / v3 backups where newer fields may be omitted.
@@ -2392,7 +2394,7 @@ public final class AppSettingsStore: @unchecked Sendable {
             self.tagHistoryJSONBase64 = try c.decodeIfPresent(String.self, forKey: .tagHistoryJSONBase64)
             self.illustHistoryJSONBase64 = try c.decodeIfPresent(String.self, forKey: .illustHistoryJSONBase64)
             self.novelHistoryJSONBase64 = try c.decodeIfPresent(String.self, forKey: .novelHistoryJSONBase64)
-            self.browsingStatsJSONBase64 = try c.decodeIfPresent(String.self, forKey: .browsingStatsJSONBase64)
+            self.browsingStatsJSONBase64 = try c.decodeIfPresent(String.self, forKey: .browsingStatsJSONBase64); self.v3Fields = try c.decodeIfPresent(AppSettingsV3BackupFields.self, forKey: .v3Fields)
         }
     }
 
@@ -2401,7 +2403,7 @@ public final class AppSettingsStore: @unchecked Sendable {
         tagHistoryStore: TagHistoryStore? = nil,
         illustHistoryStore: IllustHistoryStore? = nil,
         novelHistoryStore: NovelHistoryStore? = nil,
-        browsingStatsStore: BrowsingStatsStore? = nil,
+        browsingStatsStore: BrowsingStatsStore? = nil, bookmarkTagIndexStore: LocalBookmarkTagIndexStore? = nil,
         options: FullBackupExportOptions = FullBackupExportOptions()
     ) throws -> Data {
         let muteBase64 = try muteStore.map { try $0.exportJSON().base64EncodedString() }
@@ -2493,7 +2495,7 @@ public final class AppSettingsStore: @unchecked Sendable {
             tagHistoryJSONBase64: tagHistBase64,
             illustHistoryJSONBase64: illustHistBase64,
             novelHistoryJSONBase64: novelHistBase64,
-            browsingStatsJSONBase64: statsBase64
+            browsingStatsJSONBase64: statsBase64, v3Fields: try makeV3BackupFields(bookmarkTagIndexStore: bookmarkTagIndexStore)
         )
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -2511,7 +2513,7 @@ public final class AppSettingsStore: @unchecked Sendable {
         tagHistoryStore: TagHistoryStore? = nil,
         illustHistoryStore: IllustHistoryStore? = nil,
         novelHistoryStore: NovelHistoryStore? = nil,
-        browsingStatsStore: BrowsingStatsStore? = nil,
+        browsingStatsStore: BrowsingStatsStore? = nil, bookmarkTagIndexStore: LocalBookmarkTagIndexStore? = nil,
         canEnableAppLock: (() -> Bool)? = nil
     ) throws -> FullBackupImportSummary {
         let dec = JSONDecoder()
@@ -2589,7 +2591,7 @@ public final class AppSettingsStore: @unchecked Sendable {
                 swipeChangeArtwork = full.swipeChangeArtwork
                 artworkRightEdgeBack = full.artworkRightEdgeBack
                 mangaZoomRTL = full.mangaZoomRTL
-                applyIssue67BackupFields(from: full)
+                applyIssue67BackupFields(from: full); try applyV3BackupFields(full.v3Fields, bookmarkTagIndexStore: bookmarkTagIndexStore)
                 feedAIBadge = full.feedAIBadge
                 hapticFeedback = full.hapticFeedback
                 if !full.rankingModeList.isEmpty { rankingModeList = full.rankingModeList }
