@@ -77,7 +77,6 @@
 **/macos/**/Icon?
 **/macos/**/Pods/
 **/macos/**/.symlinks/
-**/macos/**/profile
 **/macos/**/xcuserdata
 **/macos/Flutter/ephemeral/
 **/macos/Flutter/GeneratedPluginRegistrant.swift
