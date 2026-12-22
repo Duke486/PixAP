@@ -13,16 +13,16 @@
 
 <h1>PixAP</h1>
 
-<p><strong>iPhone・iPad・Mac のために作られたネイティブ Pixiv クライアント</strong></p>
+<p><strong>iPhone・iPad・Mac のために設計されたネイティブ Pixiv クライアント</strong></p>
 
 <p>
-  Apple らしい快適な操作感 &nbsp;·&nbsp; イラスト / マンガ / うごイラ / 小説に対応 &nbsp;·&nbsp; オフライン＋AI 翻訳 &nbsp;·&nbsp; プライバシー保護とローカル統計
+  純 Swift ネイティブ設計 &nbsp;·&nbsp; イラスト / マンガ / 小説 / 作家を統合 &nbsp;·&nbsp; オフラインと AI 翻訳 &nbsp;·&nbsp; プライバシー保護とローカル統計
 </p>
 
 <p>
   <a href="https://github.com/Duke486/PixAP/releases/latest"><img src="https://img.shields.io/github/v/release/Duke486/PixAP?style=flat-square&color=007AFF&label=Release" alt="Latest Release" /></a>
   <a href="#インストール"><img src="https://img.shields.io/badge/SideStore-Source-8B5CF6?style=flat-square&logoColor=white" alt="SideStore Source" /></a>
-  <img src="https://img.shields.io/badge/Platform-iOS%2026%2B%20%7C%20iPadOS%20%7C%20macOS-1D1D1F?style=flat-square&logo=apple&logoColor=white" alt="Apple Platforms" />
+  <img src="https://img.shields.io/badge/Platform-iOS%2026%2B%20%7C%20iPadOS%2026%2B%20%7C%20macOS%2026%2B-1D1D1F?style=flat-square&logo=apple&logoColor=white" alt="Apple Platforms" />
   <img src="https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 6" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL%20v3-10B981?style=flat-square&logoColor=white" alt="GNU GPL v3" /></a>
 </p>
@@ -48,7 +48,7 @@
 </p>
 
 > [!TIP]
-> **SideStore / AltStore / Feather / appdb ソース購読に対応**：iPhone / iPad から下のボタンでワンタップ追加するか、ソース URL をコピーして **Browse → Sources → +** に貼り付けると、PixAP のインストールと安定版の自動アップデートを受け取れます：
+> **SideStore / AltStore / Feather / appdb ソース購読に対応**：iPhone や iPad から下のボタンでワンタップ追加するか、ソース URL を対応ツールの **Browse → Sources → +** に貼り付けると、PixAP の導入と安定版の自動アップデートを受け取れます。
 >
 > <a href="https://stikstore.app/altdirect/?url=https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/sidestore/sidestore.json"><img src="https://img.shields.io/badge/ソースを追加-SideStore%20%2F%20AltStore%20%2F%20Feather-8B5CF6?style=for-the-badge&logo=apple&logoColor=white" alt="SideStore / AltStore / Feather に追加" /></a>
 > &nbsp;
@@ -62,37 +62,37 @@
 
 ## PixAP の魅力
 
-Swift でネイティブ実装された Apple 専用アプリ。毎日の作品チェックや読書を、軽快で気持ちいい体験にすることを目指しています。
+すべてを Swift でネイティブ実装し、iPhone・iPad・Mac それぞれの画面と操作に合わせて細部まで仕上げました。
 
 <table>
   <tr>
     <td width="50%" valign="top">
-      <h3>✨ 標準アプリのような馴染みやすさ</h3>
-      Liquid Glass を取り入れた洗練されたデザインと純黒ダークモード。iPhone・iPad・Mac のどこでも直感的に操作できます。
+      <h3>3 デバイスに最適化</h3>
+      単層 Liquid Glass と OLED 純黒ダークモードを採用。モバイルではシームレスなズーム遷移を備え、macOS 26 ネイティブ版はサイドバー・マルチウィンドウ・ショートカットに対応します。
     </td>
     <td width="50%" valign="top">
-      <h3>⚡ 軽快でスムーズ</h3>
-      開いてすぐ閲覧でき、高解像度イラストを次々スクロールしても、100 ページ級のマンガを読んでも動作が軽やかです。
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <h3>🎨 没入感のある閲覧とうごイラ</h3>
-      作品の雰囲気に合わせて詳細画面の色が変化。段階的なダブルタップ拡大、うごイラ自動再生、マンガの右スワイプ送りにも対応。
-    </td>
-    <td width="50%" valign="top">
-      <h3>📖 読みやすい小説リーダー</h3>
-      ページめくり演出や紙面テーマを自由に選択可能。対訳表示、本文検索、複数しおり、連載の次話シームレス移動も快適です。
+      <h3>すっきり統合された導線</h3>
+      ホーム・ランキング・フォロー新着・マイページと独立した検索タブに整理。イラスト・マンガ・小説・作家・ウォッチリストを一貫して閲覧でき、続きを読むバーも備えます。
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <h3>🌐 無料オフライン＋カスタム AI 翻訳</h3>
-      Apple のオフライン言語パックだけで無料翻訳が可能。お好みの AI モデルを設定すれば、より自然な長文翻訳も楽しめます。
+      <h3>没入感のある閲覧とうごイラ</h3>
+      作品の主色に合わせて詳細画面を穏やかに配色。3 段階ダブルタップ拡大、うごイラの自動再生とシーク、マンガの右から左へのページ送りに対応します。
     </td>
     <td width="50%" valign="top">
-      <h3>🔒 安心のフィルタとローカル統計</h3>
-      特定のカテゴリや AI 作品を個別にぼかし・置換・非表示にでき、Face ID ロックや端末内だけの閲覧統計・振り返りポスターも搭載。
+      <h3>読書に集中できる小説リーダー</h3>
+      単段・2 段・対訳レイアウトを切り替え可能。ページめくり演出、本文検索、しおり管理、連載の次話シームレス移動を備えています。
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>オフラインと自由な AI 翻訳</h3>
+      Apple のオフライン言語パックで無料翻訳できるほか、好みの AI プロバイダを接続して長文翻訳やマンガ吹き出しの自動植字翻訳を利用できます。
+    </td>
+    <td width="50%" valign="top">
+      <h3>プライバシー保護とローカル統計</h3>
+      特定コンテンツ・ネタバレ・AI 作品を個別に非表示・星屑ぼかし・置換で制御でき、Face ID ロック、履歴・統計ロック、端末内限定の閲覧統計を搭載します。
     </td>
   </tr>
 </table>
@@ -107,7 +107,7 @@ Swift でネイティブ実装された Apple 専用アプリ。毎日の作品�
   <img src="docs/posters/v2-02-artwork-detail.jpg" alt="作品詳細とコメント" width="100%" />
 </p>
 
-- イラストの色合いに合わせて詳細画面を配色し、ダブルタップ拡大、うごイラのシーク再生、マンガの右スワイプ送りに対応します。
+- イラストの主色に合わせて詳細画面を配色し、3 段階ダブルタップ拡大、うごイラのシーク再生、長編マンガの軽快な閲覧に対応します。Mac ではインスペクタパネルとフルスクリーン表示を備えます。
 - 半透明ガラスシートのコメント欄で、翻訳・公式スタンプ・返信ツリーをそのまま読めます。
 
 ---
@@ -118,8 +118,8 @@ Swift でネイティブ実装された Apple 専用アプリ。毎日の作品�
   <img src="docs/posters/v2-03-search-discovery.jpg" alt="検索とランキング" width="100%" />
 </p>
 
-- イラスト・マンガ・小説・ユーザーを素早く切り替え、タグ・AI 作品・ブックマーク条件で多角的に絞り込み可能。Pixiv のリンク貼り付けにも直行します。
-- **SauceNAO**・**Ascii2D**・**Trace.moe** を内蔵し、写真・カメラ・作品長押しから画像逆引き検索できます。
+- 独立した検索タブからイラスト・マンガ・小説・作家を切り替えられ、Liquid Glass の検索履歴と候補表示、多角的なタグ・AI・ブックマーク絞り込み、Pixiv リンク直行に対応します。
+- ランキングはイラスト・マンガ・小説の 3 領域を網羅し、ドラッグ並べ替えと過去日付カレンダーを搭載。SauceNAO・Ascii2D・Trace.moe による画像逆引き検索も内蔵します。
 
 ---
 
@@ -129,8 +129,8 @@ Swift でネイティブ実装された Apple 専用アプリ。毎日の作品�
   <img src="docs/posters/v2-04-spotlight-editorial.jpg" alt="Pixivision 特集とインタビュー" width="100%" />
 </p>
 
-- Pixivision の特集や作家インタビューを雑誌のようなレイアウトと翻訳で楽しめ、記事内の作品からそのまま詳細へ飛べます。
-- ランキングはお好みのカテゴリを自由に選べ、カレンダーで過去の日付も振り返れます。
+- Pixivision の特集や作家インタビューを雑誌のような紙面と翻訳で楽しめ、掲載作品から詳細画面へそのまま移動できます。
+- ホームの作家タブではおすすめ作家の最新作を横スクロール行で軽快に眺められます。
 
 ---
 
@@ -140,12 +140,12 @@ Swift でネイティブ実装された Apple 専用アプリ。毎日の作品�
   <img src="docs/posters/v2-05-novel-reader.jpg" alt="小説リーダー" width="100%" />
 </p>
 
-- 2 段組み、紙面テーマ、フォント、3D ページめくりなど多彩な演出を設定画面でリアルタイムにプレビューしながら調整できます。
-- 対訳表示、本文検索、複数しおり、次話へのシームレスな移動に対応しています。
+- 単段・2 段・対訳表示、紙面テーマ、文字サイズや太字設定、3D ページめくり演出をリアルタイムプレビューしながら調整できます。
+- 目次、本文検索、複数しおり、ホームの続きを読む、連載の自動次話送りに対応します。
 
 ---
 
-### オフライン＆カスタム AI 翻訳
+### オフラインと AI 翻訳
 
 <p align="center">
   <img src="docs/posters/v2-10-comic-translation.jpg" alt="マンガ・画像 AI 翻訳" width="100%" />
@@ -155,19 +155,19 @@ Swift でネイティブ実装された Apple 専用アプリ。毎日の作品�
   <img src="docs/posters/v2-06-translation.jpg" alt="オフライン翻訳と AI 設定" width="100%" />
 </p>
 
-- Apple のオフライン言語パックで無料翻訳でき、お好みの AI モデルを接続してより自然な翻訳も利用できます。
-- ビューア上でマンガの吹き出しや画像をワンタップ翻訳して自動配置。吹き出しをタップすればいつでも原文を確認できます。
+- Apple のオフライン言語パックだけでタイトル・キャプション・タグ・コメント・小説を無料翻訳でき、内蔵プリセットや独自エンドポイントの AI 接続、特定コンテンツ向けの別ルーティング設定も備えます。
+- ビューア上でマンガの吹き出しをワンタップ翻訳して原位置に自動植字でき、タップでいつでも原文を確認できます。
 
 ---
 
-### ブックマーク・フォロー・作家プロフィール
+### フォロー新着・ブックマーク・作家ページ
 
 <p align="center">
-  <img src="docs/posters/v2-07-quickview-artist.jpg" alt="クイックビューと作家プロフィール" width="100%" />
+  <img src="docs/posters/v2-07-quickview-artist.jpg" alt="フォロー新着と作家プロフィール" width="100%" />
 </p>
 
-- ブックマークやフォローの公開・非公開をワンタップで切り替えられ、キャッシュから即座に表示されます。
-- フォロー一覧は 3 枚プレビュー付きカードで新作を一望でき、作家ページでイラスト・マンガ・小説・ブックマークをまとめて見られます。
+- フォロー新着はイラストとマンガ・小説・ウォッチリストをまとめ、最新作順に並ぶ上部アバターバーと、すべて・公開・非公開・マイピクの即時切替を備えます。
+- ブックマークはイラストとマンガ・小説・ウォッチリストを統合し、含むと除外を切り替えられるローカル 3 状態タグフィルタを搭載。作家ページも 4 タブ統合とズーム遷移に対応します。
 
 ---
 
@@ -177,8 +177,8 @@ Swift でネイティブ実装された Apple 専用アプリ。毎日の作品�
   <img src="docs/posters/v2-08-content-privacy.jpg" alt="コンテンツフィルタとプライバシー" width="100%" />
 </p>
 
-- **柔軟なコンテンツフィルタを内蔵**：特定のコンテンツ・ネタバレ・AI 生成作品ごとに非表示・ぼかし・置換を個別に設定でき、ホーム画面ウィジェットの表示方針も分けられます。
-- タグ・キーワード・作家・作品のミュートに加え、Face ID ロックとバックグラウンド保護マスクを備えています。
+- 特定コンテンツ・ネタバレ・AI 生成作品ごとに非表示・星屑ぼかし・置換を細かく指定でき、ホーム画面ウィジェットの方針も個別に設定できます。
+- タグ・キーワード・作家・作品のミュートに加え、Face ID アプリロック、履歴・統計ロック、バックグラウンド保護マスクを備えます。
 
 ---
 
@@ -188,19 +188,19 @@ Swift でネイティブ実装された Apple 専用アプリ。毎日の作品�
   <img src="docs/posters/v2-11-local-stats.jpg" alt="ローカル閲覧統計" width="100%" />
 </p>
 
-- 既定オフ。オンにしても記録はすべて端末内だけにとどまり外部送信せず、履歴・統計ロックでプライバシーを保護できます。
-- 週・月・年ごとの閲覧推移、よく見るタグや作家を振り返り、多配色の共有ポスターも作成できます。
+- 既定オフ。オンにしても記録はアカウントごとに端末内の SQLite データベースのみに保存され、外部送信せず履歴・統計ロックで守れます。
+- 週・月・年単位の推移、活動時間帯、お気に入りタグや作家を振り返り、Replay と複数配色のポスタースタジオで共有画像を作成できます。
 
 ---
 
-### その他・環境設定
+### マイページと環境設定
 
 <p align="center">
-  <img src="docs/posters/v2-09-more-preferences.jpg" alt="その他画面と環境設定" width="100%" />
+  <img src="docs/posters/v2-09-more-preferences.jpg" alt="マイページと環境設定" width="100%" />
 </p>
 
-- マンガ・小説への入口を上部に配置し、iPad の 2 ペイン設定、起動ページの指定、5 言語表示に対応します。
-- アプリ内アップデート確認と、設定・ミュート・履歴・統計の一括バックアップ・復元に対応しています。
+- 新しいマイページはアカウント情報・フォロー中と、ブックマーク・履歴・ダウンロード・統計の 4 入口を集約。iPad では 2 ペイン設定、Mac では独立した設定ウィンドウを提供します。
+- システム・ライト・OLED 純黒ダークの 3 テーマ、アクセントカラー、起動ページ設定、5 言語 UI、アプリ内アップデート確認、全体データとブックマーク索引のバックアップ復元に対応します。
 
 ---
 
@@ -208,15 +208,15 @@ Swift でネイティブ実装された Apple 専用アプリ。毎日の作品�
 
 | デバイス | 動作要件 | 導入方法 |
 | :--- | :--- | :--- |
-| **iPhone / iPad** | **iOS / iPadOS 26** 以降 | [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest) から未署名パッケージ `PixAP-iOS.ipa` をダウンロードして署名ツールでインストール、または上記のソース URL から購読 |
+| **iPhone / iPad** | **iOS / iPadOS 26** 以降 | [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest) から未署名パッケージ `PixAP-iOS.ipa` をダウンロードして署名ツールで導入、または上記のソース URL から購読 |
 | **Mac** | **macOS 26** 以降 | [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest) からネイティブデスクトップ版イメージ `PixAP-macOS.dmg` をダウンロードし、アプリケーションフォルダへドラッグして利用 |
 
 <details>
-<summary><b>🛠️ 開発者向け：ソースからビルド（Xcode のみ）</b></summary>
+<summary><b>開発者向け：ソースからビルド · Xcode のみ</b></summary>
 
 <br />
 
-iOS 26 / macOS 26 以降の SDK を含む Xcode のみでビルドでき、Flutter・Dart・Rust 環境は不要です：
+iOS 26 および macOS 26 以降の SDK を含む Xcode のみでビルドでき、Flutter・Dart・Rust 環境は不要です。
 
 ```sh
 # 1. コアパッケージのテストを実行
@@ -227,7 +227,7 @@ xcodebuild -project ios/PixAP.xcodeproj -scheme PixAP \
   -destination 'generic/platform=iOS' -configuration Release \
   CODE_SIGNING_ALLOWED=NO build
 
-# 3. ネイティブ macOS 向けビルド（macOS 26.0+）
+# 3. ネイティブ macOS 向けビルド · macOS 26.0 以降が必要
 xcodebuild -project ios/PixAP.xcodeproj -scheme PixAPMac \
   -destination 'platform=macOS' -configuration Release \
   CODE_SIGNING_ALLOWED=NO build
@@ -241,27 +241,27 @@ xcodebuild -project ios/PixAP.xcodeproj -scheme PixAPMac \
 
 ## コンプライアンスと免責事項
 
-- **非公式オープンソースクライアント**：PixAP は Swift および Apple ネイティブ UI 設計の学習を目的とした個人開発のサードパーティ製オープンソース閲覧クライアントであり、ピクシブ株式会社（pixiv Inc.）および Apple Inc. とは一切の公式関係がありません。
-- **コンテンツ保管・プロキシサービスの非提供**：本プロジェクトは作品の保存・再配布・中継を行わず、ネットワークプロキシやアクセス高速化サービスも提供しません。すべてのコンテンツは利用者自身の Pixiv アカウントを通じて、公式利用規約および各地域のネットワーク環境に従って直接アクセスされます。
+- **非公式オープンソースクライアント**：PixAP は Swift および Apple ネイティブ UI 設計の学習を目的とした個人開発のサードパーティ製オープンソース閲覧クライアントであり、ピクシブ株式会社および Apple Inc. とは一切の公式関係がありません。
+- **コンテンツ保管・プロキシサービスの非提供**：本プロジェクトは作品の保存・再配布・中継を行わず、ネットワークプロキシやアクセス高速化サービスも提供しません。すべてのコンテンツは利用者自身の Pixiv アカウントを通じて、公式利用規約および各地域のネットワーク環境に従ってアクセスされます。
 - **レーティング保護と適法利用**：本アプリは既定でコンテンツレーティングフィルタを有効にしています。お住まいの国・地域の法令および年齢要件を遵守した上でご利用ください。本プロジェクトは完全無料・非商用であり、違法・規約違反または商用目的での利用を禁止します。
 
 ---
 
 ## クレジットとライセンス
 
-PixAP は [PixEz Flutter](https://github.com/Notsfsssf/pixez-flutter)（作者 [Perol_Notsfsssf](https://github.com/Notsfsssf)、分岐コミット [`f11be4dd`](https://github.com/Notsfsssf/pixez-flutter/commit/f11be4ddf03775175006e4b3ebd70c446961f4e6)）からのフォークとして始まり初期の git 履歴を保持しています。2026 年に Dart/Flutter コードをすべて取り除き、[Duke486](https://github.com/Duke486) が純 Swift で全面的にネイティブ再構築・保守しています（Copyright © 2026 Duke486）。Apple・pixiv および上流プロジェクトとは非公式であり、[GNU GPL v3](LICENSE) ライセンスで公開されています。
+PixAP は [PixEz Flutter](https://github.com/Notsfsssf/pixez-flutter) からのフォークとして始まり、原作者は [Perol_Notsfsssf](https://github.com/Notsfsssf)、分岐コミットは [`f11be4dd`](https://github.com/Notsfsssf/pixez-flutter/commit/f11be4ddf03775175006e4b3ebd70c446961f4e6) で、初期の git 履歴を保持しています。2026 年に Dart および Flutter コードをすべて取り除き、[Duke486](https://github.com/Duke486) が純 Swift で全面的にネイティブ再構築・保守しています。Copyright © 2026 Duke486。Apple・pixiv および上流プロジェクトとは非公式であり、[GNU GPL v3](LICENSE) ライセンスで公開されています。
 
 ### 謝辞
 
-- **[PixEz Flutter](https://github.com/Notsfsssf/pixez-flutter)**（[Perol_Notsfsssf](https://github.com/Notsfsssf)）：機能ベースラインと出発点。
-- **[Pixiv-SwiftUI](https://github.com/Eslzzyl/Pixiv-SwiftUI)**（[Eslzzyl](https://github.com/Eslzzyl)）：コンテンツフィルタリングと Apple ネイティブ操作感の着想元。
-- **[Hanairo](https://github.com/youshen2/Hanairo)**（[youshen2](https://github.com/youshen2)）：Liquid Glass の表現とネイティブ操作性の着想元。
+- **[PixEz Flutter](https://github.com/Notsfsssf/pixez-flutter)** · [Perol_Notsfsssf](https://github.com/Notsfsssf)：機能ベースラインと出発点。
+- **[Pixiv-SwiftUI](https://github.com/Eslzzyl/Pixiv-SwiftUI)** · [Eslzzyl](https://github.com/Eslzzyl)：コンテンツフィルタリングと Apple ネイティブ操作感の着想元。
+- **[Hanairo](https://github.com/youshen2/Hanairo)** · [youshen2](https://github.com/youshen2)：Liquid Glass の表現とネイティブ操作性の着想元。
 - **[LINUX DO コミュニティ](https://linux.do/)**：テストとフィードバックに感謝いたします。
 
 > Pixiv-SwiftUI および Hanairo への謝辞は製品アイデア・体験設計の着想に限られ、ソースコードは一切複製・流用していません。すべての機能は独自に実装されています。
 
 <details>
-<summary><b>👥 上流プロジェクト作者・コントリビューター（PixEz Flutter）</b></summary>
+<summary><b>上流プロジェクト作者・コントリビューター · PixEz Flutter</b></summary>
 
 <br />
 
