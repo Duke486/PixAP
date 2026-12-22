@@ -16,7 +16,7 @@ struct MacInfuseArtworkShelf: View {
 
     init(
         illusts: [PixivIllust],
-        rowHeight: CGFloat = 216,
+        rowHeight: CGFloat = 268,
         showAuthor: Bool = false,
         onAction: @escaping (MacArtworkCardAction) -> Void
     ) {
@@ -86,7 +86,7 @@ private struct MacInfuseArtworkCard: View {
         let w = CGFloat(max(1, illust.width))
         let h = CGFloat(max(1, illust.height))
         let ideal = imageHeight * (w / h)
-        return min(320, max(148, ideal.rounded()))
+        return min(360, max(176, ideal.rounded()))
     }
 
     private var lang: AppLanguage {

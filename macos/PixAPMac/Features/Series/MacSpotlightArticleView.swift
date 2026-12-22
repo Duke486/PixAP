@@ -81,19 +81,9 @@ struct MacSpotlightArticleView: View {
 
     private func articleScrollBody(_ detail: PixivisionArticleDetail) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 24) {
                 heroHeaderSection(detail)
-
-                if !detail.description.isEmpty {
-                    MacTranslatedText(detail.description, priority: .high, isLongText: true, enabled: translationEnabled)
-                        .font(.system(size: 15.5))
-                        .lineSpacing(6)
-                        .foregroundStyle(.primary)
-                        .textSelection(.enabled)
-                        .padding(18)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                }
+                    .frame(maxWidth: .infinity, alignment: .center)
 
                 if detail.isInterview && !detail.interviewBlocks.isEmpty {
                     VStack(alignment: .leading, spacing: 18) {
@@ -101,6 +91,8 @@ struct MacSpotlightArticleView: View {
                             editorialBlockView(block)
                         }
                     }
+                    .frame(maxWidth: 860, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .center)
                 }
 
                 if !detail.works.isEmpty && !detail.isInterview {
@@ -111,18 +103,19 @@ struct MacSpotlightArticleView: View {
                     collectionArticlesSection(detail.collectionArticles)
                 }
             }
-            .frame(maxWidth: detail.isInterview ? 880 : 1360, alignment: .leading)
+            .frame(maxWidth: detail.isInterview ? 960 : 1360, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
                 if width > 100 { containerWidth = width }
             }
             .padding(.horizontal, 28)
-            .padding(.vertical, 24)
+            .padding(.top, 18)
+            .padding(.bottom, 28)
             .frame(maxWidth: .infinity, alignment: .center)
         }
         .background(canvasBackground)
     }
 
-    // MARK: - Hero Header
+    // MARK: - iPad-Parity Layered Editorial Hero Header
 
     private func heroHeaderSection(_ detail: PixivisionArticleDetail) -> some View {
         let categoryStyle = MacSpotlightBadgeStyle.resolve(
@@ -132,62 +125,113 @@ struct MacSpotlightArticleView: View {
             isCollection: !detail.collectionArticles.isEmpty,
             hasInterviewQA: detail.isInterview
         )
-        return VStack(alignment: .leading, spacing: 14) {
+        let cardWidth = min(max(360, containerWidth - 64), 720)
+        let coverWidth = min(max(cardWidth, containerWidth - 24), cardWidth + 136)
+        let hasCover = detail.coverUrl?.isEmpty == false
+
+        return VStack(spacing: 0) {
             if let cover = detail.coverUrl, !cover.isEmpty {
-                Color.clear
-                    .frame(height: 300)
-                    .frame(maxWidth: .infinity)
-                    .overlay { MacAsyncImageView(urlString: cover, maxPixelSize: 1400, contentMode: .fill) }
-                    .clipped()
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
+                ZStack(alignment: .bottom) {
+                    MacAsyncImageView(urlString: cover, maxPixelSize: 1440, contentMode: .fill)
+                        .frame(width: coverWidth, height: 292)
+                        .clipped()
+                    LinearGradient(
+                        colors: [.clear, Color.black.opacity(0.34)],
+                        startPoint: .top,
+                        endPoint: .bottom
                     )
+                    .frame(height: 96)
+                }
+                .frame(width: coverWidth, height: 292)
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08), lineWidth: 0.75)
+                )
             }
 
-            HStack(spacing: 10) {
-                Text(categoryStyle.brandPillText)
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(categoryStyle.color)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(categoryStyle.color.opacity(colorScheme == .dark ? 0.22 : 0.14), in: Capsule())
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    Text(categoryStyle.brandPillText)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 3.5)
+                        .background(categoryStyle.color, in: Capsule())
 
-                if let publishDate = detail.publishDate, !publishDate.isEmpty {
-                    Label(publishDate, systemImage: "calendar").font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-                if TranslationService.shared.canTranslate {
-                    Button { showOriginal.toggle() } label: {
-                        Label(
-                            translationEnabled ? appState.l10n("show_original", fallback: "原文") : appState.l10n("translate", fallback: "翻译"),
-                            systemImage: "translate"
-                        ).font(.caption.weight(.medium))
+                    if let publishDate = detail.publishDate, !publishDate.isEmpty {
+                        Label(publishDate, systemImage: "calendar")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    if TranslationService.shared.canTranslate {
+                        Button { showOriginal.toggle() } label: {
+                            Label(
+                                translationEnabled ? appState.l10n("show_original", fallback: "原文") : appState.l10n("translate", fallback: "翻译"),
+                                systemImage: "translate"
+                            ).font(.caption.weight(.medium))
+                        }.buttonStyle(.glass).controlSize(.small)
+                    }
+                    Button(action: openInBrowser) {
+                        Label(appState.l10n("open_in_browser", fallback: "在浏览器打开"), systemImage: "safari")
+                            .font(.caption.weight(.medium))
                     }.buttonStyle(.glass).controlSize(.small)
                 }
-                Button(action: openInBrowser) {
-                    Label(appState.l10n("open_in_browser", fallback: "在浏览器打开"), systemImage: "safari").font(.caption.weight(.medium))
-                }.buttonStyle(.glass).controlSize(.small)
-            }
 
-            MacTranslatedText(rawTitle, priority: .critical, enabled: translationEnabled)
-                .font(.system(size: 26, weight: .bold))
-                .foregroundStyle(.primary)
-                .textSelection(.enabled)
+                MacTranslatedText(rawTitle, priority: .critical, enabled: translationEnabled)
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(.primary)
+                    .textSelection(.enabled)
 
-            if !detail.tags.isEmpty {
-                MacFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
-                    ForEach(detail.tags, id: \.self) { tag in
-                        Button {
-                            appState.searchQuery = tag; appState.selectedSection = .search; appState.submitSearch()
-                        } label: {
-                            Text("#\(tag)").font(.caption.weight(.medium)).foregroundStyle(Color.accentColor)
-                                .padding(.horizontal, 10).padding(.vertical, 4).background(cardBackground, in: Capsule())
-                        }.buttonStyle(.plain)
+                if !detail.description.isEmpty {
+                    MacTranslatedText(detail.description, priority: .high, isLongText: true, enabled: translationEnabled)
+                        .font(.system(size: 14.5))
+                        .lineSpacing(5)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04),
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        )
+                }
+
+                if !detail.tags.isEmpty {
+                    MacFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
+                        ForEach(detail.tags, id: \.self) { tag in
+                            Button {
+                                appState.searchQuery = tag; appState.selectedSection = .search; appState.submitSearch()
+                            } label: {
+                                MacTranslatedText(tag, prefix: "#", priority: .normal, debounceMs: 25, enabled: translationEnabled)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(Color.accentColor)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4)
+                                    .background(Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.045), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .help("#\(tag)")
+                        }
                     }
                 }
             }
+            .padding(22)
+            .frame(width: cardWidth, alignment: .leading)
+            .background(cardBackground, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(alignment: .top) {
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(categoryStyle.color)
+                    .frame(height: 3.5)
+                    .padding(.horizontal, 24)
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .strokeBorder(categoryStyle.color.opacity(colorScheme == .dark ? 0.30 : 0.22), lineWidth: 0.85)
+            )
+            .shadow(color: .black.opacity(colorScheme == .dark ? 0.35 : 0.08), radius: 16, y: 6)
+            .padding(.top, hasCover ? -88 : 0)
         }
     }
 

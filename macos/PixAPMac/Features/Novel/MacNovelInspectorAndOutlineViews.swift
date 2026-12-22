@@ -562,11 +562,12 @@ struct MacNovelInspectorView: View {
     }
 
     private var synopsisSection: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        let ctx = TranslationContext(artworkTitle: novel.title, knownTags: novel.tags.map(\.name), isR18: novel.isR18)
+        return VStack(alignment: .leading, spacing: 4) {
             Text(appState.l10n("novel_synopsis", fallback: "简介"))
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(theme.secondaryTextColor)
-            Text(cleanSynopsis)
+            MacTranslatedText(cleanSynopsis, priority: .high, context: ctx, isLongText: true)
                 .font(.caption)
                 .foregroundStyle(theme.primaryTextColor)
                 .textSelection(.enabled)

@@ -175,7 +175,7 @@ struct MacHomeArtistsView: View {
 
             MacInfuseArtworkShelf(
                 illusts: expandedIllustsByUser[row.user.id] ?? row.illusts,
-                rowHeight: 208,
+                rowHeight: 268,
                 showAuthor: false,
                 onAction: { action in
                     handleArtworkAction(action, rowUserId: row.user.id)

@@ -360,7 +360,7 @@ struct MacFeedView: View {
             )
 
             if !episodes.isEmpty {
-                MacInfuseArtworkShelf(illusts: episodes, rowHeight: 196, showAuthor: false) { action in
+                MacInfuseArtworkShelf(illusts: episodes, rowHeight: 264, showAuthor: false) { action in
                     appState.handleArtworkAction(action) { id, state in
                         if var list = mangaEpisodes[series.id], let idx = list.firstIndex(where: { $0.id == id }) {
                             list[idx].isBookmarked = state

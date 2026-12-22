@@ -343,17 +343,26 @@ struct MacFeedWatchlistNovelCard: View {
     var body: some View {
         Button(action: onOpen) {
             HStack(spacing: 10) {
-                MacAsyncImageView(urlString: novel.imageUrls.medium, maxPixelSize: 280, contentMode: .fill)
-                    .frame(width: 72, height: 96)
+                MacAsyncImageView(urlString: novel.imageUrls.medium, maxPixelSize: 320, contentMode: .fill)
+                    .frame(width: 86, height: 118)
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: 6) {
                     MacTranslatedText(novel.title, priority: .normal, debounceMs: 30)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(2)
                     if !novel.tags.isEmpty {
-                        Text(novel.tags.prefix(3).map { "#\($0.translatedName ?? $0.name)" }.joined(separator: " "))
-                            .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        HStack(spacing: 5) {
+                            ForEach(Array(novel.tags.prefix(3).enumerated()), id: \.offset) { _, tag in
+                                let official = tag.translatedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                                if !official.isEmpty {
+                                    Text("#\(official)").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                                } else {
+                                    MacTranslatedText(tag.name, prefix: "#", priority: .normal, debounceMs: 40)
+                                        .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                            }
+                        }
                     }
                     Spacer(minLength: 2)
                     HStack(spacing: 10) {
@@ -365,7 +374,7 @@ struct MacFeedWatchlistNovelCard: View {
                     }
                     .font(.caption2).foregroundStyle(.secondary)
                 }
-                .frame(width: 174, alignment: .leading)
+                .frame(width: 204, alignment: .leading)
             }
             .padding(10)
             .background(colorScheme == .dark ? Color.white.opacity(0.05) : Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12, style: .continuous))

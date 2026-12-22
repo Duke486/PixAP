@@ -137,7 +137,7 @@ struct MacMainWindowView: View {
                     }
                 }
                 .padding(.horizontal, 10)
-                .padding(.top, 10)
+                .padding(.top, 16)
                 .padding(.bottom, 12)
             }
 
@@ -166,21 +166,27 @@ struct MacMainWindowView: View {
         return Button {
             appState.selectOrResetSection(section)
         } label: {
-            Label(section.title(language: lang), systemImage: section.systemImage)
-                .font(.system(size: 13.5, weight: isSelected ? .semibold : .regular))
-                .foregroundStyle(isSelected ? Color.white : Color.primary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6.5)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(
-                            isSelected
-                                ? Color.accentColor
-                                : (isHovered ? Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06) : Color.clear)
-                        )
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            HStack(spacing: 9) {
+                Image(systemName: section.systemImage)
+                    .font(.system(size: 14, weight: .medium))
+                    .frame(width: 22, alignment: .center)
+                Text(section.title(language: lang))
+                    .font(.system(size: 13.5, weight: isSelected ? .semibold : .regular))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(isSelected ? Color.white : Color.primary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6.5)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(
+                        isSelected
+                            ? Color.accentColor
+                            : (isHovered ? Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06) : Color.clear)
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { hovering in
@@ -244,20 +250,26 @@ struct MacMainWindowView: View {
 
     private var sidebarSettingsRow: some View {
         SettingsLink {
-            Label(appState.l10n("setting", fallback: "设置"), systemImage: "gearshape")
-                .font(.system(size: 13.5, weight: .regular))
-                .foregroundStyle(.primary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6.5)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(
-                            isHoveringSettingsButton
-                                ? Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06)
-                                : Color.clear
-                        )
-                )
+            HStack(spacing: 9) {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 14, weight: .medium))
+                    .frame(width: 22, alignment: .center)
+                Text(appState.l10n("setting", fallback: "设置"))
+                    .font(.system(size: 13.5, weight: .regular))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(.primary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6.5)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(
+                        isHoveringSettingsButton
+                            ? Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06)
+                            : Color.clear
+                    )
+            )
                 .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)

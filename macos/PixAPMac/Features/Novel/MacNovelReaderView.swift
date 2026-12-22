@@ -44,6 +44,7 @@ struct MacNovelReaderView: View {
 
     // Non-Streaming Viewport-Windowed Translation & Story Bible State
     @State private var showTranslation = false
+    @State private var userManuallyDisabledTranslation = false
     @State private var isTranslating = false
     @State private var translatedTitle: String?
     @State private var translatedChapters: [Int: String] = [:]
@@ -484,6 +485,11 @@ struct MacNovelReaderView: View {
             }
 
             await hydrateCachedTranslationAndBible(novel: fetchedNovel, doc: parsed)
+            guard !Task.isCancelled, activeNovelId == targetId else { return }
+            if canTranslate && !userManuallyDisabledTranslation {
+                showTranslation = true
+                translateVisibleWindowIfNeeded(forceRefresh: false)
+            }
         } catch is CancellationError {
             return
         } catch {
@@ -608,9 +614,11 @@ struct MacNovelReaderView: View {
         guard novel != nil else { return }
         if !forceRefreshViewport && showTranslation {
             showTranslation = false
+            userManuallyDisabledTranslation = true
             cancelTranslations()
             return
         }
+        userManuallyDisabledTranslation = false
         showTranslation = true
         if forceRefreshViewport {
             let windowIDs = Set(targetViewportProseWindow().map(\.id))

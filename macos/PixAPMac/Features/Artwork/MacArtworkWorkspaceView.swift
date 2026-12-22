@@ -32,6 +32,7 @@ struct MacArtworkWorkspaceView: View {
     @State private var isExportingPDF = false
     @State private var isChromeHidden = false
     @State private var isRestoreHover = false
+    @State private var isWindowFullScreen = false
     @State private var neighborPrefetchTask: Task<Void, Never>?
     @State private var mangaProgressOrigin: (scope: AuthSessionManager.ActiveAccountScopeSnapshot, clearEpoch: UInt64, deletionVersion: UInt64)?
     @State private var lastRecordedMangaPage = -1
@@ -79,7 +80,16 @@ struct MacArtworkWorkspaceView: View {
         .toolbar { if isStandaloneWindow { standaloneToolbarContent } }
         .background(keyboardShortcutsBridge)
         .task(id: illustId) { await loadIllustDetail() }
-        .onAppear { publishToolbarBridgeIfInline() }
+        .onAppear {
+            publishToolbarBridgeIfInline()
+            syncWindowFullScreenState()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { _ in
+            syncWindowFullScreenState()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { _ in
+            syncWindowFullScreenState()
+        }
         .onChange(of: pageIndex) { _, newPage in
             liveZoomScale = 1.0; currentPageCGImage = nil; currentLoadedImagePage = -1
             neighborPrefetchTask?.cancel()
@@ -200,6 +210,15 @@ struct MacArtworkWorkspaceView: View {
     }
 
     private func toggleChromeVisibility() { withAnimation(.easeInOut(duration: 0.22)) { isChromeHidden.toggle(); if !isChromeHidden { isRestoreHover = false } } }
+    private func syncWindowFullScreenState() {
+        let win = NSApp.keyWindow ?? NSApp.mainWindow
+        isWindowFullScreen = win?.styleMask.contains(.fullScreen) ?? false
+    }
+    private func toggleWindowFullScreen() {
+        let win = NSApp.keyWindow ?? NSApp.mainWindow
+        win?.toggleFullScreen(nil)
+        syncWindowFullScreenState()
+    }
     private var canStepLeft: Bool { isMangaRTL ? pageIndex < totalPages - 1 : pageIndex > 0 }
     private var canStepRight: Bool { isMangaRTL ? pageIndex > 0 : pageIndex < totalPages - 1 }
     private func stepLeft() { stepPage(by: isMangaRTL ? 1 : -1) }
@@ -301,6 +320,18 @@ struct MacArtworkWorkspaceView: View {
                 } label: { Image(systemName: "arrow.up.forward.square").font(.system(size: 15, weight: .medium)).frame(width: 28, height: 28) }
                     .buttonStyle(.plain).help(appState.l10n("mac_open_in_new_window", fallback: "在新窗口中打开"))
             }
+
+            Button(action: toggleWindowFullScreen) {
+                Image(systemName: isWindowFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                    .font(.system(size: 14.5, weight: .medium))
+                    .frame(width: 28, height: 28)
+            }
+            .buttonStyle(.plain)
+            .help(
+                isWindowFullScreen
+                    ? appState.l10n("exit_fullscreen", fallback: "退出全屏")
+                    : appState.l10n("enter_fullscreen", fallback: "进入全屏")
+            )
 
             threeDotMenu(for: illust)
         }

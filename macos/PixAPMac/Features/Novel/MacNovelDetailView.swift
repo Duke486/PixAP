@@ -554,6 +554,7 @@ struct MacNovelDetailView: View {
             } else { chapters = [] }
 
             requestTitleTranslationIfNeeded(for: fetched)
+            requestSynopsisTranslationIfNeeded(for: fetched)
             if let seriesId = fetched.series.id, seriesId > 0 {
                 Task {
                     if let resp = try? await rt.api.getNovelSeries(seriesId: seriesId), !Task.isCancelled { seriesEpisodes = resp.novels }
@@ -576,20 +577,34 @@ struct MacNovelDetailView: View {
         }
     }
 
+    private func requestSynopsisTranslationIfNeeded(for fetched: PixivNovel) {
+        let synopsis = NovelTextMetadataHelper.cleanSynopsis(from: fetched.caption)
+        guard canTranslate, !synopsis.isEmpty else { return }
+        if let syncHit = MacTranslatedText.cachedSync(synopsis) {
+            translatedSynopsis = syncHit
+            showSynopsisTranslation = true
+            return
+        }
+        isTranslatingSynopsis = true
+        let targetId = fetched.id
+        let ctx = TranslationContext(artworkTitle: fetched.title, knownTags: fetched.tags.map(\.name), isR18: fetched.isR18)
+        synopsisHandle?.cancel()
+        synopsisHandle = TranslationService.shared.translateLongText(text: synopsis, context: ctx) { output, _, isFinal in
+            guard novel?.id == targetId else { return }
+            if isFinal { isTranslatingSynopsis = false }
+            let cleaned = OpenAICompatibleClient.sanitizeTranslatedOutput(output, original: synopsis)
+            if !cleaned.isEmpty {
+                translatedSynopsis = cleaned
+                showSynopsisTranslation = true
+            }
+        }
+    }
+
     private func toggleSynopsisTranslation() {
         if showSynopsisTranslation { showSynopsisTranslation = false; return }
         if translatedSynopsis != nil { showSynopsisTranslation = true; return }
-        guard canTranslate, let novel, !cleanSynopsis.isEmpty else { return }
-        isTranslatingSynopsis = true
-        let ctx = TranslationContext(artworkTitle: novel.title, knownTags: novel.tags.map(\.name), isR18: novel.isR18)
-        synopsisHandle?.cancel()
-        synopsisHandle = TranslationService.shared.translate(text: cleanSynopsis, priority: .high, context: ctx, debounceMs: 20) { result in
-            isTranslatingSynopsis = false
-            if case let .translated(text, _) = result {
-                let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !cleaned.isEmpty { translatedSynopsis = cleaned; showSynopsisTranslation = true }
-            }
-        }
+        guard let novel else { return }
+        requestSynopsisTranslationIfNeeded(for: novel)
     }
 
     private func cancelTranslationHandles() {

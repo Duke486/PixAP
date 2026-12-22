@@ -369,12 +369,18 @@ struct MacBookmarksView: View {
                     }
                     Spacer()
                 }
-                Text(novel.title.isEmpty ? "#\(novel.id)" : novel.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                if novel.title.isEmpty {
+                    Text("#\(novel.id)").font(.subheadline.weight(.semibold)).lineLimit(2)
+                } else {
+                    MacTranslatedText(novel.title, priority: .normal, debounceMs: 30)
+                        .font(.subheadline.weight(.semibold)).lineLimit(2)
+                }
                 Button { appState.openArtist(userId: novel.user.id, name: novel.user.name) } label: {
                     Text(novel.user.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }.buttonStyle(.plain)
                 if let excerpt = localMarks.first?.excerpt, !excerpt.isEmpty {
-                    Text(excerpt).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                    MacTranslatedText(excerpt, priority: .normal, debounceMs: 40)
+                        .font(.caption2).foregroundStyle(.secondary).lineLimit(2)
                 } else { Spacer(minLength: 0) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

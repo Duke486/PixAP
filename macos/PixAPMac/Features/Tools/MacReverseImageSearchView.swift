@@ -326,7 +326,8 @@ struct MacReverseImageSearchView: View {
                     Spacer(minLength: 4)
                 }
 
-                Text(item.title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(2)
+                MacTranslatedText(item.title, priority: .normal, debounceMs: 30)
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(2)
 
                 if let subtitle = item.subtitle, !subtitle.isEmpty {
                     Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
