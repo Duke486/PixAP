@@ -2,8 +2,8 @@ import Foundation
 
 /// Central concurrency, micro-batching, cancellation, retry, AIMD backoff, and circuit-breaker
 /// engine implemented as a Swift `actor`.
-actor TranslationScheduler {
-    static let shared = TranslationScheduler()
+public actor TranslationScheduler {
+    public static let shared = TranslationScheduler()
 
     private struct Subscriber: Sendable {
         let id: UUID
@@ -74,9 +74,9 @@ actor TranslationScheduler {
     // Tuned for low-latency progressive cascade:
     // P1/P2 pack up to 10 short items or 550 chars inside a tight 25ms coalescing window,
     // then stream each line out via SSE the moment it finishes generating.
-    static let microBatchWindowNs: UInt64 = 25_000_000
-    static let maxMicroBatchItems = 10
-    static let maxMicroBatchChars = 550
+    public static let microBatchWindowNs: UInt64 = 25_000_000
+    public static let maxMicroBatchItems = 10
+    public static let maxMicroBatchChars = 550
 
     private let backend: TranslationBackend
     private let cache: TranslationCacheStore
@@ -98,7 +98,7 @@ actor TranslationScheduler {
     private var backoffUntil: CFAbsoluteTime = 0
     private var backoffWakeTask: Task<Void, Never>?
 
-    init(
+    public init(
         backend: TranslationBackend = OpenAICompatibleClient.shared,
         cache: TranslationCacheStore = .shared,
         circuitBreaker: TranslationCircuitBreaker = .shared,
@@ -114,7 +114,7 @@ actor TranslationScheduler {
         self.onCircuitBroken = onCircuitBroken
     }
 
-    func setCallbacks(
+    public func setCallbacks(
         onUsageRecorded: @escaping @Sendable (TranslationUsageMetrics) -> Void,
         onLocalCacheHit: @escaping @Sendable () -> Void,
         onCircuitBroken: @escaping @Sendable (String) -> Void
@@ -124,12 +124,12 @@ actor TranslationScheduler {
         self.onCircuitBroken = onCircuitBroken
     }
 
-    func resetCircuitBreaker() {
+    public func resetCircuitBreaker() {
         circuitBreaker.reset()
         backoffUntil = 0
     }
 
-    func updateMaxConcurrency(_ limit: Int) {
+    public func updateMaxConcurrency(_ limit: Int) {
         configuredMaxConcurrency = min(max(limit, 2), TranslationConfigSnapshot.maxAllowedConcurrency)
         effectiveConcurrencyLimit = min(effectiveConcurrencyLimit, configuredMaxConcurrency)
         if effectiveConcurrencyLimit < configuredMaxConcurrency && backoffUntil <= CFAbsoluteTimeGetCurrent() {
@@ -139,7 +139,7 @@ actor TranslationScheduler {
     }
 
     /// Cancels every staged, queued, and in-flight batch (used on language switch to Japanese or disabling).
-    func cancelAll() {
+    public func cancelAll() {
         for (_, flushTask) in stagingFlushTasks {
             flushTask.cancel()
         }
@@ -155,7 +155,7 @@ actor TranslationScheduler {
     }
 
     /// Enqueues a single text translation request and returns a `UUID` subscriber token that can be cancelled.
-    func enqueue(
+    public func enqueue(
         text: String,
         priority: TranslationPriority,
         context: TranslationContext,
@@ -286,7 +286,7 @@ actor TranslationScheduler {
     /// Cancels a single subscriber (e.g. when a cell scrolls off-screen or VC disappears).
     /// When all subscribers of a staged, queued, or in-flight batch leave, the batch (and its
     /// underlying HTTP `URLSessionTask`) is cancelled immediately!
-    func cancel(subscriberID: UUID) {
+    public func cancel(subscriberID: UUID) {
         // 1) Remove from staging
         for (key, batch) in stagingByKey {
             removeSubscriber(subscriberID, from: &batch.items)

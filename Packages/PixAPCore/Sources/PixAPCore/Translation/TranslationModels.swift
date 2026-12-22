@@ -1,24 +1,23 @@
 import CoreGraphics
 import CryptoKit
 import Foundation
-import PixAPCore
 
 /// Maps PixAP's persisted `AppLanguage` setting to a translation target policy.
 ///   0: en-US, 1: zh-CN, 2: zh-TW, 3: ja, 4: ko
-enum AppLanguagePolicy: Int, CaseIterable, Sendable {
+public enum AppLanguagePolicy: Int, CaseIterable, Sendable {
     case enUS = 0
     case zhCN = 1
     case zhTW = 2
     case ja = 3
     case ko = 4
 
-    static let defaultLanguageIndex = AppLanguage.zhCN.rawValue
+    public static let defaultLanguageIndex = AppLanguage.zhCN.rawValue
 
-    init(language: AppLanguage) {
+    public init(language: AppLanguage) {
         self = AppLanguagePolicy(rawValue: language.rawValue) ?? .zhCN
     }
 
-    static func current(defaults: UserDefaults = .standard) -> AppLanguagePolicy {
+    public static func current(defaults: UserDefaults = .standard) -> AppLanguagePolicy {
         if defaults === UserDefaults.standard {
             return AppLanguagePolicy(language: PixAPRuntime.shared.settings.language)
         }
@@ -26,10 +25,10 @@ enum AppLanguagePolicy: Int, CaseIterable, Sendable {
         return AppLanguagePolicy(language: store.language)
     }
 
-    var isJapanese: Bool { self == .ja }
+    public var isJapanese: Bool { self == .ja }
 
     /// Stable target language identifier used in cache keys and prompts.
-    var code: String {
+    public var code: String {
         switch self {
         case .enUS: return "en-US"
         case .zhCN: return "zh-CN"
@@ -40,7 +39,7 @@ enum AppLanguagePolicy: Int, CaseIterable, Sendable {
     }
 
     /// Clear instruction label for the LLM prompt.
-    var promptTargetName: String {
+    public var promptTargetName: String {
         switch self {
         case .enUS: return "Natural English"
         case .zhCN: return "Simplified Chinese (简体中文)"
@@ -50,12 +49,12 @@ enum AppLanguagePolicy: Int, CaseIterable, Sendable {
         }
     }
 
-    var isChinese: Bool {
+    public var isChinese: Bool {
         self == .zhCN || self == .zhTW
     }
 
     /// Maps PixAP's target `AppLanguage` to Foundation's `Locale.Language` for Apple's on-device `Translation` framework.
-    var localeLanguage: Locale.Language {
+    public var localeLanguage: Locale.Language {
         switch self {
         case .enUS: return Locale.Language(identifier: "en")
         case .zhCN: return Locale.Language(identifier: "zh-Hans")
@@ -65,7 +64,7 @@ enum AppLanguagePolicy: Int, CaseIterable, Sendable {
         }
     }
 
-    var shortTargetDisplayName: String {
+    public var shortTargetDisplayName: String {
         switch self {
         case .enUS: return "English"
         case .zhCN: return "中文"
@@ -80,26 +79,26 @@ enum AppLanguagePolicy: Int, CaseIterable, Sendable {
 /// - `critical` (P0): detail title & first caption chunk — dispatched immediately without waiting for batching.
 /// - `high` (P1): comments, artist bio, spotlight description/tags, missing detail tags, search suggestions.
 /// - `normal` (P2): waterfall card titles, search trend tags, spotlight featured work titles.
-enum TranslationPriority: Int, Comparable, Sendable {
+public enum TranslationPriority: Int, Comparable, Sendable {
     case critical = 0
     case high = 1
     case normal = 2
 
-    static func < (lhs: TranslationPriority, rhs: TranslationPriority) -> Bool {
+    public static func < (lhs: TranslationPriority, rhs: TranslationPriority) -> Bool {
         lhs.rawValue < rhs.rawValue
     }
 }
 
 /// Lightweight per-page context attached to captions, comments, and missing tags.
 /// Adds ~30–60 input tokens with 0 extra RTT while dramatically improving ACGN & Pixiv accuracy.
-struct TranslationContext: Equatable, Hashable, Sendable {
-    let artworkTitle: String?
-    let knownTags: [String]
-    let isR18: Bool
+public struct TranslationContext: Equatable, Hashable, Sendable {
+    public let artworkTitle: String?
+    public let knownTags: [String]
+    public let isR18: Bool
 
-    static let none = TranslationContext(artworkTitle: nil, knownTags: [], isR18: false)
+    public static let none = TranslationContext(artworkTitle: nil, knownTags: [], isR18: false)
 
-    init(artworkTitle: String? = nil, knownTags: [String] = [], isR18: Bool = false) {
+    public init(artworkTitle: String? = nil, knownTags: [String] = [], isR18: Bool = false) {
         let trimmedTitle = artworkTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.artworkTitle = (trimmedTitle?.isEmpty == false) ? String(trimmedTitle!.prefix(80)) : nil
         self.knownTags = Array(
@@ -111,12 +110,12 @@ struct TranslationContext: Equatable, Hashable, Sendable {
         self.isR18 = isR18
     }
 
-    var hasSemanticContext: Bool {
+    public var hasSemanticContext: Bool {
         artworkTitle != nil || !knownTags.isEmpty
     }
 
     /// Concise single-line context header injected into the user message.
-    var promptHeader: String? {
+    public var promptHeader: String? {
         guard hasSemanticContext else { return nil }
         var parts: [String] = []
         if let title = artworkTitle {
@@ -131,7 +130,7 @@ struct TranslationContext: Equatable, Hashable, Sendable {
     /// Deterministic fingerprint included in the cache key ONLY when page-specific semantic context
     /// (an artwork/novel title) exists. Feed-level cards without an artwork title intentionally share
     /// the global cache so common titles/tags hit L1/L2 cache across all artworks instantly.
-    var fingerprint: String {
+    public var fingerprint: String {
         guard artworkTitle != nil, let header = promptHeader else { return "" }
         let digest = SHA256.hash(data: Data(header.utf8))
         return digest.prefix(6).map { String(format: "%02x", $0) }.joined()
@@ -139,29 +138,29 @@ struct TranslationContext: Equatable, Hashable, Sendable {
 }
 
 /// Result returned to UI callers.
-enum TranslationResult: Equatable, Sendable {
+public enum TranslationResult: Equatable, Sendable {
     case translated(text: String, fromCache: Bool)
     case skipped
     case fallbackOriginal
 }
 
 /// Cancellable handle returned to UI controllers & reusable cells.
-final class TranslationHandle: @unchecked Sendable {
+public final class TranslationHandle: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
     private var cancelAction: (() -> Void)?
 
-    init(onCancel: @escaping () -> Void = {}) {
+    public init(onCancel: @escaping () -> Void = {}) {
         self.cancelAction = onCancel
     }
 
-    var isCancelled: Bool {
+    public var isCancelled: Bool {
         lock.lock()
         defer { lock.unlock() }
         return cancelled
     }
 
-    func setCancelAction(_ action: @escaping () -> Void) {
+    public func setCancelAction(_ action: @escaping () -> Void) {
         lock.lock()
         let alreadyCancelled = cancelled
         if !alreadyCancelled {
@@ -173,7 +172,7 @@ final class TranslationHandle: @unchecked Sendable {
         }
     }
 
-    func cancel() {
+    public func cancel() {
         lock.lock()
         guard !cancelled else {
             lock.unlock()
@@ -186,41 +185,41 @@ final class TranslationHandle: @unchecked Sendable {
         action?()
     }
 
-    static var noop: TranslationHandle { TranslationHandle() }
+    public static var noop: TranslationHandle { TranslationHandle() }
 }
 
 /// Immutable snapshot of translation configuration passed into the networking/scheduler layers.
-struct TranslationConfigSnapshot: Equatable, Sendable {
-    static let defaultBaseURL = "https://api.deepseek.com"
-    static let defaultModel = "deepseek-flash"
-    static let defaultMaxConcurrency = 15
-    static let maxAllowedConcurrency = 24
-    static let promptVersion = "v3"
+public struct TranslationConfigSnapshot: Equatable, Sendable {
+    public static let defaultBaseURL = "https://api.deepseek.com"
+    public static let defaultModel = "deepseek-flash"
+    public static let defaultMaxConcurrency = 15
+    public static let maxAllowedConcurrency = 24
+    public static let promptVersion = "v3"
 
-    let isEnabled: Bool
-    let translateComments: Bool
-    let translateImages: Bool
-    let autoTranslateImagesOnSwipe: Bool
-    let imagePrefetchPages: Int
-    let novelAdvancedTranslationEnabled: Bool
-    let novelMemoryRetentionDays: Int
-    let baseURL: String
-    let model: String
-    let maxConcurrency: Int
-    let targetLanguage: AppLanguagePolicy
-    let apiKey: String
-    let isDemoMode: Bool
+    public let isEnabled: Bool
+    public let translateComments: Bool
+    public let translateImages: Bool
+    public let autoTranslateImagesOnSwipe: Bool
+    public let imagePrefetchPages: Int
+    public let novelAdvancedTranslationEnabled: Bool
+    public let novelMemoryRetentionDays: Int
+    public let baseURL: String
+    public let model: String
+    public let maxConcurrency: Int
+    public let targetLanguage: AppLanguagePolicy
+    public let apiKey: String
+    public let isDemoMode: Bool
     // 用户决策：接入 Apple 原生端侧 Translation 框架作为无远程 AI 时的离线默认源，以及远程翻译受限或失败时的端侧离线回退。
-    let appleNativeFallbackEnabled: Bool
-    let hasInstalledAppleOfflinePack: Bool
+    public let appleNativeFallbackEnabled: Bool
+    public let hasInstalledAppleOfflinePack: Bool
     // 用户决策：翻译设置新增「允许 AI 翻译特定/敏感内容」（新装关/老用户开）及「发至另一个 AI 服务」双服务商路由。
-    let allowSensitiveAI: Bool
-    let routeSensitiveToSecondary: Bool
-    let secondaryBaseURL: String
-    let secondaryModel: String
-    let secondaryAPIKey: String
+    public let allowSensitiveAI: Bool
+    public let routeSensitiveToSecondary: Bool
+    public let secondaryBaseURL: String
+    public let secondaryModel: String
+    public let secondaryAPIKey: String
 
-    init(
+    public init(
         isEnabled: Bool,
         translateComments: Bool,
         translateImages: Bool = false,
@@ -264,22 +263,22 @@ struct TranslationConfigSnapshot: Equatable, Sendable {
         self.secondaryAPIKey = secondaryAPIKey
     }
 
-    var isFeatureAvailable: Bool {
+    public var isFeatureAvailable: Bool {
         !targetLanguage.isJapanese
     }
 
-    var hasAPIKey: Bool {
+    public var hasAPIKey: Bool {
         !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// True when translating directly via Apple's on-device `Translation` framework with zero API key.
-    var usesAppleNativeOnly: Bool {
+    public var usesAppleNativeOnly: Bool {
         !usesDemoMock && !hasAPIKey && appleNativeFallbackEnabled && hasInstalledAppleOfflinePack
     }
 
     /// True when a real API key is configured, DemoMode offline simulation is active,
     /// OR Apple's on-device offline translation language pack is installed and enabled.
-    var canTranslate: Bool {
+    public var canTranslate: Bool {
         guard isFeatureAvailable, isEnabled else { return false }
         if hasAPIKey {
             return true
@@ -290,12 +289,12 @@ struct TranslationConfigSnapshot: Equatable, Sendable {
         return appleNativeFallbackEnabled && hasInstalledAppleOfflinePack
     }
 
-    var usesDemoMock: Bool {
+    public var usesDemoMock: Bool {
         isDemoMode && !hasAPIKey
     }
 
     /// Primary cache tier namespace for this configuration.
-    var preferredSourceTier: TranslationSourceTier {
+    public var preferredSourceTier: TranslationSourceTier {
         if usesDemoMock {
             return .demoMemory
         }
@@ -306,7 +305,7 @@ struct TranslationConfigSnapshot: Equatable, Sendable {
     }
 
     /// Resolves whether a request should use primary AI, secondary AI, or be blocked from remote AI.
-    func routeDecision(isSensitive: Bool) -> SensitiveTranslationRouteDecision {
+    public func routeDecision(isSensitive: Bool) -> SensitiveTranslationRouteDecision {
         let primary = AIProviderEndpointConfig(baseURL: baseURL, model: model, apiKey: apiKey)
         let secondary = AIProviderEndpointConfig(
             baseURL: secondaryBaseURL,
@@ -323,7 +322,7 @@ struct TranslationConfigSnapshot: Equatable, Sendable {
     }
 
     /// Returns a copy bound to a specific remote AI provider endpoint (e.g. secondary sensitive provider).
-    func applying(provider: AIProviderEndpointConfig) -> TranslationConfigSnapshot {
+    public func applying(provider: AIProviderEndpointConfig) -> TranslationConfigSnapshot {
         TranslationConfigSnapshot(
             isEnabled: isEnabled,
             translateComments: translateComments,
@@ -349,7 +348,7 @@ struct TranslationConfigSnapshot: Equatable, Sendable {
     }
 
     /// Returns a copy downgraded to Apple on-device offline translation only (zero network calls).
-    func downgradedToAppleOfflineOnly() -> TranslationConfigSnapshot {
+    public func downgradedToAppleOfflineOnly() -> TranslationConfigSnapshot {
         TranslationConfigSnapshot(
             isEnabled: isEnabled,
             translateComments: translateComments,
@@ -370,7 +369,7 @@ struct TranslationConfigSnapshot: Equatable, Sendable {
     }
 
     /// True when targeting DeepSeek's official API with `deepseek-flash` (natively supports vision input).
-    var isOfficialDeepSeekFlash: Bool {
+    public var isOfficialDeepSeekFlash: Bool {
         let trimmedModel = model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let effectiveModel = trimmedModel.isEmpty ? Self.defaultModel.lowercased() : trimmedModel
         guard effectiveModel == "deepseek-flash" else { return false }
@@ -381,7 +380,7 @@ struct TranslationConfigSnapshot: Equatable, Sendable {
     }
 
     // 用户决策：AI 翻译端点解析自动清除多余尾斜杠，对裸域名补齐 /v1/chat/completions，同时保留自定义版本路径与完整 /chat/completions 地址。
-    var resolvedEndpointURL: URL? {
+    public var resolvedEndpointURL: URL? {
         let trimmed = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let raw = trimmed.isEmpty ? Self.defaultBaseURL : trimmed
         var stripped = raw
@@ -413,7 +412,7 @@ struct TranslationConfigSnapshot: Equatable, Sendable {
     }
 
     /// Resolves the OpenAI-compatible `GET /models` endpoint from any configured `baseURL`.
-    static func resolvedModelsURL(for baseURL: String) -> URL? {
+    public static func resolvedModelsURL(for baseURL: String) -> URL? {
         let trimmed = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let raw = trimmed.isEmpty ? Self.defaultBaseURL : trimmed
         var stripped = raw
@@ -447,10 +446,59 @@ struct TranslationConfigSnapshot: Equatable, Sendable {
     }
 }
 
+// MARK: - Well-Known AI Provider Endpoint Presets
+
+// 用户决策：AI 翻译「API 服务商地址」右侧提供主流服务商快捷下拉（最后一项为「自定义」），手动修改输入框地址时自动切回「自定义」。
+public struct AIProviderEndpointPreset: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let name: String
+    public let baseURL: String
+
+    public init(id: String, name: String, baseURL: String) {
+        self.id = id
+        self.name = name
+        self.baseURL = baseURL
+    }
+
+    public static let all: [AIProviderEndpointPreset] = [
+        .init(id: "deepseek", name: "DeepSeek", baseURL: "https://api.deepseek.com"),
+        .init(id: "openai", name: "OpenAI", baseURL: "https://api.openai.com/v1"),
+        .init(id: "gemini", name: "Google Gemini", baseURL: "https://generativelanguage.googleapis.com/v1beta/openai"),
+        .init(id: "openrouter", name: "OpenRouter", baseURL: "https://openrouter.ai/api/v1"),
+        .init(id: "anthropic", name: "Anthropic", baseURL: "https://api.anthropic.com/v1"),
+        .init(id: "xai", name: "xAI (Grok)", baseURL: "https://api.x.ai/v1"),
+        .init(id: "groq", name: "Groq", baseURL: "https://api.groq.com/openai/v1"),
+        .init(id: "siliconflow", name: "SiliconFlow", baseURL: "https://api.siliconflow.cn/v1"),
+        .init(id: "dashscope", name: "阿里云百炼", baseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1"),
+        .init(id: "volcengine", name: "火山方舟", baseURL: "https://ark.cn-beijing.volces.com/api/v3"),
+        .init(id: "moonshot", name: "Moonshot (Kimi)", baseURL: "https://api.moonshot.cn/v1"),
+        .init(id: "zhipu", name: "智谱清言 (GLM)", baseURL: "https://open.bigmodel.cn/api/paas/v4"),
+        .init(id: "yi", name: "零一万物", baseURL: "https://api.lingyiwanwu.com/v1"),
+        .init(id: "mistral", name: "Mistral", baseURL: "https://api.mistral.ai/v1"),
+        .init(id: "together", name: "Together AI", baseURL: "https://api.together.xyz/v1"),
+        .init(id: "fireworks", name: "Fireworks AI", baseURL: "https://api.fireworks.ai/inference/v1"),
+        .init(id: "cerebras", name: "Cerebras", baseURL: "https://api.cerebras.ai/v1"),
+        .init(id: "ollama", name: "Ollama (Local)", baseURL: "http://127.0.0.1:11434/v1"),
+        .init(id: "lmstudio", name: "LM Studio (Local)", baseURL: "http://127.0.0.1:1234/v1"),
+    ]
+
+    public static func normalizedURL(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        while s.hasSuffix("/") { s.removeLast() }
+        return s
+    }
+
+    public static func matching(url: String) -> AIProviderEndpointPreset? {
+        let target = normalizedURL(url)
+        guard !target.isEmpty else { return nil }
+        return all.first { normalizedURL($0.baseURL) == target }
+    }
+}
+
 /// Engine tier namespace included in translation cache keys so Custom AI, Apple on-device offline,
 /// and DemoMode never cross-contaminate each other's cached results.
 // 用户决策：翻译缓存按引擎层级（ai / apple_offline / demo_memory）严格隔离，AI 降级离线结果不污染 AI 缓存，DemoMode 假译文严禁落盘。
-enum TranslationSourceTier: String, Equatable, Hashable, Sendable {
+public enum TranslationSourceTier: String, Equatable, Hashable, Sendable {
     case ai = "ai"
     case appleOffline = "apple_offline"
     case demoMemory = "demo_memory"
@@ -461,24 +509,26 @@ enum TranslationSourceTier: String, Equatable, Hashable, Sendable {
 /// Shared thread-safe circuit breaker for HTTP 401/402 authentication/billing errors across
 /// both `TranslationScheduler` and `NovelTranslationEngine`.
 // 用户决策：401/402 鉴权或余额异常触发全局共享熔断，仅提示一次，后续所有正文块与列表请求零网络直切离线兜底。
-final class TranslationCircuitBreaker: @unchecked Sendable {
-    static let shared = TranslationCircuitBreaker()
+public final class TranslationCircuitBreaker: @unchecked Sendable {
+    public static let shared = TranslationCircuitBreaker()
 
     private let lock = NSLock()
     private var broken = false
     private var notified = false
     private var message: String?
 
-    var isBroken: Bool {
+    public init() {}
+
+    public var isBroken: Bool {
         lock.withLock { broken }
     }
 
-    var brokenMessage: String? {
+    public var brokenMessage: String? {
         lock.withLock { message }
     }
 
     /// Trips the breaker and returns `true` only for the first caller that should notify the user.
-    func trip(message: String) -> Bool {
+    public func trip(message: String) -> Bool {
         lock.withLock {
             broken = true
             self.message = message
@@ -490,7 +540,7 @@ final class TranslationCircuitBreaker: @unchecked Sendable {
         }
     }
 
-    func reset() {
+    public func reset() {
         lock.withLock {
             broken = false
             notified = false
@@ -500,24 +550,24 @@ final class TranslationCircuitBreaker: @unchecked Sendable {
 }
 
 /// Cached vision/image-input support status for a `(baseURL, model)` pair.
-enum VisionSupportStatus: String, Equatable, Sendable {
+public enum VisionSupportStatus: String, Equatable, Sendable {
     case unknown
     case supported
     case unsupported
 }
 
-enum ImageTextDirection: String, Equatable, Sendable {
+public enum ImageTextDirection: String, Equatable, Sendable {
     case vertical
     case horizontal
 }
 
-enum ImageTextKind: String, Equatable, Sendable {
+public enum ImageTextKind: String, Equatable, Sendable {
     case bubble
     case caption
     case sfx
 }
 
-enum ImageTextScale: String, Equatable, Sendable {
+public enum ImageTextScale: String, Equatable, Sendable {
     case small
     case normal
     case large
@@ -526,17 +576,17 @@ enum ImageTextScale: String, Equatable, Sendable {
 /// Pixel-exact text region anchor detected on-device via Apple Vision (`RecognizeDocumentsRequest`),
 /// sent alongside the image so the VLM produces zero-drift grounding, clean multi-lobe splitting,
 /// and true rotated-box geometry for tilted signs, banners, and SFX.
-struct ImageTextAnchor: Identifiable, Equatable, Sendable {
-    let id: Int
+public struct ImageTextAnchor: Identifiable, Equatable, Sendable {
+    public let id: Int
     /// Normalized UIKit bounding box (origin top-left, 0...1).
     /// When `abs(angleDeg) >= 6`, represents the unrotated tight oriented box centered at `(midX, midY)`.
-    let normalizedRect: CGRect
-    let ocrText: String
-    let isVertical: Bool
+    public let normalizedRect: CGRect
+    public let ocrText: String
+    public let isVertical: Bool
     /// Clockwise rotation angle in degrees (`0` for upright text; typically `-55...55` when tilted).
-    let angleDeg: Double
+    public let angleDeg: Double
 
-    init(
+    public init(
         id: Int,
         normalizedRect: CGRect,
         ocrText: String,
@@ -551,7 +601,7 @@ struct ImageTextAnchor: Identifiable, Equatable, Sendable {
     }
 
     /// Axis-aligned bounding box enclosing the (possibly rotated) anchor in normalized `0...1` coordinates.
-    func axisAlignedRect(aspectRatio: CGFloat = 1.0) -> CGRect {
+    public func axisAlignedRect(aspectRatio: CGFloat = 1.0) -> CGRect {
         guard abs(angleDeg) >= 1.0 else { return normalizedRect }
         let rad = CGFloat(angleDeg * .pi / 180.0)
         let cosA = abs(cos(rad))
@@ -570,20 +620,20 @@ struct ImageTextAnchor: Identifiable, Equatable, Sendable {
 }
 
 /// Structured comic/image translation region returned by VLM (or R-18 on-device fallback).
-struct ImageTranslationBlock: Identifiable, Equatable, Sendable {
-    let id: Int
+public struct ImageTranslationBlock: Identifiable, Equatable, Sendable {
+    public let id: Int
     /// Normalized UIKit bounding box (origin top-left, 0...1).
     /// When `abs(angleDeg) >= 6`, represents the unrotated tight oriented box centered at `(midX, midY)`.
-    let normalizedRect: CGRect
-    let translatedText: String
-    let originalText: String
-    let direction: ImageTextDirection
-    let kind: ImageTextKind
-    let scale: ImageTextScale
+    public let normalizedRect: CGRect
+    public let translatedText: String
+    public let originalText: String
+    public let direction: ImageTextDirection
+    public let kind: ImageTextKind
+    public let scale: ImageTextScale
     /// Clockwise rotation angle in degrees (`0` for upright text; `-55...55` for tilted banners/signs/SFX).
-    let angleDeg: Double
+    public let angleDeg: Double
 
-    init(
+    public init(
         id: Int,
         normalizedRect: CGRect,
         translatedText: String,
@@ -604,14 +654,19 @@ struct ImageTranslationBlock: Identifiable, Equatable, Sendable {
     }
 }
 
-struct ImageTranslationResult: Sendable {
-    let blocks: [ImageTranslationBlock]
-    let usedAppleOfflineFallback: Bool
+public struct ImageTranslationResult: Sendable {
+    public let blocks: [ImageTranslationBlock]
+    public let usedAppleOfflineFallback: Bool
+
+    public init(blocks: [ImageTranslationBlock], usedAppleOfflineFallback: Bool) {
+        self.blocks = blocks
+        self.usedAppleOfflineFallback = usedAppleOfflineFallback
+    }
 }
 
 /// Preset inline emphasis colors emitted by the VLM when specific words inside a single text block
 /// use a distinctly different accent color from the rest of the block (e.g. `我才是你的<red>老婆</red>`).
-enum ComicInlineColor: String, Equatable, Hashable, Sendable {
+public enum ComicInlineColor: String, Equatable, Hashable, Sendable {
     case red
     case pink
     case orange
@@ -625,7 +680,7 @@ enum ComicInlineColor: String, Equatable, Hashable, Sendable {
     case white
     case black
 
-    init?(tagName: String) {
+    public init?(tagName: String) {
         switch tagName.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) {
         case "red", "crimson": self = .red
         case "pink", "rose", "magenta": self = .pink
@@ -644,7 +699,7 @@ enum ComicInlineColor: String, Equatable, Hashable, Sendable {
     }
 
     /// Background-luminance-adaptive high-contrast RGB values so inline colored words stay crisp on both light and dark surfaces.
-    func resolvedRGB(onLightBackground: Bool) -> (r: CGFloat, g: CGFloat, b: CGFloat) {
+    public func resolvedRGB(onLightBackground: Bool) -> (r: CGFloat, g: CGFloat, b: CGFloat) {
         if onLightBackground {
             switch self {
             case .red: return (0.85, 0.14, 0.20)
@@ -679,20 +734,25 @@ enum ComicInlineColor: String, Equatable, Hashable, Sendable {
     }
 }
 
-struct ComicTextSegment: Equatable, Sendable {
-    let text: String
-    let color: ComicInlineColor?
+public struct ComicTextSegment: Equatable, Sendable {
+    public let text: String
+    public let color: ComicInlineColor?
+
+    public init(text: String, color: ComicInlineColor?) {
+        self.text = text
+        self.color = color
+    }
 }
 
 /// Fault-tolerant parser for lightweight inline color tags (`我才是你的<red>老婆</red>`).
 /// Unknown or malformed angle-bracket tags are stripped safely rather than leaking raw markup into rendered bubbles.
-enum ComicColorMarkupParser {
+public enum ComicColorMarkupParser {
     private static let knownTagPattern = try? NSRegularExpression(
         pattern: #"</?([a-zA-Z]{2,12})\s*>"#,
         options: []
     )
 
-    static func parse(_ raw: String) -> (plainText: String, segments: [ComicTextSegment]) {
+    public static func parse(_ raw: String) -> (plainText: String, segments: [ComicTextSegment]) {
         guard raw.contains("<"), let regex = knownTagPattern else {
             return (raw, [ComicTextSegment(text: raw, color: nil)])
         }
@@ -750,13 +810,13 @@ enum ComicColorMarkupParser {
         return (plain, segments)
     }
 
-    static func stripTags(_ raw: String) -> String {
+    public static func stripTags(_ raw: String) -> String {
         parse(raw).plainText
     }
 }
 
 /// Notifications posted whenever translation availability, settings, or language changes.
-extension Notification.Name {
+public extension Notification.Name {
     static let pixapTranslationStateDidChange = Notification.Name("pixap.translation.stateDidChange")
     static let pixapTranslationCacheDidClear = Notification.Name("pixap.translation.cacheDidClear")
 }

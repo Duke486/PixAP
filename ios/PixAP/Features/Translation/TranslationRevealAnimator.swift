@@ -1,3 +1,4 @@
+import PixAPCore
 import UIKit
 
 /// Native Apple-style transition helpers for AI translation reveals:
@@ -310,5 +311,38 @@ enum TranslationRevealAnimator {
 
     private static func overlayKey(for view: UIView) -> String {
         "sweep-\(Unmanaged.passUnretained(view).toOpaque())"
+    }
+}
+
+// MARK: - iOS UIKit Bridge for PixAPCore.TranslationService
+
+extension TranslationService {
+    /// Bridges `UIImage` (normalizing EXIF orientation when needed) to the cross-platform
+    /// `CGImage` VLM pipeline inside `PixAPCore`.
+    func translateImage(
+        _ image: UIImage,
+        context: TranslationContext,
+        anchors: [ImageTextAnchor] = []
+    ) async throws -> (blocks: [ImageTranslationBlock], usage: TranslationUsageMetrics) {
+        let normalizedCG: CGImage? = {
+            if image.imageOrientation == .up, let cg = image.cgImage {
+                return cg
+            }
+            let fmt = UIGraphicsImageRendererFormat()
+            fmt.scale = 1.0
+            fmt.opaque = true
+            let pixelSize = CGSize(
+                width: max(1, (image.size.width * image.scale).rounded()),
+                height: max(1, (image.size.height * image.scale).rounded())
+            )
+            let rendered = UIGraphicsImageRenderer(size: pixelSize, format: fmt).image { _ in
+                image.draw(in: CGRect(origin: .zero, size: pixelSize))
+            }
+            return rendered.cgImage
+        }()
+        guard let cgImage = normalizedCG else {
+            throw TranslationClientError.invalidConfiguration("无法解析图片像素数据")
+        }
+        return try await translateImage(cgImage, context: context, anchors: anchors)
     }
 }

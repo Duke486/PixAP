@@ -3,17 +3,23 @@ import Foundation
 /// Splits long captions, artist bios, and Pixivision editorial descriptions into small,
 /// fast-to-translate chunks (target <= 240 chars) preserving paragraph breaks so chunk 0
 /// can display almost immediately (P0) while remaining chunks run concurrently (P1).
-enum TranslationChunker {
-    struct Chunk: Equatable, Sendable {
-        let index: Int
-        let text: String
+public enum TranslationChunker {
+    public struct Chunk: Equatable, Sendable {
+        public let index: Int
+        public let text: String
         /// Separator appended after this chunk when reassembling (`"\n"`, `"\n\n"`, `""`, etc.).
-        let trailingSeparator: String
+        public let trailingSeparator: String
+
+        public init(index: Int, text: String, trailingSeparator: String) {
+            self.index = index
+            self.text = text
+            self.trailingSeparator = trailingSeparator
+        }
     }
 
-    static let defaultMaxChunkChars = 240
+    public static let defaultMaxChunkChars = 240
 
-    static func split(_ rawText: String, maxChunkChars: Int = defaultMaxChunkChars) -> [Chunk] {
+    public static func split(_ rawText: String, maxChunkChars: Int = defaultMaxChunkChars) -> [Chunk] {
         let normalized = rawText
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
@@ -90,7 +96,7 @@ enum TranslationChunker {
         return chunks
     }
 
-    static func reassemble(chunks: [Chunk], translatedByIndex: [Int: String]) -> String {
+    public static func reassemble(chunks: [Chunk], translatedByIndex: [Int: String]) -> String {
         var result = ""
         for chunk in chunks {
             let piece = translatedByIndex[chunk.index] ?? chunk.text

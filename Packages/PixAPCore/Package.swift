@@ -1,12 +1,13 @@
-// swift-tools-version: 5.9
+// swift-tools-version: 6.0
 import PackageDescription
 
 let package = Package(
     name: "PixAPCore",
     defaultLocalization: "en",
     platforms: [
-        .iOS(.v17),
-        .macOS(.v14),
+        .iOS(.v18),
+        .macOS(.v15),
+        .macCatalyst("26.0"),
     ],
     products: [
         .library(
@@ -31,5 +32,6 @@ let package = Package(
             name: "PixAPCoreTests",
             dependencies: ["PixAPCore"]
         ),
-    ]
+    ],
+    swiftLanguageModes: [.v5]
 )

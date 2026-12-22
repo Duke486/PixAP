@@ -5,10 +5,10 @@ import NaturalLanguage
 /// Avoids wasting tokens on text already in the target language, pure numbers/symbols/URLs,
 /// while accurately catching Japanese-specific Shinjitai/Kokuji Kanji that `NLLanguageRecognizer`
 /// commonly misclassifies as Chinese.
-enum LocalTextFilter {
+public enum LocalTextFilter {
     /// 197 Japanese-specific Shinjitai & Kokuji characters absent from both GB2312 (Simplified Chinese)
     /// and Big5 (Traditional Chinese), guaranteeing zero false positives on Chinese titles/tags.
-    static let japaneseSpecificKanji: Set<Character> = Set(
+    public static let japaneseSpecificKanji: Set<Character> = Set(
         "絵図黒駅広桜剣竜読売観沢気払様変雑訳楽焼暁蛍獣満滝涙渋渓瀬畳発砕稲穂穏笹粋経続絶継総緑縁縄縦繊価児処剤効労勧勲単圧県収営囲乗亜仏仮両働匂枠込辻畑峠榊樫栃凧凪躾雫麿鰯鯵鮎悪壱隠栄円塩艶応壊懐拡殻覚巻歓関陥顔帰亀戯犠拠挙郷薬駆薫恵掲軽鶏撃険検権顕験厳鉱済斎桟賛歯実舎釈従粛奨剰壌嬢浄譲醸酔髄斉摂説銭専戦荘騒増蔵臓対帯択弾団値遅鋳庁聴鉄転闘徳弐脳悩覇廃拝髪抜晩氷辺歩毎麺黙揺頼覧猟隣瑠隷霊齢暦歴錬録脇"
     )
 
@@ -29,11 +29,16 @@ enum LocalTextFilter {
     )
 
     /// Placeholder mapping so URLs inside captions/bios survive translation intact.
-    struct ProtectedText: Sendable {
-        let masked: String
-        let placeholders: [(token: String, original: String)]
+    public struct ProtectedText: Sendable {
+        public let masked: String
+        public let placeholders: [(token: String, original: String)]
 
-        func restore(_ translated: String) -> String {
+        public init(masked: String, placeholders: [(token: String, original: String)]) {
+            self.masked = masked
+            self.placeholders = placeholders
+        }
+
+        public func restore(_ translated: String) -> String {
             var output = translated
             for (token, original) in placeholders {
                 output = output.replacingOccurrences(of: token, with: original)
@@ -42,7 +47,7 @@ enum LocalTextFilter {
         }
     }
 
-    static func protectLinks(in text: String) -> ProtectedText {
+    public static func protectLinks(in text: String) -> ProtectedText {
         let nsText = text as NSString
         let matches = urlRegex.matches(in: text, range: NSRange(location: 0, length: nsText.length))
         guard !matches.isEmpty else {
@@ -61,7 +66,7 @@ enum LocalTextFilter {
     }
 
     /// Returns `true` when `text` should be sent to the translator for `targetLanguage`.
-    static func shouldTranslate(_ text: String, targetLanguage: AppLanguagePolicy) -> Bool {
+    public static func shouldTranslate(_ text: String, targetLanguage: AppLanguagePolicy) -> Bool {
         guard !targetLanguage.isJapanese else { return false }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }

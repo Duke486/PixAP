@@ -11,55 +11,6 @@ private func novelEditorialL10nFormat(_ key: String, fallback: String, _ args: C
     String(format: novelEditorialL10n(key, fallback: fallback), arguments: args)
 }
 
-// MARK: - Novel Text & Metrics Helpers
-
-enum NovelTextMetadataHelper {
-    private static let decimalFormatter: NumberFormatter = {
-        let f = NumberFormatter()
-        f.numberStyle = .decimal
-        f.usesGroupingSeparator = true
-        return f
-    }()
-
-    static func formattedCount(_ value: Int) -> String {
-        decimalFormatter.string(from: NSNumber(value: max(0, value))) ?? "\(max(0, value))"
-    }
-
-    static func estimatedReadMinutes(textLength: Int) -> Int {
-        max(1, Int((Double(max(1, textLength)) / 500.0).rounded()))
-    }
-
-    static func cleanSynopsis(from raw: String) -> String {
-        guard !raw.isEmpty else { return "" }
-        let stripped = raw
-            .replacingOccurrences(of: "<br\\s*/?>", with: "\n", options: .regularExpression)
-            .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
-        return decodeBasicEntities(stripped)
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: "\\n{3,}", with: "\n\n", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    static func cleanExcerpt(from raw: String) -> String {
-        let synopsis = cleanSynopsis(from: raw)
-        guard !synopsis.isEmpty else { return "" }
-        return synopsis
-            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private static func decodeBasicEntities(_ text: String) -> String {
-        text
-            .replacingOccurrences(of: "&nbsp;", with: " ")
-            .replacingOccurrences(of: "&amp;", with: "&")
-            .replacingOccurrences(of: "&lt;", with: "<")
-            .replacingOccurrences(of: "&gt;", with: ">")
-            .replacingOccurrences(of: "&quot;", with: "\"")
-            .replacingOccurrences(of: "&#39;", with: "'")
-            .replacingOccurrences(of: "&#x27;", with: "'")
-    }
-}
-
 // MARK: - Lightweight Cover Dominant Color Extractor (Zero Extra I/O)
 
 @MainActor

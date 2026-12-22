@@ -12,6 +12,13 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         PixAPRuntime.shared.bootstrapBackground()
         IllustBookmarkSyncCoordinator.shared.start()
         Task { @MainActor in
+            TranslationService.shared.onCircuitBreakNotice = { friendly in
+                guard let window = UIApplication.shared.connectedScenes
+                    .compactMap({ $0 as? UIWindowScene })
+                    .flatMap(\.windows)
+                    .first(where: \.isKeyWindow) else { return }
+                NativeHUD.show(friendly, kind: "warning", actions: [], in: window) { _ in }
+            }
             MacFinderSaveManager.shared.syncDownloadManagerHook()
             await NativeCoreService.shared.wireDownloadMetadataProvider(on: PixAPRuntime.shared)
         }

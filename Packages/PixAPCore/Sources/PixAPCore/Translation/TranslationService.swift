@@ -1,22 +1,26 @@
+import CoreGraphics
 import Foundation
-import UIKit
 
-/// Pure-Swift main-actor facade consumed by all native iPhone / iPad / Mac Catalyst screens
+/// Pure-Swift main-actor facade consumed by all native iPhone / iPad / Mac screens
 /// (artwork feeds, detail, comments, profiles, spotlights, search, and novels).
 /// Handles debouncing, Japanese-locale disabling, progressive long-text chunking,
 /// cancellation, cache management, and single-shot circuit-breaker notifications.
 @MainActor
-final class TranslationService {
-    static let shared = TranslationService()
+public final class TranslationService {
+    public static let shared = TranslationService()
 
-    let settings: TranslationSettingsStore
-    let usage: TranslationUsageTracker
+    public let settings: TranslationSettingsStore
+    public let usage: TranslationUsageTracker
+    /// Injectable platform UI hook invoked on `@MainActor` with a user-facing warning message
+    /// when a 401/402 error trips the shared translation circuit breaker.
+    @MainActor public var onCircuitBreakNotice: ((String) -> Void)?
+
     private let scheduler: TranslationScheduler
     private let cache: TranslationCacheStore
     private let client: OpenAICompatibleClient
     private var stateObserver: NSObjectProtocol?
 
-    init(
+    public init(
         settings: TranslationSettingsStore? = nil,
         usage: TranslationUsageTracker? = nil,
         scheduler: TranslationScheduler = .shared,
@@ -72,20 +76,20 @@ final class TranslationService {
         }
     }
 
-    var isFeatureAvailable: Bool {
+    public var isFeatureAvailable: Bool {
         settings.isFeatureAvailable
     }
 
-    var canTranslate: Bool {
+    public var canTranslate: Bool {
         settings.snapshot.canTranslate
     }
 
-    var canTranslateComments: Bool {
+    public var canTranslateComments: Bool {
         let snap = settings.snapshot
         return snap.canTranslate && snap.translateComments
     }
 
-    var isImageTranslationEnabled: Bool {
+    public var isImageTranslationEnabled: Bool {
         let snap = settings.snapshot
         // 用户决策：图片翻译必须配置 VLM 且已通过图片支持确认（DS 官方 Flash 默认支持），并开启「翻译图片」开关。
         let hasVLM = snap.hasAPIKey || snap.isDemoMode
@@ -96,7 +100,7 @@ final class TranslationService {
             && settings.effectiveVisionSupportStatus == .supported
     }
 
-    var canTranslateImages: Bool {
+    public var canTranslateImages: Bool {
         isImageTranslationEnabled
     }
 
@@ -104,7 +108,7 @@ final class TranslationService {
     /// Supports optional viewport dwell `debounceMs` (e.g. 200ms for waterfall feeds) and immediate
     /// cancellation when the caller scrolls off-screen or reuses a cell.
     @discardableResult
-    func translate(
+    public func translate(
         text: String,
         priority: TranslationPriority,
         context: TranslationContext = .none,
@@ -203,7 +207,7 @@ final class TranslationService {
     /// Chunk 0 runs at P0 (`critical`) for instant first reveal; subsequent chunks run concurrently at P1 (`high`).
     /// Calls `onUpdate(reassembledText, fromCache, isFinal)` whenever a chunk arrives.
     @discardableResult
-    func translateLongText(
+    public func translateLongText(
         text: String,
         context: TranslationContext = .none,
         onUpdate: @escaping @MainActor (_ text: String, _ fromCache: Bool, _ isFinal: Bool) -> Void
@@ -272,7 +276,7 @@ final class TranslationService {
 
     /// Touches the per-work Story Bible sliding expiration clock when a novel is opened,
     /// resetting its TTL (e.g. 14 days) and lazily pruning any expired novel memories.
-    func touchNovelMemory(novelId: Int, seriesId: Int?) {
+    public func touchNovelMemory(novelId: Int, seriesId: Int?) {
         let config = settings.snapshot
         guard config.isFeatureAvailable, config.novelAdvancedTranslationEnabled else { return }
         let scopeKey = NovelMemoryStore.scopeKey(
@@ -287,15 +291,31 @@ final class TranslationService {
     }
 
     /// Result of local-cache-only novel hydration (L1 memory / L2 SQLite, zero network calls).
-    struct CachedNovelTranslationHydration: Sendable {
-        let advancedMode: Bool
-        let targetLanguage: Int
-        var translatedTitle: String?
-        var translatedSeriesTitle: String?
-        var translatedChapters: [Int: String] = [:]
-        var translatedBlocks: [Int: String] = [:]
+    public struct CachedNovelTranslationHydration: Sendable {
+        public let advancedMode: Bool
+        public let targetLanguage: Int
+        public var translatedTitle: String?
+        public var translatedSeriesTitle: String?
+        public var translatedChapters: [Int: String] = [:]
+        public var translatedBlocks: [Int: String] = [:]
 
-        var hasAny: Bool {
+        public init(
+            advancedMode: Bool,
+            targetLanguage: Int,
+            translatedTitle: String? = nil,
+            translatedSeriesTitle: String? = nil,
+            translatedChapters: [Int: String] = [:],
+            translatedBlocks: [Int: String] = [:]
+        ) {
+            self.advancedMode = advancedMode
+            self.targetLanguage = targetLanguage
+            self.translatedTitle = translatedTitle
+            self.translatedSeriesTitle = translatedSeriesTitle
+            self.translatedChapters = translatedChapters
+            self.translatedBlocks = translatedBlocks
+        }
+
+        public var hasAny: Bool {
             translatedTitle != nil
                 || translatedSeriesTitle != nil
                 || !translatedChapters.isEmpty
@@ -306,7 +326,7 @@ final class TranslationService {
     /// Zero-hop synchronous L1 memory lookup for an entire novel episode's title, chapters, and prose blocks.
     /// Safe to call directly on MainActor before initial pagination so already-cached episodes render
     /// 100% translated on frame 0 without Japanese flash or mid-curl repagination.
-    func lookupCachedNovelTranslationsSync(
+    public func lookupCachedNovelTranslationsSync(
         title: String?,
         seriesTitle: String?,
         chapters: [(id: Int, title: String)],
@@ -398,7 +418,7 @@ final class TranslationService {
     /// Fast local-cache-only batch lookup (L1 memory + L2 SQLite, zero network requests) for an entire episode.
     /// Pre-hydrates all cached blocks before initial pagination so opening or switching episodes never flashes
     /// untranslated source text or triggers cascading backward-turn repagination.
-    func lookupCachedNovelTranslations(
+    public func lookupCachedNovelTranslations(
         title: String?,
         seriesTitle: String?,
         chapters: [(id: Int, title: String)],
@@ -571,7 +591,7 @@ final class TranslationService {
 
     /// Batch-resolves locally cached translations (L1 memory + L2 SQLite, zero network) for a list of
     /// titles/texts so local History search can match translated titles alongside original titles.
-    func lookupCachedTranslationsBatch(for texts: [String]) async -> [String: String] {
+    public func lookupCachedTranslationsBatch(for texts: [String]) async -> [String: String] {
         let config = settings.snapshot
         guard config.isEnabled, !texts.isEmpty else { return [:] }
         let targetLang = config.targetLanguage
@@ -634,7 +654,7 @@ final class TranslationService {
     /// Translates novel prose blocks using either fast concurrent streaming (standard) or
     /// the sequential compact Story-Bible pipeline ("小说高级翻译") based on user settings.
     @discardableResult
-    func translateNovelBlocks(
+    public func translateNovelBlocks(
         _ blocks: [(id: Int, text: String)],
         metadata: NovelTranslationMetadata,
         forceRefresh: Bool = false,
@@ -675,23 +695,23 @@ final class TranslationService {
         )
     }
 
-    func cancelAll() {
+    public func cancelAll() {
         Task {
             await scheduler.cancelAll()
         }
     }
 
-    func clearCache() async {
+    public func clearCache() async {
         await cache.clearAll()
         await NovelMemoryStore.shared.clearAll()
         NotificationCenter.default.postOnMain(name: .pixapTranslationCacheDidClear, object: self)
     }
 
-    func cacheEntryCount() async -> Int {
+    public func cacheEntryCount() async -> Int {
         await cache.entryCount()
     }
 
-    func testConnection() async throws -> TranslationConnectionTestResult {
+    public func testConnection() async throws -> TranslationConnectionTestResult {
         let config = settings.snapshot
         let forceProbe = settings.debugPretendUnknownDSVisionOnce
         let result = try await client.testConnection(config: config, forceVisionProbe: forceProbe)
@@ -706,7 +726,7 @@ final class TranslationService {
         return result
     }
 
-    func testVisionSupport() async throws -> VisionSupportStatus {
+    public func testVisionSupport() async throws -> VisionSupportStatus {
         let config = settings.snapshot
         defer {
             settings.consumeDebugPretendUnknownDSVisionOnce()
@@ -716,8 +736,8 @@ final class TranslationService {
         return status
     }
 
-    func translateImage(
-        _ image: UIImage,
+    public func translateImage(
+        _ image: CGImage,
         context: TranslationContext,
         anchors: [ImageTextAnchor] = []
     ) async throws -> (blocks: [ImageTranslationBlock], usage: TranslationUsageMetrics) {
@@ -758,17 +778,13 @@ final class TranslationService {
         }
     }
 
-    func handleCircuitBreakNotice(message: String) {
+    public func handleCircuitBreakNotice(message: String) {
         let hasAppleOffline = settings.appleNativeFallbackEnabled && settings.hasInstalledAppleOfflinePack
         let friendly = hasAppleOffline
             ? "AI API 鉴权异常，已自动切换为 Apple 系统离线翻译"
             : "AI 翻译暂停：API Key 无效或余额不足，请在设置中检查"
         settings.circuitBrokenMessage = message.isEmpty ? friendly : message
-        guard let window = UIApplication.shared.connectedScenes
-            .compactMap({ $0 as? UIWindowScene })
-            .flatMap(\.windows)
-            .first(where: \.isKeyWindow) else { return }
-        NativeHUD.show(friendly, kind: "warning", actions: [], in: window) { _ in }
+        onCircuitBreakNotice?(friendly)
     }
 
     private func handleSettingsChanged() {

@@ -1,18 +1,21 @@
 import Combine
 import Foundation
-import PixAPCore
 import Security
+#if canImport(UIKit)
 import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 
-/// Stores the user's BYOK DeepSeek / OpenAI-compatible API key securely in the iOS Keychain.
+/// Stores the user's BYOK DeepSeek / OpenAI-compatible API key securely in the Keychain.
 /// Never logs or persists the secret into `UserDefaults`.
-enum TranslationKeychain {
+public enum TranslationKeychain {
     private static let service = "com.duke486.pixap.ai_translation"
     private static let legacyService = "com.duke486.pixez.ai_translation"
     private static let account = "deepseek_api_key"
 
     @discardableResult
-    static func save(apiKey: String) -> Bool {
+    public static func save(apiKey: String) -> Bool {
         let trimmed = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
             return deleteAPIKey()
@@ -29,13 +32,13 @@ enum TranslationKeychain {
         return ok
     }
 
-    enum ReadOutcome {
+    public enum ReadOutcome {
         case value(String)
         case notFound
         case failure(OSStatus)
     }
 
-    static func loadAPIKeyOutcome() -> ReadOutcome {
+    public static func loadAPIKeyOutcome() -> ReadOutcome {
         switch readAPIKeyOutcome(fromService: service) {
         case .value(let current) where !current.isEmpty:
             return .value(current)
@@ -56,7 +59,7 @@ enum TranslationKeychain {
         }
     }
 
-    static func loadAPIKey() -> String {
+    public static func loadAPIKey() -> String {
         if case .value(let key) = loadAPIKeyOutcome() { return key }
         return ""
     }
@@ -79,13 +82,13 @@ enum TranslationKeychain {
     }
 
     @discardableResult
-    static func deleteAPIKey() -> Bool {
+    public static func deleteAPIKey() -> Bool {
         let okNew = deleteFromService(service)
         let okLegacy = deleteFromService(legacyService)
         return okNew && okLegacy
     }
 
-    static var hasAPIKey: Bool {
+    public static var hasAPIKey: Bool {
         !loadAPIKey().isEmpty
     }
 }
@@ -95,8 +98,8 @@ enum TranslationKeychain {
 /// L1 cache hits never trigger synchronous `UserDefaults.standard` write storms or observer loops.
 // 用户决策：翻译用量统计采用独立 UserDefaults suite + 内存累加 + 3 秒节流/退后台批量落盘，杜绝 L1 命中触发主线程通知风暴。
 @MainActor
-final class TranslationUsageTracker: ObservableObject {
-    static let shared = TranslationUsageTracker()
+public final class TranslationUsageTracker: ObservableObject {
+    public static let shared = TranslationUsageTracker()
 
     private static let dedicatedSuiteName = "com.duke486.pixap.ai_translation_usage"
     private static let legacySuiteName = "com.duke486.pixez.ai_translation_usage"
@@ -117,13 +120,13 @@ final class TranslationUsageTracker: ObservableObject {
     private nonisolated(unsafe) var persistTask: Task<Void, Never>?
     private nonisolated(unsafe) var lifecycleObservers: [NSObjectProtocol] = []
 
-    @Published private(set) var promptTokens: Int
-    @Published private(set) var promptCacheHitTokens: Int
-    @Published private(set) var completionTokens: Int
-    @Published private(set) var apiRequests: Int
-    @Published private(set) var localCacheHits: Int
+    @Published public private(set) var promptTokens: Int
+    @Published public private(set) var promptCacheHitTokens: Int
+    @Published public private(set) var completionTokens: Int
+    @Published public private(set) var apiRequests: Int
+    @Published public private(set) var localCacheHits: Int
 
-    init(defaults: UserDefaults? = nil) {
+    public init(defaults: UserDefaults? = nil) {
         let resolvedDefaults = defaults
             ?? UserDefaults(suiteName: Self.dedicatedSuiteName)
             ?? .standard
@@ -162,8 +165,16 @@ final class TranslationUsageTracker: ObservableObject {
         self.localCacheHits = resolvedDefaults.integer(forKey: Keys.localCacheHits)
 
         let center = NotificationCenter.default
+        #if canImport(UIKit)
+        let bgNotificationName = UIApplication.didEnterBackgroundNotification
+        let terminateNotificationName = UIApplication.willTerminateNotification
+        #elseif canImport(AppKit)
+        let bgNotificationName = NSApplication.willResignActiveNotification
+        let terminateNotificationName = NSApplication.willTerminateNotification
+        #endif
+        #if canImport(UIKit) || canImport(AppKit)
         let bgObserver = center.addObserver(
-            forName: UIApplication.didEnterBackgroundNotification,
+            forName: bgNotificationName,
             object: nil,
             queue: .main
         ) { [weak self] _ in
@@ -172,7 +183,7 @@ final class TranslationUsageTracker: ObservableObject {
             }
         }
         let terminateObserver = center.addObserver(
-            forName: UIApplication.willTerminateNotification,
+            forName: terminateNotificationName,
             object: nil,
             queue: .main
         ) { [weak self] _ in
@@ -181,6 +192,7 @@ final class TranslationUsageTracker: ObservableObject {
             }
         }
         self.lifecycleObservers = [bgObserver, terminateObserver]
+        #endif
     }
 
     deinit {
@@ -190,16 +202,16 @@ final class TranslationUsageTracker: ObservableObject {
         }
     }
 
-    var totalTokens: Int {
+    public var totalTokens: Int {
         promptTokens + completionTokens
     }
 
-    var prefixCacheHitRatePercent: Int {
+    public var prefixCacheHitRatePercent: Int {
         guard promptTokens > 0 else { return 0 }
         return min(100, Int((Double(promptCacheHitTokens) / Double(promptTokens) * 100.0).rounded()))
     }
 
-    func recordAPIUsage(prompt: Int, cacheHit: Int, completion: Int) {
+    public func recordAPIUsage(prompt: Int, cacheHit: Int, completion: Int) {
         guard !AppSettingsStore.isDemoModeEnabled() else { return }
         promptTokens += max(0, prompt)
         promptCacheHitTokens += max(0, cacheHit)
@@ -208,13 +220,13 @@ final class TranslationUsageTracker: ObservableObject {
         markDirtyAndSchedulePersist()
     }
 
-    func recordLocalCacheHit(count: Int = 1) {
+    public func recordLocalCacheHit(count: Int = 1) {
         guard !AppSettingsStore.isDemoModeEnabled() else { return }
         localCacheHits += max(1, count)
         markDirtyAndSchedulePersist()
     }
 
-    func reset() {
+    public func reset() {
         promptTokens = 0
         promptCacheHitTokens = 0
         completionTokens = 0
@@ -224,7 +236,7 @@ final class TranslationUsageTracker: ObservableObject {
         flushNow()
     }
 
-    func flushNow() {
+    public func flushNow() {
         persistTask?.cancel()
         persistTask = nil
         guard isDirty else { return }
@@ -251,32 +263,32 @@ final class TranslationUsageTracker: ObservableObject {
     }
 }
 
-/// Reactive settings & language policy store observed by SwiftUI (`MoreRootView`) and UIKit controllers.
+/// Reactive settings & language policy store observed by SwiftUI (`MoreRootView`) and native controllers.
 /// Tracks lifecycle of a system offline translation language pack download across page navigation.
 // 用户决策：系统离线语言包下载状态由单例持久跟踪，离开再返回翻译设置页不重置 UI，并支持超时降级提示与后台轮询刷新。
-enum ApplePackDownloadState: Equatable, Sendable {
+public enum ApplePackDownloadState: Equatable, Sendable {
     case idle
     case requestingSheet
     case downloadingInBackground(startedAt: Date)
 
-    var isActive: Bool {
+    public var isActive: Bool {
         switch self {
         case .idle: return false
         case .requestingSheet, .downloadingInBackground: return true
         }
     }
 
-    var isBackgroundDownloading: Bool {
+    public var isBackgroundDownloading: Bool {
         if case .downloadingInBackground = self { return true }
         return false
     }
 }
 
-/// Listens to `.pixapSettingsDidChange` and `.pixapDemoModeRestartRequested` via `PixAPCore` so both
+/// Listens to `.pixapSettingsDidChange` and `.pixapDemoModeRestartRequested` so both
 /// OOBE and Settings language/demo mode changes immediately update availability.
 @MainActor
-final class TranslationSettingsStore: ObservableObject {
-    static let shared = TranslationSettingsStore()
+public final class TranslationSettingsStore: ObservableObject {
+    public static let shared = TranslationSettingsStore()
 
     private enum Keys {
         nonisolated static let enabled = "enabled"
@@ -297,8 +309,8 @@ final class TranslationSettingsStore: ObservableObject {
         demoMode ? "pixap.demo.ai_tr.\(suffix)" : "pixap.ai_tr.\(suffix)"
     }
 
-    nonisolated static let defaultNovelMemoryRetentionDays = 14
-    nonisolated static let maxImagePrefetchPages = 5
+    public nonisolated static let defaultNovelMemoryRetentionDays = 14
+    public nonisolated static let maxImagePrefetchPages = 5
 
     private let defaults: UserDefaults
     private nonisolated(unsafe) var observers: [NSObjectProtocol] = []
@@ -332,7 +344,7 @@ final class TranslationSettingsStore: ObservableObject {
         defaults.object(forKey: Self.storageKey(suffix, demoMode: isDemoMode)) != nil
     }
 
-        @Published var isEnabled: Bool {
+    @Published public var isEnabled: Bool {
         didSet {
             guard !isSuppressingPropertyPersistence, oldValue != isEnabled else { return }
             writeDefault(isEnabled, forKey: Keys.enabled)
@@ -340,7 +352,7 @@ final class TranslationSettingsStore: ObservableObject {
         }
     }
 
-    @Published var translateComments: Bool {
+    @Published public var translateComments: Bool {
         didSet {
             guard !isSuppressingPropertyPersistence, oldValue != translateComments else { return }
             writeDefault(translateComments, forKey: Keys.translateComments)
@@ -349,7 +361,7 @@ final class TranslationSettingsStore: ObservableObject {
     }
 
     // 用户决策：图片翻译为实验性功能，默认关闭；未开启时不展示大图查看器中的图片翻译按钮。
-    @Published var translateImages: Bool {
+    @Published public var translateImages: Bool {
         didSet {
             guard !isSuppressingPropertyPersistence, oldValue != translateImages else { return }
             writeDefault(translateImages, forKey: Keys.translateImages)
@@ -359,7 +371,7 @@ final class TranslationSettingsStore: ObservableObject {
 
     // 用户决策：开启「翻译图片」后在其内部无分割线内联「自动图片翻译」开关与「预先翻译页数」（无 / 1~5）下拉选项，无图标；
     // 「预先翻译页数」依赖「自动图片翻译」开启（关闭时置灰禁用且不生效）。
-    @Published var autoTranslateImagesOnSwipe: Bool {
+    @Published public var autoTranslateImagesOnSwipe: Bool {
         didSet {
             guard !isSuppressingPropertyPersistence, oldValue != autoTranslateImagesOnSwipe else { return }
             writeDefault(autoTranslateImagesOnSwipe, forKey: Keys.autoTranslateImagesOnSwipe)
@@ -369,7 +381,7 @@ final class TranslationSettingsStore: ObservableObject {
 
     /// Number of upcoming pages to pre-translate in the background (`0` = none, `1...5` = 1–5 pages).
     /// Only active when both `translateImages` and `autoTranslateImagesOnSwipe` are enabled.
-    @Published var imagePrefetchPages: Int {
+    @Published public var imagePrefetchPages: Int {
         didSet {
             let clamped = min(max(imagePrefetchPages, 0), Self.maxImagePrefetchPages)
             if imagePrefetchPages != clamped {
@@ -382,7 +394,7 @@ final class TranslationSettingsStore: ObservableObject {
         }
     }
 
-    @Published var novelAdvancedTranslationEnabled: Bool {
+    @Published public var novelAdvancedTranslationEnabled: Bool {
         didSet {
             guard !isSuppressingPropertyPersistence, oldValue != novelAdvancedTranslationEnabled else { return }
             writeDefault(novelAdvancedTranslationEnabled, forKey: Keys.novelAdvanced)
@@ -391,7 +403,7 @@ final class TranslationSettingsStore: ObservableObject {
     }
 
     /// Sliding retention period in days for per-novel Story Bible cache (`0` = never expire).
-    @Published var novelMemoryRetentionDays: Int {
+    @Published public var novelMemoryRetentionDays: Int {
         didSet {
             guard !isSuppressingPropertyPersistence, oldValue != novelMemoryRetentionDays else { return }
             writeDefault(novelMemoryRetentionDays, forKey: Keys.novelMemoryRetentionDays)
@@ -399,7 +411,7 @@ final class TranslationSettingsStore: ObservableObject {
         }
     }
 
-    @Published var baseURL: String {
+    @Published public var baseURL: String {
         didSet {
             guard !isSuppressingPropertyPersistence, oldValue != baseURL else { return }
             writeDefault(baseURL, forKey: Keys.baseURL)
@@ -408,7 +420,7 @@ final class TranslationSettingsStore: ObservableObject {
         }
     }
 
-    @Published var model: String {
+    @Published public var model: String {
         didSet {
             guard !isSuppressingPropertyPersistence, oldValue != model else { return }
             writeDefault(model, forKey: Keys.model)
@@ -417,7 +429,7 @@ final class TranslationSettingsStore: ObservableObject {
         }
     }
 
-    @Published var maxConcurrency: Int {
+    @Published public var maxConcurrency: Int {
         didSet {
             let clamped = min(max(maxConcurrency, 2), TranslationConfigSnapshot.maxAllowedConcurrency)
             if maxConcurrency != clamped {
@@ -431,7 +443,7 @@ final class TranslationSettingsStore: ObservableObject {
     }
 
     // 用户决策：接入 Apple 原生端侧 Translation 框架作为无远程 AI 时的离线默认源，以及远程翻译受限或失败时的端侧离线回退。
-    @Published var appleNativeFallbackEnabled: Bool {
+    @Published public var appleNativeFallbackEnabled: Bool {
         didSet {
             guard !isSuppressingPropertyPersistence, oldValue != appleNativeFallbackEnabled else { return }
             writeDefault(appleNativeFallbackEnabled, forKey: Keys.appleNativeFallback)
@@ -439,23 +451,23 @@ final class TranslationSettingsStore: ObservableObject {
         }
     }
 
-    @Published private(set) var currentLanguage: AppLanguagePolicy
-    @Published private(set) var isDemoMode: Bool
-    @Published private(set) var hasAPIKey: Bool
-    @Published private(set) var hasInstalledAppleOfflinePack: Bool = false
-    @Published private(set) var applePairStatuses: [String: AppleLanguagePackStatus] = [:]
-    @Published private(set) var applePackDownloadStates: [String: ApplePackDownloadState] = [:]
-    @Published private(set) var applePackFeedbackMessage: String?
-    @Published private(set) var applePackFeedbackIsError: Bool = false
-    @Published private(set) var visionSupportStatus: VisionSupportStatus = .unknown
-    @Published private(set) var debugPretendUnknownDSVisionOnce: Bool = false
+    @Published public private(set) var currentLanguage: AppLanguagePolicy
+    @Published public private(set) var isDemoMode: Bool
+    @Published public private(set) var hasAPIKey: Bool
+    @Published public private(set) var hasInstalledAppleOfflinePack: Bool = false
+    @Published public private(set) var applePairStatuses: [String: AppleLanguagePackStatus] = [:]
+    @Published public private(set) var applePackDownloadStates: [String: ApplePackDownloadState] = [:]
+    @Published public private(set) var applePackFeedbackMessage: String?
+    @Published public private(set) var applePackFeedbackIsError: Bool = false
+    @Published public private(set) var visionSupportStatus: VisionSupportStatus = .unknown
+    @Published public private(set) var debugPretendUnknownDSVisionOnce: Bool = false
 
     private static let backgroundDownloadExpirySeconds: TimeInterval = 15 * 60
 
     /// Set when a 401/402 error trips the circuit breaker; cleared when the user updates Key or passes test.
-    @Published var circuitBrokenMessage: String?
+    @Published public var circuitBrokenMessage: String?
 
-    init(defaults: UserDefaults = .standard) {
+    public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         let demo = AppSettingsStore.isDemoModeEnabled(defaults: defaults)
         let savedLiveKey = TranslationKeychain.loadAPIKey()
@@ -559,11 +571,11 @@ final class TranslationSettingsStore: ObservableObject {
         }
     }
 
-    var isFeatureAvailable: Bool {
+    public var isFeatureAvailable: Bool {
         !currentLanguage.isJapanese
     }
 
-    var snapshot: TranslationConfigSnapshot {
+    public var snapshot: TranslationConfigSnapshot {
         TranslationConfigSnapshot(
             isEnabled: isEnabled,
             translateComments: translateComments,
@@ -588,25 +600,25 @@ final class TranslationSettingsStore: ObservableObject {
         )
     }
 
-    func applePackDownloadState(for pairID: String) -> ApplePackDownloadState {
+    public func applePackDownloadState(for pairID: String) -> ApplePackDownloadState {
         applePackDownloadStates[pairID] ?? .idle
     }
 
-    var isRequestingAnyApplePackSheet: Bool {
+    public var isRequestingAnyApplePackSheet: Bool {
         applePackDownloadStates.values.contains { $0 == .requestingSheet }
     }
 
-    var hasBackgroundDownloadingApplePacks: Bool {
+    public var hasBackgroundDownloadingApplePacks: Bool {
         applePackDownloadStates.values.contains(where: \.isBackgroundDownloading)
     }
 
-    func beginApplePackRequest(pairID: String, feedbackMessage: String? = nil) {
+    public func beginApplePackRequest(pairID: String, feedbackMessage: String? = nil) {
         applePackDownloadStates[pairID] = .requestingSheet
         applePackFeedbackMessage = feedbackMessage
         applePackFeedbackIsError = false
     }
 
-    func markApplePackDownloadingInBackground(pairID: String, feedbackMessage: String?) {
+    public func markApplePackDownloadingInBackground(pairID: String, feedbackMessage: String?) {
         if case .downloadingInBackground = applePackDownloadStates[pairID] {
             if let feedbackMessage {
                 applePackFeedbackMessage = feedbackMessage
@@ -621,7 +633,7 @@ final class TranslationSettingsStore: ObservableObject {
         }
     }
 
-    func finishApplePackRequest(
+    public func finishApplePackRequest(
         pairID: String,
         installed: Bool,
         feedbackMessage: String?,
@@ -636,11 +648,11 @@ final class TranslationSettingsStore: ObservableObject {
         }
     }
 
-    func clearApplePackDownloadState(pairID: String) {
+    public func clearApplePackDownloadState(pairID: String) {
         applePackDownloadStates.removeValue(forKey: pairID)
     }
 
-    func refreshAppleOfflineAvailability() async {
+    public func refreshAppleOfflineAvailability() async {
         let targetLang = currentLanguage
         let statuses = await AppleNativeTranslationEngine.shared.checkStatuses(for: targetLang)
         let anyInstalled = statuses.values.contains(.installed)
@@ -677,7 +689,7 @@ final class TranslationSettingsStore: ObservableObject {
     }
 
     @discardableResult
-    func updateAPIKey(_ newKey: String) -> Bool {
+    public func updateAPIKey(_ newKey: String) -> Bool {
         let trimmed = newKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed != cachedAPIKey || circuitBrokenMessage != nil else {
             return true
@@ -718,11 +730,11 @@ final class TranslationSettingsStore: ObservableObject {
     }
 
     // 用户决策：DS 官方 deepseek-flash 默认支持图片输入无需探测；其它模型/地址须通过图片支持检测后才允许开启「翻译图片」。
-    var isOfficialDeepSeekFlash: Bool {
+    public var isOfficialDeepSeekFlash: Bool {
         snapshot.isOfficialDeepSeekFlash
     }
 
-    var effectiveVisionSupportStatus: VisionSupportStatus {
+    public var effectiveVisionSupportStatus: VisionSupportStatus {
         if isOfficialDeepSeekFlash && debugPretendUnknownDSVisionOnce {
             return .unknown
         }
@@ -742,18 +754,18 @@ final class TranslationSettingsStore: ObservableObject {
     /// has not yet passed vision verification. In this dimmed state image translation acts as OFF
     /// at runtime and automatically lights back up once the provider test succeeds.
     // 用户决策：切换 AI 服务商期间「翻译图片」保持原开关态但呈灰态（等同关闭），待新服务商测试通过后自动恢复亮色生效，严禁静默关闭锁定。
-    var isImageTranslationPendingVerification: Bool {
+    public var isImageTranslationPendingVerification: Bool {
         translateImages && effectiveVisionSupportStatus != .supported
     }
 
     /// One-shot debug helper: makes the next image-translation toggle / test treat official DS Flash
     /// as unverified so the real vision probe flow can be tested end-to-end.
-    func armDebugPretendUnknownDSVisionOnce() {
+    public func armDebugPretendUnknownDSVisionOnce() {
         debugPretendUnknownDSVisionOnce = true
         recordVisionSupportStatus(.unknown)
     }
 
-    func consumeDebugPretendUnknownDSVisionOnce() {
+    public func consumeDebugPretendUnknownDSVisionOnce() {
         if debugPretendUnknownDSVisionOnce {
             debugPretendUnknownDSVisionOnce = false
         }
@@ -766,7 +778,7 @@ final class TranslationSettingsStore: ObservableObject {
         }
     }
 
-    func recordVisionSupportStatus(_ status: VisionSupportStatus, baseURL targetBaseURL: String? = nil, model targetModel: String? = nil) {
+    public func recordVisionSupportStatus(_ status: VisionSupportStatus, baseURL targetBaseURL: String? = nil, model targetModel: String? = nil) {
         let b = targetBaseURL ?? baseURL
         let m = targetModel ?? model
         let storageKeyName = Self.storageKey(Keys.visionSupportCache, demoMode: isDemoMode)
@@ -781,7 +793,7 @@ final class TranslationSettingsStore: ObservableObject {
         refreshCachedVisionSupportStatus()
     }
 
-    func resetAdvancedDefaults() {
+    public func resetAdvancedDefaults() {
         baseURL = TranslationConfigSnapshot.defaultBaseURL
         model = TranslationConfigSnapshot.defaultModel
         maxConcurrency = TranslationConfigSnapshot.defaultMaxConcurrency
@@ -844,7 +856,7 @@ final class TranslationSettingsStore: ObservableObject {
         )
     }
 
-    func syncExternalDefaultsIfNeeded() {
+    public func syncExternalDefaultsIfNeeded() {
         let latestLang = AppLanguagePolicy.current(defaults: defaults)
         let latestDemo = AppSettingsStore.isDemoModeEnabled(defaults: defaults)
         var changed = false
@@ -891,7 +903,7 @@ final class TranslationSettingsStore: ObservableObject {
     /// Exports non-secret AI translation preferences into a full settings backup.
     /// Security invariant: NEVER exports or restores `baseURL` (API endpoint host) so importing a third-party
     /// backup file can never redirect the user's local Keychain API key to an untrusted endpoint.
-    nonisolated static func attachToFullBackupJSON(
+    public nonisolated static func attachToFullBackupJSON(
         _ payload: Data,
         defaults: UserDefaults = .standard,
         demoMode: Bool
@@ -924,7 +936,7 @@ final class TranslationSettingsStore: ObservableObject {
     }
 
     @discardableResult
-    nonisolated static func restoreFromBackupJSONIfPresent(
+    public nonisolated static func restoreFromBackupJSONIfPresent(
         _ payload: Data,
         defaults: UserDefaults = .standard,
         demoMode: Bool

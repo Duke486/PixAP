@@ -71,18 +71,8 @@
 		A60100022700000100000001 /* SpotlightArticleViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A60100012700000100000001 /* SpotlightArticleViewController.swift */; };
 		A60100022700000200000001 /* HistoryViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A60100012700000200000001 /* HistoryViewController.swift */; };
 		A6010002270000A100000001 /* HistoryNovelListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6010001270000A100000001 /* HistoryNovelListView.swift */; };
-		A70100022700000100000001 /* TranslationModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000100000001 /* TranslationModels.swift */; };
-		A70100022700000200000001 /* TranslationKeychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000200000001 /* TranslationKeychain.swift */; };
-		A70100022700001200000001 /* TranslationSensitiveRoutingBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700001200000001 /* TranslationSensitiveRoutingBridge.swift */; };
-		A70100022700000300000001 /* LocalTextFilter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000300000001 /* LocalTextFilter.swift */; };
-		A70100022700000400000001 /* TranslationCacheStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000400000001 /* TranslationCacheStore.swift */; };
-		A70100022700000500000001 /* TranslationChunker.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000500000001 /* TranslationChunker.swift */; };
-		A70100022700000600000001 /* OpenAICompatibleClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000600000001 /* OpenAICompatibleClient.swift */; };
-		A70100022700000700000001 /* TranslationScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000700000001 /* TranslationScheduler.swift */; };
-		A70100022700000800000001 /* TranslationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000800000001 /* TranslationService.swift */; };
 		A70100022700000900000001 /* TranslationRevealAnimator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000900000001 /* TranslationRevealAnimator.swift */; };
 		A70100022700001000000001 /* AITranslationSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700001000000001 /* AITranslationSettingsView.swift */; };
-		A70100022700001100000001 /* NovelTranslationEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700001100000001 /* NovelTranslationEngine.swift */; };
 		A80100022700000100000001 /* NativeAuthFlowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A80100012700000100000001 /* NativeAuthFlowController.swift */; };
 		A90100022700000500000001 /* ApplePlatformSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A90100012700000500000001 /* ApplePlatformSupport.swift */; };
 		B10400002700001900000001 /* PixAPCore in Frameworks */ = {isa = PBXBuildFile; productRef = B10400002700001800000001 /* PixAPCore */; };
@@ -130,18 +120,8 @@
 		B10400012700001C00000001 /* SpotlightArticleViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A60100012700000100000001 /* SpotlightArticleViewController.swift */; };
 		B10400012700001D00000001 /* HistoryViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A60100012700000200000001 /* HistoryViewController.swift */; };
 		B1040001270000A100000001 /* HistoryNovelListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6010001270000A100000001 /* HistoryNovelListView.swift */; };
-		B10400012700001E00000001 /* TranslationModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000100000001 /* TranslationModels.swift */; };
-		B10400012700001F00000001 /* TranslationKeychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000200000001 /* TranslationKeychain.swift */; };
-		B1040001270000C100000001 /* TranslationSensitiveRoutingBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700001200000001 /* TranslationSensitiveRoutingBridge.swift */; };
-		B10400012700002000000001 /* LocalTextFilter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000300000001 /* LocalTextFilter.swift */; };
-		B10400012700002100000001 /* TranslationCacheStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000400000001 /* TranslationCacheStore.swift */; };
-		B10400012700002200000001 /* TranslationChunker.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000500000001 /* TranslationChunker.swift */; };
-		B10400012700002300000001 /* OpenAICompatibleClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000600000001 /* OpenAICompatibleClient.swift */; };
-		B10400012700002400000001 /* TranslationScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000700000001 /* TranslationScheduler.swift */; };
-		B10400012700002500000001 /* TranslationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000800000001 /* TranslationService.swift */; };
 		B10400012700002600000001 /* TranslationRevealAnimator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000900000001 /* TranslationRevealAnimator.swift */; };
 		B10400012700002700000001 /* AITranslationSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700001000000001 /* AITranslationSettingsView.swift */; };
-		B10400012700003800000001 /* NovelTranslationEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700001100000001 /* NovelTranslationEngine.swift */; };
 		B10400012700002800000001 /* NativeAuthFlowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A80100012700000100000001 /* NativeAuthFlowController.swift */; };
 		B10400012700002B00000001 /* SearchViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13358C1D42F7287285A321BC /* SearchViewController.swift */; };
 		B10400012700002C00000001 /* AppRootCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C92A12C9EB884A7D3C66BDD /* AppRootCoordinator.swift */; };
@@ -382,18 +362,8 @@
 		A60100012700000100000001 /* SpotlightArticleViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SpotlightArticleViewController.swift; path = Features/Spotlight/SpotlightArticleViewController.swift; sourceTree = "<group>"; };
 		A60100012700000200000001 /* HistoryViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HistoryViewController.swift; path = Features/History/HistoryViewController.swift; sourceTree = "<group>"; };
 		A6010001270000A100000001 /* HistoryNovelListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HistoryNovelListView.swift; path = Features/History/HistoryNovelListView.swift; sourceTree = "<group>"; };
-		A70100012700000100000001 /* TranslationModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TranslationModels.swift; path = Features/Translation/TranslationModels.swift; sourceTree = "<group>"; };
-		A70100012700000200000001 /* TranslationKeychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TranslationKeychain.swift; path = Features/Translation/TranslationKeychain.swift; sourceTree = "<group>"; };
-		A70100012700001200000001 /* TranslationSensitiveRoutingBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TranslationSensitiveRoutingBridge.swift; path = Features/Translation/TranslationSensitiveRoutingBridge.swift; sourceTree = "<group>"; };
-		A70100012700000300000001 /* LocalTextFilter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LocalTextFilter.swift; path = Features/Translation/LocalTextFilter.swift; sourceTree = "<group>"; };
-		A70100012700000400000001 /* TranslationCacheStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TranslationCacheStore.swift; path = Features/Translation/TranslationCacheStore.swift; sourceTree = "<group>"; };
-		A70100012700000500000001 /* TranslationChunker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TranslationChunker.swift; path = Features/Translation/TranslationChunker.swift; sourceTree = "<group>"; };
-		A70100012700000600000001 /* OpenAICompatibleClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OpenAICompatibleClient.swift; path = Features/Translation/OpenAICompatibleClient.swift; sourceTree = "<group>"; };
-		A70100012700000700000001 /* TranslationScheduler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TranslationScheduler.swift; path = Features/Translation/TranslationScheduler.swift; sourceTree = "<group>"; };
-		A70100012700000800000001 /* TranslationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TranslationService.swift; path = Features/Translation/TranslationService.swift; sourceTree = "<group>"; };
 		A70100012700000900000001 /* TranslationRevealAnimator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TranslationRevealAnimator.swift; path = Features/Translation/TranslationRevealAnimator.swift; sourceTree = "<group>"; };
 		A70100012700001000000001 /* AITranslationSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AITranslationSettingsView.swift; path = Features/Translation/AITranslationSettingsView.swift; sourceTree = "<group>"; };
-		A70100012700001100000001 /* NovelTranslationEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NovelTranslationEngine.swift; path = Features/Translation/NovelTranslationEngine.swift; sourceTree = "<group>"; };
 		A80100012700000100000001 /* NativeAuthFlowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NativeAuthFlowController.swift; path = Features/Auth/NativeAuthFlowController.swift; sourceTree = "<group>"; };
 		A90100012700000500000001 /* ApplePlatformSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ApplePlatformSupport.swift; path = Core/ApplePlatformSupport.swift; sourceTree = "<group>"; };
 		B10400002700000200000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -587,18 +557,8 @@
 				A60100012700000100000001 /* SpotlightArticleViewController.swift */,
 				A60100012700000200000001 /* HistoryViewController.swift */,
 				A6010001270000A100000001 /* HistoryNovelListView.swift */,
-				A70100012700000100000001 /* TranslationModels.swift */,
-				A70100012700000200000001 /* TranslationKeychain.swift */,
-				A70100012700001200000001 /* TranslationSensitiveRoutingBridge.swift */,
-				A70100012700000300000001 /* LocalTextFilter.swift */,
-				A70100012700000400000001 /* TranslationCacheStore.swift */,
-				A70100012700000500000001 /* TranslationChunker.swift */,
-				A70100012700000600000001 /* OpenAICompatibleClient.swift */,
-				A70100012700000700000001 /* TranslationScheduler.swift */,
-				A70100012700000800000001 /* TranslationService.swift */,
 				A70100012700000900000001 /* TranslationRevealAnimator.swift */,
 				A70100012700001000000001 /* AITranslationSettingsView.swift */,
-				A70100012700001100000001 /* NovelTranslationEngine.swift */,
 				A80100012700000100000001 /* NativeAuthFlowController.swift */,
 				13358C1D42F7287285A321BC /* SearchViewController.swift */,
 				5C92A12C9EB884A7D3C66BDD /* AppRootCoordinator.swift */,
@@ -897,16 +857,6 @@
 				A60100022700000100000001 /* SpotlightArticleViewController.swift in Sources */,
 				A60100022700000200000001 /* HistoryViewController.swift in Sources */,
 				A6010002270000A100000001 /* HistoryNovelListView.swift in Sources */,
-				A70100022700000100000001 /* TranslationModels.swift in Sources */,
-				A70100022700000200000001 /* TranslationKeychain.swift in Sources */,
-				A70100022700001200000001 /* TranslationSensitiveRoutingBridge.swift in Sources */,
-				A70100022700000300000001 /* LocalTextFilter.swift in Sources */,
-				A70100022700000400000001 /* TranslationCacheStore.swift in Sources */,
-				A70100022700000500000001 /* TranslationChunker.swift in Sources */,
-				A70100022700000600000001 /* OpenAICompatibleClient.swift in Sources */,
-				A70100022700000700000001 /* TranslationScheduler.swift in Sources */,
-				A70100022700000800000001 /* TranslationService.swift in Sources */,
-				A70100022700001100000001 /* NovelTranslationEngine.swift in Sources */,
 				A70100022700000900000001 /* TranslationRevealAnimator.swift in Sources */,
 				A70100022700001000000001 /* AITranslationSettingsView.swift in Sources */,
 				A80100022700000100000001 /* NativeAuthFlowController.swift in Sources */,
@@ -1045,16 +995,6 @@
 				B10400012700001C00000001 /* SpotlightArticleViewController.swift in Sources */,
 				B10400012700001D00000001 /* HistoryViewController.swift in Sources */,
 				B1040001270000A100000001 /* HistoryNovelListView.swift in Sources */,
-				B10400012700001E00000001 /* TranslationModels.swift in Sources */,
-				B10400012700001F00000001 /* TranslationKeychain.swift in Sources */,
-				B1040001270000C100000001 /* TranslationSensitiveRoutingBridge.swift in Sources */,
-				B10400012700002000000001 /* LocalTextFilter.swift in Sources */,
-				B10400012700002100000001 /* TranslationCacheStore.swift in Sources */,
-				B10400012700002200000001 /* TranslationChunker.swift in Sources */,
-				B10400012700002300000001 /* OpenAICompatibleClient.swift in Sources */,
-				B10400012700002400000001 /* TranslationScheduler.swift in Sources */,
-				B10400012700002500000001 /* TranslationService.swift in Sources */,
-				B10400012700003800000001 /* NovelTranslationEngine.swift in Sources */,
 				B10400012700002600000001 /* TranslationRevealAnimator.swift in Sources */,
 				B10400012700002700000001 /* AITranslationSettingsView.swift in Sources */,
 				B10400012700002800000001 /* NativeAuthFlowController.swift in Sources */,

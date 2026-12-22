@@ -1,9 +1,8 @@
 import Foundation
-import PixAPCore
 
 // MARK: - Translation Sensitive Policy Bridge (keeps monolithic Translation files under line ceilings)
 
-extension TranslationSettingsStore {
+public extension TranslationSettingsStore {
     private func notifySensitiveRoutingDidChange() {
         objectWillChange.send()
         Task {
@@ -69,13 +68,13 @@ extension TranslationSettingsStore {
     }
 }
 
-extension OpenAICompatibleClient {
-    enum ResolvedBatchRoute {
+public extension OpenAICompatibleClient {
+    enum ResolvedBatchRoute: Sendable {
         case proceed(TranslationConfigSnapshot)
         case earlyReturn(TranslationBatchResponse)
     }
 
-    enum ResolvedStreamRoute {
+    enum ResolvedStreamRoute: Sendable {
         case proceed(TranslationConfigSnapshot)
         case earlyReturn(content: String, usage: TranslationUsageMetrics, usedAppleOffline: Bool)
     }

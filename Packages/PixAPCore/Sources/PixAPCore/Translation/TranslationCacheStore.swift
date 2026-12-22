@@ -1,10 +1,9 @@
 import CryptoKit
 import Foundation
-import PixAPCore
 import SQLite3
 
 /// Lookup outcome from the two-tier translation cache (L1 Memory LRU + L2 SQLite).
-enum TranslationCacheHit: Equatable, Sendable {
+public enum TranslationCacheHit: Equatable, Sendable {
     case positive(String)
     case negative(reason: String)
     case miss
@@ -16,14 +15,14 @@ enum TranslationCacheHit: Equatable, Sendable {
 ///   30-day inactivity TTL, incremental `auto_vacuum`), storing positive translations (shared across
 ///   models) and persistent negative entries ONLY for explicit R-18 policy refusals (5 days). Non-R-18
 ///   refusals use a short in-memory cooldown only and are never persisted to SQLite.
-actor TranslationCacheStore {
-    static let shared = TranslationCacheStore()
+public actor TranslationCacheStore {
+    public static let shared = TranslationCacheStore()
 
-    static let r18NegativeTTL: TimeInterval = 5 * 24 * 60 * 60       // 5 days (SQLite + memory)
-    static let transientNegativeTTL: TimeInterval = 10               // 10 seconds (memory only)
-    static let positiveInactivityTTL: TimeInterval = 30 * 24 * 60 * 60 // 30 days
-    static let maxMemoryEntries = 4_000
-    static let maxDiskEntries = 50_000
+    public static let r18NegativeTTL: TimeInterval = 5 * 24 * 60 * 60       // 5 days (SQLite + memory)
+    public static let transientNegativeTTL: TimeInterval = 10               // 10 seconds (memory only)
+    public static let positiveInactivityTTL: TimeInterval = 30 * 24 * 60 * 60 // 30 days
+    public static let maxMemoryEntries = 4_000
+    public static let maxDiskEntries = 50_000
 
     private static func isPersistentR18RefusalReason(_ reason: String) -> Bool {
         reason == "r18_refused" || reason == "r18_content_filter"
@@ -166,7 +165,7 @@ actor TranslationCacheStore {
     private var pendingAccessTouches: [String: Int64] = [:]
     private var writesSincePrune = 0
 
-    init(databasePath: String? = nil) {
+    public init(databasePath: String? = nil) {
         if let databasePath {
             self.dbPath = databasePath
             self.isDefaultSharedDatabase = false
@@ -188,7 +187,7 @@ actor TranslationCacheStore {
 
     /// Clears the DemoMode L1 cache when switching between Live and DemoMode; Live and DemoMode use
     /// physically separate `L1MemoryTier` instances so in-flight completions never cross-contaminate.
-    nonisolated func handleModeDidChange() {
+    public nonisolated func handleModeDidChange() {
         demoL1.clear()
     }
 
@@ -203,7 +202,7 @@ actor TranslationCacheStore {
     /// Computes a deterministic cache key scoped by target language, prompt version, optional context,
     /// and engine `sourceTier` (`ai` / `apple_offline` / `demo_memory`) so offline or demo outputs
     /// never pollute custom AI's 30-day cache.
-    nonisolated static func cacheKey(
+    public nonisolated static func cacheKey(
         text: String,
         targetLanguage: AppLanguagePolicy,
         contextFingerprint: String = "",
@@ -227,11 +226,11 @@ actor TranslationCacheStore {
     }
 
     /// Zero-hop synchronous L1 cache lookup safe to call directly on MainActor before scheduling async work.
-    nonisolated func lookupMemorySync(key: String, now: TimeInterval = Date().timeIntervalSince1970) -> TranslationCacheHit {
+    public nonisolated func lookupMemorySync(key: String, now: TimeInterval = Date().timeIntervalSince1970) -> TranslationCacheHit {
         activeL1.get(key: key, now: now) ?? .miss
     }
 
-    func lookup(
+    public func lookup(
         key: String,
         includeDisk: Bool = true,
         now: TimeInterval = Date().timeIntervalSince1970
@@ -292,7 +291,7 @@ actor TranslationCacheStore {
 
     /// Batched positive-cache lookup resolving L1 + L2 SQLite in O(keys / 400) SQL queries
     /// instead of 1 actor hop + 2 SQL queries per novel prose chunk.
-    func lookupPositiveBatch(
+    public func lookupPositiveBatch(
         keys: [String],
         includeDisk: Bool = true,
         now: TimeInterval = Date().timeIntervalSince1970
@@ -350,7 +349,7 @@ actor TranslationCacheStore {
         return resolved
     }
 
-    func storePositive(
+    public func storePositive(
         key: String,
         translatedText: String,
         persistToDisk: Bool = true,
@@ -406,7 +405,7 @@ actor TranslationCacheStore {
         }
     }
 
-    func storeNegative(
+    public func storeNegative(
         key: String,
         reason: String,
         ttl: TimeInterval,
@@ -444,7 +443,7 @@ actor TranslationCacheStore {
         }
     }
 
-    func entryCount() -> Int {
+    public func entryCount() -> Int {
         guard !shouldBypassLiveDiskForDemoMode else { return demoL1.count }
         openDatabaseIfNeeded()
         guard let db else { return liveL1.count }
@@ -460,7 +459,7 @@ actor TranslationCacheStore {
         return count
     }
 
-    func clearAll() {
+    public func clearAll() {
         if shouldBypassLiveDiskForDemoMode {
             demoL1.clear()
             return
@@ -475,7 +474,7 @@ actor TranslationCacheStore {
 
     /// Invalidates all negative refusal cache entries (both L1 and SQLite) when sensitive-content
     /// routing policy or AI provider configuration changes, without discarding positive translations.
-    func clearNegativeEntries() {
+    public func clearNegativeEntries() {
         if shouldBypassLiveDiskForDemoMode {
             demoL1.clearNegative()
             return
@@ -488,7 +487,7 @@ actor TranslationCacheStore {
     }
 
     /// Persists buffered LRU access timestamps (called when the app enters the background).
-    func flushPendingAccessTouchesNow() {
+    public func flushPendingAccessTouchesNow() {
         guard !pendingAccessTouches.isEmpty else { return }
         openDatabaseIfNeeded()
         flushPendingAccessTouches()
