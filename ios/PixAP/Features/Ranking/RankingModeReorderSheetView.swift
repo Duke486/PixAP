@@ -103,6 +103,7 @@ enum RankingMediaType: Int, CaseIterable, Identifiable {
 /// to Illust, Manga, or Novel rankings so all modes stay visible at a glance without scrolling.
 // 用户决策：榜单重选采用紧凑胶囊标签流式网格（非长列表），点击开关、拖动标签即可排序，支持 0 项与恢复默认。
 struct RankingModeReorderSheetView: View {
+    @Environment(\.colorScheme) private var colorScheme
     let mediaType: RankingMediaType
     let onApply: ([String]) -> Void
     let onDismiss: () -> Void
@@ -141,16 +142,17 @@ struct RankingModeReorderSheetView: View {
                         .font(.title3.weight(.bold))
                         .foregroundStyle(.primary)
                     Text(PixAPL10n.text("ranking_drag_hint", language: lang, fallback: "点击开关显示，拖动标签调整顺序"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.primary.opacity(0.68))
                 }
                 Spacer(minLength: 8)
                 Button(action: onDismiss) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.primary.opacity(0.8))
                         .frame(width: 30, height: 30)
-                        .background(Color(uiColor: .secondarySystemFill), in: Circle())
+                        .background(Color.pixapCardBackground, in: Circle())
+                        .overlay(Circle().strokeBorder(Color(uiColor: .separator).opacity(0.4), lineWidth: 0.5))
                 }
                 .buttonStyle(.plain)
             }
@@ -189,16 +191,22 @@ struct RankingModeReorderSheetView: View {
             }
 
             HStack {
-                Button(PixAPL10n.text("reset", language: lang, fallback: "恢复默认")) {
+                Button {
                     if PixAPHaptics.isEnabled { PixAPHaptics.selection() }
                     let settings = PixAPRuntime.shared.settings
                     let allKeys = mediaType.allAvailableModeKeys(settings: settings, isDemoMode: isDemo)
                     withAnimation(.spring(duration: 0.24, bounce: 0.1)) {
                         orderedEntries = allKeys.map { Entry(key: $0, enabled: true) }
                     }
+                } label: {
+                    Text(PixAPL10n.text("reset", language: lang, fallback: "恢复默认"))
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary.opacity(0.82))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                        .background(Color.pixapCardBackground, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color(uiColor: .separator).opacity(0.45), lineWidth: 0.5))
                 }
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.secondary)
                 .buttonStyle(.plain)
 
                 Spacer()
@@ -222,7 +230,12 @@ struct RankingModeReorderSheetView: View {
         .padding(.horizontal, 20)
         .padding(.top, 22)
         .padding(.bottom, 18)
-        .presentationBackground(.ultraThinMaterial)
+        .background(
+            Color(uiColor: .systemBackground)
+                .opacity(colorScheme == .dark ? 0.56 : 0.68)
+                .ignoresSafeArea()
+        )
+        .presentationBackground(.thickMaterial)
     }
 }
 
@@ -243,18 +256,18 @@ private struct RankingTagChipView: View {
                     .font(.system(size: 14, weight: enabled ? .semibold : .medium))
                     .lineLimit(1)
             }
-            .foregroundStyle(enabled ? Color.accentColor : Color.secondary)
+            .foregroundStyle(enabled ? Color.white : Color.primary.opacity(0.86))
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
             .background(
                 Capsule()
-                    .fill(enabled ? Color.accentColor.opacity(0.13) : Color(uiColor: .secondarySystemFill))
+                    .fill(enabled ? Color.accentColor : Color.pixapCardBackground)
             )
             .overlay(
                 Capsule()
                     .strokeBorder(
-                        enabled ? Color.accentColor.opacity(0.48) : Color(uiColor: .separator).opacity(0.28),
-                        lineWidth: 1
+                        enabled ? Color.clear : Color(uiColor: .separator).opacity(0.5),
+                        lineWidth: 0.75
                     )
             )
         }

@@ -37,6 +37,12 @@ final class UnifiedFeedViewController: UIViewController {
         }
     }
 
+    enum WatchlistFilter: Int, CaseIterable {
+        case all = 0
+        case manga = 1
+        case novel = 2
+    }
+
     enum IllustSection: Int, CaseIterable {
         case avatarStrip
         case artworks
@@ -105,6 +111,7 @@ final class UnifiedFeedViewController: UIViewController {
     var selectedTab: PrimaryTab = .illustManga
     var illustFilter: RestrictFilter = .all
     var novelFilter: RestrictFilter = .all
+    var watchlistFilter: WatchlistFilter = .all
     var selectedIllustArtist: CachedFeedArtist?
     var selectedNovelArtist: CachedFeedArtist?
     var illustArtists: [CachedFeedArtist] = []
@@ -121,6 +128,13 @@ final class UnifiedFeedViewController: UIViewController {
     var artworkNextURL: String?
     var novelNextURL: String?
     var watchlistRows: [WatchlistRow] = []
+    var displayedWatchlistRows: [WatchlistRow] {
+        switch watchlistFilter {
+        case .all: return watchlistRows
+        case .manga: return watchlistRows.filter { if case .manga = $0 { return true }; return false }
+        case .novel: return watchlistRows.filter { if case .novel = $0 { return true }; return false }
+        }
+    }
     var watchlistMangaSeries: [PixivWatchlistMangaSeries] = []
     var watchlistNovelSeries: [PixivNovelWatchlistItem] = []
     var watchlistMangaNextURL: String?
@@ -521,14 +535,7 @@ final class UnifiedFeedViewController: UIViewController {
             selectedIndex: selectedTab.rawValue,
             language: lang
         )
-        let filterTitles = [
-            PixAPL10n.text("all", language: lang, fallback: "全部"),
-            PixAPL10n.text("public", language: lang, fallback: "公开"),
-            PixAPL10n.text("filter_private", language: lang, fallback: "私密"),
-            PixAPL10n.text("filter_friends", language: lang, fallback: "好友"),
-        ]
-        let activeFilter = selectedTab == .novel ? novelFilter : illustFilter
-        filterControl.configure(titles: filterTitles, selectedIndex: activeFilter.rawValue)
+        syncFilterControlForActiveTab()
 
         guestTitleLabel.text = PixAPL10n.text("quick_view_guest_title", language: lang, fallback: "登录以查看动态")
         guestSubtitleLabel.text = PixAPL10n.text("quick_view_guest_subtitle", language: lang, fallback: "登录后可浏览关注画师新作与追更更新")
@@ -553,18 +560,43 @@ final class UnifiedFeedViewController: UIViewController {
         }
     }
 
+    private func syncFilterControlForActiveTab() {
+        let lang = PixAPRuntime.shared.settings.language
+        if selectedTab == .watchlist {
+            // 用户决策：动态-追更分栏配备可自动显隐的「全部 / 漫画 / 小说」筛选器（iPhone 居中 / iPad 靠左）。
+            filterControl.configure(
+                titles: [
+                    PixAPL10n.text("all", language: lang, fallback: "全部"),
+                    PixAPL10n.text("home_tab_manga", language: lang, fallback: "漫画"),
+                    PixAPL10n.text("home_tab_novel", language: lang, fallback: "小说"),
+                ],
+                selectedIndex: watchlistFilter.rawValue
+            )
+        } else {
+            let activeFilter = selectedTab == .novel ? novelFilter : illustFilter
+            filterControl.configure(
+                titles: [
+                    PixAPL10n.text("all", language: lang, fallback: "全部"),
+                    PixAPL10n.text("public", language: lang, fallback: "公开"),
+                    PixAPL10n.text("filter_private", language: lang, fallback: "私密"),
+                    PixAPL10n.text("filter_friends", language: lang, fallback: "好友"),
+                ],
+                selectedIndex: activeFilter.rawValue
+            )
+        }
+    }
+
     private func updateVisibleCanvas() {
         let showFeed = isLoggedIn
         guestContainer.isHidden = showFeed
         illustCollectionView.isHidden = !showFeed || selectedTab != .illustManga
         novelHostController?.view.isHidden = !showFeed || selectedTab != .novel
         watchlistCollectionView.isHidden = !showFeed || selectedTab != .watchlist
-        filterBarContainer.isHidden = !showFeed || selectedTab == .watchlist
+        filterBarContainer.isHidden = !showFeed
         if showFeed {
             topTabBar.attach(to: activeScrollView())
         }
-        let activeFilter = selectedTab == .novel ? novelFilter : illustFilter
-        filterControl.setSelectedIndex(activeFilter.rawValue, animated: false)
+        syncFilterControlForActiveTab()
     }
 
     private func applyInsets() {
@@ -590,9 +622,10 @@ final class UnifiedFeedViewController: UIViewController {
         }
         if abs(novelModel.topInset - topBarBottom) > 0.5 { novelModel.topInset = topBarBottom }
         if abs(novelModel.bottomInset - (safe.bottom + 12)) > 0.5 { novelModel.bottomInset = safe.bottom + 12 }
-        if watchlistCollectionView.contentInset != illustInsets {
-            watchlistCollectionView.contentInset = illustInsets
-            watchlistCollectionView.verticalScrollIndicatorInsets = illustInsets
+        let watchlistInsets = UIEdgeInsets(top: topBarBottom + 56, left: 0, bottom: safe.bottom + 12, right: 0)
+        if watchlistCollectionView.contentInset != watchlistInsets {
+            watchlistCollectionView.contentInset = watchlistInsets
+            watchlistCollectionView.verticalScrollIndicatorInsets = watchlistInsets
         }
 
         let side: CGFloat = isPadLayout ? 16 : 12
@@ -608,8 +641,15 @@ final class UnifiedFeedViewController: UIViewController {
     }
 
     private func updateFilterBarPosition(scrollView: UIScrollView?, animated: Bool) {
-        guard selectedTab != .watchlist else { return }
         let topBarBottom = view.safeAreaInsets.top + ProgressiveBlurTopTabBar.barContentHeight
+        if selectedTab == .watchlist {
+            filterBarTopConstraint?.constant = topBarBottom + 6
+            let offsetPastTop = scrollView.map { $0.contentOffset.y + $0.adjustedContentInset.top } ?? 0
+            if offsetPastTop <= 18 {
+                setFilterBarHidden(false, animated: animated)
+            }
+            return
+        }
         let offsetPastTop: CGFloat
         if selectedTab == .novel {
             offsetPastTop = lastNovelScrollOffsetPastTop
@@ -627,14 +667,24 @@ final class UnifiedFeedViewController: UIViewController {
     }
 
     private func handleUnifiedScrollOffset(offsetPastTop: CGFloat) {
-        guard selectedTab != .watchlist else { return }
         let topBarBottom = view.safeAreaInsets.top + ProgressiveBlurTopTabBar.barContentHeight
+        let delta = offsetPastTop - lastScrollOffsetY
+        lastScrollOffsetY = offsetPastTop
+
+        if selectedTab == .watchlist {
+            filterBarTopConstraint?.constant = topBarBottom + 6
+            if offsetPastTop <= 18 {
+                setFilterBarHidden(false, animated: true)
+            } else if delta > 6 {
+                setFilterBarHidden(true, animated: true)
+            } else if delta < -4 {
+                setFilterBarHidden(false, animated: true)
+            }
+            return
+        }
         let restingGap: CGFloat = 10
         let naturalTop = topBarBottom + FeedArtistAvatarStripView.preferredHeight + restingGap - offsetPastTop
         filterBarTopConstraint?.constant = max(topBarBottom + 4, naturalTop)
-
-        let delta = offsetPastTop - lastScrollOffsetY
-        lastScrollOffsetY = offsetPastTop
 
         if offsetPastTop <= FeedArtistAvatarStripView.preferredHeight + restingGap + 4 {
             setFilterBarHidden(false, animated: true)
@@ -662,7 +712,7 @@ final class UnifiedFeedViewController: UIViewController {
     // MARK: - UIScrollViewDelegate (Avatar Scroll-Away + Sticky Hide/Show Filter Bar)
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        guard scrollView === activeScrollView(), selectedTab != .watchlist else { return }
+        guard scrollView === activeScrollView() else { return }
         handleUnifiedScrollOffset(offsetPastTop: scrollView.contentOffset.y + scrollView.adjustedContentInset.top)
     }
 
@@ -696,6 +746,16 @@ final class UnifiedFeedViewController: UIViewController {
     }
 
     @objc private func handleFilterChanged() {
+        if selectedTab == .watchlist {
+            guard let next = WatchlistFilter(rawValue: filterControl.selectedSegmentIndex),
+                  next != watchlistFilter else { return }
+            watchlistFilter = next
+            setFilterBarHidden(false, animated: true)
+            watchlistCollectionView.reloadData()
+            updateEmptyState()
+            preloadDisplayedWatchlistHead()
+            return
+        }
         guard let next = RestrictFilter(rawValue: filterControl.selectedSegmentIndex) else { return }
         if selectedTab == .novel {
             guard next != novelFilter else { return }

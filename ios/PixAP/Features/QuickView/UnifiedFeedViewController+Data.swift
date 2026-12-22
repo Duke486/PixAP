@@ -292,9 +292,7 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                     self.watchlistRows = mangaRows + novelRows
                     self.watchlistCollectionView.reloadData()
                     self.updateEmptyState()
-                    for row in self.watchlistRows.prefix(3) {
-                        self.loadWatchlistEpisodesIfNeeded(for: row.key)
-                    }
+                    self.preloadDisplayedWatchlistHead()
                 } else if let err = firstError {
                     if self.watchlistRows.isEmpty && self.selectedTab == .watchlist {
                         self.errorStateView.show(message: err.localizedDescription) { [weak self] in
@@ -305,6 +303,18 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                     }
                 }
             }
+        }
+    }
+
+    func preloadDisplayedWatchlistHead() {
+        for row in displayedWatchlistRows.prefix(3) {
+            loadWatchlistEpisodesIfNeeded(for: row.key)
+        }
+    }
+
+    private func reloadDisplayedWatchlistRow(forKey key: String) {
+        if let dispIdx = displayedWatchlistRows.firstIndex(where: { $0.key == key }) {
+            watchlistCollectionView.reloadItems(at: [IndexPath(item: dispIdx, section: 0)])
         }
     }
 
@@ -333,7 +343,7 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                         self.watchlistEpisodeStates[key] = .loaded
                         guard let cur = self.watchlistRows.firstIndex(where: { $0.key == key }) else { return }
                         self.watchlistRows[cur] = .manga(series, episodes: cards, loading: false)
-                        self.watchlistCollectionView.reloadItems(at: [IndexPath(item: cur, section: 0)])
+                        self.reloadDisplayedWatchlistRow(forKey: key)
                     }
                 } catch {
                     await MainActor.run {
@@ -341,7 +351,7 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                         self.watchlistEpisodeStates[key] = .failed
                         guard let cur = self.watchlistRows.firstIndex(where: { $0.key == key }) else { return }
                         self.watchlistRows[cur] = .manga(series, episodes: [], loading: false)
-                        self.watchlistCollectionView.reloadItems(at: [IndexPath(item: cur, section: 0)])
+                        self.reloadDisplayedWatchlistRow(forKey: key)
                     }
                 }
             }
@@ -370,7 +380,7 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                         self.watchlistEpisodeStates[key] = .loaded
                         guard let cur = self.watchlistRows.firstIndex(where: { $0.key == key }) else { return }
                         self.watchlistRows[cur] = .novel(series, episodes: cards, loading: false)
-                        self.watchlistCollectionView.reloadItems(at: [IndexPath(item: cur, section: 0)])
+                        self.reloadDisplayedWatchlistRow(forKey: key)
                     }
                 } catch {
                     await MainActor.run {
@@ -378,7 +388,7 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                         self.watchlistEpisodeStates[key] = .failed
                         guard let cur = self.watchlistRows.firstIndex(where: { $0.key == key }) else { return }
                         self.watchlistRows[cur] = .novel(series, episodes: [], loading: false)
-                        self.watchlistCollectionView.reloadItems(at: [IndexPath(item: cur, section: 0)])
+                        self.reloadDisplayedWatchlistRow(forKey: key)
                     }
                 }
             }
@@ -448,12 +458,7 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
     }
 
     func openNovel(_ novel: PixivNovel) {
-        let reader = NovelReaderViewController(novelId: novel.id, preloadedNovel: novel)
-        let nav = UINavigationController(rootViewController: reader)
-        nav.setNavigationBarHidden(true, animated: false)
-        nav.modalPresentationStyle = .fullScreen
-        nav.enableSystemEdgeSwipeBack()
-        present(nav, animated: true)
+        PixAPNovelZoomPresenter.present(novelId: novel.id, preloadedNovel: novel, from: self)
     }
 
     func openNovelSeries(_ seriesId: Int) {
@@ -486,7 +491,7 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
             emptyLabel.isHidden = true
             return
         case .watchlist:
-            empty = watchlistRows.isEmpty
+            empty = displayedWatchlistRows.isEmpty
             fetching = isFetchingWatchlist
         }
         emptyLabel.text = PixAPL10n.text("empty_state_generic", language: lang, fallback: "这里什么也没有喵")
@@ -606,7 +611,7 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
     }
 
     func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
-        if collectionView === watchlistCollectionView { return watchlistRows.count }
+        if collectionView === watchlistCollectionView { return displayedWatchlistRows.count }
         switch IllustSection(rawValue: section) {
         case .avatarStrip: return 1
         case .artworks: return artworks.count
@@ -619,7 +624,7 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
             let cell = collectionView.dequeueReusableCell(
                 withReuseIdentifier: InfuseHorizontalShelfCollectionCell.reuseID, for: indexPath
             ) as! InfuseHorizontalShelfCollectionCell
-            let row = watchlistRows[indexPath.item]
+            let row = displayedWatchlistRows[indexPath.item]
             let settings = PixAPRuntime.shared.settings
             cell.shelfView.updateHorizontalInset(max(16, view.safeAreaInsets.left + 12))
             switch row {
@@ -642,6 +647,7 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                     hasMore: episodes.isEmpty, isLoadingMore: loading
                 )
                 cell.shelfView.onTapHeader = { [weak self] in self?.openMangaSeries(seriesId: series.id, title: series.title) }
+                cell.shelfView.onTapAvatar = { [weak self] in self?.openAuthor(user: series.user) }
                 cell.shelfView.onToggleArtworkBookmark = { [weak self] art in
                     self?.toggleWatchlistArtworkBookmark(id: art.id)
                 }
@@ -674,20 +680,24 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                         translatableTitle: true
                     ),
                     items: episodes.map { .novel($0) },
-                    tileSize: CGSize(width: 126, height: 186),
+                    tileSize: CGSize(width: 148, height: 216),
                     nsfwMode: settings.nsfwDisplayMode.rawValue,
                     hideCardAuthorName: true,
                     hasMore: episodes.isEmpty, isLoadingMore: loading
                 )
                 cell.shelfView.onTapHeader = { [weak self] in self?.openNovelSeries(series.id) }
+                if let user = series.user {
+                    cell.shelfView.onTapAvatar = { [weak self] in self?.openAuthor(user: user) }
+                }
                 cell.shelfView.onSelectNovel = { [weak self] card, _ in
                     guard let self else { return }
-                    let reader = NovelReaderViewController(novelId: card.id, preloadedNovel: nil)
-                    let nav = UINavigationController(rootViewController: reader)
-                    nav.setNavigationBarHidden(true, animated: false)
-                    nav.modalPresentationStyle = .fullScreen
-                    nav.enableSystemEdgeSwipeBack()
-                    self.present(nav, animated: true)
+                    PixAPNovelZoomPresenter.present(
+                        novelId: card.id,
+                        preloadedNovel: nil,
+                        allowAI: true,
+                        from: self,
+                        explicitSourceProvider: { [weak self] in self?.sourceNovelView(forNovelID: card.id) }
+                    )
                 }
             }
             return cell
@@ -744,10 +754,11 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         if collectionView === watchlistCollectionView {
-            if watchlistRows.indices.contains(indexPath.item) {
-                loadWatchlistEpisodesIfNeeded(for: watchlistRows[indexPath.item].key)
+            let visible = displayedWatchlistRows
+            if visible.indices.contains(indexPath.item) {
+                loadWatchlistEpisodesIfNeeded(for: visible[indexPath.item].key)
             }
-            if indexPath.item >= max(0, watchlistRows.count - 3) {
+            if indexPath.item >= max(0, visible.count - 3) {
                 fetchWatchlist(reset: false)
             }
             return
@@ -782,7 +793,7 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
             let ticket = self.bookmarkSync.beginLocalRequest(id: id, baseline: old.isBookmarked)
             eps[eIdx] = old.withBookmarked(next)
             self.watchlistRows[rIdx] = .manga(series, episodes: eps, loading: loading)
-            self.watchlistCollectionView.reloadItems(at: [IndexPath(item: rIdx, section: 0)])
+            self.reloadDisplayedWatchlistRow(forKey: "m_\(series.id)")
             PixAPHaptics.impact(.light)
             let confirmed = await NativeCoreService.shared.toggleArtworkBookmark(
                 id: id, currentlyBookmarked: old.isBookmarked, forcePrivate: forcePrivate, expectedScope: scope
@@ -800,7 +811,7 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                    let liveEpIdx = liveEps.firstIndex(where: { $0.id == id }) {
                     liveEps[liveEpIdx] = liveEps[liveEpIdx].withBookmarked(decision.targetState)
                     self.watchlistRows[liveRowIdx] = .manga(liveSeries, episodes: liveEps, loading: liveLoading)
-                    self.watchlistCollectionView.reloadItems(at: [IndexPath(item: liveRowIdx, section: 0)])
+                    self.reloadDisplayedWatchlistRow(forKey: "m_\(liveSeries.id)")
                 }
                 if decision.showError {
                     let lang = PixAPRuntime.shared.settings.language
@@ -860,6 +871,19 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
         return PixAPZoomTransitionValidator.validSourceView(cell.transitionImageView, in: win)
     }
 
+    func sourceNovelView(forNovelID id: Int) -> UIView? {
+        guard isViewLoaded, let win = view.window else { return nil }
+        for cell in watchlistCollectionView.visibleCells {
+            if let shelf = cell as? InfuseHorizontalShelfCollectionCell,
+               let v = PixAPZoomTransitionValidator.validSourceView(
+                   shelf.shelfView.sourceNovelView(forNovelID: id), in: win
+               ) {
+                return v
+            }
+        }
+        return nil
+    }
+
     func requestMoreArtworksForPager() {
         if selectedTab == .illustManga { fetchIllustFeed(reset: false) }
     }
@@ -872,8 +896,9 @@ extension UnifiedFeedViewController: UICollectionViewDelegateFlowLayout {
         sizeForItemAt indexPath: IndexPath
     ) -> CGSize {
         let tileH: CGFloat
-        if watchlistRows.indices.contains(indexPath.item), case .novel = watchlistRows[indexPath.item] {
-            tileH = 186
+        let visible = displayedWatchlistRows
+        if visible.indices.contains(indexPath.item), case .novel = visible[indexPath.item] {
+            tileH = 216
         } else {
             tileH = 222
         }

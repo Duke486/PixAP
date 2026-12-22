@@ -2616,12 +2616,13 @@ final class SearchResultViewController: UIViewController,
     }
 
     func openNovelReader(_ novel: PixivNovel) {
-        let vc = NovelReaderViewController(novelId: novel.id, preloadedNovel: novel, allowAI: filterState.searchAIType != 1)
-        let nav = UINavigationController(rootViewController: vc)
-        nav.setNavigationBarHidden(true, animated: false)
-        nav.modalPresentationStyle = .fullScreen
-        nav.enableSystemEdgeSwipeBack()
-        present(nav, animated: true)
+        let nid = novel.id
+        PixAPNovelZoomPresenter.present(
+            novelId: nid, preloadedNovel: novel, allowAI: filterState.searchAIType != 1, from: self
+        ) { [weak self] in
+            guard let self, let idx = self.novels.firstIndex(where: { $0.id == nid }) else { return nil }
+            return self.novelCollectionView.cellForItem(at: IndexPath(item: idx, section: 0))?.contentView
+        }
     }
 
     private func removeArtwork(id: Int) {

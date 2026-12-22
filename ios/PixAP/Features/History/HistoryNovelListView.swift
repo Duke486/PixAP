@@ -52,6 +52,7 @@ struct HistoryNovelListView: View {
                         NovelHistoryEditorialRowView(record: rec) {
                             onOpenNovel(rec.novelId)
                         }
+                        .novelZoomSource(id: rec.novelId)
                         .listRowBackground(Color.pixapCardBackground)
                         .swipeActions {
                             Button(l10n("delete", fallback: "删除"), role: .destructive) { onDeleteNovel(rec.novelId) }
@@ -463,12 +464,11 @@ extension HistoryViewController {
     }
 
     func openNovelHistoryItem(novelId: Int) {
-        let vc = NovelReaderViewController(novelId: novelId, preloadedNovel: nil)
-        let nav = UINavigationController(rootViewController: vc)
-        nav.setNavigationBarHidden(true, animated: false)
-        nav.modalPresentationStyle = .fullScreen
-        nav.enableSystemEdgeSwipeBack()
-        present(nav, animated: true)
+        PixAPNovelZoomPresenter.present(
+            novelId: novelId,
+            preloadedNovel: nil,
+            from: self
+        )
     }
 
     func deleteNovelHistoryItem(novelId: Int) {

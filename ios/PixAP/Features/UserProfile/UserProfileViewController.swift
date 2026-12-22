@@ -1701,16 +1701,12 @@ final class UserProfileViewController: UIViewController,
     }
 
     func openNovel(_ novel: PixivNovel) {
-        let reader = NovelReaderViewController(novelId: novel.id, preloadedNovel: novel)
-        if let nav = navigationController {
-            nav.pushViewController(reader, animated: true)
-        } else {
-            let nav = UINavigationController(rootViewController: reader)
-            nav.setNavigationBarHidden(true, animated: false)
-            nav.modalPresentationStyle = .fullScreen
-            nav.enableSystemEdgeSwipeBack()
-            present(nav, animated: true)
-        }
+        PixAPNovelZoomPresenter.present(
+            novelId: novel.id,
+            preloadedNovel: novel,
+            from: self,
+            preferNavigationPush: navigationController != nil
+        )
     }
 
     private func triggerPaginationIfNeeded() {

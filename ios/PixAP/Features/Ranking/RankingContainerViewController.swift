@@ -384,12 +384,12 @@ final class RankingContainerViewController: UIViewController,
             model: novelRankModel,
             onTapNovel: { [weak self] novel in
                 guard let self else { return }
-                let reader = NovelReaderViewController(novelId: novel.id, preloadedNovel: novel, allowAI: true)
-                let nav = UINavigationController(rootViewController: reader)
-                nav.setNavigationBarHidden(true, animated: false)
-                nav.modalPresentationStyle = .fullScreen
-                nav.enableSystemEdgeSwipeBack()
-                self.present(nav, animated: true)
+                PixAPNovelZoomPresenter.present(
+                    novelId: novel.id,
+                    preloadedNovel: novel,
+                    allowAI: true,
+                    from: self
+                )
             },
             onTapAuthor: { [weak self] novel in
                 guard let self, novel.user.id > 0 else { return }

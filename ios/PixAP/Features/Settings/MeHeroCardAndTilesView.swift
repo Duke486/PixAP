@@ -34,7 +34,7 @@ struct MeHeroCardAndTilesView: View {
 
             // Equal outer and inter-tile spacing via 5 balanced spacers around 4 fixed-width columns
             HStack(spacing: 0) {
-                Spacer(minLength: 8)
+                Spacer(minLength: 4)
                 tileButton(
                     destination: .bookmarks,
                     title: model.l10n("me_tile_bookmarks", fallback: "收藏"),
@@ -42,7 +42,7 @@ struct MeHeroCardAndTilesView: View {
                     tint: Color(red: 0.96, green: 0.30, blue: 0.44),
                     id: "settings-me-bookmarks"
                 )
-                Spacer(minLength: 8)
+                Spacer(minLength: 4)
                 tileButton(
                     destination: .history,
                     title: model.l10n("me_tile_history", fallback: "历史"),
@@ -50,7 +50,7 @@ struct MeHeroCardAndTilesView: View {
                     tint: Color(red: 0.96, green: 0.56, blue: 0.14),
                     id: "settings-more-history"
                 )
-                Spacer(minLength: 8)
+                Spacer(minLength: 4)
                 tileButton(
                     destination: .jobs,
                     title: model.l10n("me_tile_downloads", fallback: "下载"),
@@ -58,7 +58,7 @@ struct MeHeroCardAndTilesView: View {
                     tint: Color(red: 0.16, green: 0.68, blue: 0.38),
                     id: "settings-more-jobs"
                 )
-                Spacer(minLength: 8)
+                Spacer(minLength: 4)
                 tileButton(
                     destination: .stats,
                     title: model.l10n("me_tile_stats", fallback: "统计"),
@@ -66,7 +66,7 @@ struct MeHeroCardAndTilesView: View {
                     tint: Color(red: 0.18, green: 0.54, blue: 0.98),
                     id: "settings-more-stats"
                 )
-                Spacer(minLength: 8)
+                Spacer(minLength: 4)
             }
             .padding(.top, 14)
             .padding(.bottom, 16)
@@ -95,13 +95,13 @@ struct MeHeroCardAndTilesView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("settings-more-profile")
 
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 2.5) {
                 Button {
                     model.openProfile()
                 } label: {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(account.name.isEmpty ? account.account : account.name)
-                            .font(.system(size: 19, weight: .bold))
+                            .font(.system(size: 18, weight: .bold))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                         if !account.name.isEmpty && !account.account.isEmpty {
@@ -115,25 +115,25 @@ struct MeHeroCardAndTilesView: View {
                 .buttonStyle(.plain)
 
                 if let detail = emailDetail, !detail.isEmpty {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 4) {
                         Text(detail)
-                            .font(.system(size: 13, weight: .regular))
+                            .font(.system(size: 12.5, weight: .regular))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                         Button {
                             model.toggleHideEmail()
                         } label: {
                             Image(systemName: model.hideEmail ? "eye" : "eye.slash")
-                                .font(.system(size: 12, weight: .medium))
+                                .font(.system(size: 11.5, weight: .medium))
                                 .foregroundStyle(.tertiary)
-                                .frame(width: 22, height: 18)
+                                .frame(width: 22, height: 15)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.borderless)
                     }
                 } else {
                     Text("ID \(account.userId)")
-                        .font(.system(size: 13, weight: .regular).monospacedDigit())
+                        .font(.system(size: 12.5, weight: .regular).monospacedDigit())
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -144,13 +144,13 @@ struct MeHeroCardAndTilesView: View {
                     HStack(spacing: 3) {
                         let label = model.l10n("me_my_following", fallback: "我的关注")
                         Text(followingCount.map { "\(label) · \($0)" } ?? label)
-                            .font(.system(size: 13.5, weight: .semibold).monospacedDigit())
+                            .font(.system(size: 13, weight: .semibold).monospacedDigit())
                             .foregroundStyle(Color.accentColor)
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 10.5, weight: .bold))
+                            .font(.system(size: 10, weight: .bold))
                             .foregroundStyle(Color.accentColor.opacity(0.85))
                     }
-                    .padding(.top, 2)
+                    .padding(.top, 1)
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("settings-me-following")
@@ -172,7 +172,7 @@ struct MeHeroCardAndTilesView: View {
             .accessibilityIdentifier("settings-more-accounts")
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 16)
+        .padding(.vertical, 13)
     }
 
     private var guestHeader: some View {
@@ -211,7 +211,7 @@ struct MeHeroCardAndTilesView: View {
             Image(uiImage: img)
                 .resizable()
                 .scaledToFill()
-                .frame(width: 62, height: 62)
+                .frame(width: 56, height: 56)
                 .clipShape(Circle())
                 .overlay(
                     Circle().strokeBorder(Color(uiColor: .separator).opacity(0.4), lineWidth: 0.5)
@@ -220,7 +220,7 @@ struct MeHeroCardAndTilesView: View {
             Image(systemName: "person.crop.circle.fill")
                 .resizable()
                 .scaledToFit()
-                .frame(width: 62, height: 62)
+                .frame(width: 56, height: 56)
                 .foregroundStyle(.secondary)
         }
     }
@@ -250,8 +250,9 @@ struct MeHeroCardAndTilesView: View {
                     .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
                     .foregroundStyle(isSelected ? Color.accentColor : .primary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.82)
             }
-            .frame(width: 60)
+            .frame(minWidth: 68, maxWidth: 76)
             .padding(.vertical, 4)
             .contentShape(Rectangle())
         }

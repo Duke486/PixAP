@@ -1,4 +1,6 @@
 import Foundation
+import PixAPCore
+import SwiftUI
 import UIKit
 
 /// Full detail payload produced by `NativeCoreService.fetchArtworkDetail(id:)` for a single artwork.
@@ -228,5 +230,200 @@ enum PixAPZoomTransitionValidator {
             return nil
         }
         return view
+    }
+}
+
+// MARK: - Native Novel `.zoom` 一镜到底 Transition Registry & Presenter
+
+/// Tracks live UIView anchors attached to SwiftUI novel cards (`NovelCardRowView`,
+/// `HomeContinueNovelCardView`, `NovelHistoryEditorialRowView`, etc.) so opening
+/// `NovelReaderViewController` gets native iOS `.zoom` 一镜到底 transitions safely.
+// 用户决策：小说打开与返回统一支持原生 `.zoom` 一镜到底转场，且所有 sourceView 经严格可见性校验杜绝 UIKit 断言闪退。
+@MainActor
+final class NovelZoomSourceRegistry {
+    static let shared = NovelZoomSourceRegistry()
+
+    private final class WeakViewBox {
+        weak var view: UIView?
+        init(_ view: UIView) { self.view = view }
+    }
+
+    private var anchors: [Int: [WeakViewBox]] = [:]
+
+    private init() {}
+
+    func register(_ view: UIView, forNovelID id: Int) {
+        guard id > 0 else { return }
+        var list = (anchors[id] ?? []).filter { $0.view != nil && $0.view !== view }
+        list.append(WeakViewBox(view))
+        anchors[id] = list
+    }
+
+    func unregister(_ view: UIView, forNovelID id: Int) {
+        guard var list = anchors[id] else { return }
+        list.removeAll { $0.view == nil || $0.view === view }
+        if list.isEmpty {
+            anchors.removeValue(forKey: id)
+        } else {
+            anchors[id] = list
+        }
+    }
+
+    func validSourceView(
+        forNovelID id: Int,
+        in window: UIWindow,
+        preferredContainer: UIView? = nil
+    ) -> UIView? {
+        guard var list = anchors[id] else { return nil }
+        list.removeAll { $0.view == nil }
+        anchors[id] = list.isEmpty ? nil : list
+
+        var fallback: UIView?
+        for box in list.reversed() {
+            guard let candidate = PixAPZoomTransitionValidator.validSourceView(box.view, in: window) else {
+                continue
+            }
+            let frameInWindow = candidate.convert(candidate.bounds, to: window)
+            guard frameInWindow.intersects(window.bounds) else { continue }
+            if let container = preferredContainer, candidate.isDescendant(of: container) {
+                return candidate
+            }
+            if fallback == nil { fallback = candidate }
+        }
+        return fallback
+    }
+}
+
+private final class NovelZoomAnchorUIView: UIView {
+    var registeredNovelID: Int = 0
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isUserInteractionEnabled = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func bind(novelID: Int) {
+        guard registeredNovelID != novelID else {
+            if window != nil && novelID > 0 {
+                NovelZoomSourceRegistry.shared.register(self, forNovelID: novelID)
+            }
+            return
+        }
+        if registeredNovelID > 0 {
+            NovelZoomSourceRegistry.shared.unregister(self, forNovelID: registeredNovelID)
+        }
+        registeredNovelID = novelID
+        if window != nil && novelID > 0 {
+            NovelZoomSourceRegistry.shared.register(self, forNovelID: novelID)
+        }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard registeredNovelID > 0 else { return }
+        if window != nil {
+            NovelZoomSourceRegistry.shared.register(self, forNovelID: registeredNovelID)
+        } else {
+            NovelZoomSourceRegistry.shared.unregister(self, forNovelID: registeredNovelID)
+        }
+    }
+}
+
+private struct NovelZoomAnchorRepresentable: UIViewRepresentable {
+    let novelID: Int
+
+    func makeUIView(context: Context) -> NovelZoomAnchorUIView {
+        let view = NovelZoomAnchorUIView()
+        view.bind(novelID: novelID)
+        return view
+    }
+
+    func updateUIView(_ uiView: NovelZoomAnchorUIView, context: Context) {
+        uiView.bind(novelID: novelID)
+    }
+
+    static func dismantleUIView(_ uiView: NovelZoomAnchorUIView, coordinator: ()) {
+        if uiView.registeredNovelID > 0 {
+            NovelZoomSourceRegistry.shared.unregister(uiView, forNovelID: uiView.registeredNovelID)
+            uiView.registeredNovelID = 0
+        }
+    }
+}
+
+extension View {
+    /// Registers this SwiftUI novel card's bounds as a live `.zoom` 一镜到底 transition anchor.
+    func novelZoomSource(id: Int) -> some View {
+        background(NovelZoomAnchorRepresentable(novelID: id))
+    }
+}
+
+@MainActor
+enum PixAPNovelZoomPresenter {
+    static func present(
+        novelId: Int,
+        preloadedNovel: PixivNovel?,
+        startInReader: Bool = false,
+        allowAI: Bool = false,
+        from presenter: UIViewController,
+        preferNavigationPush: Bool = false,
+        explicitSourceProvider: (() -> UIView?)? = nil
+    ) {
+        let reader = NovelReaderViewController(
+            novelId: novelId,
+            preloadedNovel: preloadedNovel,
+            startInReader: startInReader,
+            allowAI: allowAI
+        )
+        let resolveSource: (UIViewController) -> UIView? = { [weak presenter] _ in
+            guard let presenter, let win = presenter.viewIfLoaded?.window else { return nil }
+            if let explicit = explicitSourceProvider?(),
+               let valid = PixAPZoomTransitionValidator.validSourceView(explicit, in: win) {
+                let rect = valid.convert(valid.bounds, to: win)
+                if rect.intersects(win.bounds) { return valid }
+            }
+            return NovelZoomSourceRegistry.shared.validSourceView(
+                forNovelID: novelId,
+                in: win,
+                preferredContainer: presenter.viewIfLoaded
+            )
+        }
+
+        if preferNavigationPush, let nav = presenter.navigationController {
+            let options = UIViewController.Transition.ZoomOptions()
+            options.interactiveDismissShouldBegin = { [weak reader] context in
+                guard context.willBegin, let reader, !reader.viewModel.isReadingModeActive else { return false }
+                return context.location.x <= 44
+                    && context.velocity.dx > 0
+                    && abs(context.velocity.dx) > abs(context.velocity.dy)
+            }
+            reader.preferredTransition = .zoom(options: options) { ctx in
+                resolveSource(ctx.zoomedViewController)
+            }
+            nav.enableSystemEdgeSwipeBack()
+            nav.pushViewController(reader, animated: true)
+            return
+        }
+
+        let nav = UINavigationController(rootViewController: reader)
+        nav.setNavigationBarHidden(true, animated: false)
+        nav.modalPresentationStyle = .fullScreen
+        nav.enableSystemEdgeSwipeBack()
+        let options = UIViewController.Transition.ZoomOptions()
+        options.interactiveDismissShouldBegin = { [weak reader, weak nav] context in
+            guard context.willBegin else { return false }
+            if let nav, nav.viewControllers.count > 1 { return false }
+            guard let reader, !reader.viewModel.isReadingModeActive else { return false }
+            return context.location.x <= 44
+                && context.velocity.dx > 0
+                && abs(context.velocity.dx) > abs(context.velocity.dy)
+        }
+        nav.preferredTransition = .zoom(options: options) { ctx in
+            resolveSource(ctx.zoomedViewController)
+        }
+        presenter.present(nav, animated: true)
     }
 }

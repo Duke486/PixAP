@@ -102,6 +102,23 @@ extension UnifiedBookmarksViewController {
         }
     }
 
+    private var currentExcludedTagsJP: Set<String> {
+        get {
+            switch selectedTab {
+            case .illustManga: return excludedIllustTagsJP
+            case .novel: return excludedNovelTagsJP
+            case .watchlist: return []
+            }
+        }
+        set {
+            switch selectedTab {
+            case .illustManga: excludedIllustTagsJP = newValue
+            case .novel: excludedNovelTagsJP = newValue
+            case .watchlist: break
+            }
+        }
+    }
+
     private var currentTagMatchAll: Bool {
         get { selectedTab == .novel ? novelTagMatchAll : illustTagMatchAll }
         set {
@@ -119,36 +136,32 @@ extension UnifiedBookmarksViewController {
             tagFilterButton.isHidden = true
             if !enabled {
                 selectedIllustTagsJP.removeAll()
+                excludedIllustTagsJP.removeAll()
                 selectedNovelTagsJP.removeAll()
+                excludedNovelTagsJP.removeAll()
                 illustTagFilterAutoFillPagesRemaining = 0
                 novelTagFilterAutoFillPagesRemaining = 0
             }
-            if selectedTab == .illustManga {
-                applyLocalTagFilter()
-            } else if selectedTab == .novel {
-                syncActiveNovelBucketToModel()
-            }
+            if selectedTab == .illustManga { applyLocalTagFilter() } else if selectedTab == .novel { syncActiveNovelBucketToModel() }
             applyInsets()
             return
         }
         let scope = PixAPRuntime.shared.auth.activeScopeSnapshot
         let acctKey = NativeCoreService.bookmarkAccountKey(for: scope)
-        let tags = (try? PixAPRuntime.shared.bookmarkTagIndexStore.indexedTags(
-            accountKey: acctKey, mediaType: mediaType
-        )) ?? []
+        let store = PixAPRuntime.shared.bookmarkTagIndexStore
+        let tags = (try? store.indexedTags(accountKey: acctKey, mediaType: mediaType)) ?? []
         allIndexedTags = tags
+        allIndexedWorkTagSets = (try? store.indexedWorkTagSets(accountKey: acctKey, mediaType: mediaType)) ?? [:]
         let availableJPs = Set(tags.map(\.jp))
-        let pruned = currentSelectedTagsJP.intersection(availableJPs)
-        if pruned != currentSelectedTagsJP {
-            currentSelectedTagsJP = pruned
-        }
+        currentSelectedTagsJP = currentSelectedTagsJP.intersection(availableJPs)
+        currentExcludedTagsJP = currentExcludedTagsJP.intersection(availableJPs).subtracting(currentSelectedTagsJP)
         tagFilterButton.isHidden = false
         updateTagFilterButtonAppearance()
         applyInsets()
     }
 
     private func updateTagFilterButtonAppearance() {
-        let count = currentSelectedTagsJP.count
+        let count = currentSelectedTagsJP.count + currentExcludedTagsJP.count
         let lang = PixAPRuntime.shared.settings.language
         let accent = view.tintColor ?? AppleThemeTokens.pixivBlue
         var cfg = UIButton.Configuration.glass()
@@ -182,14 +195,14 @@ extension UnifiedBookmarksViewController {
         reloadLocalTagStrip()
         let sheet = UIHostingController(rootView: BookmarkTagFilterSheetView(
             tags: allIndexedTags,
-            initialSelected: currentSelectedTagsJP,
+            workTagSets: allIndexedWorkTagSets,
+            initialIncluded: currentSelectedTagsJP,
+            initialExcluded: currentExcludedTagsJP,
             initialMatchAll: currentTagMatchAll,
-            onApply: { [weak self] picked, matchAll in
-                self?.applySelectedLocalTags(picked, matchAll: matchAll)
+            onApply: { [weak self] included, excluded, matchAll in
+                self?.applySelectedLocalTags(included: included, excluded: excluded, matchAll: matchAll)
             },
-            onDismiss: { [weak self] in
-                self?.dismiss(animated: true)
-            }
+            onDismiss: { [weak self] in self?.dismiss(animated: true) }
         ))
         sheet.modalPresentationStyle = .pageSheet
         if let detents = sheet.sheetPresentationController {
@@ -199,16 +212,18 @@ extension UnifiedBookmarksViewController {
         present(sheet, animated: true)
     }
 
-    private func applySelectedLocalTags(_ tagsJP: Set<String>, matchAll: Bool) {
-        currentSelectedTagsJP = tagsJP
+    private func applySelectedLocalTags(included: Set<String>, excluded: Set<String>, matchAll: Bool) {
+        currentSelectedTagsJP = included
+        currentExcludedTagsJP = excluded
         currentTagMatchAll = matchAll
+        let hasFilter = !included.isEmpty || !excluded.isEmpty
         updateTagFilterButtonAppearance()
         switch selectedTab {
         case .illustManga:
-            illustTagFilterAutoFillPagesRemaining = tagsJP.isEmpty ? 0 : Self.maxTagFilterAutoFillPages
+            illustTagFilterAutoFillPagesRemaining = hasFilter ? Self.maxTagFilterAutoFillPages : 0
             applyLocalTagFilter()
         case .novel:
-            novelTagFilterAutoFillPagesRemaining = tagsJP.isEmpty ? 0 : Self.maxTagFilterAutoFillPages
+            novelTagFilterAutoFillPagesRemaining = hasFilter ? Self.maxTagFilterAutoFillPages : 0
             syncActiveNovelBucketToModel()
         case .watchlist:
             break
@@ -217,8 +232,7 @@ extension UnifiedBookmarksViewController {
 
     private func matchedIndexedWorkIDs(
         mediaType: BookmarkIndexMediaType,
-        tagsJP: Set<String>,
-        matchAll: Bool
+        tagsJP: Set<String>
     ) -> [String: Set<Int>] {
         let scope = PixAPRuntime.shared.auth.activeScopeSnapshot
         let acctKey = NativeCoreService.bookmarkAccountKey(for: scope)
@@ -233,19 +247,21 @@ extension UnifiedBookmarksViewController {
 
     func applyLocalTagFilter() {
         let bucket = activeIllustBucket()
-        if !selectedIllustTagsJP.isEmpty {
-            let tagMap = matchedIndexedWorkIDs(
-                mediaType: .illustManga,
-                tagsJP: selectedIllustTagsJP,
-                matchAll: illustTagMatchAll
-            )
+        let hasFilter = !selectedIllustTagsJP.isEmpty || !excludedIllustTagsJP.isEmpty
+        if hasFilter {
+            let unionTags = selectedIllustTagsJP.union(excludedIllustTagsJP)
+            let tagMap = matchedIndexedWorkIDs(mediaType: .illustManga, tagsJP: unionTags)
             displayedArtworks = bucket.items.filter { item in
-                let matchesTag: (String) -> Bool = { tagJP in
-                    (tagMap[tagJP]?.contains(item.id) ?? false) || item.tags.contains(tagJP)
+                var workTags = Set(item.tags)
+                for tagJP in unionTags where tagMap[tagJP]?.contains(item.id) == true {
+                    workTags.insert(tagJP)
                 }
-                return illustTagMatchAll
-                    ? selectedIllustTagsJP.allSatisfy(matchesTag)
-                    : selectedIllustTagsJP.contains(where: matchesTag)
+                return BookmarkTagFilterEngine.matches(
+                    workTags: workTags,
+                    included: selectedIllustTagsJP,
+                    excluded: excludedIllustTagsJP,
+                    matchAll: illustTagMatchAll
+                )
             }
         } else {
             displayedArtworks = bucket.items
@@ -255,9 +271,7 @@ extension UnifiedBookmarksViewController {
         activePager?.updateItems(displayedArtworks)
         syncIllustStatusViews()
 
-        // P2-01: When local tag filter yields sparse/empty results on early pages, auto-fetch
-        // subsequent pages up to a bounded page budget so works indexed on later pages surface cleanly.
-        if !selectedIllustTagsJP.isEmpty,
+        if hasFilter,
            displayedArtworks.count < 6,
            illustTagFilterAutoFillPagesRemaining > 0,
            !bucket.isLoading,
@@ -301,7 +315,7 @@ extension UnifiedBookmarksViewController {
         let lang = PixAPRuntime.shared.settings.language
         emptyLabel.text = PixAPL10n.text("empty_state_generic", language: lang, fallback: "这里什么也没有喵")
         emptyLabel.isHidden = !displayedArtworks.isEmpty || bucket.isLoading
-        let canContinueTagSearch = !selectedIllustTagsJP.isEmpty
+        let canContinueTagSearch = (!selectedIllustTagsJP.isEmpty || !excludedIllustTagsJP.isEmpty)
             && displayedArtworks.isEmpty
             && !bucket.isLoading
             && (bucket.nextURL?.isEmpty == false)
@@ -429,7 +443,9 @@ extension UnifiedBookmarksViewController {
         unbookmarkedNovelVersions.removeAll()
         bookmarkMutationVersion &+= 1
         selectedIllustTagsJP.removeAll()
+        excludedIllustTagsJP.removeAll()
         selectedNovelTagsJP.removeAll()
+        excludedNovelTagsJP.removeAll()
         illustTagFilterAutoFillPagesRemaining = 0
         novelTagFilterAutoFillPagesRemaining = 0
         displayedArtworks = []
@@ -622,20 +638,22 @@ extension UnifiedBookmarksViewController {
             swiftUIModel.novelErrorMessage = novelMarkersBucket.errorMessage
         } else {
             let b = novelBuckets[novelSubTab] ?? NovelListBucket()
+            let hasFilter = !selectedNovelTagsJP.isEmpty || !excludedNovelTagsJP.isEmpty
             let filteredNovels: [PixivNovel]
-            if !selectedNovelTagsJP.isEmpty {
-                let tagMap = matchedIndexedWorkIDs(
-                    mediaType: .novel,
-                    tagsJP: selectedNovelTagsJP,
-                    matchAll: novelTagMatchAll
-                )
+            if hasFilter {
+                let unionTags = selectedNovelTagsJP.union(excludedNovelTagsJP)
+                let tagMap = matchedIndexedWorkIDs(mediaType: .novel, tagsJP: unionTags)
                 filteredNovels = b.items.filter { novel in
-                    let matchesTag: (String) -> Bool = { tagJP in
-                        (tagMap[tagJP]?.contains(novel.id) ?? false) || novel.tags.contains(where: { $0.name == tagJP })
+                    var workTags = Set(novel.tags.map(\.name))
+                    for tagJP in unionTags where tagMap[tagJP]?.contains(novel.id) == true {
+                        workTags.insert(tagJP)
                     }
-                    return novelTagMatchAll
-                        ? selectedNovelTagsJP.allSatisfy(matchesTag)
-                        : selectedNovelTagsJP.contains(where: matchesTag)
+                    return BookmarkTagFilterEngine.matches(
+                        workTags: workTags,
+                        included: selectedNovelTagsJP,
+                        excluded: excludedNovelTagsJP,
+                        matchAll: novelTagMatchAll
+                    )
                 }
             } else {
                 filteredNovels = b.items
@@ -643,11 +661,11 @@ extension UnifiedBookmarksViewController {
             swiftUIModel.novels = filteredNovels
             swiftUIModel.isLoadingNovels = b.isLoading
             swiftUIModel.hasMoreNovels = b.nextURL?.isEmpty == false
-            swiftUIModel.hasActiveNovelTagFilter = !selectedNovelTagsJP.isEmpty
+            swiftUIModel.hasActiveNovelTagFilter = hasFilter
             swiftUIModel.novelErrorMessage = b.errorMessage
 
             if selectedTab == .novel,
-               !selectedNovelTagsJP.isEmpty,
+               hasFilter,
                filteredNovels.count < 6,
                novelTagFilterAutoFillPagesRemaining > 0,
                !b.isLoading,
@@ -904,12 +922,7 @@ extension UnifiedBookmarksViewController {
     // MARK: - Navigation Helpers
 
     func openNovel(novelId: Int, preloaded: PixivNovel?) {
-        let reader = NovelReaderViewController(novelId: novelId, preloadedNovel: preloaded)
-        let nav = UINavigationController(rootViewController: reader)
-        nav.setNavigationBarHidden(true, animated: false)
-        nav.modalPresentationStyle = .fullScreen
-        nav.enableSystemEdgeSwipeBack()
-        present(nav, animated: true)
+        PixAPNovelZoomPresenter.present(novelId: novelId, preloadedNovel: preloaded, from: self)
     }
 
     func openAuthor(user: PixivUser) {

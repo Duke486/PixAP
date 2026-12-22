@@ -691,8 +691,14 @@ final class NovelSeriesViewController: UIViewController {
             },
             onOpenNovel: { [weak self] novel, startInReader in
                 guard let self else { return }
-                let vc = NovelReaderViewController(novelId: novel.id, preloadedNovel: novel, startInReader: startInReader, allowAI: self.allowAI)
-                self.navigationController?.pushViewController(vc, animated: true)
+                PixAPNovelZoomPresenter.present(
+                    novelId: novel.id,
+                    preloadedNovel: novel,
+                    startInReader: startInReader,
+                    allowAI: self.allowAI,
+                    from: self,
+                    preferNavigationPush: self.navigationController != nil
+                )
             },
             onShare: { [weak self] title in
                 guard let self else { return }

@@ -2371,6 +2371,7 @@ struct NovelCardRowView: View {
             onToggleBookmark: onToggleBookmark
         )
         .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .novelZoomSource(id: novel.id)
         .onTapGesture(perform: onTap)
         .onAppear { triggerTranslations() }
         .onChange(of: novel.id) { _, _ in resetAndRetranslate() }
@@ -2650,17 +2651,12 @@ final class NovelPresenter {
     }
 
     func presentReader(novelId: Int, preloadedNovel: PixivNovel?, from presenter: UIViewController) {
-        let vc = NovelReaderViewController(novelId: novelId, preloadedNovel: preloadedNovel)
-        if let nav = presenter.navigationController {
-            nav.enableSystemEdgeSwipeBack()
-            nav.pushViewController(vc, animated: true)
-        } else {
-            let nav = UINavigationController(rootViewController: vc)
-            nav.setNavigationBarHidden(true, animated: false)
-            nav.modalPresentationStyle = .fullScreen
-            nav.enableSystemEdgeSwipeBack()
-            presenter.present(nav, animated: true)
-        }
+        PixAPNovelZoomPresenter.present(
+            novelId: novelId,
+            preloadedNovel: preloadedNovel,
+            from: presenter,
+            preferNavigationPush: presenter.navigationController != nil
+        )
     }
 
     func presentSeries(seriesId: Int, from presenter: UIViewController) {

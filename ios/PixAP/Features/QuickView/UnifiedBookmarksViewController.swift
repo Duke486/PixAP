@@ -124,10 +124,13 @@ final class UnifiedBookmarksViewController: UIViewController,
     var illustRestrict = 0 // 0=public, 1=private
     var novelSubTab = 0 // 0=public, 1=private, 2=markers
     var selectedIllustTagsJP: Set<String> = []
+    var excludedIllustTagsJP: Set<String> = []
     var selectedNovelTagsJP: Set<String> = []
+    var excludedNovelTagsJP: Set<String> = []
     var illustTagMatchAll = false
     var novelTagMatchAll = false
     var allIndexedTags: [IndexedBookmarkTag] = []
+    var allIndexedWorkTagSets: [Int: Set<String>] = [:]
     var illustTagFilterAutoFillPagesRemaining = 0
     var novelTagFilterAutoFillPagesRemaining = 0
 
@@ -439,7 +442,10 @@ final class UnifiedBookmarksViewController: UIViewController,
             topTabBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             topTabBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
 
-            subBarStack.topAnchor.constraint(equalTo: topTabBar.bottomAnchor, constant: -8),
+            subBarStack.topAnchor.constraint(
+                equalTo: topTabBar.bottomAnchor,
+                constant: -ProgressiveBlurTopTabBar.bottomFeatherExtension + 6
+            ),
             subBarStack.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             subBarStack.heightAnchor.constraint(equalToConstant: 36),
 
@@ -495,8 +501,8 @@ final class UnifiedBookmarksViewController: UIViewController,
             subControl.configure(
                 titles: [
                     PixAPL10n.text("all", language: lang, fallback: "全部"),
-                    PixAPL10n.text("watchlist_filter_manga", language: lang, fallback: "漫画系列"),
-                    PixAPL10n.text("watchlist_filter_novel", language: lang, fallback: "小说系列"),
+                    PixAPL10n.text("home_tab_manga", language: lang, fallback: "漫画"),
+                    PixAPL10n.text("home_tab_novel", language: lang, fallback: "小说"),
                 ],
                 selectedIndex: swiftUIModel.watchlistFilter
             )
@@ -525,7 +531,7 @@ final class UnifiedBookmarksViewController: UIViewController,
         // Align top tabs with the navigation bar row on iPhone push instead of stacking below a 44pt gap.
         let effectiveTopSafe = min(safe.top, windowTopSafe > 0 ? windowTopSafe : safe.top)
         topTabBar.updateTopSafeAreaInset(effectiveTopSafe)
-        let topPad = effectiveTopSafe + ProgressiveBlurTopTabBar.barContentHeight + 46
+        let topPad = effectiveTopSafe + ProgressiveBlurTopTabBar.barContentHeight + 48
         let insets = UIEdgeInsets(top: topPad, left: 0, bottom: safe.bottom + 12, right: 0)
         if illustCollectionView.contentInset != insets {
             illustCollectionView.contentInset = insets

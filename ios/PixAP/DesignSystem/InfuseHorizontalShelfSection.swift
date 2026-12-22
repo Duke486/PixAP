@@ -91,6 +91,7 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
 
     private let headerContainer = UIView()
     private let headerTapButton = UIButton(type: .custom)
+    private let avatarTapButton = UIButton(type: .custom)
     private let avatarView = UIImageView()
     private let textColumnStack = UIStackView()
     private let titleRowStack = UIStackView()
@@ -129,6 +130,7 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
     private var currentHorizontalInset: CGFloat = 16
 
     var onTapHeader: (() -> Void)?
+    var onTapAvatar: (() -> Void)?
     var onTapAction: (() -> Void)?
     var onLongPressAction: (() -> Void)?
     var onSelectArtwork: ((ArtworkCardItem, Int) -> Void)?
@@ -255,7 +257,7 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
         items = []
         hasMore = false
         isLoadingMore = false
-        onTapHeader = nil; onTapAction = nil; onLongPressAction = nil
+        onTapHeader = nil; onTapAvatar = nil; onTapAction = nil; onLongPressAction = nil
         onSelectArtwork = nil; onSelectNovel = nil
         onToggleArtworkBookmark = nil; onPrivateArtworkBookmark = nil
         onRequestMore = nil
@@ -266,8 +268,15 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
     /// Returns the live transition media container for native `.zoom` 一镜到底 dismissal/presentation.
     func sourceImageView(forArtworkID id: Int) -> UIView? {
         guard let idx = items.firstIndex(where: { $0.artworkItem?.id == id }) else { return nil }
-        let ip = IndexPath(item: idx, section: 0)
-        return (collectionView.cellForItem(at: ip) as? ArtworkGridCell)?.transitionImageView
+        return (collectionView.cellForItem(at: IndexPath(item: idx, section: 0)) as? ArtworkGridCell)?.transitionImageView
+    }
+
+    func sourceNovelView(forNovelID id: Int) -> UIView? {
+        guard let idx = items.firstIndex(where: {
+            if case .novel(let n) = $0 { return n.id == id }
+            return false
+        }) else { return nil }
+        return (collectionView.cellForItem(at: IndexPath(item: idx, section: 0)) as? InfuseNovelTileCell)?.transitionSourceView
     }
 
     func allArtworkItems() -> [ArtworkCardItem] {
@@ -307,6 +316,11 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
         avatarView.backgroundColor = UIColor.secondarySystemFill
         avatarView.isUserInteractionEnabled = false
         headerContainer.addSubview(avatarView)
+
+        avatarTapButton.translatesAutoresizingMaskIntoConstraints = false
+        avatarTapButton.backgroundColor = .clear
+        avatarTapButton.addTarget(self, action: #selector(handleAvatarTap), for: .touchUpInside)
+        headerContainer.addSubview(avatarTapButton)
 
         titleLabel.font = .systemFont(ofSize: 16.5, weight: .bold)
         titleLabel.textColor = .label
@@ -398,6 +412,8 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
             headerTapButton.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor), headerTapButton.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor),
             avatarLead, avatarView.centerYAnchor.constraint(equalTo: headerContainer.centerYAnchor),
             avatarW, avatarView.heightAnchor.constraint(equalToConstant: 46),
+            avatarTapButton.topAnchor.constraint(equalTo: avatarView.topAnchor), avatarTapButton.bottomAnchor.constraint(equalTo: avatarView.bottomAnchor),
+            avatarTapButton.leadingAnchor.constraint(equalTo: avatarView.leadingAnchor), avatarTapButton.trailingAnchor.constraint(equalTo: avatarView.trailingAnchor),
             leadAvatar, trailText, textColumnStack.centerYAnchor.constraint(equalTo: headerContainer.centerYAnchor),
             titleRowStack.trailingAnchor.constraint(lessThanOrEqualTo: headerContainer.trailingAnchor, constant: -16),
             collectionView.topAnchor.constraint(equalTo: headerContainer.bottomAnchor, constant: 6),
@@ -411,13 +427,13 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        // Ensure the inline Follow button always receives taps cleanly (with slightly generous touch target)
-        // while the rest of the header row routes to `headerTapButton`.
         if !actionButton.isHidden && actionButton.isUserInteractionEnabled {
             let ptInBtn = actionButton.convert(point, from: self)
-            if actionButton.bounds.insetBy(dx: -8, dy: -8).contains(ptInBtn) {
-                return actionButton
-            }
+            if actionButton.bounds.insetBy(dx: -8, dy: -8).contains(ptInBtn) { return actionButton }
+        }
+        if !avatarView.isHidden && onTapAvatar != nil {
+            let ptInAvatar = avatarTapButton.convert(point, from: self)
+            if avatarTapButton.bounds.insetBy(dx: -4, dy: -4).contains(ptInAvatar) { return avatarTapButton }
         }
         return super.hitTest(point, with: event)
     }
@@ -442,30 +458,22 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
         textLeadingToEdgeConstraint?.isActive = !hasAvatar
 
         if hasAvatar && avatarChanged {
-            avatarGen += 1
-            let gen = avatarGen
-            NativeArtworkImageLoader.shared.cancel(avatarToken)
-            avatarToken = nil
-            if let cached = NativeArtworkImageLoader.shared.cachedImage(
-                path: config.avatarPath, url: config.avatarURL, blurred: false, maxPixelDimension: 144
-            ) {
+            avatarGen += 1; let gen = avatarGen
+            NativeArtworkImageLoader.shared.cancel(avatarToken); avatarToken = nil
+            if let cached = NativeArtworkImageLoader.shared.cachedImage(path: config.avatarPath, url: config.avatarURL, blurred: false, maxPixelDimension: 144) {
                 avatarView.image = cached
             } else {
                 avatarView.image = UIImage(systemName: "person.crop.circle.fill")
                 avatarView.tintColor = .tertiaryLabel
                 avatarToken = NativeArtworkImageLoader.shared.loadImage(
-                    path: config.avatarPath, url: config.avatarURL,
-                    blurred: false, maxPixelDimension: 144, associatedView: avatarView
+                    path: config.avatarPath, url: config.avatarURL, blurred: false, maxPixelDimension: 144, associatedView: avatarView
                 ) { [weak self] img in
                     guard let self, self.avatarGen == gen, let img else { return }
                     self.avatarView.image = img
                 }
             }
         } else if !hasAvatar {
-            avatarGen += 1
-            NativeArtworkImageLoader.shared.cancel(avatarToken)
-            avatarToken = nil
-            avatarView.image = nil
+            avatarGen += 1; NativeArtworkImageLoader.shared.cancel(avatarToken); avatarToken = nil; avatarView.image = nil
         }
 
         chevronView.isHidden = !config.showsChevron
@@ -505,35 +513,22 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
     }
 
     private func triggerHeaderTranslations(for config: InfuseShelfHeaderConfig) {
-        headerTranslationGen += 1
-        let gen = headerTranslationGen
-        headerTitleTranslationHandle?.cancel()
-        headerTitleTranslationHandle = nil
-        headerSubtitleTranslationHandle?.cancel()
-        headerSubtitleTranslationHandle = nil
+        headerTranslationGen += 1; let gen = headerTranslationGen
+        headerTitleTranslationHandle?.cancel(); headerTitleTranslationHandle = nil
+        headerSubtitleTranslationHandle?.cancel(); headerSubtitleTranslationHandle = nil
         guard TranslationService.shared.canTranslate else {
-            titleLabel.text = config.title
-            subtitleLabel.text = config.subtitle
-            return
+            titleLabel.text = config.title; subtitleLabel.text = config.subtitle; return
         }
         if config.translatableTitle && !config.title.isEmpty {
-            headerTitleTranslationHandle = TranslationService.shared.translate(
-                text: config.title, priority: .normal, debounceMs: 180
-            ) { [weak self] result in
+            headerTitleTranslationHandle = TranslationService.shared.translate(text: config.title, priority: .normal, debounceMs: 180) { [weak self] result in
                 guard let self, self.headerTranslationGen == gen else { return }
-                if case .translated(let translated, _) = result, !translated.isEmpty {
-                    self.titleLabel.text = translated
-                }
+                if case .translated(let translated, _) = result, !translated.isEmpty { self.titleLabel.text = translated }
             }
         }
         if config.translatableSubtitle, let sub = config.subtitle, !sub.isEmpty {
-            headerSubtitleTranslationHandle = TranslationService.shared.translate(
-                text: sub, priority: .normal, debounceMs: 220
-            ) { [weak self] result in
+            headerSubtitleTranslationHandle = TranslationService.shared.translate(text: sub, priority: .normal, debounceMs: 220) { [weak self] result in
                 guard let self, self.headerTranslationGen == gen else { return }
-                if case .translated(let translated, _) = result, !translated.isEmpty {
-                    self.subtitleLabel.text = translated
-                }
+                if case .translated(let translated, _) = result, !translated.isEmpty { self.subtitleLabel.text = translated }
             }
         }
     }
@@ -553,6 +548,7 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
     }
 
     @objc private func handleHeaderTap() { onTapHeader?() }
+    @objc private func handleAvatarTap() { (onTapAvatar ?? onTapHeader)?() }
 
     @objc private func handleActionTap() {
         if PixAPHaptics.isEnabled { PixAPHaptics.impact(.light) }
@@ -613,7 +609,7 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
         guard indexPath.item < items.count else { return CGSize(width: 44, height: tileSize.height) }
         if adaptiveAspectWidth, case .artwork(let art, _, _) = items[indexPath.item] {
             // 用户决策：画师推荐与追更横滑卡片与首页 `ArtworkGridCell` 对齐，并按作品真实横纵比例自适应宽度（固定高度）。
-            let footerH: CGFloat = pureImageMode ? 0 : 48
+            let footerH: CGFloat = pureImageMode ? 0 : (hideCardAuthorName ? 46 : 54)
             let imageHeight = max(84, tileSize.height - footerH)
             let w = max(1, art.width)
             let h = max(1, art.height)
@@ -711,6 +707,8 @@ private final class InfuseShelfMediaThumbnailView: UIView {
         imageView.translatesAutoresizingMaskIntoConstraints = false
         imageView.contentMode = .scaleAspectFill
         imageView.clipsToBounds = true
+        imageView.setContentHuggingPriority(.defaultLow, for: .vertical)
+        imageView.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         addSubview(imageView)
 
         nsfwOverlay.translatesAutoresizingMaskIntoConstraints = false
@@ -825,14 +823,19 @@ private final class InfuseShelfMediaThumbnailView: UIView {
 private final class InfuseNovelTileCell: UICollectionViewCell {
     static let reuseID = "InfuseNovelTileCell"
 
-    private let mediaView = InfuseShelfMediaThumbnailView(cornerRadius: 10)
+    private let mediaView = InfuseShelfMediaThumbnailView(cornerRadius: 0)
+    private let infoContainer = UIView()
+    private let textStack = UIStackView()
     private let titleLabel = UILabel()
     private let authorLabel = UILabel()
+    private var infoHeightConstraint: NSLayoutConstraint!
     private var translationHandle: TranslationHandle?
     private var representedID: Int?
     private var representedTitle: String = ""
     private var representedIsR18: Bool = false
     private var hasResolvedTranslation = false
+
+    var transitionSourceView: UIView { contentView }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -842,42 +845,55 @@ private final class InfuseNovelTileCell: UICollectionViewCell {
         layer.shadowRadius = 8
         layer.shadowOffset = CGSize(width: 0, height: 3)
 
-        contentView.backgroundColor = .secondarySystemGroupedBackground
-        contentView.layer.cornerRadius = 13
+        contentView.backgroundColor = .pixapCardBackground
+        contentView.layer.cornerRadius = 14
         contentView.layer.cornerCurve = .continuous
         contentView.layer.borderWidth = 0.5
         contentView.clipsToBounds = true
 
         contentView.addSubview(mediaView)
 
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = .systemFont(ofSize: 12.5, weight: .semibold)
+        infoContainer.translatesAutoresizingMaskIntoConstraints = false
+        infoContainer.backgroundColor = .pixapCardBackground
+        infoContainer.clipsToBounds = true
+        contentView.addSubview(infoContainer)
+
+        textStack.axis = .vertical
+        textStack.alignment = .fill
+        textStack.spacing = 2
+        textStack.translatesAutoresizingMaskIntoConstraints = false
+
+        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
         titleLabel.textColor = .label
         titleLabel.numberOfLines = 2
         titleLabel.lineBreakMode = .byTruncatingTail
-        contentView.addSubview(titleLabel)
+        titleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
 
-        authorLabel.translatesAutoresizingMaskIntoConstraints = false
         authorLabel.font = .systemFont(ofSize: 11, weight: .regular)
         authorLabel.textColor = .secondaryLabel
         authorLabel.numberOfLines = 1
         authorLabel.lineBreakMode = .byTruncatingTail
-        contentView.addSubview(authorLabel)
+        authorLabel.setContentCompressionResistancePriority(.required, for: .vertical)
 
+        textStack.addArrangedSubview(titleLabel)
+        textStack.addArrangedSubview(authorLabel)
+        infoContainer.addSubview(textStack)
+
+        infoHeightConstraint = infoContainer.heightAnchor.constraint(equalToConstant: 48)
         NSLayoutConstraint.activate([
-            mediaView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6),
-            mediaView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 6),
-            mediaView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -6),
-            mediaView.bottomAnchor.constraint(equalTo: titleLabel.topAnchor, constant: -7),
+            mediaView.topAnchor.constraint(equalTo: contentView.topAnchor),
+            mediaView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            mediaView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            mediaView.bottomAnchor.constraint(equalTo: infoContainer.topAnchor),
 
-            titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 8),
-            titleLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -8),
-            titleLabel.bottomAnchor.constraint(equalTo: authorLabel.topAnchor, constant: -2),
+            infoContainer.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            infoContainer.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            infoContainer.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            infoHeightConstraint,
 
-            authorLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 8),
-            authorLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -8),
-            authorLabel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -8),
-            authorLabel.heightAnchor.constraint(equalToConstant: 14),
+            textStack.leadingAnchor.constraint(equalTo: infoContainer.leadingAnchor, constant: 8),
+            textStack.trailingAnchor.constraint(equalTo: infoContainer.trailingAnchor, constant: -8),
+            textStack.centerYAnchor.constraint(equalTo: infoContainer.centerYAnchor),
         ])
 
         updateCardAppearance()
@@ -915,10 +931,8 @@ private final class InfuseNovelTileCell: UICollectionViewCell {
     }
 
     func ensureTranslationIfNeeded() {
-        guard !hasResolvedTranslation,
-              translationHandle == nil,
-              let id = representedID,
-              !representedTitle.isEmpty,
+        guard !hasResolvedTranslation, translationHandle == nil,
+              let id = representedID, !representedTitle.isEmpty,
               TranslationService.shared.canTranslate else { return }
         let original = representedTitle
         let ctx = TranslationContext(artworkTitle: nil, knownTags: [], isR18: representedIsR18)
@@ -941,8 +955,10 @@ private final class InfuseNovelTileCell: UICollectionViewCell {
         representedIsR18 = item.isNsfw
         hasResolvedTranslation = false
         titleLabel.text = item.title
-        authorLabel.text = hideAuthorName ? nil : item.authorName
-        authorLabel.isHidden = hideAuthorName || item.authorName.isEmpty
+        let showAuthor = !hideAuthorName && !item.authorName.isEmpty
+        authorLabel.text = showAuthor ? item.authorName : nil
+        authorLabel.isHidden = !showAuthor
+        infoHeightConstraint.constant = showAuthor ? 56 : 46
         mediaView.configure(
             id: item.id, path: item.coverPath, url: item.coverURL,
             effectiveOverlayMode: item.coverMaskMode ?? (item.isNsfw ? nsfwMode : "show"),

@@ -342,12 +342,11 @@ final class HomeNovelFeedViewController: UIViewController {
     // MARK: - Actions & Navigation
 
     private func openNovel(novelId: Int, preloaded: PixivNovel?) {
-        let reader = NovelReaderViewController(novelId: novelId, preloadedNovel: preloaded)
-        let nav = UINavigationController(rootViewController: reader)
-        nav.setNavigationBarHidden(true, animated: false)
-        nav.modalPresentationStyle = .fullScreen
-        nav.enableSystemEdgeSwipeBack()
-        present(nav, animated: true)
+        PixAPNovelZoomPresenter.present(
+            novelId: novelId,
+            preloadedNovel: preloaded,
+            from: self
+        )
     }
 
     private func openAuthor(user: PixivUser) {
@@ -541,7 +540,7 @@ private struct HomeContinueNovelCardView: View {
 
     var body: some View {
         Button(action: onTap) {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 0) {
                 ZStack {
                     Color(uiColor: .secondarySystemFill)
                     if let coverImage {
@@ -550,27 +549,33 @@ private struct HomeContinueNovelCardView: View {
                             .scaledToFill()
                     }
                 }
-                .frame(width: 112, height: 140)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .frame(width: 128, height: 146)
+                .clipped()
 
-                Text(card.title)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                if !card.authorName.isEmpty {
-                    Text(card.authorName)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(card.title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
+                    if !card.authorName.isEmpty {
+                        Text(card.authorName)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 7)
+                .frame(width: 128, alignment: .leading)
+                .background(Color.pixapCardBackground)
             }
-            .padding(6)
-            .frame(width: 124)
-            .background(Color.pixapCardBackground, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+            .frame(width: 128)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .strokeBorder(Color(uiColor: .separator).opacity(0.25), lineWidth: 0.5)
             )
+            .novelZoomSource(id: card.id)
         }
         .buttonStyle(.plain)
         .task(id: card.id) {

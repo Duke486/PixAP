@@ -32,6 +32,7 @@ final class ArtworkGridCell: UICollectionViewCell {
     private var loadGeneration = 0
     private var representedID: Int?
     private var representedTitle: String = ""
+    private var hideAuthorName = false
     private var bookmarked = false
     private var lastShadowBounds: CGRect = .zero
     private var lastBadgeHeight: CGFloat = -1
@@ -91,6 +92,7 @@ final class ArtworkGridCell: UICollectionViewCell {
         nsfwOverlay.reset()
         representedID = nil
         representedTitle = ""
+        hideAuthorName = false
         onToggleBookmark = nil
         onPrivateBookmark = nil
         titleLabel.text = nil
@@ -141,7 +143,8 @@ final class ArtworkGridCell: UICollectionViewCell {
                     let nextFooterH = Self.footerHeight(
                         for: translated,
                         cardWidth: w,
-                        pureImageMode: self.infoContainer.isHidden
+                        pureImageMode: self.infoContainer.isHidden,
+                        hideAuthorName: self.hideAuthorName
                     )
                     if abs(self.infoHeightConstraint.constant - nextFooterH) > 0.5 {
                         self.infoHeightConstraint.constant = nextFooterH
@@ -210,7 +213,8 @@ final class ArtworkGridCell: UICollectionViewCell {
             infoHeightConstraint.constant = Self.footerHeight(
                 for: representedTitle,
                 cardWidth: cardW,
-                pureImageMode: false
+                pureImageMode: false,
+                hideAuthorName: hideAuthorName
             )
         }
     }
@@ -250,6 +254,7 @@ final class ArtworkGridCell: UICollectionViewCell {
     ) {
         representedID = item.id
         representedTitle = item.title
+        self.hideAuthorName = hideAuthorName
         self.onToggleBookmark = onToggleBookmark
         self.onPrivateBookmark = onPrivateBookmark
         bookmarked = item.isBookmarked
@@ -265,7 +270,9 @@ final class ArtworkGridCell: UICollectionViewCell {
 
         infoContainer.isHidden = pureImageMode
         let cardW = bounds.width > 20 ? bounds.width : 175
-        infoHeightConstraint.constant = Self.footerHeight(for: item.title, cardWidth: cardW, pureImageMode: pureImageMode)
+        infoHeightConstraint.constant = Self.footerHeight(
+            for: item.title, cardWidth: cardW, pureImageMode: pureImageMode, hideAuthorName: hideAuthorName
+        )
 
         cancelTranslation()
         hasResolvedTranslation = false
@@ -396,8 +403,15 @@ final class ArtworkGridCell: UICollectionViewCell {
         return cache
     }()
 
-    private static func dynamicFooterHeights() -> (singleLine: CGFloat, twoLine: CGFloat) {
+    private static func dynamicFooterHeights(hideAuthorName: Bool = false) -> (singleLine: CGFloat, twoLine: CGFloat) {
         let titleLine = ceil(titleFont.lineHeight)
+        if hideAuthorName {
+            // 用户决策：画师推荐与追更作品卡隐藏作者名时，页脚按实际标题行数紧凑留白（约 6pt 上下边距），避免两行标题时上下白边过厚。
+            let verticalPadding: CGFloat = 12
+            let singleLine = max(40, ceil(titleLine + verticalPadding))
+            let twoLine = max(48, ceil(titleLine * 2 + verticalPadding))
+            return (singleLine, twoLine)
+        }
         let authorLine = ceil(authorFont.lineHeight)
         let stackSpacing: CGFloat = 2
         // 9.5pt top & bottom padding preserves exact 54pt / 72pt height at default Dynamic Type
@@ -408,15 +422,20 @@ final class ArtworkGridCell: UICollectionViewCell {
         return (singleLine, twoLine)
     }
 
-    static func footerHeight(for title: String, cardWidth: CGFloat, pureImageMode: Bool) -> CGFloat {
+    static func footerHeight(
+        for title: String,
+        cardWidth: CGFloat,
+        pureImageMode: Bool,
+        hideAuthorName: Bool = false
+    ) -> CGFloat {
         guard !pureImageMode else { return 0 }
-        let heights = dynamicFooterHeights()
+        let heights = dynamicFooterHeights(hideAuthorName: hideAuthorName)
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return heights.singleLine }
         // 用户决策：作品卡片页脚按实际标题宽度紧凑测算（单行 54pt / 两行 72pt），不为外语短标题强制预留两行空白。
         let font = Self.titleFont // Also refreshes cache if Dynamic Type category changed
         let quantizedWidth = Int(cardWidth.rounded())
-        let cacheKey = "\(quantizedWidth)|\(trimmed)" as NSString
+        let cacheKey = "\(quantizedWidth)|\(hideAuthorName ? 1 : 0)|\(trimmed)" as NSString
         if let cached = footerHeightCache.object(forKey: cacheKey) {
             return CGFloat(cached.doubleValue)
         }

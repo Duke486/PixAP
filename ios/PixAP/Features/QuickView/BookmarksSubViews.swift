@@ -4,45 +4,73 @@ import UIKit
 
 // MARK: - Multi-Select Local Bookmark Tag Filter Sheet (#10)
 
-// 用户决策：收藏页标签筛选改为「公开 / 私密」右侧的筛选按钮，点击在弹窗中浏览本机已索引标签（含对应作品数量）并支持多选与搜索。
+// 用户决策：收藏页标签筛选支持三态点击（主题色对勾包含 → 淡红色叉号排除 → 恢复）；多选匹配栏始终显示；满足全部模式下动态重算作品数并立即隐藏 0 匹配标签；排除始终为与关系且清空按钮为红字。
 struct BookmarkTagFilterSheetView: View {
     let tags: [IndexedBookmarkTag]
-    let initialSelected: Set<String>
+    let workTagSets: [Int: Set<String>]
+    let initialIncluded: Set<String>
+    let initialExcluded: Set<String>
     let initialMatchAll: Bool
-    let onApply: (Set<String>, Bool) -> Void
+    let onApply: (Set<String>, Set<String>, Bool) -> Void
     let onDismiss: () -> Void
 
-    @State private var selectedTags: Set<String>
+    @State private var includedTags: Set<String>
+    @State private var excludedTags: Set<String>
     @State private var matchAll: Bool
     @State private var searchText: String = ""
 
     init(
         tags: [IndexedBookmarkTag],
-        initialSelected: Set<String>,
+        workTagSets: [Int: Set<String>],
+        initialIncluded: Set<String>,
+        initialExcluded: Set<String>,
         initialMatchAll: Bool,
-        onApply: @escaping (Set<String>, Bool) -> Void,
+        onApply: @escaping (Set<String>, Set<String>, Bool) -> Void,
         onDismiss: @escaping () -> Void
     ) {
         self.tags = tags
-        self.initialSelected = initialSelected
+        self.workTagSets = workTagSets
+        self.initialIncluded = initialIncluded
+        self.initialExcluded = initialExcluded
         self.initialMatchAll = initialMatchAll
         self.onApply = onApply
         self.onDismiss = onDismiss
-        _selectedTags = State(initialValue: initialSelected)
+        let snap = BookmarkTagFilterEngine.reconcile(
+            allTags: tags,
+            workTagSets: workTagSets,
+            included: initialIncluded,
+            excluded: initialExcluded,
+            matchAll: initialMatchAll
+        )
+        _includedTags = State(initialValue: snap.includedTags)
+        _excludedTags = State(initialValue: snap.excludedTags)
         _matchAll = State(initialValue: initialMatchAll)
     }
 
-    private var filteredTags: [IndexedBookmarkTag] {
+    private var currentSnapshot: BookmarkTagFilterSnapshot {
+        BookmarkTagFilterEngine.reconcile(
+            allTags: tags,
+            workTagSets: workTagSets,
+            included: includedTags,
+            excluded: excludedTags,
+            matchAll: matchAll
+        )
+    }
+
+    private func displayedTags(from snapshot: BookmarkTagFilterSnapshot) -> [VisibleBookmarkTag] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return tags }
-        return tags.filter { tag in
-            tag.jp.lowercased().contains(q)
-                || (tag.translated?.lowercased().contains(q) ?? false)
+        guard !q.isEmpty else { return snapshot.visibleTags }
+        return snapshot.visibleTags.filter { entry in
+            entry.tag.jp.lowercased().contains(q)
+                || (entry.tag.translated?.lowercased().contains(q) ?? false)
         }
     }
 
     var body: some View {
         let lang = PixAPRuntime.shared.settings.language
+        let snapshot = currentSnapshot
+        let visibleTags = displayedTags(from: snapshot)
+        let activeCount = snapshot.includedTags.count + snapshot.excludedTags.count
         NavigationStack {
             VStack(spacing: 0) {
                 if !tags.isEmpty {
@@ -73,9 +101,7 @@ struct BookmarkTagFilterSheetView: View {
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
                     .padding(.bottom, 10)
-                }
 
-                if selectedTags.count >= 2 {
                     HStack(spacing: 8) {
                         Text(PixAPL10n.text("bookmark_tag_match_mode", language: lang, fallback: "多选匹配"))
                             .font(.caption.weight(.medium))
@@ -85,13 +111,19 @@ struct BookmarkTagFilterSheetView: View {
                             title: PixAPL10n.text("bookmark_tag_match_any", language: lang, fallback: "满足任一"),
                             active: !matchAll
                         ) {
-                            matchAll = false
+                            withAnimation(.spring(duration: 0.22, bounce: 0.08)) {
+                                matchAll = false
+                                reconcileState()
+                            }
                         }
                         matchModeChip(
                             title: PixAPL10n.text("bookmark_tag_match_all", language: lang, fallback: "满足全部"),
                             active: matchAll
                         ) {
-                            matchAll = true
+                            withAnimation(.spring(duration: 0.22, bounce: 0.08)) {
+                                matchAll = true
+                                reconcileState()
+                            }
                         }
                     }
                     .padding(.horizontal, 16)
@@ -110,7 +142,7 @@ struct BookmarkTagFilterSheetView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(32)
-                } else if filteredTags.isEmpty {
+                } else if visibleTags.isEmpty {
                     Text(PixAPL10n.text("empty_state_generic", language: lang, fallback: "这里什么也没有喵"))
                         .font(.callout)
                         .foregroundStyle(.secondary)
@@ -119,8 +151,8 @@ struct BookmarkTagFilterSheetView: View {
                 } else {
                     ScrollView {
                         PixAPFlowLayout(horizontalSpacing: 8, verticalSpacing: 9) {
-                            ForEach(filteredTags) { tag in
-                                tagChip(tag)
+                            ForEach(visibleTags) { entry in
+                                tagChip(entry)
                             }
                         }
                         .padding(.horizontal, 16)
@@ -134,11 +166,18 @@ struct BookmarkTagFilterSheetView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    if !selectedTags.isEmpty {
-                        Button(PixAPL10n.text("clear", language: lang, fallback: "清空")) {
+                    if activeCount > 0 {
+                        Button(role: .destructive) {
                             if PixAPHaptics.isEnabled { PixAPHaptics.selection() }
-                            selectedTags.removeAll()
+                            withAnimation(.spring(duration: 0.22, bounce: 0.08)) {
+                                includedTags.removeAll()
+                                excludedTags.removeAll()
+                            }
+                        } label: {
+                            Text(PixAPL10n.text("clear", language: lang, fallback: "清空"))
+                                .foregroundStyle(Color.red)
                         }
+                        .tint(.red)
                     } else {
                         Button(PixAPL10n.text("cancel", language: lang, fallback: "取消")) {
                             onDismiss()
@@ -147,14 +186,43 @@ struct BookmarkTagFilterSheetView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     let doneBase = PixAPL10n.text("done", language: lang, fallback: "完成")
-                    let title = selectedTags.isEmpty ? doneBase : "\(doneBase) (\(selectedTags.count))"
+                    let title = activeCount == 0 ? doneBase : "\(doneBase) (\(activeCount))"
                     Button(title) {
-                        onApply(selectedTags, matchAll)
+                        let finalSnap = currentSnapshot
+                        onApply(finalSnap.includedTags, finalSnap.excludedTags, matchAll)
                         onDismiss()
                     }
                     .fontWeight(.semibold)
                 }
             }
+        }
+    }
+
+    private func reconcileState() {
+        let next = BookmarkTagFilterEngine.reconcile(
+            allTags: tags,
+            workTagSets: workTagSets,
+            included: includedTags,
+            excluded: excludedTags,
+            matchAll: matchAll
+        )
+        includedTags = next.includedTags
+        excludedTags = next.excludedTags
+    }
+
+    private func handleTapTag(_ tagJP: String) {
+        if PixAPHaptics.isEnabled { PixAPHaptics.selection() }
+        withAnimation(.spring(duration: 0.22, bounce: 0.08)) {
+            let next = BookmarkTagFilterEngine.cycleTap(
+                tagJP: tagJP,
+                allTags: tags,
+                workTagSets: workTagSets,
+                included: includedTags,
+                excluded: excludedTags,
+                matchAll: matchAll
+            )
+            includedTags = next.includedTags
+            excludedTags = next.excludedTags
         }
     }
 
@@ -176,48 +244,71 @@ struct BookmarkTagFilterSheetView: View {
         .buttonStyle(.plain)
     }
 
-    private func tagChip(_ tag: IndexedBookmarkTag) -> some View {
-        let isSelected = selectedTags.contains(tag.jp)
+    private func tagChip(_ entry: VisibleBookmarkTag) -> some View {
+        let tag = entry.tag
         let displayName = (tag.translated?.isEmpty == false) ? tag.translated! : tag.jp
-        return Button {
-            if PixAPHaptics.isEnabled { PixAPHaptics.selection() }
-            if isSelected {
-                selectedTags.remove(tag.jp)
-            } else {
-                selectedTags.insert(tag.jp)
+        let softRed = Color(red: 0.90, green: 0.28, blue: 0.30)
+        let fgColor: Color = {
+            switch entry.state {
+            case .include: return .white
+            case .exclude: return softRed
+            case .none: return .primary
             }
+        }()
+        let bgColor: Color = {
+            switch entry.state {
+            case .include: return Color.accentColor
+            case .exclude: return softRed.opacity(0.14)
+            case .none: return Color.pixapCardBackground
+            }
+        }()
+        let borderColor: Color = {
+            switch entry.state {
+            case .include: return .clear
+            case .exclude: return softRed.opacity(0.45)
+            case .none: return Color(uiColor: .separator).opacity(0.35)
+            }
+        }()
+        let badgeFg: Color = {
+            switch entry.state {
+            case .include: return Color.white.opacity(0.86)
+            case .exclude: return softRed.opacity(0.85)
+            case .none: return .secondary
+            }
+        }()
+        let badgeBg: Color = {
+            switch entry.state {
+            case .include: return Color.white.opacity(0.20)
+            case .exclude: return softRed.opacity(0.14)
+            case .none: return Color.primary.opacity(0.06)
+            }
+        }()
+        return Button {
+            handleTapTag(tag.jp)
         } label: {
             HStack(spacing: 5) {
-                if isSelected {
+                if entry.state == .include {
                     Image(systemName: "checkmark")
+                        .font(.system(size: 10.5, weight: .bold))
+                } else if entry.state == .exclude {
+                    Image(systemName: "xmark")
                         .font(.system(size: 10.5, weight: .bold))
                 }
                 Text(displayName)
-                    .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
+                    .font(.system(size: 13.5, weight: entry.state == .none ? .medium : .semibold))
                     .lineLimit(1)
-                Text("\(tag.workCount)")
+                Text("\(entry.dynamicWorkCount)")
                     .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(isSelected ? Color.white.opacity(0.86) : Color.secondary)
+                    .foregroundStyle(badgeFg)
                     .padding(.horizontal, 5.5)
                     .padding(.vertical, 1.5)
-                    .background(
-                        isSelected ? Color.white.opacity(0.20) : Color.primary.opacity(0.06),
-                        in: Capsule()
-                    )
+                    .background(badgeBg, in: Capsule())
             }
-            .foregroundStyle(isSelected ? Color.white : Color.primary)
+            .foregroundStyle(fgColor)
             .padding(.horizontal, 11)
             .padding(.vertical, 7)
-            .background(
-                isSelected ? Color.accentColor : Color.pixapCardBackground,
-                in: Capsule()
-            )
-            .overlay(
-                Capsule().strokeBorder(
-                    isSelected ? Color.clear : Color(uiColor: .separator).opacity(0.35),
-                    lineWidth: 0.5
-                )
-            )
+            .background(bgColor, in: Capsule())
+            .overlay(Capsule().strokeBorder(borderColor, lineWidth: entry.state == .exclude ? 0.8 : 0.5))
         }
         .buttonStyle(.plain)
     }

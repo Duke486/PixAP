@@ -313,6 +313,31 @@ public final class LocalBookmarkTagIndexStore: @unchecked Sendable {
         }
     }
 
+    /// Returns a map of `workId -> Set<tagJP>` across all locally indexed works for `(accountKey, mediaType)`.
+    public func indexedWorkTagSets(
+        accountKey: String,
+        mediaType: BookmarkIndexMediaType
+    ) throws -> [Int: Set<String>] {
+        let safeAccount = accountKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !safeAccount.isEmpty else { return [:] }
+        return try lock.withLock {
+            let db = try openDatabaseLocked()
+            let rows = try db.query(
+                """
+                SELECT work_id, tag_jp FROM bookmark_tag_work_map
+                WHERE account_key = ? AND media_type = ?;
+                """,
+                params: [.text(safeAccount), .text(mediaType.rawValue)]
+            )
+            var result: [Int: Set<String>] = [:]
+            for row in rows {
+                guard let wid = row.int("work_id"), let jp = row.string("tag_jp"), !jp.isEmpty else { continue }
+                result[wid, default: []].insert(jp)
+            }
+            return result
+        }
+    }
+
     public func clearAccount(_ accountKey: String) throws {
         let safeAccount = accountKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !safeAccount.isEmpty else { return }
@@ -444,5 +469,174 @@ public final class LocalBookmarkTagIndexStore: @unchecked Sendable {
                 }
             }
         }
+    }
+}
+
+// MARK: - 3-State Include / Exclude Dynamic Tag Filter Engine
+
+public enum BookmarkTagSelectionState: Equatable, Sendable {
+    case none
+    case include
+    case exclude
+}
+
+public struct VisibleBookmarkTag: Identifiable, Equatable, Sendable {
+    public var id: String { tag.jp }
+    public let tag: IndexedBookmarkTag
+    public let state: BookmarkTagSelectionState
+    public let dynamicWorkCount: Int
+
+    public init(tag: IndexedBookmarkTag, state: BookmarkTagSelectionState, dynamicWorkCount: Int) {
+        self.tag = tag
+        self.state = state
+        self.dynamicWorkCount = dynamicWorkCount
+    }
+}
+
+public struct BookmarkTagFilterSnapshot: Equatable, Sendable {
+    public let includedTags: Set<String>
+    public let excludedTags: Set<String>
+    public let visibleTags: [VisibleBookmarkTag]
+    public let matchingWorkCount: Int
+
+    public init(
+        includedTags: Set<String>,
+        excludedTags: Set<String>,
+        visibleTags: [VisibleBookmarkTag],
+        matchingWorkCount: Int
+    ) {
+        self.includedTags = includedTags
+        self.excludedTags = excludedTags
+        self.visibleTags = visibleTags
+        self.matchingWorkCount = matchingWorkCount
+    }
+}
+
+/// Pure, deterministic 3-state tag filter engine for Bookmarks:
+/// - Tap cycle: `none -> include (theme checkmark) -> exclude (soft red X) -> none`.
+/// - Exclusion is ALWAYS AND (any work carrying ANY excluded tag is filtered out).
+/// - Inclusion supports `matchAll == false` (OR / 满足任一) and `matchAll == true` (AND / 满足全部).
+/// - Dead included tags whose surviving work count after exclusions drops to 0 are immediately unchecked & hidden.
+/// - In `matchAll` mode, unselected tags with 0 remaining works are immediately hidden and surviving tags recompute counts.
+// 用户决策：收藏标签筛选支持三态点击（主题色对勾包含 → 淡红色叉号排除 → 恢复）；排除始终为与关系；满足全部模式下动态重算作品数并立即隐藏 0 匹配标签；排除导致某已选包含标签剩余作品为 0 时自动取消勾选并隐藏。
+public enum BookmarkTagFilterEngine {
+    public static func matches(
+        workTags: Set<String>,
+        included: Set<String>,
+        excluded: Set<String>,
+        matchAll: Bool
+    ) -> Bool {
+        if !excluded.isEmpty, !workTags.isDisjoint(with: excluded) {
+            return false
+        }
+        guard !included.isEmpty else { return true }
+        return matchAll
+            ? included.isSubset(of: workTags)
+            : !included.isDisjoint(with: workTags)
+    }
+
+    public static func cycleTap(
+        tagJP: String,
+        allTags: [IndexedBookmarkTag],
+        workTagSets: [Int: Set<String>],
+        included: Set<String>,
+        excluded: Set<String>,
+        matchAll: Bool
+    ) -> BookmarkTagFilterSnapshot {
+        var nextIncluded = included
+        var nextExcluded = excluded
+        if nextExcluded.contains(tagJP) {
+            nextExcluded.remove(tagJP)
+        } else if nextIncluded.contains(tagJP) {
+            nextIncluded.remove(tagJP)
+            nextExcluded.insert(tagJP)
+        } else {
+            nextIncluded.insert(tagJP)
+        }
+        return reconcile(
+            allTags: allTags,
+            workTagSets: workTagSets,
+            included: nextIncluded,
+            excluded: nextExcluded,
+            matchAll: matchAll
+        )
+    }
+
+    public static func reconcile(
+        allTags: [IndexedBookmarkTag],
+        workTagSets: [Int: Set<String>],
+        included: Set<String>,
+        excluded: Set<String>,
+        matchAll: Bool
+    ) -> BookmarkTagFilterSnapshot {
+        let availableJPs = Set(allTags.map(\.jp))
+        let exc = excluded.intersection(availableJPs)
+        var inc = included.intersection(availableJPs).subtracting(exc)
+
+        let allWorkSets = Array(workTagSets.values)
+        let afterExclude: [Set<String>] = exc.isEmpty
+            ? allWorkSets
+            : allWorkSets.filter { $0.isDisjoint(with: exc) }
+
+        // Prune any included tag that has 0 remaining works after applying AND exclusions.
+        if !inc.isEmpty {
+            var survivingCounts: [String: Int] = [:]
+            for tags in afterExclude {
+                for t in inc where tags.contains(t) {
+                    survivingCounts[t, default: 0] += 1
+                }
+            }
+            inc = inc.filter { (survivingCounts[$0] ?? 0) > 0 }
+        }
+
+        let matchingWorks: [Set<String>]
+        if inc.isEmpty {
+            matchingWorks = afterExclude
+        } else if matchAll {
+            matchingWorks = afterExclude.filter { inc.isSubset(of: $0) }
+        } else {
+            matchingWorks = afterExclude.filter { !inc.isDisjoint(with: $0) }
+        }
+
+        // Precompute per-tag frequencies in `afterExclude` and `matchingWorks` in O(works * tagsPerWork).
+        var afterExcludeFreq: [String: Int] = [:]
+        for tags in afterExclude {
+            for t in tags { afterExcludeFreq[t, default: 0] += 1 }
+        }
+        var matchingFreq: [String: Int] = [:]
+        if matchAll {
+            for tags in matchingWorks {
+                for t in tags { matchingFreq[t, default: 0] += 1 }
+            }
+        }
+
+        var visible: [VisibleBookmarkTag] = []
+        visible.reserveCapacity(allTags.count)
+        for tag in allTags {
+            let jp = tag.jp
+            if exc.contains(jp) {
+                let otherExcludes = exc.subtracting([jp])
+                let count = allWorkSets.reduce(into: 0) { acc, tags in
+                    if tags.contains(jp) && tags.isDisjoint(with: otherExcludes) {
+                        acc += 1
+                    }
+                }
+                visible.append(VisibleBookmarkTag(tag: tag, state: .exclude, dynamicWorkCount: count))
+            } else if inc.contains(jp) {
+                let count = matchAll ? matchingWorks.count : (afterExcludeFreq[jp] ?? 0)
+                visible.append(VisibleBookmarkTag(tag: tag, state: .include, dynamicWorkCount: count))
+            } else {
+                let count = matchAll ? (matchingFreq[jp] ?? 0) : (afterExcludeFreq[jp] ?? 0)
+                guard count > 0 else { continue }
+                visible.append(VisibleBookmarkTag(tag: tag, state: .none, dynamicWorkCount: count))
+            }
+        }
+
+        return BookmarkTagFilterSnapshot(
+            includedTags: inc,
+            excludedTags: exc,
+            visibleTags: visible,
+            matchingWorkCount: matchingWorks.count
+        )
     }
 }

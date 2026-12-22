@@ -526,4 +526,73 @@ final class PixAPV3FoundationTests: XCTestCase {
         XCTAssertEqual(tagsAfterReimport.first(where: { $0.jp == "風景" })?.translated, "联网最新风景")
         XCTAssertNil(tagsAfterReimport.first(where: { $0.jp == "旧标签" }))
     }
+
+    func testBookmarkTagFilterEngineThreeStateAndDynamicPruning() throws {
+        let dir = try makeTempDirectory()
+        let store = LocalBookmarkTagIndexStore(path: dir.appendingPathComponent("tag_filter.db").path)
+        defer { store.close() }
+
+        // w1: {A, B}, w2: {C, D}, w3: {C, B}
+        try store.indexWorkTags(accountKey: "u1", mediaType: .illustManga, workId: 1, tags: [.init(jp: "A"), .init(jp: "B")])
+        try store.indexWorkTags(accountKey: "u1", mediaType: .illustManga, workId: 2, tags: [.init(jp: "C"), .init(jp: "D")])
+        try store.indexWorkTags(accountKey: "u1", mediaType: .illustManga, workId: 3, tags: [.init(jp: "C"), .init(jp: "B")])
+
+        let allTags = try store.indexedTags(accountKey: "u1", mediaType: .illustManga)
+        let workSets = try store.indexedWorkTagSets(accountKey: "u1", mediaType: .illustManga)
+        XCTAssertEqual(workSets[1], ["A", "B"])
+        XCTAssertEqual(workSets[2], ["C", "D"])
+        XCTAssertEqual(workSets[3], ["C", "B"])
+
+        // 1) In Match-All mode: tap C -> only works with C ({w2, w3}) remain; A has 0 matches so A is hidden, B=1, D=1, C=2.
+        let s1 = BookmarkTagFilterEngine.cycleTap(
+            tagJP: "C", allTags: allTags, workTagSets: workSets,
+            included: [], excluded: [], matchAll: true
+        )
+        XCTAssertEqual(s1.includedTags, ["C"])
+        XCTAssertEqual(s1.excludedTags, [])
+        XCTAssertEqual(s1.matchingWorkCount, 2)
+        XCTAssertNil(s1.visibleTags.first(where: { $0.tag.jp == "A" }))
+        XCTAssertEqual(s1.visibleTags.first(where: { $0.tag.jp == "C" })?.dynamicWorkCount, 2)
+        XCTAssertEqual(s1.visibleTags.first(where: { $0.tag.jp == "B" })?.dynamicWorkCount, 1)
+        XCTAssertEqual(s1.visibleTags.first(where: { $0.tag.jp == "D" })?.dynamicWorkCount, 1)
+
+        // 2) User exact scenario: only w1 has {A, B}. Select A, then tap B twice (include -> exclude).
+        // Excluding B eliminates w1, leaving 0 works with A -> A MUST be automatically unchecked AND hidden!
+        let selectA = BookmarkTagFilterEngine.cycleTap(
+            tagJP: "A", allTags: allTags, workTagSets: workSets,
+            included: [], excluded: [], matchAll: true
+        )
+        XCTAssertEqual(selectA.includedTags, ["A"])
+        XCTAssertEqual(Set(selectA.visibleTags.map(\.tag.jp)), ["A", "B"])
+
+        let tapB1 = BookmarkTagFilterEngine.cycleTap(
+            tagJP: "B", allTags: allTags, workTagSets: workSets,
+            included: selectA.includedTags, excluded: selectA.excludedTags, matchAll: true
+        )
+        XCTAssertEqual(tapB1.includedTags, ["A", "B"])
+
+        let tapB2Exclude = BookmarkTagFilterEngine.cycleTap(
+            tagJP: "B", allTags: allTags, workTagSets: workSets,
+            included: tapB1.includedTags, excluded: tapB1.excludedTags, matchAll: true
+        )
+        XCTAssertEqual(tapB2Exclude.includedTags, [], "A must be auto-unchecked when excluding B removes all A works")
+        XCTAssertEqual(tapB2Exclude.excludedTags, ["B"])
+        XCTAssertNil(tapB2Exclude.visibleTags.first(where: { $0.tag.jp == "A" }), "A must be hidden")
+        XCTAssertEqual(tapB2Exclude.visibleTags.first(where: { $0.tag.jp == "B" })?.state, .exclude)
+        XCTAssertEqual(tapB2Exclude.visibleTags.first(where: { $0.tag.jp == "C" })?.dynamicWorkCount, 1)
+        XCTAssertEqual(tapB2Exclude.matchingWorkCount, 1)
+
+        // 3) Third tap on B restores B to unselected.
+        let tapB3 = BookmarkTagFilterEngine.cycleTap(
+            tagJP: "B", allTags: allTags, workTagSets: workSets,
+            included: tapB2Exclude.includedTags, excluded: tapB2Exclude.excludedTags, matchAll: true
+        )
+        XCTAssertEqual(tapB3.excludedTags, [])
+        XCTAssertEqual(tapB3.matchingWorkCount, 3)
+
+        // 4) Match predicate: exclusion is ALWAYS AND even in Match-Any (OR) mode.
+        XCTAssertTrue(BookmarkTagFilterEngine.matches(workTags: ["C", "D"], included: ["A", "C"], excluded: ["B"], matchAll: false))
+        XCTAssertFalse(BookmarkTagFilterEngine.matches(workTags: ["C", "B"], included: ["A", "C"], excluded: ["B"], matchAll: false))
+        XCTAssertTrue(BookmarkTagFilterEngine.matches(workTags: ["C", "D"], included: [], excluded: ["B"], matchAll: false))
+    }
 }
