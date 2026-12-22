@@ -160,6 +160,11 @@ final class HomeContainerViewController: UIViewController {
         )
     }
 
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        pauseChildBackgroundLoading(activeChildVC)
+    }
+
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
         topTabBar.updateTopSafeAreaInset(view.safeAreaInsets.top)
@@ -261,6 +266,7 @@ final class HomeContainerViewController: UIViewController {
         updateChildTopInset(target)
 
         if let old = activeChildVC {
+            pauseChildBackgroundLoading(old)
             old.view.layer.removeAllAnimations()
             old.view.transform = .identity
             old.view.isHidden = true
@@ -274,6 +280,15 @@ final class HomeContainerViewController: UIViewController {
             topTabBar.attach(to: sv)
         }
         view.bringSubviewToFront(topTabBar)
+    }
+
+    // 用户决策：切换首页分栏或离屏时立即暂停隐藏页的图片预取与离屏译文任务，保证“看哪加载哪”流畅优先。
+    private func pauseChildBackgroundLoading(_ child: UIViewController?) {
+        guard let child else { return }
+        if let vc = child as? HomeFeedViewController { vc.pauseBackgroundLoading() }
+        else if let vc = child as? HomeMangaTabViewController { vc.pauseBackgroundLoading() }
+        else if let vc = child as? HomeNovelFeedViewController { vc.pauseBackgroundLoading() }
+        else if let vc = child as? HomeArtistsShelfViewController { vc.pauseBackgroundLoading() }
     }
 
     @objc private func handleSettingsChanged(_ note: Notification) {

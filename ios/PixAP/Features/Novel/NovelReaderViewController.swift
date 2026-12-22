@@ -3773,12 +3773,16 @@ final class NovelReaderViewModel: ObservableObject {
         if isPagedMode {
             let blockID = currentLeftPage?.firstSourceBlockID ?? max(0, lastVisibleBlockID)
             if currentPageIndex > 0 { hasLocalProgress = true }
+            let ratio = renderedPages.count > 1 ? Double(currentPageIndex + 1) / Double(renderedPages.count) : 0.1
+            NovelReadingProgressRatioStore.save(ratio: ratio, forNovelId: novelId)
             guard blockID > 0 else { return }
             Self.enqueueProgressOffsetSave(Double(blockID), forNovelId: novelId, store: store)
         } else {
             let rawBlockID = max(0, lastVisibleBlockID)
             guard rawBlockID > 0 else { return }
             let loc = resolveScrollBlockLocation(rawBlockID)
+            let ratio = Double(max(1, loc.localBlockID)) / Double(max(1, allBlocks.count))
+            NovelReadingProgressRatioStore.save(ratio: ratio, forNovelId: loc.novelId)
             if loc.episode != nil || loc.localBlockID > 1 { hasLocalProgress = true }
             if let ep = loc.episode { recordScrollHistoryIfNeeded(for: ep.novel) }
             else if let rootNovel = novel { updateSeriesLastReadIfNeeded(for: rootNovel, fallbackSeriesId: webData?.seriesId) }
@@ -4568,6 +4572,10 @@ final class NovelReaderViewController: UIViewController,
     private var hostingController: UIHostingController<NovelReaderRootView>?
     private var commentsTransition: PadBottomGlassSheetTransition?
     let readingEdgeExitState = NovelReadingEdgeExitState()
+    var isOverviewScrolledToTop = true
+    var zoomSourceProvider: (() -> UIView?)?
+    var zoomEdgeGate: PixAPZoomEdgeHotZoneGateGesture?
+    let zoomEdgeDismissDriver = PixAPZoomEdgeDismissDriver()
     private var readingExitEdgePan: UIScreenEdgePanGestureRecognizer?
     private var readingExitSettleTask: Task<Void, Never>?
     // 用户决策：阅读器状态栏时钟与电量监听统一绑定 VC 生命周期并由 NovelStatusClockLease.deinit 兜底关闭，消除后台离屏页多余定时唤醒与电池监听泄漏。
@@ -4629,7 +4637,8 @@ final class NovelReaderViewController: UIViewController,
             onImmersiveStatusBarChanged: { [weak self] enabled in
                 guard let self, self.viewIfLoaded?.window != nil else { return }
                 self.statusClockLease.setActive(enabled)
-            }
+            },
+            onOverviewScrollTopChanged: { [weak self] in self?.isOverviewScrolledToTop = $0 }
         )
         let host = UIHostingController(rootView: rootView)
         addChild(host)
@@ -4645,6 +4654,7 @@ final class NovelReaderViewController: UIViewController,
         host.didMove(toParent: self)
         self.hostingController = host
         installReadingExitEdgePan()
+        installOverviewZoomEdgeGateIfNeeded()
     }
 
     private func installReadingExitEdgePan() {
@@ -4668,37 +4678,30 @@ final class NovelReaderViewController: UIViewController,
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        if gestureRecognizer === readingExitEdgePan {
-            return canBeginReadingExitEdgePan()
-        }
-        return true
+        if gestureRecognizer === zoomEdgeGate, let gate = gestureRecognizer as? PixAPZoomEdgeHotZoneGateGesture { return gate.evaluateTouch(touch) }
+        return gestureRecognizer === readingExitEdgePan ? canBeginReadingExitEdgePan() : true
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        guard gestureRecognizer === readingExitEdgePan,
-              let pan = gestureRecognizer as? UIScreenEdgePanGestureRecognizer else {
-            return true
-        }
+        if gestureRecognizer === zoomEdgeGate, let gate = gestureRecognizer as? PixAPZoomEdgeHotZoneGateGesture { return gate.matchesInwardDirection(in: view) }
+        guard gestureRecognizer === readingExitEdgePan, let pan = gestureRecognizer as? UIScreenEdgePanGestureRecognizer else { return true }
         guard canBeginReadingExitEdgePan() else { return false }
-        let vel = pan.velocity(in: view)
-        let tr = pan.translation(in: view)
+        let vel = pan.velocity(in: view), tr = pan.translation(in: view)
         let useVel = abs(vel.x) > 1 || abs(vel.y) > 1
-        let dx = useVel ? vel.x : tr.x
-        let dy = useVel ? vel.y : tr.y
+        let dx = useVel ? vel.x : tr.x, dy = useVel ? vel.y : tr.y
         return dx > 0 && dx >= abs(dy) * 0.8
     }
 
-    func gestureRecognizer(
-        _ gestureRecognizer: UIGestureRecognizer,
-        shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
-    ) -> Bool {
-        guard gestureRecognizer === readingExitEdgePan,
-              otherGestureRecognizer !== gestureRecognizer,
-              canBeginReadingExitEdgePan() else {
-            return false
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        gestureRecognizer === zoomEdgeGate
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === zoomEdgeGate, other !== gestureRecognizer, other.view?.isDescendant(of: view) == true {
+            return other is UIPanGestureRecognizer
         }
-        return otherGestureRecognizer is UIPanGestureRecognizer
-            && !(otherGestureRecognizer is UIScreenEdgePanGestureRecognizer)
+        guard gestureRecognizer === readingExitEdgePan, other !== gestureRecognizer, canBeginReadingExitEdgePan() else { return false }
+        return other is UIPanGestureRecognizer && !(other is UIScreenEdgePanGestureRecognizer)
     }
 
     @objc private func handleReadingExitEdgePan(_ pan: UIScreenEdgePanGestureRecognizer) {
@@ -4766,10 +4769,8 @@ final class NovelReaderViewController: UIViewController,
     private func configureEdgeSwipeBack() {
         if let nav = navigationController {
             nav.setNavigationBarHidden(true, animated: false)
-            nav.enableSystemEdgeSwipeBack()
-        } else {
-            enableModalEdgeSwipeBack()
-        }
+            nav.enableSystemEdgeSwipeBack(allowModalRootEdgeDismiss: nav.preferredTransition == nil && preferredTransition == nil)
+        } else if preferredTransition == nil { enableModalEdgeSwipeBack() }
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -4853,15 +4854,11 @@ final class NovelReaderViewController: UIViewController,
     }
 
     @objc func handleClose() {
-        statusClockLease.setActive(false)
-        viewModel.saveLocalReadingProgress()
-        viewModel.cancelEpisodeTasks()
-        viewModel.cancelTranslations()
-        if let nav = navigationController, nav.viewControllers.count > 1 {
-            nav.popViewController(animated: true)
-        } else {
-            dismiss(animated: true)
-        }
+        guard !isBeingDismissed, !(navigationController?.isBeingDismissed ?? false) else { return }
+        statusClockLease.setActive(false); viewModel.saveLocalReadingProgress()
+        viewModel.cancelEpisodeTasks(); viewModel.cancelTranslations()
+        if let nav = navigationController, nav.viewControllers.count > 1 { nav.popViewController(animated: true) }
+        else { (navigationController ?? self).dismiss(animated: true) }
     }
 
     @objc func handlePreviousKey() {
@@ -5173,6 +5170,7 @@ private struct NovelReaderRootView: View {
     let onOpenComments: () -> Void
     let onShare: () -> Void
     let onImmersiveStatusBarChanged: (Bool) -> Void
+    var onOverviewScrollTopChanged: ((Bool) -> Void)? = nil
 
     @State private var showSettingsSheet = false
     @State private var showTOCSheet = false
@@ -5985,6 +5983,7 @@ private struct NovelReaderRootView: View {
                     }
                 },
                 onOpenComments: onOpenComments,
+                onOverviewScrollTopChanged: onOverviewScrollTopChanged,
                 tagsContent: {
                     novelTagsRow(novel)
                 },

@@ -634,6 +634,7 @@ final class RankingContainerViewController: UIViewController,
             scrollToTop()
             return
         }
+        artworkPrefetcher?.cancelAll()
         selectedMedia = media
         setSubModeBarHidden(false, animated: false)
         lastSubModeScrollY = 0
@@ -775,11 +776,17 @@ final class RankingContainerViewController: UIViewController,
             },
             onDismiss: { [weak self] in self?.dismiss(animated: true) }
         ))
-        // 用户决策：榜单重选弹窗固定高度不可拉长，避免拉长手势与标签拖拽排序冲突，并采用液态玻璃半透明呈现。
+        // 用户决策：榜单重选弹窗采用原生液态玻璃呈现，iPhone 固定高度不可拉长防手势冲突，iPad 采用紧凑 formSheet 宽度（440pt）避免过宽。
         sheet.view.backgroundColor = .clear
-        sheet.modalPresentationStyle = .pageSheet
+        let isPad = UIDevice.current.isPadOrMac(for: view.bounds.size)
+        sheet.modalPresentationStyle = isPad ? .formSheet : .pageSheet
+        if isPad {
+            sheet.preferredContentSize = CGSize(width: 440, height: 370)
+        }
         if let detents = sheet.sheetPresentationController {
-            detents.detents = [.custom(resolver: { ctx in min(390, max(310, ctx.maximumDetentValue * 0.46)) })]
+            if !isPad {
+                detents.detents = [.custom(resolver: { ctx in min(390, max(310, ctx.maximumDetentValue * 0.46)) })]
+            }
             detents.prefersScrollingExpandsWhenScrolledToEdge = false
             detents.prefersGrabberVisible = false
         }

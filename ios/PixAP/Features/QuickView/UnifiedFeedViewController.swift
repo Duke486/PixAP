@@ -69,6 +69,9 @@ final class UnifiedFeedViewController: UIViewController {
         @Published var revision: Int = 0
         @Published var topInset: CGFloat = 0
         @Published var bottomInset: CGFloat = 0
+        @Published var horizontalLeadingInset: CGFloat = 14
+        @Published var horizontalTrailingInset: CGFloat = 14
+        @Published var isWideLayout: Bool = false
         @Published var scrollToTopToken: Int = 0
     }
 
@@ -630,14 +633,20 @@ final class UnifiedFeedViewController: UIViewController {
 
         let side: CGFloat = isPadLayout ? 16 : 12
         let spacing: CGFloat = isPadLayout ? 14 : 10
-        let sec = UIEdgeInsets(top: 2, left: side + effectiveLeft, bottom: 6, right: side + systemRight)
+        let leadPad = effectiveLeft + side
+        let trailPad = systemRight + side
+        let wideNovel = view.bounds.width >= 680
+        if abs(novelModel.horizontalLeadingInset - leadPad) > 0.5 { novelModel.horizontalLeadingInset = leadPad }
+        if abs(novelModel.horizontalTrailingInset - trailPad) > 0.5 { novelModel.horizontalTrailingInset = trailPad }
+        if novelModel.isWideLayout != wideNovel { novelModel.isWideLayout = wideNovel }
+        let sec = UIEdgeInsets(top: 2, left: leadPad, bottom: 6, right: trailPad)
         if waterfallLayout.sectionInsets != sec || waterfallLayout.columnSpacing != spacing {
             waterfallLayout.columnSpacing = spacing
             waterfallLayout.rowSpacing = spacing
             waterfallLayout.sectionInsets = sec
             waterfallLayout.invalidateLayout()
         }
-        novelAvatarStrip.updateHorizontalInset(effectiveLeft + side)
+        novelAvatarStrip.updateHorizontalInset(leadPad)
     }
 
     private func updateFilterBarPosition(scrollView: UIScrollView?, animated: Bool) {
@@ -722,6 +731,13 @@ final class UnifiedFeedViewController: UIViewController {
         guard tab != selectedTab else {
             scrollToTop()
             return
+        }
+        if selectedTab == .illustManga {
+            artworkPrefetcher?.cancelAll()
+        } else if selectedTab == .watchlist {
+            for cell in watchlistCollectionView.visibleCells {
+                (cell as? InfuseHorizontalShelfCollectionCell)?.shelfView.cancelInFlightImageLoads()
+            }
         }
         selectedTab = tab
         illustCollectionView.transform = .identity

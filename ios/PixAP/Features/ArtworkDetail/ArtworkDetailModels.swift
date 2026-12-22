@@ -362,7 +362,41 @@ extension View {
 }
 
 @MainActor
+enum NovelReadingProgressRatioStore {
+    private static let keyPrefix = "pixap.novel_progress_ratio."
+    private static let maxEntries = 100
+
+    private static func storageKey() -> String {
+        let s = PixAPRuntime.shared.auth.activeScopeSnapshot
+        return "\(keyPrefix)\(s.isDemoMode ? "demo" : "live").\(s.userId ?? "guest")"
+    }
+
+    static func progress(forNovelId novelId: Int) -> Double? {
+        guard novelId > 0 else { return nil }
+        guard let dict = UserDefaults.standard.dictionary(forKey: storageKey()) as? [String: Double],
+              let val = dict["\(novelId)"], val.isFinite, val > 0 else { return nil }
+        return min(max(val, 0.01), 1.0)
+    }
+
+    static func save(ratio: Double, forNovelId novelId: Int) {
+        guard novelId > 0, ratio.isFinite, ratio > 0 else { return }
+        let clamped = min(max(ratio, 0.01), 1.0)
+        let key = storageKey()
+        var dict = (UserDefaults.standard.dictionary(forKey: key) as? [String: Double]) ?? [:]
+        dict["\(novelId)"] = clamped
+        if dict.count > maxEntries {
+            let trimmed = Dictionary(uniqueKeysWithValues: dict.prefix(maxEntries).map { ($0.key, $0.value) })
+            UserDefaults.standard.set(trimmed, forKey: key)
+        } else {
+            UserDefaults.standard.set(dict, forKey: key)
+        }
+    }
+}
+
+@MainActor
 enum PixAPNovelZoomPresenter {
+    private static var lastPresentUptime: TimeInterval = 0
+
     static func present(
         novelId: Int,
         preloadedNovel: PixivNovel?,
@@ -372,13 +406,22 @@ enum PixAPNovelZoomPresenter {
         preferNavigationPush: Bool = false,
         explicitSourceProvider: (() -> UIView?)? = nil
     ) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastPresentUptime >= 0.35 else { return }
+        if !preferNavigationPush {
+            guard presenter.presentedViewController == nil,
+                  !presenter.isBeingDismissed,
+                  presenter.transitionCoordinator == nil else { return }
+        }
+        lastPresentUptime = now
+
         let reader = NovelReaderViewController(
             novelId: novelId,
             preloadedNovel: preloadedNovel,
             startInReader: startInReader,
             allowAI: allowAI
         )
-        let resolveSource: (UIViewController) -> UIView? = { [weak presenter] _ in
+        let resolveSource: () -> UIView? = { [weak presenter] in
             guard let presenter, let win = presenter.viewIfLoaded?.window else { return nil }
             if let explicit = explicitSourceProvider?(),
                let valid = PixAPZoomTransitionValidator.validSourceView(explicit, in: win) {
@@ -391,18 +434,11 @@ enum PixAPNovelZoomPresenter {
                 preferredContainer: presenter.viewIfLoaded
             )
         }
+        reader.zoomSourceProvider = resolveSource
 
         if preferNavigationPush, let nav = presenter.navigationController {
-            let options = UIViewController.Transition.ZoomOptions()
-            options.interactiveDismissShouldBegin = { [weak reader] context in
-                guard context.willBegin, let reader, !reader.viewModel.isReadingModeActive else { return false }
-                return context.location.x <= 44
-                    && context.velocity.dx > 0
-                    && abs(context.velocity.dx) > abs(context.velocity.dy)
-            }
-            reader.preferredTransition = .zoom(options: options) { ctx in
-                resolveSource(ctx.zoomedViewController)
-            }
+            let options = makeZoomOptions(for: reader, nav: nil)
+            reader.preferredTransition = .zoom(options: options) { _ in resolveSource() }
             nav.enableSystemEdgeSwipeBack()
             nav.pushViewController(reader, animated: true)
             return
@@ -411,19 +447,75 @@ enum PixAPNovelZoomPresenter {
         let nav = UINavigationController(rootViewController: reader)
         nav.setNavigationBarHidden(true, animated: false)
         nav.modalPresentationStyle = .fullScreen
-        nav.enableSystemEdgeSwipeBack()
+        // 用户决策：采用原生 `.zoom` 一镜到底呈现小说详情时，禁止叠加 modal 根部旧侧滑协调器（仅保留子页 push 边缘返回），避免与 `.zoom` 退场冲突导致返回失灵。
+        nav.enableSystemEdgeSwipeBack(allowModalRootEdgeDismiss: false)
+        let options = makeZoomOptions(for: reader, nav: nav)
+        nav.preferredTransition = .zoom(options: options) { _ in resolveSource() }
+        presenter.present(nav, animated: true)
+    }
+
+    // 用户决策：小说详情页与插画详情页保持一致的交互返回机制（到顶下滑返回、左侧边缘返回、右侧边缘返回），且正文阅读态不抢占翻页/滚动手势。
+    private static func makeZoomOptions(
+        for reader: NovelReaderViewController,
+        nav: UINavigationController?
+    ) -> UIViewController.Transition.ZoomOptions {
         let options = UIViewController.Transition.ZoomOptions()
         options.interactiveDismissShouldBegin = { [weak reader, weak nav] context in
-            guard context.willBegin else { return false }
             if let nav, nav.viewControllers.count > 1 { return false }
             guard let reader, !reader.viewModel.isReadingModeActive else { return false }
-            return context.location.x <= 44
-                && context.velocity.dx > 0
-                && abs(context.velocity.dx) > abs(context.velocity.dy)
+            let dx = context.velocity.dx
+            let dy = context.velocity.dy
+            let absDx = abs(dx)
+            let absDy = abs(dy)
+            let nativeLeftWidth = PixAPZoomEdgeHotZoneGateGesture.nativeSystemLeftEdgeWidth
+
+            if reader.zoomEdgeGate?.activeEdge == .right || (dx < 0 && absDx >= absDy * 0.6) {
+                return false
+            }
+            let isNativeLeftEdge = (reader.zoomEdgeGate?.activeEdge == .left
+                && (reader.zoomEdgeGate?.touchDownLocation.x ?? 999) <= nativeLeftWidth)
+                || context.location.x <= nativeLeftWidth
+            if isNativeLeftEdge && ((dx > 0 && dx >= absDy * 0.6) || (context.willBegin && dx >= 0 && absDy < 1)) {
+                return true
+            }
+            if reader.zoomEdgeGate?.activeEdge == .left {
+                return false
+            }
+            guard context.willBegin else { return false }
+            return dy > 0 && dy >= absDx && reader.isOverviewScrolledToTop
         }
-        nav.preferredTransition = .zoom(options: options) { ctx in
-            resolveSource(ctx.zoomedViewController)
+        return options
+    }
+}
+
+extension NovelReaderViewController {
+    func installOverviewZoomEdgeGateIfNeeded() {
+        guard zoomEdgeGate == nil else { return }
+        let gate = PixAPZoomEdgeHotZoneGateGesture(target: self, action: #selector(handleOverviewZoomEdgeGate(_:)))
+        gate.delegate = self
+        gate.isLeftEdgeEnabled = { [weak self] in self?.canUseOverviewZoomEdgeDismiss() == true }
+        gate.isRightEdgeEnabled = { [weak self] in
+            guard let self, self.canUseOverviewZoomEdgeDismiss() else { return false }
+            return PixAPRuntime.shared.settings.artworkRightEdgeBack
         }
-        presenter.present(nav, animated: true)
+        gate.isLocationBlocked = { [weak self] loc in
+            guard let self else { return false }
+            return loc.y <= self.view.safeAreaInsets.top + 60
+        }
+        view.addGestureRecognizer(gate)
+        zoomEdgeGate = gate
+    }
+
+    func canUseOverviewZoomEdgeDismiss() -> Bool {
+        guard let nav = navigationController, nav.preferredTransition != nil, nav.viewControllers.count <= 1 else { return false }
+        return !viewModel.isReadingModeActive && !readingEdgeExitState.hasPresentedSheet && presentedViewController == nil
+    }
+
+    @objc func handleOverviewZoomEdgeGate(_ gate: PixAPZoomEdgeHotZoneGateGesture) {
+        guard let host = navigationController, host.preferredTransition != nil else { return }
+        zoomEdgeDismissDriver.handleGate(
+            gate, in: host, heroAlignment: .top,
+            sourceViewProvider: { [weak self] in self?.zoomSourceProvider?() }
+        )
     }
 }

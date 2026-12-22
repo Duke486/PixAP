@@ -16,8 +16,6 @@ struct MeHeroCardAndTilesView: View {
     let split: Bool
     let onOpenDestination: (SettingsDestination) -> Void
 
-    @State private var followingCount: Int?
-
     var body: some View {
         let _ = model.settingsRevision
         VStack(spacing: 0) {
@@ -143,7 +141,8 @@ struct MeHeroCardAndTilesView: View {
                 } label: {
                     HStack(spacing: 3) {
                         let label = model.l10n("me_my_following", fallback: "我的关注")
-                        Text(followingCount.map { "\(label) · \($0)" } ?? label)
+                        let count = (model.followingCountUserId == account.userId) ? model.followingCount : nil
+                        Text(count.map { "\(label) · \($0)" } ?? label)
                             .font(.system(size: 13, weight: .semibold).monospacedDigit())
                             .foregroundStyle(Color.accentColor)
                         Image(systemName: "chevron.right")
@@ -282,9 +281,14 @@ struct MeHeroCardAndTilesView: View {
     }
 
     private func loadFollowingCountIfNeeded() async {
-        followingCount = nil
         guard let uidStr = model.account?.userId, let uid = Int(uidStr), uid > 0 else {
+            model.followingCount = nil
+            model.followingCountUserId = nil
             return
+        }
+        if model.followingCountUserId != uidStr {
+            model.followingCount = nil
+            model.followingCountUserId = uidStr
         }
         let rt = PixAPRuntime.shared
         let expectedScope = rt.auth.activeScopeSnapshot
@@ -296,7 +300,8 @@ struct MeHeroCardAndTilesView: View {
             }
             await MainActor.run {
                 guard self.model.account?.userId == uidStr else { return }
-                self.followingCount = detail.profile.totalFollowUsers
+                self.model.followingCountUserId = uidStr
+                self.model.followingCount = detail.profile.totalFollowUsers
             }
         }
     }

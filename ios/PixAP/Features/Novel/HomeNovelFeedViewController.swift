@@ -26,6 +26,8 @@ final class HomeNovelFeedViewController: UIViewController {
         @Published var topSafeInset: CGFloat = 0
         @Published var bottomSafeInset: CGFloat = 0
         @Published var horizontalMargin: CGFloat = 14
+        @Published var trailingMargin: CGFloat = 14
+        @Published var isWideLayout: Bool = false
         @Published var scrollToTopToken: Int = 0
     }
 
@@ -83,6 +85,19 @@ final class HomeNovelFeedViewController: UIViewController {
         }
     }
 
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        pauseBackgroundLoading()
+    }
+
+    func pauseBackgroundLoading() {
+        if model.isLoading {
+            activeFetchTask?.cancel()
+            activeFetchTask = nil
+            model.isLoading = false
+        }
+    }
+
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
         applyInsets()
@@ -111,8 +126,9 @@ final class HomeNovelFeedViewController: UIViewController {
     private func buildHierarchy() {
         let root = HomeNovelScrollRootView(
             model: model,
-            onTapContinueCard: { [weak self] card in self?.openNovel(novelId: card.id, preloaded: nil) },
-            onTapNovel: { [weak self] novel in self?.openNovel(novelId: novel.id, preloaded: novel) },
+            onTapContinueCard: { [weak self] card in self?.openNovel(novelId: card.id, preloaded: nil, startInReader: false) },
+            onStartContinueCard: { [weak self] card in self?.openNovel(novelId: card.id, preloaded: nil, startInReader: true) },
+            onTapNovel: { [weak self] novel in self?.openNovel(novelId: novel.id, preloaded: novel, startInReader: false) },
             onTapAuthor: { [weak self] novel in self?.openAuthor(user: novel.user) },
             onTapSeries: { [weak self] sid in self?.openSeries(seriesId: sid) },
             onToggleBookmark: { [weak self] novel, isPrivate in self?.toggleNovelBookmark(novel: novel, isPrivate: isPrivate) },
@@ -173,7 +189,8 @@ final class HomeNovelFeedViewController: UIViewController {
 
     private func switcherRestingOffsetY() -> CGFloat {
         if let measured = measuredSwitcherRestY { return max(4, measured) }
-        return model.continueCards.isEmpty ? 4 : 242
+        if model.continueCards.isEmpty { return 4 }
+        return model.isWideLayout ? 174 : 242
     }
 
     private func applyInsets() {
@@ -182,9 +199,13 @@ final class HomeNovelFeedViewController: UIViewController {
         let additional = additionalSafeAreaInsets.left
         let systemLeft = max(0, safe.left - additional)
         let hInset = max(14, max(systemLeft, additional) + 12)
+        let tInset = max(14, safe.right + 12)
+        let wide = view.bounds.width >= 680
         if abs(model.topSafeInset - safe.top) > 0.5 { model.topSafeInset = safe.top }
         if abs(model.bottomSafeInset - safe.bottom) > 0.5 { model.bottomSafeInset = safe.bottom }
         if abs(model.horizontalMargin - hInset) > 0.5 { model.horizontalMargin = hInset }
+        if abs(model.trailingMargin - tInset) > 0.5 { model.trailingMargin = tInset }
+        if model.isWideLayout != wide { model.isWideLayout = wide }
 
         floatingModeSwitcher?.syncLayout(
             topPinnedY: safe.top + 4,
@@ -208,18 +229,24 @@ final class HomeNovelFeedViewController: UIViewController {
     // MARK: - Continue Reading Shelf
 
     private func reloadContinueReading() {
-        let recent = Array(((try? PixAPRuntime.shared.novelHistoryStore.all()) ?? []).prefix(10))
-        let core = NativeCoreService.shared
+        let rt = PixAPRuntime.shared
+        let recent = Array(((try? rt.novelHistoryStore.all()) ?? []).prefix(10))
         let cards: [InfuseNovelShelfCard] = recent.map { item in
-            let (p, u) = core.resolveLocalOrRemote(item.pictureUrl)
+            let savedRatio = NovelReadingProgressRatioStore.progress(forNovelId: item.novelId)
+            let fallbackProgress: Double? = {
+                if let r = savedRatio { return r }
+                if let off = try? rt.novelViewerStore.offset(forNovelId: item.novelId), off.offset > 0 { return 0.05 }
+                return nil
+            }()
+            let badge: String? = fallbackProgress.map { "\(max(1, min(100, Int(round($0 * 100)))))%" }
             return InfuseNovelShelfCard(
                 id: item.novelId,
                 title: item.title,
                 authorName: item.userName,
-                coverURL: u,
-                coverPath: p,
-                progress: nil,
-                badgeText: nil,
+                coverURL: item.pictureUrl,
+                coverPath: nil,
+                progress: fallbackProgress,
+                badgeText: badge,
                 isNsfw: false
             )
         }
@@ -341,10 +368,11 @@ final class HomeNovelFeedViewController: UIViewController {
 
     // MARK: - Actions & Navigation
 
-    private func openNovel(novelId: Int, preloaded: PixivNovel?) {
+    private func openNovel(novelId: Int, preloaded: PixivNovel?, startInReader: Bool = false) {
         PixAPNovelZoomPresenter.present(
             novelId: novelId,
             preloadedNovel: preloaded,
+            startInReader: startInReader,
             from: self
         )
     }
@@ -420,6 +448,7 @@ final class HomeNovelFeedViewController: UIViewController {
 private struct HomeNovelScrollRootView: View {
     @ObservedObject var model: HomeNovelFeedViewController.FeedModel
     let onTapContinueCard: (InfuseNovelShelfCard) -> Void
+    let onStartContinueCard: (InfuseNovelShelfCard) -> Void
     let onTapNovel: (PixivNovel) -> Void
     let onTapAuthor: (PixivNovel) -> Void
     let onTapSeries: (Int) -> Void
@@ -433,6 +462,9 @@ private struct HomeNovelScrollRootView: View {
     var body: some View {
         let _ = model.revision
         let lang = PixAPRuntime.shared.settings.language
+        let gridCols = model.isWideLayout
+            ? [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+            : [GridItem(.flexible())]
         ScrollViewReader { proxy in
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -445,17 +477,28 @@ private struct HomeNovelScrollRootView: View {
                             Text(PixAPL10n.text("continue_reading", language: lang, fallback: "继续阅读"))
                                 .font(.system(size: 17, weight: .bold))
                                 .foregroundStyle(.primary)
-                                .padding(.horizontal, model.horizontalMargin)
+                                .padding(.leading, model.horizontalMargin)
+                                .padding(.trailing, model.trailingMargin)
 
                             ScrollView(.horizontal, showsIndicators: false) {
                                 LazyHStack(spacing: 12) {
                                     ForEach(model.continueCards, id: \.id) { card in
-                                        HomeContinueNovelCardView(card: card) {
-                                            onTapContinueCard(card)
+                                        if model.isWideLayout {
+                                            HomeContinueNovelPadCardView(
+                                                card: card,
+                                                language: lang,
+                                                onTapCard: { onTapContinueCard(card) },
+                                                onTapStart: { onStartContinueCard(card) }
+                                            )
+                                        } else {
+                                            HomeContinueNovelCardView(card: card) {
+                                                onTapContinueCard(card)
+                                            }
                                         }
                                     }
                                 }
-                                .padding(.horizontal, model.horizontalMargin)
+                                .padding(.leading, model.horizontalMargin)
+                                .padding(.trailing, model.trailingMargin)
                                 .padding(.vertical, 2)
                             }
                         }
@@ -472,9 +515,9 @@ private struct HomeNovelScrollRootView: View {
                             onSwitcherRestYChanged(relativeY)
                         }
 
-                    LazyVStack(spacing: 10) {
+                    Group {
                         if model.novels.isEmpty && model.isLoading {
-                            ProgressView().padding(.top, 48)
+                            ProgressView().frame(maxWidth: .infinity).padding(.top, 48)
                         } else if let err = model.errorMessage, model.novels.isEmpty {
                             VStack(spacing: 12) {
                                 Text(err)
@@ -484,32 +527,40 @@ private struct HomeNovelScrollRootView: View {
                                 Button(PixAPL10n.text("retry", language: lang, fallback: "重试"), action: onRetry)
                                     .buttonStyle(.borderedProminent)
                             }
+                            .frame(maxWidth: .infinity)
                             .padding(.top, 48)
                             .padding(.horizontal, 24)
                         } else if model.novels.isEmpty {
                             Text(PixAPL10n.text("home_novel_empty", language: lang, fallback: "暂无小说内容"))
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity)
                                 .padding(.top, 60)
                         } else {
-                            ForEach(model.novels, id: \.id) { novel in
-                                NovelCardRowView(
-                                    novel: novel,
-                                    allowAI: false,
-                                    onTap: { onTapNovel(novel) },
-                                    onTapAuthor: { onTapAuthor(novel) },
-                                    onTapSeries: onTapSeries,
-                                    onToggleBookmark: { isPrivate in onToggleBookmark(novel, isPrivate) }
-                                )
-                                .padding(.horizontal, model.horizontalMargin)
-                                .onAppear {
-                                    if novel.id == model.novels.last?.id && model.hasMore && !model.isLoading {
-                                        onLoadMore()
+                            // 用户决策：iPad 首页小说列表采用双列大封面卡片铺展，消除右侧大片空白；iPhone 保持单列卡片。
+                            LazyVGrid(columns: gridCols, spacing: model.isWideLayout ? 12 : 10) {
+                                ForEach(model.novels, id: \.id) { novel in
+                                    NovelCardRowView(
+                                        novel: novel,
+                                        allowAI: false,
+                                        isLargeCover: model.isWideLayout,
+                                        onTap: { onTapNovel(novel) },
+                                        onTapAuthor: { onTapAuthor(novel) },
+                                        onTapSeries: onTapSeries,
+                                        onToggleBookmark: { isPrivate in onToggleBookmark(novel, isPrivate) }
+                                    )
+                                    .onAppear {
+                                        if novel.id == model.novels.last?.id && model.hasMore && !model.isLoading {
+                                            onLoadMore()
+                                        }
                                     }
                                 }
                             }
+                            .padding(.leading, model.horizontalMargin)
+                            .padding(.trailing, model.trailingMargin)
+
                             if model.isLoading && !model.novels.isEmpty {
-                                ProgressView().padding(.vertical, 16)
+                                ProgressView().frame(maxWidth: .infinity).padding(.vertical, 16)
                             }
                         }
                     }
@@ -533,23 +584,46 @@ private struct HomeNovelScrollRootView: View {
     }
 }
 
+// 用户决策：iPhone「继续阅读」小说卡采用全出血封面 + 右上角暗色磨砂进度角标 + 底部进度条；封面走 NovelAsyncImageView 保证本地/演示/Pixiv 远端稳定加载。
 private struct HomeContinueNovelCardView: View {
     let card: InfuseNovelShelfCard
     let onTap: () -> Void
-    @State private var coverImage: UIImage?
 
     var body: some View {
         Button(action: onTap) {
             VStack(alignment: .leading, spacing: 0) {
-                ZStack {
-                    Color(uiColor: .secondarySystemFill)
-                    if let coverImage {
-                        Image(uiImage: coverImage)
-                            .resizable()
-                            .scaledToFill()
+                ZStack(alignment: .topTrailing) {
+                    NovelAsyncImageView(source: card.coverPath ?? card.coverURL, contentMode: .fill)
+                        .frame(width: 132, height: 152)
+                        .clipped()
+                        .novelZoomSource(id: card.id)
+
+                    if let badge = card.badgeText, !badge.isEmpty {
+                        Text(badge)
+                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6.5)
+                            .padding(.vertical, 2.5)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .environment(\.colorScheme, .dark)
+                            .padding(6)
+                    }
+
+                    if let progress = card.progress, progress > 0 {
+                        VStack {
+                            Spacer()
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    Color.black.opacity(0.32)
+                                    Color.accentColor
+                                        .frame(width: max(6, geo.size.width * min(max(progress, 0.04), 1.0)))
+                                }
+                            }
+                            .frame(height: 3)
+                        }
                     }
                 }
-                .frame(width: 128, height: 146)
+                .frame(width: 132, height: 152)
                 .clipped()
 
                 VStack(alignment: .leading, spacing: 2) {
@@ -566,30 +640,97 @@ private struct HomeContinueNovelCardView: View {
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 7)
-                .frame(width: 128, alignment: .leading)
+                .frame(width: 132, alignment: .leading)
                 .background(Color.pixapCardBackground)
             }
-            .frame(width: 128)
+            .frame(width: 132)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .strokeBorder(Color(uiColor: .separator).opacity(0.25), lineWidth: 0.5)
             )
-            .novelZoomSource(id: card.id)
         }
         .buttonStyle(.plain)
-        .task(id: card.id) {
-            if let cached = NativeArtworkImageLoader.shared.cachedImage(
-                path: card.coverPath, url: card.coverURL, blurred: false, maxPixelDimension: 360
-            ) {
-                coverImage = cached
-                return
+    }
+}
+
+// 用户决策：iPad 小说「继续阅读」采用横版信息卡（左全高封面、右标题/作者/进度条与百分比/直达阅读按钮）。
+private struct HomeContinueNovelPadCardView: View {
+    let card: InfuseNovelShelfCard
+    let language: AppLanguage
+    let onTapCard: () -> Void
+    let onTapStart: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            NovelAsyncImageView(source: card.coverPath ?? card.coverURL, contentMode: .fill)
+                .frame(width: 88, height: 124)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .novelZoomSource(id: card.id)
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text(card.title)
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+
+                if !card.authorName.isEmpty {
+                    Text(card.authorName)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 2)
+
+                if let progress = card.progress, progress > 0 {
+                    VStack(alignment: .leading, spacing: 4) {
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(Color(uiColor: .tertiarySystemFill))
+                                Capsule()
+                                    .fill(Color.accentColor)
+                                    .frame(width: max(8, geo.size.width * min(max(progress, 0.04), 1.0)))
+                            }
+                        }
+                        .frame(height: 4)
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    if let badge = card.badgeText, !badge.isEmpty {
+                        Text(badge)
+                            .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 4)
+                    Button(action: onTapStart) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 9.5, weight: .bold))
+                            Text(PixAPL10n.text("novel_continue_reading", language: language, fallback: "继续阅读"))
+                                .font(.system(size: 12, weight: .semibold))
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 5.5)
+                        .background(Color.accentColor, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
             }
-            _ = NativeArtworkImageLoader.shared.loadImage(
-                path: card.coverPath, url: card.coverURL, blurred: false, maxPixelDimension: 360
-            ) { img in
-                if let img { coverImage = img }
-            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .padding(.vertical, 2)
         }
+        .padding(10)
+        .frame(width: 318, height: 144)
+        .background(Color.pixapCardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Color(uiColor: .separator).opacity(0.28), lineWidth: 0.5)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .onTapGesture(perform: onTapCard)
     }
 }

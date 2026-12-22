@@ -102,6 +102,8 @@ final class MoreSettingsModel: ObservableObject {
     @Published var wide = false
     @Published var railInset: CGFloat = 0
     @Published var avatar: String?
+    @Published var followingCount: Int?
+    var followingCountUserId: String?
     @Published var selected: String? = SettingsDestination.quality.rawValue
     @Published var path: [String] = [] {
         didSet {
@@ -1237,7 +1239,7 @@ struct MoreRootView: View {
                 let availableWidth = max(0, geo.size.width - effectiveRailPadding)
                 let isLandscapeWide = geo.size.width > geo.size.height && geo.size.width >= 960
                 let isCompactSplit = availableWidth < 720
-                let fixedColumnWidth: CGFloat = PixAPPlatformCapabilities.isMacCatalyst ? (isCompactSplit ? 276 : 336) : (isLandscapeWide ? 416 : (isCompactSplit ? 280 : 352))
+                let fixedColumnWidth: CGFloat = PixAPPlatformCapabilities.isMacCatalyst ? (isCompactSplit ? 276 : 336) : (isLandscapeWide ? 452 : (isCompactSplit ? 304 : 384))
                 ZStack {
                     Color.pixapGroupedBackground.ignoresSafeArea()
                     // 用户决策：分栏「更多」栏宽固定不可拖动/折叠（横屏宽画布保持 416pt），防止误触拖拽分割线。

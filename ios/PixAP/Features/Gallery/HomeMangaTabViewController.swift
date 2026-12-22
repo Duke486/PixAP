@@ -208,7 +208,12 @@ final class HomeMangaTabViewController: UIViewController,
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        pauseBackgroundLoading()
+    }
+
+    func pauseBackgroundLoading() {
         prefetcher?.cancelAll()
+        for cell in collectionView.visibleCells { (cell as? ArtworkGridCell)?.cancelTranslation() }
     }
 
     override func viewSafeAreaInsetsDidChange() {

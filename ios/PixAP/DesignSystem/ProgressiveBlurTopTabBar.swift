@@ -80,7 +80,7 @@ private final class ExpandedHitTabButton: UIButton {
 @MainActor
 final class ProgressiveBlurTopTabBar: UIView {
     static let barContentHeight: CGFloat = 40
-    static let bottomFeatherExtension: CGFloat = 22
+    static let bottomFeatherExtension: CGFloat = 10
 
     private let edgeInteraction = UIScrollEdgeElementContainerInteraction()
     private let scrimGradientLayer = CAGradientLayer()
@@ -310,7 +310,7 @@ final class ProgressiveBlurTopTabBar: UIView {
 
         scrimGradientLayer.startPoint = CGPoint(x: 0.5, y: 0.0)
         scrimGradientLayer.endPoint = CGPoint(x: 0.5, y: 1.0)
-        scrimGradientLayer.locations = [0.0, 0.70, 0.86, 1.0]
+        scrimGradientLayer.locations = [0.0, 0.42, 0.76, 1.0]
         layer.addSublayer(scrimGradientLayer)
         updateScrimColors()
 
@@ -374,6 +374,7 @@ final class ProgressiveBlurTopTabBar: UIView {
 
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
             self.updateScrimColors()
+            self.applyButtonHaloShadows()
             if !self.isInteractiveSwiping {
                 self.applyTabAppearance(animated: false)
             }
@@ -404,7 +405,21 @@ final class ProgressiveBlurTopTabBar: UIView {
             tabStack.addArrangedSubview(btn)
             tabButtons.append(btn)
         }
+        applyButtonHaloShadows()
         applyTabAppearance(animated: false)
+    }
+
+    private func applyButtonHaloShadows() {
+        let isDark = traitCollection.userInterfaceStyle == .dark
+        let shadowColor = (isDark ? UIColor.black : UIColor.white).cgColor
+        let opacity: Float = isDark ? 0.58 : 0.78
+        for btn in tabButtons {
+            btn.titleLabel?.layer.shadowColor = shadowColor
+            btn.titleLabel?.layer.shadowOffset = .zero
+            btn.titleLabel?.layer.shadowRadius = 4.5
+            btn.titleLabel?.layer.shadowOpacity = opacity
+            btn.titleLabel?.layer.masksToBounds = false
+        }
     }
 
     private func updateButtonFonts(isWide: Bool) {
@@ -439,11 +454,11 @@ final class ProgressiveBlurTopTabBar: UIView {
         let isDark = traitCollection.userInterfaceStyle == .dark
         let base: UIColor = isDark ? .black : .pixapGroupedBackground
         let resolved = base.resolvedColor(with: traitCollection)
-        // 用户决策：顶部渐进式模糊白/纯黑遮罩完整覆盖作品类型切换器区域并柔和羽化至底，确保圆体字始终清晰可读且无硬边缘。
+        // 用户决策：顶部渐进式模糊保持轻薄柔和过渡（避免过早死白/死黑侵占视口），配合自适应深浅色柔光文字阴影兼顾通透感与可读性。
         scrimGradientLayer.colors = [
-            resolved.withAlphaComponent(1.0).cgColor,
-            resolved.withAlphaComponent(isDark ? 0.94 : 0.96).cgColor,
-            resolved.withAlphaComponent(isDark ? 0.52 : 0.56).cgColor,
+            resolved.withAlphaComponent(isDark ? 0.86 : 0.88).cgColor,
+            resolved.withAlphaComponent(isDark ? 0.58 : 0.62).cgColor,
+            resolved.withAlphaComponent(isDark ? 0.16 : 0.18).cgColor,
             resolved.withAlphaComponent(0.0).cgColor,
         ]
     }

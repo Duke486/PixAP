@@ -358,7 +358,12 @@ final class HomeFeedViewController: UIViewController,
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        pauseBackgroundLoading()
+    }
+
+    func pauseBackgroundLoading() {
         artworkPrefetcher?.cancelAll()
+        for cell in collectionView.visibleCells { (cell as? ArtworkGridCell)?.cancelTranslation() }
     }
 
     override func viewSafeAreaInsetsDidChange() {
@@ -694,8 +699,9 @@ final class HomeFeedViewController: UIViewController,
                         let existing = Set(self.artworks.map(\.id))
                         mergedArtworks = self.artworks + snap.artworks.filter { !existing.contains($0.id) }
                     }
+                    // 用户决策：切换首页插画「最新」时保留已加载的亮点横滑栏，不隐藏亮点。
                     let payload = UpdatePayload(
-                        spotlights: [],
+                        spotlights: self.spotlights,
                         users: [],
                         artworks: mergedArtworks,
                         config: snap.config,

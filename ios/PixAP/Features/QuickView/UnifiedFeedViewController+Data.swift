@@ -626,7 +626,10 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
             ) as! InfuseHorizontalShelfCollectionCell
             let row = displayedWatchlistRows[indexPath.item]
             let settings = PixAPRuntime.shared.settings
-            cell.shelfView.updateHorizontalInset(max(16, view.safeAreaInsets.left + 12))
+            let isWide = view.bounds.width >= 600
+            let additional = additionalSafeAreaInsets.left
+            let effectiveLeft = max(max(0, view.safeAreaInsets.left - additional), additional)
+            cell.shelfView.updateHorizontalInset(effectiveLeft + (isWide ? 16 : 12))
             switch row {
             case .manga(let series, let episodes, let loading):
                 let (p, u) = NativeCoreService.shared.resolveLocalOrRemote(series.user.profileImageUrls.medium)
@@ -638,7 +641,7 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                         translatableTitle: true
                     ),
                     items: episodes.map { .artwork($0) },
-                    tileSize: CGSize(width: 158, height: 222),
+                    tileSize: isWide ? CGSize(width: 196, height: 278) : CGSize(width: 166, height: 236),
                     adaptiveAspectWidth: true,
                     nsfwMode: settings.nsfwDisplayMode.rawValue,
                     showAIBadge: settings.feedAIBadge,
@@ -680,7 +683,7 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                         translatableTitle: true
                     ),
                     items: episodes.map { .novel($0) },
-                    tileSize: CGSize(width: 148, height: 216),
+                    tileSize: isWide ? CGSize(width: 176, height: 256) : CGSize(width: 154, height: 224),
                     nsfwMode: settings.nsfwDisplayMode.rawValue,
                     hideCardAuthorName: true,
                     hasMore: episodes.isEmpty, isLoadingMore: loading
@@ -890,22 +893,12 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
 }
 
 extension UnifiedFeedViewController: UICollectionViewDelegateFlowLayout {
-    func collectionView(
-        _ collectionView: UICollectionView,
-        layout collectionViewLayout: UICollectionViewLayout,
-        sizeForItemAt indexPath: IndexPath
-    ) -> CGSize {
-        let tileH: CGFloat
+    func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> CGSize {
+        let isWide = collectionView.bounds.width >= 600
         let visible = displayedWatchlistRows
-        if visible.indices.contains(indexPath.item), case .novel = visible[indexPath.item] {
-            tileH = 216
-        } else {
-            tileH = 222
-        }
-        return CGSize(
-            width: max(200, collectionView.bounds.width),
-            height: InfuseHorizontalShelfCollectionCell.preferredHeight(tileHeight: tileH, hasAvatar: true)
-        )
+        let isNovel = visible.indices.contains(indexPath.item) && { if case .novel = visible[indexPath.item] { return true }; return false }()
+        let tileH: CGFloat = isNovel ? (isWide ? 256 : 224) : (isWide ? 278 : 236)
+        return CGSize(width: max(200, collectionView.bounds.width), height: InfuseHorizontalShelfCollectionCell.preferredHeight(tileHeight: tileH, hasAvatar: true))
     }
 }
 
@@ -943,39 +936,36 @@ struct UnifiedNovelFeedListView: View {
                     // 10pt top gap + 44pt floating filter bar + 10pt bottom gap
                     Color.clear.frame(height: 64)
 
-                    LazyVStack(spacing: 10) {
+                    Group {
                         if model.novels.isEmpty && model.isLoading {
-                            ProgressView().padding(.top, 44)
+                            ProgressView().frame(maxWidth: .infinity).padding(.top, 44)
                         } else if let err = model.errorMessage, model.novels.isEmpty {
                             VStack(spacing: 12) {
                                 Text(err).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                                Button(PixAPL10n.text("retry", language: lang, fallback: "重试"), action: onRetry)
-                                    .buttonStyle(.borderedProminent)
-                            }
-                            .padding(.top, 48)
-                            .padding(.horizontal, 24)
+                                Button(PixAPL10n.text("retry", language: lang, fallback: "重试"), action: onRetry).buttonStyle(.borderedProminent)
+                            }.frame(maxWidth: .infinity).padding(.top, 48).padding(.horizontal, 24)
                         } else if model.novels.isEmpty {
                             Text(PixAPL10n.text("empty_state_generic", language: lang, fallback: "这里什么也没有喵"))
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                                .padding(.top, 64)
+                                .font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 64)
                         } else {
-                            ForEach(model.novels, id: \.id) { novel in
-                                NovelCardRowView(
-                                    novel: novel, allowAI: false,
-                                    onTap: { onTapNovel(novel) },
-                                    onTapAuthor: { onTapAuthor(novel) },
-                                    onTapSeries: onTapSeries,
-                                    onToggleBookmark: { isPrivate in onToggleBookmark(novel, isPrivate) }
-                                )
-                                .padding(.horizontal, 14)
-                                .onAppear {
-                                    if novel.id == model.novels.last?.id && model.hasMore && !model.isLoading {
-                                        onLoadMore()
+                            let cols = model.isWideLayout
+                                ? [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+                                : [GridItem(.flexible())]
+                            LazyVGrid(columns: cols, spacing: model.isWideLayout ? 12 : 10) {
+                                ForEach(model.novels, id: \.id) { novel in
+                                    NovelCardRowView(
+                                        novel: novel, allowAI: false, isLargeCover: model.isWideLayout,
+                                        onTap: { onTapNovel(novel) }, onTapAuthor: { onTapAuthor(novel) },
+                                        onTapSeries: onTapSeries, onToggleBookmark: { onToggleBookmark(novel, $0) }
+                                    )
+                                    .onAppear {
+                                        if novel.id == model.novels.last?.id && model.hasMore && !model.isLoading { onLoadMore() }
                                     }
                                 }
                             }
-                            if model.isLoading && !model.novels.isEmpty { ProgressView().padding(.vertical, 16) }
+                            .padding(.leading, model.horizontalLeadingInset)
+                            .padding(.trailing, model.horizontalTrailingInset)
+                            if model.isLoading && !model.novels.isEmpty { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 16) }
                         }
                     }
                     .padding(.bottom, max(20, model.bottomInset + 12))

@@ -2291,6 +2291,7 @@ enum NovelContentFilter {
 struct NovelCardRowView: View {
     let novel: PixivNovel
     var allowAI: Bool = false
+    var isLargeCover: Bool = false
     let onTap: () -> Void
     let onTapAuthor: () -> Void
     let onTapSeries: (Int) -> Void
@@ -2355,6 +2356,7 @@ struct NovelCardRowView: View {
         NovelEditorialCardContent(
             novel: novel,
             coverMaskMode: coverMaskMode,
+            isLargeCover: isLargeCover,
             displayTitle: resolvedTitle,
             displaySeriesTitle: resolvedSeries,
             displayExcerpt: resolvedExcerpt,
@@ -2371,7 +2373,6 @@ struct NovelCardRowView: View {
             onToggleBookmark: onToggleBookmark
         )
         .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .novelZoomSource(id: novel.id)
         .onTapGesture(perform: onTap)
         .onAppear { triggerTranslations() }
         .onChange(of: novel.id) { _, _ in resetAndRetranslate() }

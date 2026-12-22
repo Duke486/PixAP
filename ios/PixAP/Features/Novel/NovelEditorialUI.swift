@@ -341,6 +341,7 @@ struct NovelEditorialCardContent: View {
     @Environment(\.colorScheme) private var colorScheme
     let novel: PixivNovel
     let coverMaskMode: String
+    var isLargeCover: Bool = false
     let displayTitle: String
     let displaySeriesTitle: String?
     let displayExcerpt: String
@@ -358,19 +359,21 @@ struct NovelEditorialCardContent: View {
         let readMin = NovelTextMetadataHelper.estimatedReadMinutes(textLength: novel.textLength)
         let showTranslatedTags = !showingOriginal && TranslationService.shared.isFeatureAvailable
 
-        HStack(alignment: .top, spacing: 13) {
+        HStack(alignment: .top, spacing: isLargeCover ? 14 : 13) {
+            // 用户决策：小说卡片 `.zoom` 一镜到底锚点精准绑定至封面区域，实现封面到详情页封面的平滑无缝过渡。
             NovelCoverBookView(
                 source: novel.imageUrls.medium,
                 coverMaskMode: coverMaskMode,
                 seed: novel.id,
-                width: 80,
-                height: 114,
-                cornerRadius: 11,
+                width: isLargeCover ? 96 : 80,
+                height: isLargeCover ? 136 : 114,
+                cornerRadius: isLargeCover ? 12 : 11,
                 isR18: novel.isR18,
                 isAI: novel.isAI,
                 showBadges: true,
                 showShadow: true
             )
+            .novelZoomSource(id: novel.id)
 
             VStack(alignment: .leading, spacing: 5) {
                 // 1) Character-like inline bubbleless 文A toggle (no background, line 2 starts flush-left at x=0) + Heart

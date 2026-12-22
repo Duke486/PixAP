@@ -334,7 +334,7 @@ struct StatsRootView: View {
                         VStack(spacing: 14) {
                             enabledWaitingEmptyView
                         }
-                        .frame(maxWidth: 880)
+                        .frame(maxWidth: 680) // 用户决策：iPad 横屏限宽 680pt 避免卡片与图表过度拉宽
                         .padding(.horizontal, isWide ? 24 : 16)
                         .padding(.top, 8)
                         .padding(.bottom, isWide ? 44 : 96)
@@ -361,7 +361,7 @@ struct StatsRootView: View {
                                 dashboardCards(snapshot: snap, isWide: isWide)
                             }
                         }
-                        .frame(maxWidth: 880)
+                        .frame(maxWidth: 680) // 用户决策：iPad 横屏限宽 680pt 避免卡片与图表过度拉宽
                         .padding(.horizontal, isWide ? 24 : 16)
                         .padding(.top, 8)
                         .padding(.bottom, isWide ? 44 : 96)

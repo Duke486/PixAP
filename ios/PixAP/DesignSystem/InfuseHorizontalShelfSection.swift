@@ -239,6 +239,15 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
         }
     }
 
+    func cancelInFlightImageLoads() {
+        headerTitleTranslationHandle?.cancel(); headerTitleTranslationHandle = nil
+        headerSubtitleTranslationHandle?.cancel(); headerSubtitleTranslationHandle = nil
+        for cell in collectionView.visibleCells {
+            (cell as? ArtworkGridCell)?.cancelTranslation()
+            (cell as? InfuseNovelTileCell)?.cancelTranslation()
+        }
+    }
+
     func resetScrollPosition() {
         collectionView.setContentOffset(CGPoint(x: -collectionView.adjustedContentInset.left, y: 0), animated: false)
     }
@@ -375,6 +384,7 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
 
         collectionView.translatesAutoresizingMaskIntoConstraints = false
         collectionView.backgroundColor = .clear
+        collectionView.contentInsetAdjustmentBehavior = .never
         collectionView.showsHorizontalScrollIndicator = false
         collectionView.alwaysBounceHorizontal = true
         collectionView.clipsToBounds = false
@@ -835,7 +845,7 @@ private final class InfuseNovelTileCell: UICollectionViewCell {
     private var representedIsR18: Bool = false
     private var hasResolvedTranslation = false
 
-    var transitionSourceView: UIView { contentView }
+    var transitionSourceView: UIView { mediaView }
 
     override init(frame: CGRect) {
         super.init(frame: frame)

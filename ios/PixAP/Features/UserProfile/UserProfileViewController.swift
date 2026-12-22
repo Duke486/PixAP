@@ -440,7 +440,11 @@ final class UserProfileViewController: UIViewController,
     private func applyWaterfallHorizontalInsets() {
         guard isViewLoaded else { return }
         let pad = UIDevice.current.isPadOrMac
-        let side: CGFloat = pad ? 16 : 12
+        // 用户决策：iPad 横屏模式下画师主页左右保留舒适呼吸留白，避免作品流直接撑满超宽屏幕。
+        let isPadLandscape = pad && view.bounds.width >= 960 && view.bounds.width > view.bounds.height
+        let side: CGFloat = isPadLandscape
+            ? max(44, min(92, floor((view.bounds.width - 1080) / 2)))
+            : (pad ? 16 : 12)
         let spacing: CGFloat = pad ? 14 : 10
         let safe = view.safeAreaInsets
         let targetInsets = UIEdgeInsets(

@@ -159,6 +159,17 @@ final class HomeArtistsShelfViewController: UIViewController,
         }
     }
 
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        pauseBackgroundLoading()
+    }
+
+    func pauseBackgroundLoading() {
+        for cell in collectionView.visibleCells {
+            (cell as? InfuseHorizontalShelfCollectionCell)?.shelfView.cancelInFlightImageLoads()
+        }
+    }
+
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
         applyInsets()
@@ -238,7 +249,7 @@ final class HomeArtistsShelfViewController: UIViewController,
 
     private func tileSizeForCurrentWidth() -> CGSize {
         let isWide = view.bounds.width >= 600
-        return isWide ? CGSize(width: 176, height: 256) : CGSize(width: 158, height: 230)
+        return isWide ? CGSize(width: 196, height: 282) : CGSize(width: 168, height: 244)
     }
 
     private func horizontalMargin() -> CGFloat {

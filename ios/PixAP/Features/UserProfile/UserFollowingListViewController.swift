@@ -315,14 +315,20 @@ final class UserFollowingListViewController: UIViewController,
     }
 
     private func applyLayoutMetrics() {
-        let side: CGFloat = isPad ? 16 : 12
         let safe = view.safeAreaInsets
         let adjusted = collectionView.adjustedContentInset
+        let safeLeftExtra = max(0, safe.left - adjusted.left)
+        let safeRightExtra = max(0, safe.right - adjusted.right)
+        let usableWidth = max(0, view.bounds.width - adjusted.left - adjusted.right - safeLeftExtra - safeRightExtra)
+        // 用户决策：iPad 关注画师列表采用居中双栏卡片网格（最大内容宽 920pt），避免横屏过度铺展。
+        let side: CGFloat = isPad
+            ? max(16, floor((usableWidth - min(usableWidth - 32, 920)) / 2))
+            : 12
         let targetInset = UIEdgeInsets(
             top: 10,
-            left: side + max(0, safe.left - adjusted.left),
+            left: side + safeLeftExtra,
             bottom: 24,
-            right: side + max(0, safe.right - adjusted.right)
+            right: side + safeRightExtra
         )
         let geometryChanged = lastSafeAreaInsets != safe || abs(lastBoundsWidth - view.bounds.width) > 0.5
         if flowLayout.sectionInset != targetInset || geometryChanged {
@@ -529,7 +535,7 @@ final class UserFollowingListViewController: UIViewController,
                 - secInset.left
                 - secInset.right
         )
-        let cols = CGFloat(max(1, Int(ceil(rawWidth / 600.0))))
+        let cols: CGFloat = (isPad && rawWidth >= 560) ? 2 : 1
         let cardWidth = floor((rawWidth - spacing * (cols - 1)) / cols)
         let height = NativeArtistPreviewCell.preferredHeight(forWidth: cardWidth)
         return CGSize(width: cardWidth, height: height)

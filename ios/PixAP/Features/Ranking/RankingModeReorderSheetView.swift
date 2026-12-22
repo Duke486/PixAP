@@ -149,12 +149,11 @@ struct RankingModeReorderSheetView: View {
                 Button(action: onDismiss) {
                     Image(systemName: "xmark")
                         .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(.primary.opacity(0.8))
-                        .frame(width: 30, height: 30)
-                        .background(Color.pixapCardBackground, in: Circle())
-                        .overlay(Circle().strokeBorder(Color(uiColor: .separator).opacity(0.4), lineWidth: 0.5))
+                        .foregroundStyle(.primary)
+                        .frame(width: 32, height: 32)
                 }
                 .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .circle)
             }
 
             ScrollView(.vertical, showsIndicators: false) {
@@ -200,14 +199,13 @@ struct RankingModeReorderSheetView: View {
                     }
                 } label: {
                     Text(PixAPL10n.text("reset", language: lang, fallback: "恢复默认"))
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.primary.opacity(0.82))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 9)
-                        .background(Color.pixapCardBackground, in: Capsule())
-                        .overlay(Capsule().strokeBorder(Color(uiColor: .separator).opacity(0.45), lineWidth: 0.5))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
                 }
                 .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .capsule)
 
                 Spacer()
 
@@ -222,20 +220,14 @@ struct RankingModeReorderSheetView: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 24)
                         .padding(.vertical, 10)
-                        .background(Color.accentColor, in: Capsule())
                 }
                 .buttonStyle(.plain)
+                .glassEffect(.regular.tint(Color.accentColor).interactive(), in: .capsule)
             }
         }
         .padding(.horizontal, 20)
         .padding(.top, 22)
         .padding(.bottom, 18)
-        .background(
-            Color(uiColor: .systemBackground)
-                .opacity(colorScheme == .dark ? 0.56 : 0.68)
-                .ignoresSafeArea()
-        )
-        .presentationBackground(.thickMaterial)
     }
 }
 
@@ -256,22 +248,15 @@ private struct RankingTagChipView: View {
                     .font(.system(size: 14, weight: enabled ? .semibold : .medium))
                     .lineLimit(1)
             }
-            .foregroundStyle(enabled ? Color.white : Color.primary.opacity(0.86))
+            .foregroundStyle(enabled ? Color.white : Color.primary)
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
-            .background(
-                Capsule()
-                    .fill(enabled ? Color.accentColor : Color.pixapCardBackground)
-            )
-            .overlay(
-                Capsule()
-                    .strokeBorder(
-                        enabled ? Color.clear : Color(uiColor: .separator).opacity(0.5),
-                        lineWidth: 0.75
-                    )
-            )
         }
         .buttonStyle(.plain)
+        .glassEffect(
+            enabled ? .regular.tint(Color.accentColor).interactive() : .regular.interactive(),
+            in: .capsule
+        )
         .opacity(isDragging ? 0.45 : 1.0)
         .scaleEffect(isDragging ? 0.96 : 1.0)
     }
@@ -318,40 +303,54 @@ struct RankingNovelListHostView: View {
     var body: some View {
         let _ = model.revision
         let lang = PixAPRuntime.shared.settings.language
-        ScrollView {
-            LazyVStack(spacing: 10) {
-                if model.novels.isEmpty && model.isLoading {
-                    ProgressView().padding(.top, 48)
-                } else if let err = model.errorMessage, model.novels.isEmpty {
-                    VStack(spacing: 12) {
-                        Text(err).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                        Button(PixAPL10n.text("retry", language: lang, fallback: "重试"), action: onRetry)
-                            .buttonStyle(.borderedProminent)
-                    }.padding(.top, 48)
-                } else {
-                    ForEach(model.novels, id: \.id) { novel in
-                        NovelCardRowView(
-                            novel: novel, allowAI: true,
-                            onTap: { onTapNovel(novel) },
-                            onTapAuthor: { onTapAuthor(novel) },
-                            onTapSeries: onTapSeries,
-                            onToggleBookmark: { isPrivate in onToggleBookmark(novel, isPrivate) }
-                        )
-                        .padding(.horizontal, 14)
-                        .onAppear {
-                            if novel.id == model.novels.last?.id && model.hasMore { onLoadMore() }
+        GeometryReader { geo in
+            let isWide = geo.size.width >= 680
+            let gridCols = isWide
+                ? [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+                : [GridItem(.flexible())]
+            ScrollView {
+                Group {
+                    if model.novels.isEmpty && model.isLoading {
+                        ProgressView().frame(maxWidth: .infinity).padding(.top, 48)
+                    } else if let err = model.errorMessage, model.novels.isEmpty {
+                        VStack(spacing: 12) {
+                            Text(err).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                            Button(PixAPL10n.text("retry", language: lang, fallback: "重试"), action: onRetry)
+                                .buttonStyle(.borderedProminent)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 48)
+                    } else {
+                        // 用户决策：iPad 小说排行榜采用双列大封面卡片铺展，iPhone 保持单列。
+                        LazyVGrid(columns: gridCols, spacing: isWide ? 12 : 10) {
+                            ForEach(model.novels, id: \.id) { novel in
+                                NovelCardRowView(
+                                    novel: novel, allowAI: true, isLargeCover: isWide,
+                                    onTap: { onTapNovel(novel) },
+                                    onTapAuthor: { onTapAuthor(novel) },
+                                    onTapSeries: onTapSeries,
+                                    onToggleBookmark: { isPrivate in onToggleBookmark(novel, isPrivate) }
+                                )
+                                .onAppear {
+                                    if novel.id == model.novels.last?.id && model.hasMore { onLoadMore() }
+                                }
+                            }
+                        }
+                        .padding(.horizontal, isWide ? 16 : 14)
+
+                        if model.isLoading && !model.novels.isEmpty {
+                            ProgressView().frame(maxWidth: .infinity).padding(.vertical, 16)
                         }
                     }
-                    if model.isLoading && !model.novels.isEmpty { ProgressView().padding(.vertical, 16) }
                 }
+                .padding(.top, 6)
+                .padding(.bottom, 16)
             }
-            .padding(.top, 6)
-            .padding(.bottom, 16)
-        }
-        .onScrollGeometryChange(for: CGFloat.self) { geo in
-            geo.contentOffset.y + geo.contentInsets.top
-        } action: { _, newOffset in
-            onScrollOffsetChanged?(newOffset)
+            .onScrollGeometryChange(for: CGFloat.self) { geo in
+                geo.contentOffset.y + geo.contentInsets.top
+            } action: { _, newOffset in
+                onScrollOffsetChanged?(newOffset)
+            }
         }
     }
 }

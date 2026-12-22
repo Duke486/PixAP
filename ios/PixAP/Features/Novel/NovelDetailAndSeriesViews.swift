@@ -31,6 +31,7 @@ struct NovelBookDetailSurfaceView<TagsContent: View, SeriesNavContent: View>: Vi
     let onOpenAuthor: () -> Void
     let onOpenSeries: (Int) -> Void
     let onOpenComments: () -> Void
+    var onOverviewScrollTopChanged: ((Bool) -> Void)? = nil
     @ViewBuilder let tagsContent: () -> TagsContent
     @ViewBuilder let seriesNavContent: () -> SeriesNavContent
 
@@ -133,6 +134,11 @@ struct NovelBookDetailSurfaceView<TagsContent: View, SeriesNavContent: View>: Vi
             .frame(maxWidth: 640)
             .frame(maxWidth: .infinity)
         }
+        .onScrollGeometryChange(for: Bool.self) { geo in
+            (geo.contentOffset.y + geo.contentInsets.top) <= 4
+        } action: { _, atTop in
+            onOverviewScrollTopChanged?(atTop)
+        }
     }
 
     // MARK: iPad / Mac Landscape Constrained Two-Column Stage (maxWidth: 820)
@@ -199,6 +205,11 @@ struct NovelBookDetailSurfaceView<TagsContent: View, SeriesNavContent: View>: Vi
                     Color.clear.frame(height: 28)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .onScrollGeometryChange(for: Bool.self) { geo in
+                (geo.contentOffset.y + geo.contentInsets.top) <= 4
+            } action: { _, atTop in
+                onOverviewScrollTopChanged?(atTop)
             }
         }
         .padding(.horizontal, 28)
