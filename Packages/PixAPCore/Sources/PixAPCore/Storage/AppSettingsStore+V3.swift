@@ -14,6 +14,7 @@ public struct AppSettingsV3BackupFields: Codable, Equatable, Sendable {
     public var aiSecondaryBaseURL: String?
     public var aiSecondaryModel: String?
     public var bookmarkTagIndexJSONBase64: String?
+    public var welcomeLaunchDestination: String?
 
     public init(
         illustRankingModeList: [String]? = nil,
@@ -26,7 +27,8 @@ public struct AppSettingsV3BackupFields: Codable, Equatable, Sendable {
         aiRouteSensitiveToSecondary: Bool? = nil,
         aiSecondaryBaseURL: String? = nil,
         aiSecondaryModel: String? = nil,
-        bookmarkTagIndexJSONBase64: String? = nil
+        bookmarkTagIndexJSONBase64: String? = nil,
+        welcomeLaunchDestination: String? = nil
     ) {
         self.illustRankingModeList = illustRankingModeList
         self.mangaRankingModeList = mangaRankingModeList
@@ -39,6 +41,7 @@ public struct AppSettingsV3BackupFields: Codable, Equatable, Sendable {
         self.aiSecondaryBaseURL = aiSecondaryBaseURL
         self.aiSecondaryModel = aiSecondaryModel
         self.bookmarkTagIndexJSONBase64 = bookmarkTagIndexJSONBase64
+        self.welcomeLaunchDestination = welcomeLaunchDestination
     }
 }
 
@@ -223,7 +226,8 @@ extension AppSettingsStore {
             aiRouteSensitiveToSecondary: aiRouteSensitiveToSecondary,
             aiSecondaryBaseURL: nil,
             aiSecondaryModel: aiSecondaryModel.isEmpty ? nil : aiSecondaryModel,
-            bookmarkTagIndexJSONBase64: bmIdxB64
+            bookmarkTagIndexJSONBase64: bmIdxB64,
+            welcomeLaunchDestination: welcomeLaunchDestination.rawCode
         )
     }
 
@@ -231,6 +235,18 @@ extension AppSettingsStore {
         _ v3: AppSettingsV3BackupFields?,
         bookmarkTagIndexStore: LocalBookmarkTagIndexStore?
     ) throws {
+        if let rawLaunch = v3?.welcomeLaunchDestination,
+           let parsed = WelcomeLaunchDestination(rawCode: rawLaunch) {
+            welcomeLaunchDestination = parsed
+        } else {
+            // Importing an older (2.x) backup without semantic `welcomeLaunchDestination`:
+            // re-resolve from the backup's legacy fields so any pre-existing 3.0 key is overwritten.
+            welcomeLaunchDestination = WelcomeLaunchDestination.resolveFromLegacy(
+                pageType: welcomePageType,
+                quickViewTab: welcomeQuickViewTab,
+                homeFeedMode: welcomeHomeFeedMode
+            )
+        }
         guard let v3 else { return }
         if let illustModes = v3.illustRankingModeList { illustRankingModeList = illustModes }
         if let mangaModes = v3.mangaRankingModeList { mangaRankingModeList = mangaModes }

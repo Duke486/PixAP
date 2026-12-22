@@ -706,11 +706,19 @@ public final class NovelHistoryStore: @unchecked Sendable {
         }
     }
 
+    private let clearEpochLock = OSAllocatedUnfairLock<UInt64>(initialState: 0)
+    public var currentClearEpoch: UInt64 { clearEpochLock.withLock { $0 } }
+
     @discardableResult
-    public func insert(_ record: NovelHistoryRecord) throws -> NovelHistoryRecord {
+    public func insert(_ record: NovelHistoryRecord, expectedClearEpoch: UInt64? = nil) throws -> NovelHistoryRecord {
         let c = try db()
-        return try c.transaction {
-            try upsertUnlocked(record, on: c)
+        return try c.withLock { conn in
+            if let expected = expectedClearEpoch, currentClearEpoch != expected {
+                return record
+            }
+            return try conn.transaction {
+                try upsertUnlocked(record, on: conn)
+            }
         }
     }
 
@@ -775,7 +783,15 @@ public final class NovelHistoryStore: @unchecked Sendable {
     }
 
     public func deleteAll() throws {
-        try db().execute("DELETE FROM Novelpersist;")
+        let c = try db()
+        try c.withLock { conn in
+            _ = try conn.transaction {
+                try conn.execute("DELETE FROM Novelpersist;")
+            }
+            // Advance clear epoch strictly AFTER COMMIT succeeds and BEFORE releasing `c.lock`
+            // so no concurrent writer waiting on `c.lock` can slip in with a stale `expectedClearEpoch`.
+            clearEpochLock.withLock { $0 &+= 1 }
+        }
     }
 
     public func exportJSON() throws -> Data {

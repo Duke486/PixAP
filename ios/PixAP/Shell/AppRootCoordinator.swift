@@ -30,9 +30,10 @@ extension PhoneTabShellController {
         didApplyInitialLaunchSubroute = true
         switch PixAPRuntime.shared.settings.welcomeLaunchDestination {
         case .bookmarks:
-            if UIDevice.current.isNativePadOrMac || usesFloatingRail {
-                moreModel.selected = SettingsDestination.bookmarks.rawValue
-            } else {
+            moreModel.selected = SettingsDestination.bookmarks.rawValue
+            // Use actual active layout (`usesFloatingRail` / `moreModel.wide`, false on iPhone and
+            // iPad Split View / Slide Over < 600pt) so narrow iPad windows push onto `NavigationStack`.
+            if !(usesFloatingRail || moreModel.wide) {
                 moreModel.path = [SettingsDestination.bookmarks.rawValue]
             }
         case .following:

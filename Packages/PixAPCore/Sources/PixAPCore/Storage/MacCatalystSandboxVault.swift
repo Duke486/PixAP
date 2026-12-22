@@ -101,19 +101,37 @@ public final class MacCatalystSandboxVault: @unchecked Sendable {
         }
     }
 
-    public func deleteData(service: String, account: String) {
-        guard !service.isEmpty, !account.isEmpty else { return }
-        lock.withLock {
+    @discardableResult
+    public func deleteData(service: String, account: String) -> Bool {
+        guard !service.isEmpty, !account.isEmpty else { return false }
+        return lock.withLock {
             let fileURL = entryFileURL(service: service, account: account)
-            try? FileManager.default.removeItem(at: fileURL)
+            guard FileManager.default.fileExists(atPath: fileURL.path) else {
+                return true
+            }
+            do {
+                try FileManager.default.removeItem(at: fileURL)
+                return true
+            } catch {
+                return false
+            }
         }
     }
 
-    public func deleteAllData(service: String) {
-        guard !service.isEmpty else { return }
-        lock.withLock {
+    @discardableResult
+    public func deleteAllData(service: String) -> Bool {
+        guard !service.isEmpty else { return false }
+        return lock.withLock {
             let serviceDir = serviceDirectoryURL(service: service)
-            try? FileManager.default.removeItem(at: serviceDir)
+            guard FileManager.default.fileExists(atPath: serviceDir.path) else {
+                return true
+            }
+            do {
+                try FileManager.default.removeItem(at: serviceDir)
+                return true
+            } catch {
+                return false
+            }
         }
     }
 
@@ -150,7 +168,13 @@ public final class MacCatalystSandboxVault: @unchecked Sendable {
             return cachedMasterKey
         }
         let url = masterKeyFileURL
-        if let existing = try? Data(contentsOf: url), existing.count == 32 {
+        // Security invariant: distinguish "file truly does not exist" from "file exists but is
+        // temporarily unreadable or corrupted". NEVER overwrite an existing master key file with a
+        // freshly generated key, which would permanently render all existing vault items unreadable.
+        if FileManager.default.fileExists(atPath: url.path) {
+            guard let existing = try? Data(contentsOf: url), existing.count == 32 else {
+                return nil
+            }
             let key = SymmetricKey(data: existing)
             cachedMasterKey = key
             return key
@@ -161,11 +185,17 @@ public final class MacCatalystSandboxVault: @unchecked Sendable {
         let generated = SymmetricKey(size: .bits256)
         let rawBytes = generated.withUnsafeBytes { Data($0) }
         do {
-            try rawBytes.write(to: url, options: [.atomic])
+            try rawBytes.write(to: url, options: [.withoutOverwriting])
             protectFileLocked(url)
             cachedMasterKey = generated
             return generated
         } catch {
+            // If another thread/process created it concurrently, attempt a safe read without overwriting.
+            if let existing = try? Data(contentsOf: url), existing.count == 32 {
+                let key = SymmetricKey(data: existing)
+                cachedMasterKey = key
+                return key
+            }
             return nil
         }
     }
@@ -242,6 +272,14 @@ public enum PixAPKeychainSupport {
         #endif
     }()
 
+    #if os(macOS) && !targetEnvironment(macCatalyst)
+    private static func legacyMigrationMarkerKey(service: String, account: String) -> String {
+        let digest = SHA256.hash(data: Data("\(service)\0\(account)".utf8))
+        let hex = digest.prefix(12).map { String(format: "%02x", $0) }.joined()
+        return "pixap.mac.vault_migrated_v1.\(hex)"
+    }
+    #endif
+
     public static func readDataOutcome(
         service: String,
         account: String,
@@ -249,10 +287,46 @@ public enum PixAPKeychainSupport {
         useSandboxVaultDirectly: Bool? = nil
     ) -> PixAPKeychainReadResult {
         #if os(macOS) && !targetEnvironment(macCatalyst)
-        if useSandboxVaultDirectly ?? prefersSandboxVaultOnNativeMacOS {
+        let directOverride = useSandboxVaultDirectly
+        if directOverride ?? prefersSandboxVaultOnNativeMacOS {
             if let data = fallbackVault.readData(service: service, account: account) {
                 return .data(data)
             }
+            // One-time lossless migration from legacy Login Keychain -> SandboxVault for upgrading
+            // users (skipped when unit tests explicitly inject `useSandboxVaultDirectly: true`).
+            // New users have no Login Keychain entry, so `SecItemCopyMatching` returns
+            // `errSecItemNotFound` silently with 0 prompts and permanently sets the migration flag.
+            #if canImport(Security)
+            if directOverride == nil {
+                let markerKey = legacyMigrationMarkerKey(service: service, account: account)
+                if !UserDefaults.standard.bool(forKey: markerKey) {
+                    let query: [String: Any] = [
+                        kSecClass as String: kSecClassGenericPassword,
+                        kSecAttrService as String: service,
+                        kSecAttrAccount as String: account,
+                        kSecReturnData as String: true,
+                        kSecMatchLimit as String: kSecMatchLimitOne,
+                    ]
+                    var result: AnyObject?
+                    let status = SecItemCopyMatching(query as CFDictionary, &result)
+                    if status == errSecSuccess, let legacyData = result as? Data {
+                        if fallbackVault.writeData(legacyData, service: service, account: account),
+                           fallbackVault.readData(service: service, account: account) == legacyData {
+                            let delQuery: [String: Any] = [
+                                kSecClass as String: kSecClassGenericPassword,
+                                kSecAttrService as String: service,
+                                kSecAttrAccount as String: account,
+                            ]
+                            _ = SecItemDelete(delQuery as CFDictionary)
+                            UserDefaults.standard.set(true, forKey: markerKey)
+                        }
+                        return .data(legacyData)
+                    } else if status == errSecItemNotFound {
+                        UserDefaults.standard.set(true, forKey: markerKey)
+                    }
+                }
+            }
+            #endif
             return .notFound
         }
         #endif
@@ -308,8 +382,13 @@ public enum PixAPKeychainSupport {
         useSandboxVaultDirectly: Bool? = nil
     ) -> Bool {
         #if os(macOS) && !targetEnvironment(macCatalyst)
-        if useSandboxVaultDirectly ?? prefersSandboxVaultOnNativeMacOS {
-            return fallbackVault.writeData(data, service: service, account: account)
+        let directOverride = useSandboxVaultDirectly
+        if directOverride ?? prefersSandboxVaultOnNativeMacOS {
+            let ok = fallbackVault.writeData(data, service: service, account: account)
+            if ok && directOverride == nil {
+                UserDefaults.standard.set(true, forKey: legacyMigrationMarkerKey(service: service, account: account))
+            }
+            return ok
         }
         #endif
         #if canImport(Security)
@@ -339,9 +418,23 @@ public enum PixAPKeychainSupport {
         useSandboxVaultDirectly: Bool? = nil
     ) -> Bool {
         #if os(macOS) && !targetEnvironment(macCatalyst)
-        if useSandboxVaultDirectly ?? prefersSandboxVaultOnNativeMacOS {
-            fallbackVault.deleteData(service: service, account: account)
-            return true
+        let directOverride = useSandboxVaultDirectly
+        if directOverride ?? prefersSandboxVaultOnNativeMacOS {
+            let vaultDeleted = fallbackVault.deleteData(service: service, account: account)
+            #if canImport(Security)
+            if directOverride == nil {
+                // Best-effort cleanup of any legacy Login Keychain entry so a future Developer-ID
+                // build can never resurrect a signed-out credential.
+                let query: [String: Any] = [
+                    kSecClass as String: kSecClassGenericPassword,
+                    kSecAttrService as String: service,
+                    kSecAttrAccount as String: account,
+                ]
+                _ = SecItemDelete(query as CFDictionary)
+                UserDefaults.standard.set(true, forKey: legacyMigrationMarkerKey(service: service, account: account))
+            }
+            #endif
+            return vaultDeleted
         }
         #endif
         #if canImport(Security)
@@ -369,8 +462,18 @@ public enum PixAPKeychainSupport {
         useSandboxVaultDirectly: Bool? = nil
     ) {
         #if os(macOS) && !targetEnvironment(macCatalyst)
-        if useSandboxVaultDirectly ?? prefersSandboxVaultOnNativeMacOS {
-            fallbackVault.deleteAllData(service: service)
+        let directOverride = useSandboxVaultDirectly
+        if directOverride ?? prefersSandboxVaultOnNativeMacOS {
+            _ = fallbackVault.deleteAllData(service: service)
+            #if canImport(Security)
+            if directOverride == nil {
+                let query: [String: Any] = [
+                    kSecClass as String: kSecClassGenericPassword,
+                    kSecAttrService as String: service,
+                ]
+                _ = SecItemDelete(query as CFDictionary)
+            }
+            #endif
             return
         }
         #endif

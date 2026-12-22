@@ -178,7 +178,15 @@ final class HomeFeedViewController: UIViewController,
         waterfallLayout = layout
         collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
         let settings = PixAPRuntime.shared.settings
-        if settings.welcomePageType == "home" {
+        if embeddedInHomeContainer {
+            // In 3.0 HomeContainer, Manga and Friends live in dedicated tabs; only honor Illust sub-modes here.
+            if case .home(.illust) = settings.welcomeLaunchDestination,
+               settings.welcomeHomeFeedMode == "newest_illust" {
+                self.feedMode = .newestIllust
+            } else {
+                self.feedMode = .recommended
+            }
+        } else if settings.welcomePageType == "home" {
             // 用户决策：启动页设为首页指定子分类时，冷启直接按目标分类拉取，不错误水合「为你推荐」快照。
             self.feedMode = HomeFeedMode.fromSettingKey(settings.welcomeHomeFeedMode)
         }

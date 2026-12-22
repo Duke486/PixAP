@@ -118,7 +118,7 @@ public enum WelcomeLaunchDestination: Equatable, Hashable, Sendable {
     /// backup readers stays graceful.
     var legacySyncValues: (pageType: String, quickViewTab: String?, homeFeedMode: String?) {
         switch self {
-        case .home(.illust): return ("home", nil, nil)
+        case .home(.illust): return ("home", nil, "recommended")
         case .home(.manga): return ("home", nil, "newest_manga")
         case .home(.novel), .home(.artist): return ("home", nil, "recommended")
         case .ranking: return ("rank", nil, nil)

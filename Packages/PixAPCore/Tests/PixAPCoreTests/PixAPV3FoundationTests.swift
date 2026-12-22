@@ -710,4 +710,84 @@ final class PixAPV3FoundationTests: XCTestCase {
             .notFound
         )
     }
+
+    func testMacSandboxVaultDoesNotOverwriteCorruptedMasterKey() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pixap_vault_corrupt_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let keyURL = dir.appendingPathComponent(".vault_key")
+        let corruptedBytes = Data("corrupted-short".utf8)
+        try corruptedBytes.write(to: keyURL)
+
+        let vault = MacCatalystSandboxVault(rootDirectoryURL: dir, bundleSalt: "test.salt")
+        XCTAssertFalse(vault.writeData(Data("secret".utf8), service: "svc", account: "acc"))
+        XCTAssertEqual(try Data(contentsOf: keyURL), corruptedBytes, "Corrupted master key must never be overwritten")
+    }
+
+    func testNovelHistoryStoreClearEpochBlocksStaleInsert() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pixap_novel_hist_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let locations = StorageLocations(documentsDirectory: dir, demoMode: false, appGroupDirectory: dir, cachesDirectory: dir)
+        let store = NovelHistoryStore(locations: locations)
+        defer { store.close() }
+
+        let epochBeforeClear = store.currentClearEpoch
+        try store.insert(
+            NovelHistoryRecord(novelId: 1001, userId: 7, pictureUrl: "", title: "Ep1", userName: "Author"),
+            expectedClearEpoch: epochBeforeClear
+        )
+        XCTAssertEqual(try store.all().count, 1)
+
+        try store.deleteAll()
+        XCTAssertTrue(try store.all().isEmpty)
+        XCTAssertNotEqual(store.currentClearEpoch, epochBeforeClear)
+
+        // Stale detached writer captured old epoch before clearAll -> MUST be dropped!
+        try store.insert(
+            NovelHistoryRecord(novelId: 1002, userId: 7, pictureUrl: "", title: "StaleEp", userName: "Author"),
+            expectedClearEpoch: epochBeforeClear
+        )
+        XCTAssertTrue(try store.all().isEmpty)
+
+        // Fresh writer with current epoch succeeds normally.
+        try store.insert(
+            NovelHistoryRecord(novelId: 1003, userId: 7, pictureUrl: "", title: "FreshEp", userName: "Author"),
+            expectedClearEpoch: store.currentClearEpoch
+        )
+        XCTAssertEqual(try store.all().map(\.novelId), [1003])
+    }
+
+    func testFullBackupPreservesV3WelcomeDestinationAndMigratesLegacyBackup() throws {
+        let d1 = makeIsolatedDefaults()
+        let s1 = AppSettingsStore(defaults: d1, appGroupDefaults: nil, isDemoMode: false)
+        s1.welcomeLaunchDestination = .feed(.friends)
+
+        let backupData = try s1.exportFullBackupJSON(
+            muteStore: nil,
+            browsingStatsStore: nil,
+            bookmarkTagIndexStore: nil
+        )
+
+        // Restore into a fresh store -> preserves exact `.feed(.friends)`!
+        let d2 = makeIsolatedDefaults()
+        let s2 = AppSettingsStore(defaults: d2, appGroupDefaults: nil, isDemoMode: false)
+        try s2.importFullBackupJSON(backupData, muteStore: nil, browsingStatsStore: nil, bookmarkTagIndexStore: nil)
+        XCTAssertEqual(s2.welcomeLaunchDestination, .feed(.friends))
+
+        // Importing a legacy backup (without v3.welcomeLaunchDestination) into a device that already
+        // has a newer semantic destination MUST overwrite it from the legacy backup fields!
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: backupData) as? [String: Any])
+        json["welcomePageType"] = "quick_view"
+        json["welcomeQuickViewTab"] = "following"
+        json.removeValue(forKey: "v3Fields")
+        let legacyBackupData = try JSONSerialization.data(withJSONObject: json)
+
+        try s2.importFullBackupJSON(legacyBackupData, muteStore: nil, browsingStatsStore: nil, bookmarkTagIndexStore: nil)
+        XCTAssertEqual(s2.welcomeLaunchDestination, .following)
+    }
 }

@@ -574,13 +574,13 @@ extension UnifiedBookmarksViewController {
                 }
 
                 // Silently index tags ONLY after scope + generation + mutation reconciliation succeed.
+                // Always record authoritative live state (including empty tag arrays) so older backups
+                // cannot resurrect removed tags.
                 for ill in survivingIllusts {
                     let tagInputs = ill.tags.map { BookmarkTagInput(jp: $0.name, translated: $0.translatedName) }
-                    if !tagInputs.isEmpty {
-                        try? rt.bookmarkTagIndexStore.indexWorkTags(
-                            accountKey: acctKey, mediaType: .illustManga, workId: ill.id, tags: tagInputs
-                        )
-                    }
+                    try? rt.bookmarkTagIndexStore.indexWorkTags(
+                        accountKey: acctKey, mediaType: .illustManga, workId: ill.id, tags: tagInputs
+                    )
                 }
 
                 let core = NativeCoreService.shared
@@ -772,11 +772,9 @@ extension UnifiedBookmarksViewController {
                 let acctKey = NativeCoreService.bookmarkAccountKey(for: expectedScope)
                 for novel in surviving {
                     let tagInputs = novel.tags.map { BookmarkTagInput(jp: $0.name, translated: $0.translatedName) }
-                    if !tagInputs.isEmpty {
-                        try? rt.bookmarkTagIndexStore.indexWorkTags(
-                            accountKey: acctKey, mediaType: .novel, workId: novel.id, tags: tagInputs
-                        )
-                    }
+                    try? rt.bookmarkTagIndexStore.indexWorkTags(
+                        accountKey: acctKey, mediaType: .novel, workId: novel.id, tags: tagInputs
+                    )
                 }
                 var updated = self.novelBuckets[subTab] ?? NovelListBucket()
                 guard updated.generation == gen else { return }

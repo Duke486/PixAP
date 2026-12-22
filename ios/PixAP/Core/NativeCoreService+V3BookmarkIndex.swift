@@ -34,7 +34,6 @@ extension NativeCoreService {
             return
         }
         let inputs = tags.map { BookmarkTagInput(jp: $0.name, translated: $0.translatedName) }
-        guard !inputs.isEmpty else { return }
         try? targetRuntime.bookmarkTagIndexStore.indexWorkTags(
             accountKey: Self.bookmarkAccountKey(for: scope),
             mediaType: .illustManga,
@@ -71,7 +70,6 @@ extension NativeCoreService {
             return
         }
         let inputs = tags.map { BookmarkTagInput(jp: $0.name, translated: $0.translatedName) }
-        guard !inputs.isEmpty else { return }
         try? targetRuntime.bookmarkTagIndexStore.indexWorkTags(
             accountKey: Self.bookmarkAccountKey(for: scope),
             mediaType: .novel,

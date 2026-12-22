@@ -74,6 +74,9 @@ struct MacBookmarksView: View {
     @State private var markersNextURL: String?; @State private var isLoadingMarkers = false; @State private var isLoadingMoreMarkers = false
     @State private var markersError: String?; @State private var markersLoaded = false
     @State private var markersGen: UInt64 = 0; @State private var markersTask: Task<Void, Never>?
+    @State private var bookmarkMutationSeq: UInt64 = 0
+    @State private var unbookmarkedIllustVersions: [Int: UInt64] = [:]
+    @State private var unbookmarkedNovelVersions: [Int: UInt64] = [:]
 
     private var lang: AppLanguage { _ = appState.settingsRevision; return appState.language }
     private var tagFilterEnabled: Bool { _ = appState.settingsRevision; return appState.runtime.settings.bookmarkTagFilterEnabled }
@@ -185,6 +188,12 @@ struct MacBookmarksView: View {
                     appState.handleArtworkAction(
                         action,
                         onBookmarkChanged: { id, state in
+                            if !state {
+                                bookmarkMutationSeq &+= 1
+                                unbookmarkedIllustVersions[id] = bookmarkMutationSeq
+                            } else {
+                                unbookmarkedIllustVersions.removeValue(forKey: id)
+                            }
                             if let idx = illusts.firstIndex(where: { $0.id == id }) {
                                 illusts[idx].isBookmarked = state
                                 illustCache[illustVisibility] = IllustBookmarkCacheEntry(items: illusts, nextURL: illustNextURL)
@@ -314,6 +323,12 @@ struct MacBookmarksView: View {
                     onReachEnd: { fetchNovelBookmarks(reset: false) },
                     onAction: { action in
                         appState.handleNovelAction(action) { id, state in
+                            if !state {
+                                bookmarkMutationSeq &+= 1
+                                unbookmarkedNovelVersions[id] = bookmarkMutationSeq
+                            } else {
+                                unbookmarkedNovelVersions.removeValue(forKey: id)
+                            }
                             if let idx = novels.firstIndex(where: { $0.id == id }) {
                                 novels[idx].isBookmarked = state
                                 novelCache[novelVisibility] = NovelBookmarkCacheEntry(items: novels, nextURL: novelNextURL)
@@ -633,22 +648,29 @@ struct MacBookmarksView: View {
         let gen = illustGen; let cursor = reset ? nil : illustNextURL
         let targetVisibility = illustVisibility; let restrict = targetVisibility.rawValue
         let rt = appState.runtime; let expected = rt.auth.activeScopeSnapshot
+        let startMutationSeq = bookmarkMutationSeq
 
         illustTask = Task {
             do {
                 let resp = try await rt.api.getUserBookmarks(userId: uid, restrict: restrict, nextURL: cursor, expectedScope: expected)
                 guard !Task.isCancelled else { return }
                 let filtered = await rt.filterMuted(resp.illusts, allowAI: true)
-                indexWorkTagsSilently(
-                    filtered.map { ($0.id, $0.tags) }, mediaType: .illustManga, runtime: rt, expectedScope: expected
-                )
                 await MainActor.run {
                     guard illustGen == gen, rt.auth.activeScopeSnapshot.matchesActiveSession(expected) else { return }
+                    let surviving = filtered.filter { ill in
+                        if let delVer = unbookmarkedIllustVersions[ill.id], delVer > startMutationSeq {
+                            return false
+                        }
+                        return true
+                    }
+                    indexWorkTagsSilently(
+                        surviving.map { ($0.id, $0.tags) }, mediaType: .illustManga, runtime: rt, expectedScope: expected
+                    )
                     isLoadingIllust = false; isLoadingMoreIllust = false; illustLoaded = true
                     let resolvedNextURL = (resp.nextUrl?.isEmpty == false) ? resp.nextUrl : nil
                     illustNextURL = resolvedNextURL
-                    if reset { illusts = filtered }
-                    else { let seen = Set(illusts.map(\.id)); illusts.append(contentsOf: filtered.filter { !seen.contains($0.id) }) }
+                    if reset { illusts = surviving }
+                    else { let seen = Set(illusts.map(\.id)); illusts.append(contentsOf: surviving.filter { !seen.contains($0.id) }) }
                     illustCache[targetVisibility] = IllustBookmarkCacheEntry(items: illusts, nextURL: resolvedNextURL)
                     refreshTagIndexSnapshot(mediaType: .illustManga)
                 }
@@ -673,22 +695,29 @@ struct MacBookmarksView: View {
         let gen = novelGen; let cursor = reset ? nil : novelNextURL
         let targetVisibility = novelVisibility; let restrict = targetVisibility.rawValue
         let rt = appState.runtime; let expected = rt.auth.activeScopeSnapshot
+        let startMutationSeq = bookmarkMutationSeq
 
         novelTask = Task {
             do {
                 let resp = try await rt.api.getUserBookmarkNovels(userId: uid, restrict: restrict, nextURL: cursor, expectedScope: expected)
                 guard !Task.isCancelled else { return }
                 let filtered = MacHomeNovelFilter.filterNovels(resp.novels, allowAI: true, runtime: rt)
-                indexWorkTagsSilently(
-                    filtered.map { ($0.id, $0.tags) }, mediaType: .novel, runtime: rt, expectedScope: expected
-                )
                 await MainActor.run {
                     guard novelGen == gen, rt.auth.activeScopeSnapshot.matchesActiveSession(expected) else { return }
+                    let surviving = filtered.filter { novel in
+                        if let delVer = unbookmarkedNovelVersions[novel.id], delVer > startMutationSeq {
+                            return false
+                        }
+                        return true
+                    }
+                    indexWorkTagsSilently(
+                        surviving.map { ($0.id, $0.tags) }, mediaType: .novel, runtime: rt, expectedScope: expected
+                    )
                     isLoadingNovel = false; isLoadingMoreNovel = false; novelLoaded = true
                     let resolvedNextURL = (resp.nextUrl?.isEmpty == false) ? resp.nextUrl : nil
                     novelNextURL = resolvedNextURL
-                    if reset { novels = filtered }
-                    else { let seen = Set(novels.map(\.id)); novels.append(contentsOf: filtered.filter { !seen.contains($0.id) }) }
+                    if reset { novels = surviving }
+                    else { let seen = Set(novels.map(\.id)); novels.append(contentsOf: surviving.filter { !seen.contains($0.id) }) }
                     novelCache[targetVisibility] = NovelBookmarkCacheEntry(items: novels, nextURL: resolvedNextURL)
                     refreshTagIndexSnapshot(mediaType: .novel)
                 }
@@ -754,7 +783,6 @@ struct MacBookmarksView: View {
         let store = runtime.bookmarkTagIndexStore
         for (workId, tags) in entries {
             let inputs = tags.map { BookmarkTagInput(jp: $0.name, translated: $0.translatedName) }
-            guard !inputs.isEmpty else { continue }
             try? store.indexWorkTags(accountKey: accountKey, mediaType: mediaType, workId: workId, tags: inputs)
         }
     }
