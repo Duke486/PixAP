@@ -136,7 +136,7 @@ final class HomeFeedViewController: UIViewController,
     private var isWideCanvas: Bool { liveContainerWidth >= 600 }
     private(set) var hasContent = false
     var onContentReady: (() -> Void)?
-    var onRequestLogin: (() -> Void)?
+    var onRequestLogin: (() -> Void)?; var embeddedInHomeContainer = false; var primaryScrollView: UIScrollView { collectionView }
 
     // 用户决策：首页顶部未登录状态下显示建议登录小卡片。
     private var highlightRows: [HighlightRow] {
@@ -450,7 +450,7 @@ final class HomeFeedViewController: UIViewController,
         collectionView.register(SpotlightCarouselCell.self, forCellWithReuseIdentifier: SpotlightCarouselCell.reuseIdentifier)
         collectionView.register(RecommendedUserStripCell.self, forCellWithReuseIdentifier: RecommendedUserStripCell.reuseIdentifier)
         view.addSubview(collectionView)
-        statusBarSoftEdge = StatusBarSoftEdgeHelper(hostView: view, scrollView: collectionView)
+        if !embeddedInHomeContainer { statusBarSoftEdge = StatusBarSoftEdgeHelper(hostView: view, scrollView: collectionView) }
         directDownloadLongPressHandler = ArtworkCardDirectDownloadLongPressHandler(collectionView: collectionView) { [weak self] indexPath in
             guard let self, FeedSection(rawValue: indexPath.section) == .artworks, self.artworks.indices.contains(indexPath.item) else { return nil }
             return self.artworks[indexPath.item]
@@ -491,7 +491,7 @@ final class HomeFeedViewController: UIViewController,
 
     private func makeFeedModeMenu() -> UIMenu {
         let lang = PixAPRuntime.shared.settings.language
-        let actions = HomeFeedMode.allCases.map { mode in
+        let actions = (embeddedInHomeContainer ? [HomeFeedMode.recommended, .newestIllust] : HomeFeedMode.allCases).map { mode in
             UIAction(
                 title: mode.title(language: lang),
                 image: UIImage(systemName: mode.symbolName),
@@ -1057,7 +1057,7 @@ final class HomeFeedViewController: UIViewController,
             let lang = PixAPRuntime.shared.settings.language
             let headerTitle = feedMode == .recommended ? recommendTitle : feedMode.title(language: lang)
             cell.configure(
-                users: feedMode == .recommended ? users : [],
+                users: (!embeddedInHomeContainer && feedMode == .recommended) ? users : [],
                 title: headerTitle,
                 modeMenu: makeFeedModeMenu()
             )

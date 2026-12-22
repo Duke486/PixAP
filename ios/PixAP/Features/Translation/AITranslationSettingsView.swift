@@ -352,12 +352,12 @@ struct AITranslationSettingsView: View {
                         .foregroundStyle(.secondary)
                     }
                     .listRowBackground(Color.pixapCardBackground)
+                    AITranslationSensitiveSectionsView(settings: settings, l10n: { l10n($0, fallback: $1) })
                 } header: {
                     Text(l10n("translation_custom_ai_section", fallback: "AI翻译"))
                 } footer: {
                     Text(l10n("translation_custom_ai_footer", fallback: "优先级高于离线翻译"))
                 }
-
                 // MARK: - Section 4: Translation Scope
                 Section(header: Text(l10n("translation_scope_section", fallback: "翻译范围"))) {
                     Toggle(isOn: $settings.translateComments) {

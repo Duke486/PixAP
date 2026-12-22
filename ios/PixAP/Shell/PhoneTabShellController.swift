@@ -23,23 +23,23 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
         hc.view.backgroundColor = .pixapGroupedBackground
         return hc
     }()
-    lazy var homeFeed: HomeFeedViewController = {
+    lazy var homeFeed: HomeContainerViewController = {
         isHomeLoaded = true
-        let vc = HomeFeedViewController()
+        let vc = HomeContainerViewController()
         vc.railInset = currentRailInset
         vc.onRequestLogin = { [weak self] in self?.presentNativeLogin() }
         return vc
     }()
-    lazy var rankingFeed: RankingViewController = {
+    lazy var rankingFeed: RankingContainerViewController = {
         isRankingLoaded = true
-        let vc = RankingViewController()
+        let vc = RankingContainerViewController()
         vc.railInset = currentRailInset
         vc.onRequestLogin = { [weak self] in self?.presentNativeLogin() }
         return vc
     }()
-    lazy var quickViewFeed: QuickViewViewController = {
+    lazy var quickViewFeed: UnifiedFeedViewController = {
         isQuickViewLoaded = true
-        let vc = QuickViewViewController()
+        let vc = UnifiedFeedViewController()
         vc.railInset = currentRailInset
         vc.onRequestLogin = { [weak self] in self?.presentNativeLogin() }
         return vc

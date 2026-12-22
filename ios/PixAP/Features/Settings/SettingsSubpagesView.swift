@@ -144,6 +144,22 @@ struct QualitySettingsView: View {
                 downloadAndSaveSection(s: s)
 
                 Section(header: Text(model.l10n("bookmark"))) {
+                    // 用户决策：3.0 废除旧版「收藏标签」，改为默认关闭的「使用标签筛选收藏」开关（小字：仅对本机浏览过的作品生效）。
+                    Toggle(
+                        isOn: Binding(
+                            get: { s.bookmarkTagFilterEnabled },
+                            set: { s.bookmarkTagFilterEnabled = $0; model.bumpRevision() }
+                        )
+                    ) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(model.l10n("bookmark_tag_filter_toggle", fallback: "使用标签筛选收藏"))
+                            Text(model.l10n("bookmark_tag_filter_subtitle", fallback: "仅对本机浏览过的作品生效"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .settingsRowBackground()
+                    .accessibilityIdentifier("settings-quality-bookmark_tag_filter")
                     settingsToggle(id: "default_private_like", title: model.l10n("private_like_by_default"), keyPath: \.defaultPrivateLike)
                     settingsToggle(id: "follow_after_star", title: model.l10n("follow_after_star"), keyPath: \.followAfterStar)
                     settingsToggle(id: "auto_tag_when_star", title: model.l10n("automatically_tag_when_bookmarking"), keyPath: \.autoTagWhenStar)

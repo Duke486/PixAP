@@ -2,19 +2,18 @@ import UIKit
 
 extension SearchViewController {
     func makeSuggestionTableView(isPad pad: Bool) -> UITableView {
-        let tv = UITableView(frame: .zero, style: pad ? .plain : .insetGrouped)
+        // 用户决策：搜索页输入态在 iPhone 与 iPad 均采用悬浮液态玻璃卡片承载搜索历史与联想，保留底层热搜可见。
+        let tv = UITableView(frame: .zero, style: .plain)
         tv.translatesAutoresizingMaskIntoConstraints = false
-        tv.backgroundColor = pad ? .clear : .pixapGroupedBackground
+        tv.backgroundColor = .clear
         tv.dataSource = self
         tv.delegate = self
-        tv.rowHeight = pad ? 46 : UITableView.automaticDimension
+        tv.rowHeight = 46
         tv.estimatedRowHeight = 46
         tv.sectionHeaderTopPadding = 0
         tv.keyboardDismissMode = .onDrag
         tv.contentInsetAdjustmentBehavior = .never
-        if pad {
-            tv.separatorInset = UIEdgeInsets(top: 0, left: 50, bottom: 0, right: 16)
-        }
+        tv.separatorInset = UIEdgeInsets(top: 0, left: 50, bottom: 0, right: 16)
         return tv
     }
 
@@ -122,25 +121,43 @@ extension SearchViewController {
             ]
             NSLayoutConstraint.activate(searchRowModeConstraints)
 
-            tableView.isHidden = true
-            tableView.alpha = 0
+            padDismissBackdrop.alpha = 0
+            padDismissBackdrop.isHidden = true
+            padPopoverCard.alpha = 0
+            padPopoverCard.isHidden = true
             collectionView.isHidden = false
             collectionView.alpha = 1
             phoneTitleLabel.alpha = 1
-            view.addSubview(tableView)
+            padPopoverCard.contentView.addSubview(tableView)
+            view.addSubview(padDismissBackdrop)
+            view.addSubview(padPopoverCard)
             view.addSubview(phoneTitleLabel)
             view.addSubview(searchRowContainer)
 
             let titleTop = phoneTitleLabel.topAnchor.constraint(equalTo: safe.topAnchor, constant: Self.phoneTitleExpandedTop)
             let rowTop = searchRowContainer.topAnchor.constraint(equalTo: safe.topAnchor, constant: Self.phoneCapsuleExpandedTop)
+            let dynamicTableHeight = tableView.heightAnchor.constraint(equalToConstant: 0)
+            dynamicTableHeight.priority = .defaultHigh
             phoneTitleTopConstraint = titleTop
             searchRowTopConstraint = rowTop
+            padTableHeightConstraint = dynamicTableHeight
 
             modeLayoutConstraints = [
-                tableView.topAnchor.constraint(equalTo: view.topAnchor),
-                tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-                tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-                tableView.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+                padDismissBackdrop.topAnchor.constraint(equalTo: view.topAnchor),
+                padDismissBackdrop.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                padDismissBackdrop.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                padDismissBackdrop.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+                padPopoverCard.topAnchor.constraint(equalTo: searchRowContainer.bottomAnchor, constant: 8),
+                padPopoverCard.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 12),
+                padPopoverCard.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12),
+                padPopoverCard.bottomAnchor.constraint(lessThanOrEqualTo: view.keyboardLayoutGuide.topAnchor, constant: -10),
+
+                tableView.topAnchor.constraint(equalTo: padPopoverCard.contentView.topAnchor, constant: 6),
+                tableView.leadingAnchor.constraint(equalTo: padPopoverCard.contentView.leadingAnchor),
+                tableView.trailingAnchor.constraint(equalTo: padPopoverCard.contentView.trailingAnchor),
+                tableView.bottomAnchor.constraint(equalTo: padPopoverCard.contentView.bottomAnchor, constant: -6),
+                dynamicTableHeight,
 
                 titleTop,
                 phoneTitleLabel.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),

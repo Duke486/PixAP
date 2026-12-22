@@ -398,6 +398,7 @@ final class SearchViewController: UIViewController,
         searchField.borderStyle = .none
         searchField.disableMacFocusRing()
         searchField.placeholder = placeholderText
+        refreshLandingDomainButton()
         searchField.font = .preferredFont(forTextStyle: .body)
         searchField.returnKeyType = .search
         searchField.clearButtonMode = .whileEditing
@@ -409,9 +410,12 @@ final class SearchViewController: UIViewController,
 
         configureCameraButton(cameraButton)
         cameraButton.translatesAutoresizingMaskIntoConstraints = false
+        configureLandingDomainControl()
 
         searchCapsule.contentView.addSubview(icon)
         searchCapsule.contentView.addSubview(searchField)
+        searchCapsule.contentView.addSubview(landingDomainDivider)
+        searchCapsule.contentView.addSubview(landingDomainButton)
         searchCapsule.contentView.addSubview(cameraButton)
 
         NSLayoutConstraint.activate([
@@ -421,9 +425,18 @@ final class SearchViewController: UIViewController,
             icon.heightAnchor.constraint(equalToConstant: 18),
 
             searchField.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 9),
-            searchField.trailingAnchor.constraint(equalTo: cameraButton.leadingAnchor, constant: -4),
+            searchField.trailingAnchor.constraint(equalTo: landingDomainDivider.leadingAnchor, constant: -4),
             searchField.topAnchor.constraint(equalTo: searchCapsule.contentView.topAnchor),
             searchField.bottomAnchor.constraint(equalTo: searchCapsule.contentView.bottomAnchor),
+
+            landingDomainDivider.trailingAnchor.constraint(equalTo: landingDomainButton.leadingAnchor, constant: -2),
+            landingDomainDivider.centerYAnchor.constraint(equalTo: searchCapsule.contentView.centerYAnchor),
+            landingDomainDivider.widthAnchor.constraint(equalToConstant: 0.75),
+            landingDomainDivider.heightAnchor.constraint(equalToConstant: 18),
+
+            landingDomainButton.trailingAnchor.constraint(equalTo: cameraButton.leadingAnchor, constant: -2),
+            landingDomainButton.centerYAnchor.constraint(equalTo: searchCapsule.contentView.centerYAnchor),
+            landingDomainButton.heightAnchor.constraint(equalToConstant: 34),
 
             cameraButton.trailingAnchor.constraint(equalTo: searchCapsule.contentView.trailingAnchor, constant: -8),
             cameraButton.centerYAnchor.constraint(equalTo: searchCapsule.contentView.centerYAnchor),
@@ -527,6 +540,7 @@ final class SearchViewController: UIViewController,
         let lang = PixAPRuntime.shared.settings.language
         phoneTitleLabel.text = pageTitle
         searchField.placeholder = placeholderText
+        refreshLandingDomainButton()
         cameraButton.accessibilityLabel = PixAPL10n.text("reverse_image_search", language: lang, fallback: "以图搜图")
         cameraButton.menu = makeImageSearchMenu()
         if !isPad {
@@ -754,8 +768,13 @@ final class SearchViewController: UIViewController,
                     let effectiveHistory = (self.historyMutationEpoch == capturedEpoch) ? historyList : self.history
                     let update = self.makeSearchUpdate(trendTags: trends, trendTagIllustIds: illustIds, history: effectiveHistory, language: lang)
                     self.errorStateView.hide()
+                    self.cacheIllustTrendsForLandingSwitch(tags: trends, illustIds: illustIds)
                     if !trends.isEmpty { NativeFeedDiskCache.save(update, slot: "search") }
-                    self.apply(update, fromCache: false)
+                    if self.selectedLandingDomain == .novel {
+                        self.fetchNovelTrendsForLanding()
+                    } else {
+                        self.apply(update, fromCache: false)
+                    }
                 }
             } catch {
                 await MainActor.run {
@@ -771,6 +790,13 @@ final class SearchViewController: UIViewController,
                 }
             }
         }
+    }
+
+    func applyLandingTrendTags(_ tags: [TrendTagItem], illustIds: [String: Int]) {
+        trendTags = tags
+        trendTagIllustIds = illustIds
+        waterfall.invalidateLayout()
+        collectionView.reloadData()
     }
 
     func reloadHistoryFromStore() {
@@ -1014,13 +1040,10 @@ final class SearchViewController: UIViewController,
             return
         }
 
-        // iPhone focus transition: glide search capsule flush to top + reveal glass Cancel button.
+        // 用户决策：iPhone 搜索输入态不再用白底遮挡热搜卡，而是保留底层热搜可见并以悬浮液态玻璃卡承载历史与联想。
         if searching {
-            tableView.isHidden = false
+            padDismissBackdrop.isHidden = false
             phoneCancelButton.isHidden = false
-            updatePhoneTableInsets()
-        } else {
-            collectionView.isHidden = false
         }
         phoneCancelWidthConstraint?.constant = searching ? resolvedPhoneCancelButtonWidth() : 0
         phoneCancelLeadingConstraint?.constant = searching ? 8 : 0
@@ -1029,14 +1052,15 @@ final class SearchViewController: UIViewController,
         UIView.animate(springDuration: 0.30, bounce: 0.08, initialSpringVelocity: 0, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
             self.view.layoutIfNeeded()
             self.phoneCancelButton.alpha = searching ? 1 : 0
-            self.tableView.alpha = searching ? 1 : 0
-            self.collectionView.alpha = searching ? 0 : 1
+            self.padDismissBackdrop.alpha = searching ? 1 : 0
         } completion: { _ in
-            self.tableView.isHidden = !self.isSearching
-            self.collectionView.isHidden = self.isSearching
             if !self.isSearching {
+                self.padDismissBackdrop.isHidden = true
                 self.phoneCancelButton.isHidden = true
             }
+        }
+        if !searching {
+            updatePadPopoverVisibility(show: false, animated: true)
         }
     }
 
@@ -1204,7 +1228,6 @@ final class SearchViewController: UIViewController,
     }
 
     private func updatePadPopoverVisibility(show: Bool, animated: Bool) {
-        guard isPad else { return }
         if show == padPopoverVisible {
             if !show && !padPopoverCard.isHidden {
                 padPopoverCard.alpha = 0
@@ -1276,25 +1299,17 @@ final class SearchViewController: UIViewController,
         }
 
         sections = next
-        if isPad {
-            let contentH = computePadPopoverContentHeight()
-            let showCard = isSearching && contentH > 1
-            // Apply table reload and height resize atomically without implicit animations so
-            // transparent cells over Liquid Glass never render duplicate crossfade layers.
-            UIView.performWithoutAnimation {
-                self.tableView.reloadData()
-                if self.padTableHeightConstraint?.constant != contentH {
-                    self.padTableHeightConstraint?.constant = contentH
-                }
-                self.padPopoverCard.superview?.layoutIfNeeded()
-                self.tableView.layoutIfNeeded()
+        let contentH = computePadPopoverContentHeight()
+        let showCard = isSearching && contentH > 1
+        UIView.performWithoutAnimation {
+            self.tableView.reloadData()
+            if self.padTableHeightConstraint?.constant != contentH {
+                self.padTableHeightConstraint?.constant = contentH
             }
-            updatePadPopoverVisibility(show: showCard, animated: !padPopoverVisible || !showCard)
-        } else {
-            UIView.performWithoutAnimation {
-                self.tableView.reloadData()
-            }
+            self.padPopoverCard.superview?.layoutIfNeeded()
+            self.tableView.layoutIfNeeded()
         }
+        updatePadPopoverVisibility(show: showCard, animated: !padPopoverVisible || !showCard)
     }
 
     private func submitQuery(_ text: String, translatedName: String = "") {
@@ -1319,6 +1334,7 @@ final class SearchViewController: UIViewController,
         lastNotifiedQuery = trimmed
         _ = try? PixAPRuntime.shared.tagHistoryStore.insert(name: trimmed, translatedName: translatedName, type: 0)
         reloadHistoryFromStore()
+        SearchResultViewController.pendingInitialDomainIndex = selectedLandingDomain.rawValue
         PixAPNavigationBus.navigate(.searchResult(word: trimmed))
     }
 

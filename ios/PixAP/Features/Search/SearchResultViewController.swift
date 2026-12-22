@@ -103,7 +103,7 @@ final class SearchResultViewController: UIViewController,
     var onEditQuery: ((String) -> Void)?
 
     // State
-    private var selectedTab = 0 // 0 = Illust, 1 = Manga, 2 = Novel, 3 = Artist
+    static var pendingInitialDomainIndex: Int?; private var selectedTab = 0 // 0 = Illust, 1 = Manga, 2 = Novel, 3 = Artist
     private var isPremium = false
     private var filterState = NativeSearchFilterState()
 
@@ -219,6 +219,7 @@ final class SearchResultViewController: UIViewController,
 
     init(word: String) {
         self.queryWord = word.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let pending = Self.pendingInitialDomainIndex { self.selectedTab = min(max(0, pending), 3); Self.pendingInitialDomainIndex = nil }
         super.init(nibName: nil, bundle: nil)
     }
 

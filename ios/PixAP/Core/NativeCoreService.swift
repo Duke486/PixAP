@@ -352,7 +352,7 @@ final class NativeCoreService: Sendable {
                 ugoiraFrames = loadedFrames
             }
         }
-
+        silentlyIndexBookmarkedArtworkTags(workId: ill.id, tags: ill.tags, isBookmarked: ill.isBookmarked)
         return ArtworkDetailPayload(
             id: ill.id,
             title: ill.title,
@@ -569,7 +569,7 @@ final class NativeCoreService: Sendable {
         let rt = self.runtime
         guard id > 0 else { return false }
         do {
-            try await rt.api.postUnlikeIllust(id: id, expectedScope: expectedScope)
+            try await rt.api.postUnlikeIllust(id: id, expectedScope: expectedScope); silentlyRemoveBookmarkIndex(workId: id)
             return true
         } catch {
             return false

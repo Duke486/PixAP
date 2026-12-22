@@ -4,6 +4,7 @@ import SwiftUI
 import UIKit
 
 enum SettingsDestination: String, Hashable {
+    case bookmarks
     case quality
     case theme
     case shield
@@ -784,7 +785,7 @@ final class MoreSettingsModel: ObservableObject {
                         tagHistoryStore: rt.tagHistoryStore,
                         illustHistoryStore: rt.historyStore,
                         novelHistoryStore: rt.novelHistoryStore,
-                        browsingStatsStore: rt.browsingStatsStore,
+                        browsingStatsStore: rt.browsingStatsStore, bookmarkTagIndexStore: rt.bookmarkTagIndexStore,
                         options: options
                     )
                     if options.includeNovelHistory {
@@ -829,7 +830,7 @@ final class MoreSettingsModel: ObservableObject {
                             tagHistoryStore: rt.tagHistoryStore,
                             illustHistoryStore: rt.historyStore,
                             novelHistoryStore: rt.novelHistoryStore,
-                            browsingStatsStore: rt.browsingStatsStore
+                            browsingStatsStore: rt.browsingStatsStore, bookmarkTagIndexStore: rt.bookmarkTagIndexStore
                         )
                         _ = NovelSeriesResumeStore.shared.mergeFromBackupJSONIfPresent(data, scope: activeScope)
                         if res.importedSettings {
@@ -1290,6 +1291,8 @@ struct MoreRootView: View {
     @ViewBuilder
     private func destinationView(_ key: String) -> some View {
         switch SettingsDestination(rawValue: key) ?? .quality {
+        case .bookmarks:
+            NativeBookmarksContainerView(title: model.l10n("me_tile_bookmarks", fallback: "收藏"))
         case .quality:
             QualitySettingsView(model: model)
         case .theme:
@@ -1333,49 +1336,15 @@ struct MoreMenuListView: View {
     var body: some View {
         let _ = model.settingsRevision
         List {
-            // 用户决策：未登录时的登录入口放在「更多」页面顶部用户信息区域，退出登录按钮保持在底部原位置。
-            Section {
-                if let account = model.account {
-                    profileRow(account: account)
-                        .listRowBackground(Color.pixapCardBackground)
-                        .accessibilityIdentifier("settings-more-profile")
-
-                    actionRow(
-                        title: model.l10n("account_change"),
-                        symbol: "arrow.left.arrow.right"
-                    ) {
-                        model.presentAccountsSheet()
-                    }
-                    .listRowBackground(Color.pixapCardBackground)
-                    .accessibilityIdentifier("settings-more-accounts")
-                } else {
-                    guestLoginRow()
-                        .listRowBackground(Color.pixapCardBackground)
-                        .accessibilityIdentifier("settings-more-login")
-                }
-            }
-
-            // 用户决策：漫画与小说位于「更多」顶部并排大方块，移除冗余副标题，采用克制局部徽章辉光与光学高光边框。
+            // 用户决策：3.0「我的」页顶部为用户卡片（含蓝色「我的关注 · N」）与融合四宫格（收藏/历史/下载/统计），移除旧版漫画/小说入口与旧「收藏标签」。
             Section {
                 VStack(spacing: 12) {
-                    HStack(spacing: 12) {
-                        featuredEntryCard(
-                            title: model.l10n("manga"),
-                            symbol: "book.fill",
-                            tint: Color(red: 0.96, green: 0.48, blue: 0.12)
-                        ) {
-                            model.openMangaFeed()
+                    MeHeroCardAndTilesView(model: model, split: split) { dest in
+                        if split {
+                            model.selected = dest.rawValue
+                        } else {
+                            model.path.append(dest.rawValue)
                         }
-                        .accessibilityIdentifier("settings-more-manga")
-
-                        featuredEntryCard(
-                            title: model.l10n("novel"),
-                            symbol: "text.book.closed.fill",
-                            tint: Color(red: 0.08, green: 0.52, blue: 0.98)
-                        ) {
-                            model.openNovel()
-                        }
-                        .accessibilityIdentifier("settings-more-novel")
                     }
 
                     if let updateInfo = updateManager.bannerUpdateInfo {
@@ -1394,15 +1363,6 @@ struct MoreMenuListView: View {
                 .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 2, trailing: 0))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
-            }
-
-            Section(header: Text(model.l10n("my"))) {
-                destinationRow(.history, title: model.l10n("history_record"), symbol: "clock")
-                    .accessibilityIdentifier("settings-more-history")
-                destinationRow(.tags, title: model.l10n("favorited_tag"), symbol: "bookmark")
-                    .accessibilityIdentifier("settings-more-tags")
-                destinationRow(.jobs, title: model.l10n("task_progress"), symbol: "tray.and.arrow.down")
-                    .accessibilityIdentifier("settings-more-jobs")
             }
 
             Section(header: Text(model.l10n("setting"))) {
@@ -1429,10 +1389,6 @@ struct MoreMenuListView: View {
             }
 
             Section(header: Text(model.l10n("data_and_about", fallback: "数据与关于"))) {
-                // 用户决策：「统计」置于「更多 → 数据与关于」中「应用数据」正上方。
-                destinationRow(.stats, title: model.l10n("stats_title", fallback: "统计"), symbol: "chart.xyaxis.line")
-                    .accessibilityIdentifier("settings-more-stats")
-
                 destinationRow(.data, title: model.l10n("app_data"), symbol: "folder")
                     .accessibilityIdentifier("settings-more-data")
 
@@ -1467,7 +1423,7 @@ struct MoreMenuListView: View {
         .listStyle(.insetGrouped).listSectionSpacing(12).scrollContentBackground(.hidden)
         .background(Color.pixapGroupedBackground.ignoresSafeArea()).macSettingsPolish().macMoreSidebarLayout()
         .accessibilityIdentifier("settings-page-more")
-        .navigationTitle(model.l10n("more"))
+        .navigationTitle(model.l10n("tab_me", fallback: "我的"))
         .macInlineNavigationTitleIfNeeded()
         .toolbarColorScheme(model.preferredColorScheme, for: .navigationBar)
         .onAppear {
