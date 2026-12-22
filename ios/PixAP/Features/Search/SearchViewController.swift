@@ -146,7 +146,7 @@ final class SearchViewController: UIViewController,
     let searchRowContainer = UIView()
     let searchCapsule = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let searchField = PasteDetectingTextField()
-    private let cameraButton = UIButton(type: .system)
+    let cameraButton = UIButton(type: .system)
     let phoneCancelButton = UIButton(type: .system)
 
     // Constraints animated on scroll & search focus (iPhone)
@@ -335,6 +335,7 @@ final class SearchViewController: UIViewController,
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        refreshLandingDomainButton()
         setContentScrollView(collectionView, for: .all)
         if pendingFocusOnAppear {
             pendingFocusOnAppear = false
@@ -416,7 +417,6 @@ final class SearchViewController: UIViewController,
         searchCapsule.contentView.addSubview(searchField)
         searchCapsule.contentView.addSubview(landingDomainDivider)
         searchCapsule.contentView.addSubview(landingDomainButton)
-        searchCapsule.contentView.addSubview(cameraButton)
 
         NSLayoutConstraint.activate([
             icon.leadingAnchor.constraint(equalTo: searchCapsule.contentView.leadingAnchor, constant: 15),
@@ -434,17 +434,13 @@ final class SearchViewController: UIViewController,
             landingDomainDivider.widthAnchor.constraint(equalToConstant: 0.75),
             landingDomainDivider.heightAnchor.constraint(equalToConstant: 18),
 
-            landingDomainButton.trailingAnchor.constraint(equalTo: cameraButton.leadingAnchor, constant: -2),
+            landingDomainButton.trailingAnchor.constraint(equalTo: searchCapsule.contentView.trailingAnchor, constant: -10),
             landingDomainButton.centerYAnchor.constraint(equalTo: searchCapsule.contentView.centerYAnchor),
             landingDomainButton.heightAnchor.constraint(equalToConstant: 34),
-
-            cameraButton.trailingAnchor.constraint(equalTo: searchCapsule.contentView.trailingAnchor, constant: -8),
-            cameraButton.centerYAnchor.constraint(equalTo: searchCapsule.contentView.centerYAnchor),
-            cameraButton.widthAnchor.constraint(equalToConstant: 36),
-            cameraButton.heightAnchor.constraint(equalToConstant: 36),
         ])
 
         searchRowContainer.addSubview(searchCapsule)
+        searchRowContainer.addSubview(cameraButton)
 
         let lang = PixAPRuntime.shared.settings.language
         var cancelCfg = UIButton.Configuration.glass()
@@ -481,15 +477,17 @@ final class SearchViewController: UIViewController,
         padPopoverCard.isHidden = true
     }
 
+    // 用户决策：3.0 搜索页将识别图片（以图搜图）按钮置于搜索框外右侧作为独立液态玻璃圆形按钮，搜索模式下拉选择器保留框内右侧并采用主题色。
     private func configureCameraButton(_ button: UIButton) {
         let lang = PixAPRuntime.shared.settings.language
-        var config = UIButton.Configuration.plain()
+        var config = UIButton.Configuration.glass()
+        config.cornerStyle = .capsule
         config.image = UIImage(
             systemName: "camera.viewfinder",
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .regular)
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .medium)
         )
-        config.baseForegroundColor = .secondaryLabel
-        config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
+        config.baseForegroundColor = .label
+        config.contentInsets = .zero
         button.configuration = config
         button.showsMenuAsPrimaryAction = true
         button.menu = makeImageSearchMenu()

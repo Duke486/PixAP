@@ -58,6 +58,43 @@ extension NativeCoreService {
         )
     }
 
+    func silentlyIndexBookmarkedNovelTags(
+        novelId: Int,
+        tags: [PixivTag],
+        isBookmarked: Bool,
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil,
+        runtime rt: PixAPRuntime? = nil
+    ) {
+        let targetRuntime = rt ?? self.runtime
+        let scope = expectedScope ?? targetRuntime.auth.activeScopeSnapshot
+        guard novelId > 0, isBookmarked, verifyBookmarkIndexScope(expectedScope: scope, runtime: targetRuntime) else {
+            return
+        }
+        let inputs = tags.map { BookmarkTagInput(jp: $0.name, translated: $0.translatedName) }
+        guard !inputs.isEmpty else { return }
+        try? targetRuntime.bookmarkTagIndexStore.indexWorkTags(
+            accountKey: Self.bookmarkAccountKey(for: scope),
+            mediaType: .novel,
+            workId: novelId,
+            tags: inputs
+        )
+    }
+
+    func silentlyRemoveNovelBookmarkIndex(
+        novelId: Int,
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil,
+        runtime rt: PixAPRuntime? = nil
+    ) {
+        let targetRuntime = rt ?? self.runtime
+        let scope = expectedScope ?? targetRuntime.auth.activeScopeSnapshot
+        guard novelId > 0, verifyBookmarkIndexScope(expectedScope: scope, runtime: targetRuntime) else { return }
+        try? targetRuntime.bookmarkTagIndexStore.removeWork(
+            accountKey: Self.bookmarkAccountKey(for: scope),
+            mediaType: .novel,
+            workId: novelId
+        )
+    }
+
     func silentlySyncBookmarkTagIndexAfterToggle(
         workId: Int,
         bookmarked: Bool,

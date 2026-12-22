@@ -167,7 +167,7 @@ final class FeedArtistAvatarStripCollectionCell: UICollectionViewCell {
             stripView.topAnchor.constraint(equalTo: contentView.topAnchor),
             stripView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             stripView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            stripView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            stripView.heightAnchor.constraint(equalToConstant: FeedArtistAvatarStripView.preferredHeight),
         ])
     }
 

@@ -122,9 +122,11 @@ final class UnifiedBookmarksViewController: UIViewController,
     var selectedTab: PrimaryTab = .illustManga
     var illustRestrict = 0 // 0=public, 1=private
     var novelSubTab = 0 // 0=public, 1=private, 2=markers
-    var selectedTagJP: String?
+    var selectedIllustTagJP: String?
+    var selectedNovelTagJP: String?
     var allIndexedTags: [IndexedBookmarkTag] = []
-    var tagFilterAutoFillPagesRemaining = 0
+    var illustTagFilterAutoFillPagesRemaining = 0
+    var novelTagFilterAutoFillPagesRemaining = 0
 
     // Per-bucket isolated state (prevents cross-tab/cross-restrict data bleed & wedged pagination)
     var illustBuckets: [Int: IllustBookmarkBucket] = [0: IllustBookmarkBucket(), 1: IllustBookmarkBucket()]
@@ -382,6 +384,7 @@ final class UnifiedBookmarksViewController: UIViewController,
         tagStripStack.axis = .horizontal
         tagStripStack.spacing = 8
         tagStripStack.alignment = .center
+        tagStripStack.distribution = .fill
         tagStripStack.translatesAutoresizingMaskIntoConstraints = false
         tagStripScroll.addSubview(tagStripStack)
 
@@ -472,17 +475,22 @@ final class UnifiedBookmarksViewController: UIViewController,
     func applyInsets() {
         guard isViewLoaded else { return }
         let safe = view.safeAreaInsets
-        topTabBar.updateTopSafeAreaInset(safe.top)
+        let windowTopSafe = view.window?.safeAreaInsets.top ?? safe.top
+        // Align top tabs with the navigation bar row on iPhone push instead of stacking below a 44pt gap.
+        let effectiveTopSafe = min(safe.top, windowTopSafe > 0 ? windowTopSafe : safe.top)
+        topTabBar.updateTopSafeAreaInset(effectiveTopSafe)
         let tagExtra: CGFloat = tagStripScroll.isHidden ? 0 : 40
-        let topPad = safe.top + ProgressiveBlurTopTabBar.barContentHeight + 48 + tagExtra
+        let topPad = effectiveTopSafe + ProgressiveBlurTopTabBar.barContentHeight + 48 + tagExtra
         let insets = UIEdgeInsets(top: topPad, left: 0, bottom: safe.bottom + 12, right: 0)
         if illustCollectionView.contentInset != insets {
             illustCollectionView.contentInset = insets
             illustCollectionView.verticalScrollIndicatorInsets = insets
         }
-        let swiftUITop = ProgressiveBlurTopTabBar.barContentHeight + 48
-        novelHost?.additionalSafeAreaInsets = UIEdgeInsets(top: swiftUITop, left: 0, bottom: 0, right: 0)
-        watchlistHost?.additionalSafeAreaInsets = UIEdgeInsets(top: swiftUITop, left: 0, bottom: 0, right: 0)
+        let navBarExtra = max(0, safe.top - effectiveTopSafe)
+        let swiftUINovelTop = max(0, ProgressiveBlurTopTabBar.barContentHeight + 48 + (selectedTab == .novel ? tagExtra : 0) - navBarExtra)
+        let swiftUIWatchTop = max(0, ProgressiveBlurTopTabBar.barContentHeight + 48 - navBarExtra)
+        novelHost?.additionalSafeAreaInsets = UIEdgeInsets(top: swiftUINovelTop, left: 0, bottom: 0, right: 0)
+        watchlistHost?.additionalSafeAreaInsets = UIEdgeInsets(top: swiftUIWatchTop, left: 0, bottom: 0, right: 0)
 
         let pad = UIDevice.current.isPadOrMac(for: view.bounds.size)
         let side: CGFloat = pad ? 16 : 12

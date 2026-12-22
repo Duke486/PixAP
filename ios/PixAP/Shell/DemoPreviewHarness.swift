@@ -205,18 +205,46 @@ extension PhoneTabShellController {
                         vc.triggerDemoPreviewSearch()
                     }
                 }
-            } else if preview == "history" || preview == "jobs" || preview == "board" {
+            } else if preview == "history" || preview == "jobs" || preview == "board" || preview == "bookmarks" || preview == "translation" {
                 self.moreModel.selected = preview
                 self.select(4)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                     self.moreModel.path = [preview]
                 }
-            } else if preview == "manga" {
-                let vc = NativeMangaFeedViewController()
-                let nav = UINavigationController(rootViewController: vc)
-                nav.setNavigationBarHidden(true, animated: false)
-                nav.modalPresentationStyle = .fullScreen
-                self.topMostPresenter().present(nav, animated: false)
+            } else if preview == "me" {
+                self.select(4)
+            } else if preview == "manga" || preview == "home_manga" {
+                self.select(0)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    self.homeFeed.selectCategory(.manga, animated: false)
+                }
+            } else if preview == "home_novel" {
+                self.select(0)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    self.homeFeed.selectCategory(.novel, animated: false)
+                }
+            } else if preview == "home_artists" {
+                self.select(0)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    self.homeFeed.selectCategory(.artists, animated: false)
+                }
+            } else if preview == "ranking_manga" || preview == "ranking_novel" {
+                self.select(1)
+                let idx = preview == "ranking_novel" ? 2 : 1
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
+                    self.rankingFeed.selectDemoMedia(idx)
+                }
+            } else if preview == "feed_novel" || preview == "feed_watchlist" {
+                self.select(2)
+                let subIdx = preview == "feed_watchlist" ? 2 : 1
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
+                    self.quickViewFeed.selectDemoSubTab(subIdx)
+                }
+            } else if preview == "search_novel_tab" {
+                self.select(3)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
+                    self.searchFeed.selectDemoDomain(2)
+                }
             } else if preview == "search_result" || preview == "search_artists" || preview == "search_novels" {
                 let vc = SearchResultViewController(word: "風景")
                 let nav = UINavigationController(rootViewController: vc)

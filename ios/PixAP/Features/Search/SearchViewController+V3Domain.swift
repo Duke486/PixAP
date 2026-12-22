@@ -85,8 +85,10 @@ extension SearchViewController {
         )
         cfg.imagePlacement = .trailing
         cfg.imagePadding = 3
-        cfg.baseForegroundColor = .label
-        cfg.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 7, bottom: 4, trailing: 5)
+        // 用户决策：3.0 搜索模式下拉选择器采用主题强调色。
+        let accent = view.window?.tintColor ?? view.tintColor ?? AppleThemeTokens.pixivBlue
+        cfg.baseForegroundColor = accent
+        cfg.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 7, bottom: 4, trailing: 4)
         cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var out = incoming
             out.font = .systemFont(ofSize: 13.5, weight: .semibold)
@@ -110,6 +112,12 @@ extension SearchViewController {
         guard !tags.isEmpty else { return }
         landingDomainState.cachedIllustTrends = tags
         landingDomainState.cachedIllustTagIds = illustIds
+    }
+
+    func selectDemoDomain(_ index: Int) {
+        if let domain = PixAPSearchLandingDomain(rawValue: index) {
+            selectLandingDomain(domain)
+        }
     }
 
     func selectLandingDomain(_ domain: PixAPSearchLandingDomain) {

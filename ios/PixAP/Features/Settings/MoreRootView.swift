@@ -10,7 +10,6 @@ enum SettingsDestination: String, Hashable {
     case shield
     case stats
     case data
-    case tags
     case about
     case history
     case jobs
@@ -334,14 +333,6 @@ final class MoreSettingsModel: ObservableObject {
         }
     }
 
-    func openMangaFeed() {
-        PixAPNavigationBus.navigate(.mangaFeed)
-    }
-
-    func openNovel() {
-        PixAPNavigationBus.navigate(.novel(url: nil))
-    }
-
     func openLogin() {
         PixAPNavigationBus.navigate(.login)
     }
@@ -365,26 +356,6 @@ final class MoreSettingsModel: ObservableObject {
     func openSearchTag(_ tag: String) {
         guard !tag.isEmpty else { return }
         PixAPNavigationBus.navigate(.searchResult(word: tag))
-    }
-
-    func addFavoriteTag(_ raw: String) {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        var current = runtime.settings.bookTagList
-        if !current.contains(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) {
-            current.append(trimmed)
-            runtime.settings.bookTagList = current
-            PixAPHaptics.notification(.success)
-            bumpRevision()
-        }
-    }
-
-    func removeFavoriteTag(_ tag: String) {
-        var current = runtime.settings.bookTagList
-        current.removeAll { $0 == tag }
-        runtime.settings.bookTagList = current
-        PixAPHaptics.impact(.light)
-        bumpRevision()
     }
 
     // MARK: - Quality & Layout Actions
@@ -1303,8 +1274,6 @@ struct MoreRootView: View {
             StatsRootView(model: model)
         case .data:
             AppDataSettingsView(model: model)
-        case .tags:
-            FavoriteTagsSettingsView(model: model)
         case .about:
             AboutSettingsView(model: model)
         case .history:

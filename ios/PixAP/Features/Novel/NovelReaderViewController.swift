@@ -2152,6 +2152,7 @@ final class NovelReaderViewModel: ObservableObject {
                   NovelSeriesLastReadStore.currentScopeSnapshot().matchesActiveSession(expectedScope) else {
                 return
             }
+            if detailNovel.isBookmarked { NativeCoreService.shared.silentlyIndexBookmarkedNovelTags(novelId: detailNovel.id, tags: detailNovel.tags, isBookmarked: true, expectedScope: expectedScope) }
             guard NovelContentFilter.shouldDisplay(detailNovel, allowAI: allowAI) else {
                 self.novel = nil
                 self.webData = nil
@@ -5026,7 +5027,8 @@ final class NovelReaderViewController: UIViewController,
             NativeHUD.showInfo(novelReaderL10n("novel_debug_sample_preview_only", fallback: "调试示例仅用于本地阅读预览"))
             return
         }
-        let vc = NovelSearchResultViewController(keyword: tag)
+        SearchResultViewController.pendingInitialDomainIndex = 2
+        let vc = SearchResultViewController(word: tag)
         navigationController?.pushViewController(vc, animated: true)
     }
 

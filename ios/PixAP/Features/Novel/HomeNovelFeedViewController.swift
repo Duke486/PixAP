@@ -394,19 +394,31 @@ final class HomeNovelFeedViewController: UIViewController {
     }
 
     private func toggleNovelBookmark(novel: PixivNovel, isPrivate: Bool) {
+        let rt = PixAPRuntime.shared
+        let expectedScope = rt.auth.activeScopeSnapshot
         Task { [weak self] in
             guard let self else { return }
-            guard await PixAPRuntime.shared.auth.isLoggedIn() else {
+            guard await rt.auth.isLoggedIn() else {
                 await MainActor.run { self.onRequestLogin?() }
                 return
             }
             let target = isPrivate ? true : !novel.isBookmarked
             do {
-                try await PixAPRuntime.shared.api.setNovelBookmark(
+                try await rt.api.setNovelBookmark(
                     novelId: novel.id,
                     bookmarked: target,
-                    restrict: isPrivate ? "private" : "public"
+                    restrict: isPrivate ? "private" : "public",
+                    expectedScope: expectedScope
                 )
+                if target {
+                    NativeCoreService.shared.silentlyIndexBookmarkedNovelTags(
+                        novelId: novel.id, tags: novel.tags, isBookmarked: true, expectedScope: expectedScope, runtime: rt
+                    )
+                } else {
+                    NativeCoreService.shared.silentlyRemoveNovelBookmarkIndex(
+                        novelId: novel.id, expectedScope: expectedScope, runtime: rt
+                    )
+                }
                 await MainActor.run {
                     NotificationCenter.default.post(
                         name: .pixapNovelBookmarkDidChange,

@@ -370,6 +370,13 @@ extension NovelReaderViewModel {
                 expectedScope: expectedScope
             )
             guard NovelSeriesLastReadStore.currentScopeSnapshot().matchesActiveSession(expectedScope) else { return }
+            if nextState {
+                NativeCoreService.shared.silentlyIndexBookmarkedNovelTags(
+                    novelId: targetId, tags: current.tags, isBookmarked: true, expectedScope: expectedScope
+                )
+            } else {
+                NativeCoreService.shared.silentlyRemoveNovelBookmarkIndex(novelId: targetId, expectedScope: expectedScope)
+            }
             NovelBookmarkSyncRegistry.postChange(novelId: targetId, bookmarked: nextState, isPrivate: resolvedPrivate)
             PixAPHaptics.notification(.success)
             NativeHUD.showSuccess(bookmarkSuccessToast)

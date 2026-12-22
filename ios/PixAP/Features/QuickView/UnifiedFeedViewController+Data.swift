@@ -421,12 +421,23 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
     }
 
     func toggleNovelBookmark(novel: PixivNovel, isPrivate: Bool) {
+        let rt = PixAPRuntime.shared
+        let expectedScope = rt.auth.activeScopeSnapshot
         Task {
             let target = isPrivate ? true : !novel.isBookmarked
             do {
-                try await PixAPRuntime.shared.api.setNovelBookmark(
-                    novelId: novel.id, bookmarked: target, restrict: isPrivate ? "private" : "public"
+                try await rt.api.setNovelBookmark(
+                    novelId: novel.id, bookmarked: target, restrict: isPrivate ? "private" : "public", expectedScope: expectedScope
                 )
+                if target {
+                    NativeCoreService.shared.silentlyIndexBookmarkedNovelTags(
+                        novelId: novel.id, tags: novel.tags, isBookmarked: true, expectedScope: expectedScope, runtime: rt
+                    )
+                } else {
+                    NativeCoreService.shared.silentlyRemoveNovelBookmarkIndex(
+                        novelId: novel.id, expectedScope: expectedScope, runtime: rt
+                    )
+                }
                 await MainActor.run {
                     NotificationCenter.default.post(
                         name: .pixapNovelBookmarkDidChange, object: nil,
@@ -576,8 +587,8 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
     func waterfallLayout(_ layout: WaterfallLayout, heightForItemAt indexPath: IndexPath, width: CGFloat) -> CGFloat {
         switch IllustSection(rawValue: indexPath.section) {
         case .avatarStrip:
-            // Avatar strip (86pt) + resting space for the floating filter bar (48pt)
-            return FeedArtistAvatarStripView.preferredHeight + 50
+            // Avatar strip (86pt pinned top) + clear gap (10pt) + floating filter bar (44pt) + breathing room
+            return FeedArtistAvatarStripView.preferredHeight + 56
         case .artworks:
             guard artworks.indices.contains(indexPath.item) else { return width * 1.25 }
             return ArtworkGridCell.preferredHeight(for: artworks[indexPath.item], width: width, pureImageMode: config.pureImageMode)

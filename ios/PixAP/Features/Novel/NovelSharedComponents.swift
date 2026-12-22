@@ -2634,7 +2634,7 @@ final class NovelPresenter {
 
     private init() {}
 
-    /// Presents the pure-Swift Novel Hub (or routes directly to a Novel Reader / Series when a URL is supplied).
+    /// Routes a novel URL directly to the native Novel Reader or Series view, or switches to 3.0 Home → 小说.
     func present(from presenter: UIViewController, initialNovelURL: String? = nil) {
         if let urlStr = initialNovelURL, !urlStr.isEmpty {
             if let seriesId = extractInt(from: urlStr, pattern: #"/novel/series/(\d+)"#) {
@@ -2646,19 +2646,7 @@ final class NovelPresenter {
                 return
             }
         }
-
-        if let existing = presentedNav, existing.presentingViewController != nil {
-            existing.popToRootViewController(animated: true)
-            return
-        }
-
-        let hub = NovelHubViewController()
-        let nav = UINavigationController(rootViewController: hub)
-        nav.setNavigationBarHidden(true, animated: false)
-        nav.modalPresentationStyle = .fullScreen
-        nav.enableSystemEdgeSwipeBack()
-        presentedNav = nav
-        presenter.present(nav, animated: true)
+        PixAPNavigationBus.navigate(.novel(url: nil))
     }
 
     func presentReader(novelId: Int, preloadedNovel: PixivNovel?, from presenter: UIViewController) {

@@ -153,6 +153,7 @@ final class RankingContainerViewController: UIViewController,
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
         applyInsets()
+        updateSubModeScrollAlignment()
     }
 
     override func viewDidLayoutSubviews() {
@@ -168,6 +169,7 @@ final class RankingContainerViewController: UIViewController,
             }
         }
         applyInsets()
+        updateSubModeScrollAlignment()
     }
 
     // MARK: - Shell Forwarding API
@@ -177,6 +179,13 @@ final class RankingContainerViewController: UIViewController,
         if selectedMedia != .novel {
             let insets = artworkCollectionView.adjustedContentInset
             artworkCollectionView.setContentOffset(CGPoint(x: -insets.left, y: -insets.top), animated: true)
+        }
+    }
+
+    func selectDemoMedia(_ index: Int) {
+        if let media = RankingMediaType(rawValue: index) {
+            topTabBar.setSelectedIndex(media.rawValue, animated: false)
+            switchMedia(to: media)
         }
     }
 
@@ -551,7 +560,28 @@ final class RankingContainerViewController: UIViewController,
         let idx = min(max(0, selectedModeIndexByMedia[selectedMedia] ?? 0), max(0, titles.count - 1))
         subModeScrollView.isHidden = titles.isEmpty
         subModeControl.configure(titles: titles, selectedIndex: idx)
+        subModeScrollView.layoutIfNeeded()
+        updateSubModeScrollAlignment()
         refreshDateBadge()
+    }
+
+    // 用户决策：榜单子榜筛选器在 iPhone 上未超出屏幕宽度时居中展示，超出屏幕宽度时靠左横向滚动；iPad 保持靠左不变。
+    private func updateSubModeScrollAlignment() {
+        guard isViewLoaded, !subModeScrollView.isHidden else { return }
+        let isPad = UIDevice.current.isPadOrMac(for: view.bounds.size)
+        let visibleW = subModeScrollView.bounds.width
+        let controlW = subModeControl.intrinsicContentSize.width
+        if !isPad, visibleW > 1, controlW > 1, controlW < visibleW {
+            let pad = floor((visibleW - controlW) * 0.5)
+            let targetInset = UIEdgeInsets(top: 0, left: pad, bottom: 0, right: pad)
+            if subModeScrollView.contentInset != targetInset {
+                subModeScrollView.contentInset = targetInset
+                subModeScrollView.setContentOffset(CGPoint(x: -pad, y: 0), animated: false)
+            }
+        } else if subModeScrollView.contentInset != .zero {
+            subModeScrollView.contentInset = .zero
+            subModeScrollView.setContentOffset(.zero, animated: false)
+        }
     }
 
     private func refreshDateBadge() {

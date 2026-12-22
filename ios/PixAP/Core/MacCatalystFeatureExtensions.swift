@@ -343,109 +343,32 @@ extension RecommendedUserStripCell {
     }
 }
 
-// MARK: - QuickViewViewController Mac Catalyst Extensions
-
-extension QuickViewViewController {
-    func macListContextMenuConfiguration(
-        for collectionView: UICollectionView,
-        at indexPath: IndexPath
-    ) -> UIContextMenuConfiguration? {
-        #if targetEnvironment(macCatalyst)
-        guard collectionView === listCollectionView else { return nil }
-        let lang = PixAPRuntime.shared.settings.language
-        if currentTab == .following, followingItems.indices.contains(indexPath.item) {
-            let artist = followingItems[indexPath.item]
-            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
-                let openProfile = UIAction(
-                    title: PixAPL10n.text("mac_view_artist_profile", language: lang, fallback: "查看画师主页"),
-                    image: UIImage(systemName: "person.crop.circle")
-                ) { [weak self] _ in
-                    self?.openArtistProfile(artist)
-                }
-                let copyLink = UIAction(
-                    title: PixAPL10n.text("mac_copy_artist_link", language: lang, fallback: "复制画师链接"),
-                    image: UIImage(systemName: "link")
-                ) { _ in
-                    UIPasteboard.general.string = "https://www.pixiv.net/users/\(artist.id)"
-                    NativeHUD.showSuccess(PixAPL10n.text("copied", language: lang, fallback: "已复制"))
-                }
-                return UIMenu(title: "", children: [openProfile, copyLink])
-            }
-        }
-        if currentTab == .watchlist, watchlistItems.indices.contains(indexPath.item) {
-            let series = watchlistItems[indexPath.item]
-            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
-                var actions: [UIAction] = [
-                    UIAction(
-                        title: PixAPL10n.text("mac_view_series_detail", language: lang, fallback: "查看系列详情"),
-                        image: UIImage(systemName: "books.vertical")
-                    ) { [weak self] _ in
-                        guard let self else { return }
-                        let detail = NativeSeriesDetailViewController(
-                            seriesId: series.id,
-                            initialTitle: series.title
-                        )
-                        let nav = UINavigationController(rootViewController: detail)
-                        nav.modalPresentationStyle = .fullScreen
-                        nav.enableSystemEdgeSwipeBack()
-                        self.present(nav, animated: true)
-                    }
-                ]
-                if series.userId > 0 && series.id > 0 {
-                    let seriesURL = "https://www.pixiv.net/user/\(series.userId)/series/\(series.id)"
-                    actions.append(UIAction(
-                        title: PixAPL10n.text("mac_copy_series_link", language: lang, fallback: "复制系列链接"),
-                        image: UIImage(systemName: "link")
-                    ) { _ in
-                        UIPasteboard.general.string = seriesURL
-                        NativeHUD.showSuccess(PixAPL10n.text("copied", language: lang, fallback: "已复制"))
-                    })
-                } else if series.latestContentId > 0 {
-                    let workURL = "https://www.pixiv.net/artworks/\(series.latestContentId)"
-                    actions.append(UIAction(
-                        title: PixAPL10n.text("mac_copy_series_link", language: lang, fallback: "复制系列链接"),
-                        image: UIImage(systemName: "link")
-                    ) { _ in
-                        UIPasteboard.general.string = workURL
-                        NativeHUD.showSuccess(PixAPL10n.text("copied", language: lang, fallback: "已复制"))
-                    })
-                }
-                return UIMenu(title: "", children: actions)
-            }
-        }
-        return nil
-        #else
-        return nil
-        #endif
-    }
-}
+// MARK: - 3.0 Unified Controllers Mac Catalyst Extensions
 
 #if targetEnvironment(macCatalyst)
-extension QuickViewViewController: MacRefreshable {
+extension HomeContainerViewController: MacRefreshable {
     @discardableResult
     func performMacRefresh() -> Bool {
         guard isViewLoaded else { return false }
-        let activeRC = (currentTab == .bookmark || currentTab == .activity) ? artworkRefresh : listRefresh
-        if loggedIn, !activeRC.isRefreshing {
-            activeRC.beginRefreshing()
-        }
-        handleRefresh()
+        fetchFeed(reset: true)
         return true
     }
 }
-#endif
 
-// MARK: - RankingViewController Mac Catalyst Extensions
-
-#if targetEnvironment(macCatalyst)
-extension RankingViewController: MacRefreshable {
+extension RankingContainerViewController: MacRefreshable {
     @discardableResult
     func performMacRefresh() -> Bool {
         guard isViewLoaded else { return false }
-        if loggedIn, !refreshControl.isRefreshing {
-            refreshControl.beginRefreshing()
-        }
-        handleRefresh()
+        fetchRanking(reset: true)
+        return true
+    }
+}
+
+extension UnifiedFeedViewController: MacRefreshable {
+    @discardableResult
+    func performMacRefresh() -> Bool {
+        guard isViewLoaded else { return false }
+        refreshForAccountChange()
         return true
     }
 }

@@ -572,11 +572,12 @@ final class UnifiedFeedViewController: UIViewController {
         guard selectedTab != .watchlist, let sv = scrollView else { return }
         let topBarBottom = view.safeAreaInsets.top + ProgressiveBlurTopTabBar.barContentHeight
         let offsetPastTop = sv.contentOffset.y + sv.adjustedContentInset.top
-        let naturalTop = topBarBottom + FeedArtistAvatarStripView.preferredHeight + 2 - offsetPastTop
+        let restingGap: CGFloat = selectedTab == .illustManga ? 10 : 8
+        let naturalTop = topBarBottom + FeedArtistAvatarStripView.preferredHeight + restingGap - offsetPastTop
         let pinnedTop = max(topBarBottom + 4, naturalTop)
         filterBarTopConstraint?.constant = pinnedTop
 
-        if offsetPastTop <= FeedArtistAvatarStripView.preferredHeight {
+        if offsetPastTop <= FeedArtistAvatarStripView.preferredHeight + restingGap {
             setFilterBarHidden(false, animated: animated)
         }
     }
@@ -602,13 +603,14 @@ final class UnifiedFeedViewController: UIViewController {
         let topBarBottom = view.safeAreaInsets.top + ProgressiveBlurTopTabBar.barContentHeight
         let offsetY = scrollView.contentOffset.y
         let offsetPastTop = offsetY + scrollView.adjustedContentInset.top
-        let naturalTop = topBarBottom + FeedArtistAvatarStripView.preferredHeight + 2 - offsetPastTop
+        let restingGap: CGFloat = selectedTab == .illustManga ? 10 : 8
+        let naturalTop = topBarBottom + FeedArtistAvatarStripView.preferredHeight + restingGap - offsetPastTop
         filterBarTopConstraint?.constant = max(topBarBottom + 4, naturalTop)
 
         let delta = offsetY - lastScrollOffsetY
         lastScrollOffsetY = offsetY
 
-        if offsetPastTop <= FeedArtistAvatarStripView.preferredHeight + 6 {
+        if offsetPastTop <= FeedArtistAvatarStripView.preferredHeight + restingGap + 4 {
             setFilterBarHidden(false, animated: true)
         } else if delta > 6 {
             // Scrolling down content (finger dragging up) -> hide filter bar once pinned

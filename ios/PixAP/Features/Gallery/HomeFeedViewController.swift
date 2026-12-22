@@ -448,7 +448,7 @@ final class HomeFeedViewController: UIViewController,
         collectionView.register(ArtworkGridCell.self, forCellWithReuseIdentifier: ArtworkGridCell.reuseIdentifier)
         collectionView.register(HomeLoginPromptCell.self, forCellWithReuseIdentifier: HomeLoginPromptCell.reuseIdentifier)
         collectionView.register(SpotlightCarouselCell.self, forCellWithReuseIdentifier: SpotlightCarouselCell.reuseIdentifier)
-        collectionView.register(RecommendedUserStripCell.self, forCellWithReuseIdentifier: RecommendedUserStripCell.reuseIdentifier)
+        collectionView.register(RecommendedUserStripCell.self, forCellWithReuseIdentifier: RecommendedUserStripCell.reuseIdentifier); collectionView.register(HomeSubModeSwitcherCell.self, forCellWithReuseIdentifier: HomeSubModeSwitcherCell.reuseID)
         view.addSubview(collectionView)
         if !embeddedInHomeContainer { statusBarSoftEdge = StatusBarSoftEdgeHelper(hostView: view, scrollView: collectionView) }
         directDownloadLongPressHandler = ArtworkCardDirectDownloadLongPressHandler(collectionView: collectionView) { [weak self] indexPath in
@@ -1049,32 +1049,24 @@ final class HomeFeedViewController: UIViewController,
             return cell
 
         case .feedHeader:
-            let cell = collectionView.dequeueReusableCell(
-                withReuseIdentifier: RecommendedUserStripCell.reuseIdentifier,
-                for: indexPath
-            ) as! RecommendedUserStripCell
-            cell.updateHorizontalMargins(leading: leadPad, trailing: trailPad)
             let lang = PixAPRuntime.shared.settings.language
+            if embeddedInHomeContainer {
+                let sw = collectionView.dequeueReusableCell(withReuseIdentifier: HomeSubModeSwitcherCell.reuseID, for: indexPath) as! HomeSubModeSwitcherCell
+                sw.configure(titles: [PixAPL10n.text("recommend", language: lang, fallback: "推荐"), PixAPL10n.text("manga_tab_newest", language: lang, fallback: "最新")], selectedIndex: feedMode == .newestIllust ? 1 : 0, alignLeading: view.bounds.width >= 600, leadingInset: leadPad)
+                sw.onChange = { [weak self] idx in self?.switchFeedMode(to: idx == 1 ? .newestIllust : .recommended) }
+                return sw
+            }
+            let cell = collectionView.dequeueReusableCell(withReuseIdentifier: RecommendedUserStripCell.reuseIdentifier, for: indexPath) as! RecommendedUserStripCell
+            cell.updateHorizontalMargins(leading: leadPad, trailing: trailPad)
             let headerTitle = feedMode == .recommended ? recommendTitle : feedMode.title(language: lang)
-            cell.configure(
-                users: (!embeddedInHomeContainer && feedMode == .recommended) ? users : [],
-                title: headerTitle,
-                modeMenu: makeFeedModeMenu()
-            )
+            cell.configure(users: feedMode == .recommended ? users : [], title: headerTitle, modeMenu: makeFeedModeMenu())
             cell.macSetOnRefresh { [weak self] in self?.macTriggerRefresh() }
             cell.onSelectUser = { [weak self] user in
                 guard let self else { return }
-                let profileVC = UserProfileViewController(
-                    userId: user.id,
-                    initialName: user.name,
-                    initialAvatarPath: user.avatarPath,
-                    initialAvatarUrl: user.avatarUrl
-                )
+                let profileVC = UserProfileViewController(userId: user.id, initialName: user.name, initialAvatarPath: user.avatarPath, initialAvatarUrl: user.avatarUrl)
                 let nav = UINavigationController(rootViewController: profileVC)
-                nav.setNavigationBarHidden(true, animated: false)
-                nav.modalPresentationStyle = .overFullScreen
-                nav.modalPresentationCapturesStatusBarAppearance = true
-                nav.enableSystemEdgeSwipeBack()
+                nav.setNavigationBarHidden(true, animated: false); nav.modalPresentationStyle = .overFullScreen
+                nav.modalPresentationCapturesStatusBarAppearance = true; nav.enableSystemEdgeSwipeBack()
                 self.present(nav, animated: true)
             }
             return cell
@@ -1227,7 +1219,7 @@ final class HomeFeedViewController: UIViewController,
             case .spotlights:
                 return SpotlightCarouselCell.preferredHeight(containerWidth: width)
             case .feedHeader:
-                return RecommendedUserStripCell.preferredHeight
+                return embeddedInHomeContainer ? HomeSubModeSwitcherCell.preferredHeight : RecommendedUserStripCell.preferredHeight
             }
         case .artworks:
             guard artworks.indices.contains(indexPath.item) else {

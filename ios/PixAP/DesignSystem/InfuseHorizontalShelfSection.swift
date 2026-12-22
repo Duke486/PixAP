@@ -91,6 +91,7 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
     private var headerConfig: InfuseShelfHeaderConfig?
     private var items: [InfuseShelfMediaItem] = []
     private var tileSize = CGSize(width: 138, height: 186)
+    private var adaptiveAspectWidth = false
     private var nsfwMode: String = "mask"
     private var showAIBadge: Bool = true
     private var hasMore: Bool = false
@@ -131,6 +132,7 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
         header: InfuseShelfHeaderConfig,
         items newItems: [InfuseShelfMediaItem],
         tileSize newTileSize: CGSize = CGSize(width: 138, height: 186),
+        adaptiveAspectWidth: Bool = false,
         nsfwMode: String = PixAPRuntime.shared.settings.nsfwDisplayMode.rawValue,
         showAIBadge: Bool = PixAPRuntime.shared.settings.feedAIBadge,
         hasMore: Bool = false,
@@ -142,8 +144,10 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
         self.hasMore = hasMore
         self.isLoadingMore = isLoadingMore
         self.maxItems = max(1, maxItems)
+        let adaptiveChanged = self.adaptiveAspectWidth != adaptiveAspectWidth
+        self.adaptiveAspectWidth = adaptiveAspectWidth
 
-        if tileSize != newTileSize {
+        if tileSize != newTileSize || adaptiveChanged {
             tileSize = newTileSize
             collectionHeightConstraint?.constant = newTileSize.height
             collectionLayout.invalidateLayout()
@@ -454,7 +458,17 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
         layout collectionViewLayout: UICollectionViewLayout,
         sizeForItemAt indexPath: IndexPath
     ) -> CGSize {
-        indexPath.item >= items.count ? CGSize(width: 44, height: tileSize.height) : tileSize
+        guard indexPath.item < items.count else { return CGSize(width: 44, height: tileSize.height) }
+        if adaptiveAspectWidth, case .artwork(let art, _, _) = items[indexPath.item] {
+            // 用户决策：画师推荐横滑卡片按作品真实横纵比例自适应宽度（固定高度），避免横图/竖图被过度裁切。
+            let imageHeight = max(64, tileSize.height - 22)
+            let w = max(1, art.width)
+            let h = max(1, art.height)
+            let ratio = CGFloat(w) / CGFloat(h)
+            let adaptedW = min(max(imageHeight * ratio, imageHeight * 0.62), imageHeight * 1.68)
+            return CGSize(width: round(adaptedW), height: tileSize.height)
+        }
+        return tileSize
     }
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {

@@ -46,27 +46,60 @@ extension UnifiedBookmarksViewController {
         return live.matchesActiveSession(expectedScope) && rt.isDemoMode == expectedScope.isDemoMode
     }
 
-    // MARK: - Local Bookmark Tag Strip (Full Tag Picker + Sparse Auto-Pagination)
+    // MARK: - Local Bookmark Tag Strip (Illust·Manga & Novel, Full Tag Picker + Sparse Auto-Pagination)
+
+    private var activeTagFilterMediaType: BookmarkIndexMediaType? {
+        switch selectedTab {
+        case .illustManga: return .illustManga
+        case .novel: return novelSubTab == 2 ? nil : .novel
+        case .watchlist: return nil
+        }
+    }
+
+    private var currentSelectedTagJP: String? {
+        get {
+            switch selectedTab {
+            case .illustManga: return selectedIllustTagJP
+            case .novel: return selectedNovelTagJP
+            case .watchlist: return nil
+            }
+        }
+        set {
+            switch selectedTab {
+            case .illustManga: selectedIllustTagJP = newValue
+            case .novel: selectedNovelTagJP = newValue
+            case .watchlist: break
+            }
+        }
+    }
 
     func reloadLocalTagStrip() {
         let enabled = PixAPRuntime.shared.settings.bookmarkTagFilterEnabled
-        guard selectedTab == .illustManga, enabled else {
+        guard enabled, let mediaType = activeTagFilterMediaType else {
             tagStripScroll.isHidden = true
             tagStripHeightConstraint?.constant = 0
-            selectedTagJP = nil
-            tagFilterAutoFillPagesRemaining = 0
-            applyLocalTagFilter()
+            if !enabled {
+                selectedIllustTagJP = nil
+                selectedNovelTagJP = nil
+                illustTagFilterAutoFillPagesRemaining = 0
+                novelTagFilterAutoFillPagesRemaining = 0
+            }
+            if selectedTab == .illustManga {
+                applyLocalTagFilter()
+            } else if selectedTab == .novel {
+                syncActiveNovelBucketToModel()
+            }
             applyInsets()
             return
         }
         let scope = PixAPRuntime.shared.auth.activeScopeSnapshot
         let acctKey = NativeCoreService.bookmarkAccountKey(for: scope)
         let tags = (try? PixAPRuntime.shared.bookmarkTagIndexStore.indexedTags(
-            accountKey: acctKey, mediaType: .illustManga
+            accountKey: acctKey, mediaType: mediaType
         )) ?? []
         allIndexedTags = tags
-        if let sel = selectedTagJP, !tags.contains(where: { $0.jp == sel }) {
-            selectedTagJP = nil
+        if let sel = currentSelectedTagJP, !tags.contains(where: { $0.jp == sel }) {
+            currentSelectedTagJP = nil
         }
 
         for v in tagStripStack.arrangedSubviews {
@@ -86,7 +119,7 @@ extension UnifiedBookmarksViewController {
         )
 
         var inlineTags = Array(tags.prefix(Self.maxInlineTagChips))
-        if let sel = selectedTagJP,
+        if let sel = currentSelectedTagJP,
            !inlineTags.contains(where: { $0.jp == sel }),
            let match = tags.first(where: { $0.jp == sel }) {
             inlineTags.insert(match, at: 0)
@@ -106,12 +139,12 @@ extension UnifiedBookmarksViewController {
     }
 
     private func makeTagChip(title: String, tagJP: String?) -> UIButton {
-        let isSelected = selectedTagJP == tagJP
+        let isSelected = currentSelectedTagJP == tagJP
         let btn = UIButton(type: .system)
-        var cfg = UIButton.Configuration.tinted()
+        var cfg = isSelected ? UIButton.Configuration.filled() : UIButton.Configuration.tinted()
         cfg.cornerStyle = .capsule
         cfg.title = title
-        cfg.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 11, bottom: 5, trailing: 11)
+        cfg.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 12, bottom: 5, trailing: 12)
         cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var out = incoming
             out.font = .systemFont(ofSize: 12.5, weight: isSelected ? .semibold : .medium)
@@ -121,6 +154,8 @@ extension UnifiedBookmarksViewController {
         cfg.baseForegroundColor = isSelected ? .white : .label
         cfg.baseBackgroundColor = isSelected ? accent : UIColor.secondarySystemFill
         btn.configuration = cfg
+        btn.setContentHuggingPriority(.required, for: .horizontal)
+        btn.setContentCompressionResistancePriority(.required, for: .horizontal)
         btn.addAction(UIAction { [weak self] _ in
             guard let self else { return }
             self.selectLocalTag(tagJP)
@@ -145,12 +180,14 @@ extension UnifiedBookmarksViewController {
         cfg.baseForegroundColor = .label
         cfg.baseBackgroundColor = UIColor.secondarySystemFill
         btn.configuration = cfg
+        btn.setContentHuggingPriority(.required, for: .horizontal)
+        btn.setContentCompressionResistancePriority(.required, for: .horizontal)
         btn.showsMenuAsPrimaryAction = true
 
         var actions: [UIAction] = [
             UIAction(
                 title: PixAPL10n.text("all", language: language, fallback: "全部"),
-                state: selectedTagJP == nil ? .on : .off
+                state: currentSelectedTagJP == nil ? .on : .off
             ) { [weak self] _ in
                 self?.selectLocalTag(nil)
             }
@@ -159,7 +196,7 @@ extension UnifiedBookmarksViewController {
             let display = (t.translated?.isEmpty == false) ? "\(t.translated!) (\(t.workCount))" : "\(t.jp) (\(t.workCount))"
             actions.append(UIAction(
                 title: display,
-                state: selectedTagJP == t.jp ? .on : .off
+                state: currentSelectedTagJP == t.jp ? .on : .off
             ) { [weak self] _ in
                 self?.selectLocalTag(t.jp)
             })
@@ -169,15 +206,24 @@ extension UnifiedBookmarksViewController {
     }
 
     private func selectLocalTag(_ tagJP: String?) {
-        selectedTagJP = tagJP
-        tagFilterAutoFillPagesRemaining = tagJP == nil ? 0 : Self.maxTagFilterAutoFillPages
-        reloadLocalTagStrip()
-        applyLocalTagFilter()
+        currentSelectedTagJP = tagJP
+        switch selectedTab {
+        case .illustManga:
+            illustTagFilterAutoFillPagesRemaining = tagJP == nil ? 0 : Self.maxTagFilterAutoFillPages
+            reloadLocalTagStrip()
+            applyLocalTagFilter()
+        case .novel:
+            novelTagFilterAutoFillPagesRemaining = tagJP == nil ? 0 : Self.maxTagFilterAutoFillPages
+            reloadLocalTagStrip()
+            syncActiveNovelBucketToModel()
+        case .watchlist:
+            break
+        }
     }
 
     func applyLocalTagFilter() {
         let bucket = activeIllustBucket()
-        if let tagJP = selectedTagJP {
+        if let tagJP = selectedIllustTagJP {
             let scope = PixAPRuntime.shared.auth.activeScopeSnapshot
             let acctKey = NativeCoreService.bookmarkAccountKey(for: scope)
             let matchedIds = (try? PixAPRuntime.shared.bookmarkTagIndexStore.workIds(
@@ -194,12 +240,12 @@ extension UnifiedBookmarksViewController {
 
         // P2-01: When local tag filter yields sparse/empty results on early pages, auto-fetch
         // subsequent pages up to a bounded page budget so works indexed on later pages surface cleanly.
-        if selectedTagJP != nil,
+        if selectedIllustTagJP != nil,
            displayedArtworks.count < 6,
-           tagFilterAutoFillPagesRemaining > 0,
+           illustTagFilterAutoFillPagesRemaining > 0,
            !bucket.isLoading,
            let next = bucket.nextURL, !next.isEmpty {
-            tagFilterAutoFillPagesRemaining -= 1
+            illustTagFilterAutoFillPagesRemaining -= 1
             fetchIllustBookmarks(for: illustRestrict, reset: false)
         }
     }
@@ -291,6 +337,7 @@ extension UnifiedBookmarksViewController {
         case .novel:
             guard idx != novelSubTab else { return }
             novelSubTab = idx
+            reloadLocalTagStrip()
             syncActiveNovelBucketToModel()
             let needsLoad: Bool = idx == 2
                 ? (!novelMarkersBucket.hasLoadedOnce && !novelMarkersBucket.isLoading)
@@ -342,8 +389,10 @@ extension UnifiedBookmarksViewController {
         unbookmarkedWorkVersions.removeAll()
         unbookmarkedNovelVersions.removeAll()
         bookmarkMutationVersion &+= 1
-        selectedTagJP = nil
-        tagFilterAutoFillPagesRemaining = 0
+        selectedIllustTagJP = nil
+        selectedNovelTagJP = nil
+        illustTagFilterAutoFillPagesRemaining = 0
+        novelTagFilterAutoFillPagesRemaining = 0
         displayedArtworks = []
         reloadLocalTagStrip()
         applyLocalTagFilter()
@@ -384,12 +433,18 @@ extension UnifiedBookmarksViewController {
         guard let nid = note.userInfo?["novelId"] as? Int,
               let bookmarked = note.userInfo?["bookmarked"] as? Bool else { return }
         bookmarkMutationVersion &+= 1
+        let rt = PixAPRuntime.shared
+        let scope = rt.auth.activeScopeSnapshot
         if !bookmarked {
             unbookmarkedNovelVersions[nid] = bookmarkMutationVersion
+            NativeCoreService.shared.silentlyRemoveNovelBookmarkIndex(novelId: nid, expectedScope: scope, runtime: rt)
             for key in novelBuckets.keys {
                 novelBuckets[key]?.items.removeAll { $0.id == nid }
             }
-            syncActiveNovelBucketToModel()
+            if selectedTab == .novel {
+                reloadLocalTagStrip()
+                syncActiveNovelBucketToModel()
+            }
         } else {
             unbookmarkedNovelVersions.removeValue(forKey: nid)
         }
@@ -523,10 +578,33 @@ extension UnifiedBookmarksViewController {
             swiftUIModel.novelErrorMessage = novelMarkersBucket.errorMessage
         } else {
             let b = novelBuckets[novelSubTab] ?? NovelListBucket()
-            swiftUIModel.novels = b.items
+            let filteredNovels: [PixivNovel]
+            if let tagJP = selectedNovelTagJP {
+                let scope = PixAPRuntime.shared.auth.activeScopeSnapshot
+                let acctKey = NativeCoreService.bookmarkAccountKey(for: scope)
+                let matchedIds = (try? PixAPRuntime.shared.bookmarkTagIndexStore.workIds(
+                    accountKey: acctKey, mediaType: .novel, tagJP: tagJP
+                )) ?? []
+                filteredNovels = b.items.filter { novel in
+                    matchedIds.contains(novel.id) || novel.tags.contains(where: { $0.name == tagJP })
+                }
+            } else {
+                filteredNovels = b.items
+            }
+            swiftUIModel.novels = filteredNovels
             swiftUIModel.isLoadingNovels = b.isLoading
             swiftUIModel.hasMoreNovels = b.nextURL?.isEmpty == false
             swiftUIModel.novelErrorMessage = b.errorMessage
+
+            if selectedTab == .novel,
+               selectedNovelTagJP != nil,
+               filteredNovels.count < 6,
+               novelTagFilterAutoFillPagesRemaining > 0,
+               !b.isLoading,
+               let next = b.nextURL, !next.isEmpty {
+                novelTagFilterAutoFillPagesRemaining -= 1
+                fetchNovelBookmarks(for: novelSubTab, reset: false)
+            }
         }
     }
 
@@ -623,6 +701,15 @@ extension UnifiedBookmarksViewController {
                     }
                     return true
                 }
+                let acctKey = NativeCoreService.bookmarkAccountKey(for: expectedScope)
+                for novel in surviving {
+                    let tagInputs = novel.tags.map { BookmarkTagInput(jp: $0.name, translated: $0.translatedName) }
+                    if !tagInputs.isEmpty {
+                        try? rt.bookmarkTagIndexStore.indexWorkTags(
+                            accountKey: acctKey, mediaType: .novel, workId: novel.id, tags: tagInputs
+                        )
+                    }
+                }
                 var updated = self.novelBuckets[subTab] ?? NovelListBucket()
                 guard updated.generation == gen else { return }
                 updated.isLoading = false
@@ -636,7 +723,10 @@ extension UnifiedBookmarksViewController {
                     updated.items.append(contentsOf: surviving.filter { !existing.contains($0.id) })
                 }
                 self.novelBuckets[subTab] = updated
-                if self.selectedTab == .novel && self.novelSubTab == subTab { self.syncActiveNovelBucketToModel() }
+                if self.selectedTab == .novel && self.novelSubTab == subTab {
+                    self.reloadLocalTagStrip()
+                    self.syncActiveNovelBucketToModel()
+                }
             } catch is CancellationError {
                 if self.novelBuckets[subTab]?.generation == gen {
                     self.novelBuckets[subTab]?.isLoading = false
@@ -810,17 +900,30 @@ extension UnifiedBookmarksViewController {
         let expectedScope = rt.auth.activeScopeSnapshot
         Task {
             let target = isPrivate ? true : !novel.isBookmarked
-            try? await rt.api.setNovelBookmark(
-                novelId: novel.id,
-                bookmarked: target,
-                restrict: isPrivate ? "private" : "public",
-                expectedScope: expectedScope
-            )
-            await MainActor.run {
-                NotificationCenter.default.post(
-                    name: .pixapNovelBookmarkDidChange, object: nil,
-                    userInfo: ["novelId": novel.id, "bookmarked": target]
+            do {
+                try await rt.api.setNovelBookmark(
+                    novelId: novel.id,
+                    bookmarked: target,
+                    restrict: isPrivate ? "private" : "public",
+                    expectedScope: expectedScope
                 )
+                if target {
+                    NativeCoreService.shared.silentlyIndexBookmarkedNovelTags(
+                        novelId: novel.id, tags: novel.tags, isBookmarked: true, expectedScope: expectedScope, runtime: rt
+                    )
+                } else {
+                    NativeCoreService.shared.silentlyRemoveNovelBookmarkIndex(
+                        novelId: novel.id, expectedScope: expectedScope, runtime: rt
+                    )
+                }
+                await MainActor.run {
+                    NotificationCenter.default.post(
+                        name: .pixapNovelBookmarkDidChange, object: nil,
+                        userInfo: ["novelId": novel.id, "bookmarked": target]
+                    )
+                }
+            } catch {
+                await MainActor.run { NativeHUD.showError(error.localizedDescription) }
             }
         }
     }

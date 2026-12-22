@@ -56,9 +56,14 @@ extension SearchViewController {
 
             searchRowModeConstraints = [
                 searchCapsule.leadingAnchor.constraint(equalTo: searchRowContainer.leadingAnchor),
-                searchCapsule.trailingAnchor.constraint(equalTo: searchRowContainer.trailingAnchor),
+                searchCapsule.trailingAnchor.constraint(equalTo: cameraButton.leadingAnchor, constant: -10),
                 searchCapsule.topAnchor.constraint(equalTo: searchRowContainer.topAnchor),
                 searchCapsule.bottomAnchor.constraint(equalTo: searchRowContainer.bottomAnchor),
+
+                cameraButton.trailingAnchor.constraint(equalTo: searchRowContainer.trailingAnchor),
+                cameraButton.centerYAnchor.constraint(equalTo: searchRowContainer.centerYAnchor),
+                cameraButton.widthAnchor.constraint(equalToConstant: 48),
+                cameraButton.heightAnchor.constraint(equalToConstant: 48),
             ]
             NSLayoutConstraint.activate(searchRowModeConstraints)
 
@@ -104,14 +109,19 @@ extension SearchViewController {
             searchRowContainer.addSubview(phoneCancelButton)
 
             let cancelWidth = phoneCancelButton.widthAnchor.constraint(equalToConstant: 0)
-            let cancelLead = phoneCancelButton.leadingAnchor.constraint(equalTo: searchCapsule.trailingAnchor, constant: 0)
+            let cancelLead = phoneCancelButton.leadingAnchor.constraint(equalTo: cameraButton.trailingAnchor, constant: 0)
             phoneCancelWidthConstraint = cancelWidth
             phoneCancelLeadingConstraint = cancelLead
 
             searchRowModeConstraints = [
                 searchCapsule.leadingAnchor.constraint(equalTo: searchRowContainer.leadingAnchor),
+                searchCapsule.trailingAnchor.constraint(equalTo: cameraButton.leadingAnchor, constant: -8),
                 searchCapsule.topAnchor.constraint(equalTo: searchRowContainer.topAnchor),
                 searchCapsule.bottomAnchor.constraint(equalTo: searchRowContainer.bottomAnchor),
+
+                cameraButton.centerYAnchor.constraint(equalTo: searchRowContainer.centerYAnchor),
+                cameraButton.widthAnchor.constraint(equalToConstant: 44),
+                cameraButton.heightAnchor.constraint(equalToConstant: 44),
 
                 cancelLead,
                 phoneCancelButton.trailingAnchor.constraint(equalTo: searchRowContainer.trailingAnchor),

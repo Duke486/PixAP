@@ -328,14 +328,8 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
             }
 
         case .mangaFeed:
-            presentWhenReady { presenter in
-                let vc = NativeMangaFeedViewController()
-                let nav = UINavigationController(rootViewController: vc)
-                nav.setNavigationBarHidden(true, animated: false)
-                nav.modalPresentationStyle = .fullScreen
-                nav.enableSystemEdgeSwipeBack()
-                presenter.present(nav, animated: true)
-            }
+            if presentedViewController != nil { dismiss(animated: true) }
+            select(0); homeFeed.selectCategory(.manga, animated: false)
 
         case .jobs:
             moreModel.selected = "jobs"
@@ -378,8 +372,11 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
             }
 
         case .novel(let novelUrl):
-            presentWhenReady { presenter in
-                NovelPresenter.shared.present(from: presenter, initialNovelURL: novelUrl)
+            if let url = novelUrl, !url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                presentWhenReady { NovelPresenter.shared.present(from: $0, initialNovelURL: url) }
+            } else {
+                if presentedViewController != nil { dismiss(animated: true) }
+                select(0); homeFeed.selectCategory(.novel, animated: false)
             }
         }
     }

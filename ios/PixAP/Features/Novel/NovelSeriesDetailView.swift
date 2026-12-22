@@ -958,6 +958,7 @@ struct NovelSeriesRootView: View {
                 novelId: novel.id, bookmarked: next, restrict: isPrivate ? "private" : "public", expectedScope: expectedScope
             )
             guard NovelSeriesLastReadStore.currentScopeSnapshot().matchesActiveSession(expectedScope) else { return }
+            if next { NativeCoreService.shared.silentlyIndexBookmarkedNovelTags(novelId: novel.id, tags: novel.tags, isBookmarked: true, expectedScope: expectedScope) } else { NativeCoreService.shared.silentlyRemoveNovelBookmarkIndex(novelId: novel.id, expectedScope: expectedScope) }
             NovelBookmarkSyncRegistry.postChange(novelId: novel.id, bookmarked: next, isPrivate: isPrivate)
             guard dataResetGeneration == expectedDataGen, isViewVisible else { return }
             NativeHUD.showSuccess(next ? (isPrivate ? novelSeriesL10n("novel_bookmarked_private", fallback: "已悄悄收藏") : novelSeriesL10n("novel_bookmarked_public", fallback: "已收藏小说")) : novelSeriesL10n("bookmark_removed", fallback: "已取消收藏"))
@@ -967,5 +968,23 @@ struct NovelSeriesRootView: View {
             patchBookmarkLocally(novelId: novel.id, bookmarked: !next)
             if !(error is CancellationError), isViewVisible { NativeHUD.showError(error.localizedDescription) }
         }
+    }
+}
+
+/// SwiftUI bridge around the shared Liquid Glass `NativeErrorStateView` for novel views.
+struct NovelNativeErrorStateView: UIViewRepresentable {
+    let message: String?
+    let onRetry: () -> Void
+
+    func makeUIView(context: Context) -> NativeErrorStateView {
+        let view = NativeErrorStateView()
+        view.translatesAutoresizingMaskIntoConstraints = true
+        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.show(message: message, onRetry: onRetry)
+        return view
+    }
+
+    func updateUIView(_ uiView: NativeErrorStateView, context: Context) {
+        uiView.show(message: message, onRetry: onRetry)
     }
 }
