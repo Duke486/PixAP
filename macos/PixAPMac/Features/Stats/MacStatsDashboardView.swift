@@ -313,7 +313,8 @@ struct MacStatsDashboardView: View {
                             }
                         }
                         Spacer()
-                        Text(String(format: t("stats_metric_daily_avg", "日均 %.0f 分钟"), snapshot.averageDailyMinutes))
+                        let dailyAvgMins = snapshot.activeDays > 0 ? max(1.0, snapshot.averageDailyMinutes) : 0.0
+                        Text(String(format: t("stats_metric_daily_avg", "日均 %.0f 分钟"), dailyAvgMins))
                             .font(.caption.weight(.medium).monospacedDigit()).foregroundStyle(.secondary)
                             .padding(.horizontal, 10).padding(.vertical, 4).background(Color.primary.opacity(0.06), in: Capsule())
                     }
@@ -321,20 +322,37 @@ struct MacStatsDashboardView: View {
                         Text(t("stats_no_chart_data", "该时段暂无浏览曲线")).font(.caption).foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, minHeight: 190)
                     } else {
-                        Chart(snapshot.trendPoints) { point in
-                            let xKey = (snapshot.scope == .week || snapshot.scope == .year) ? point.label : point.key
-                            if snapshot.trendPoints.count <= 14 {
-                                BarMark(x: .value("Date", xKey), y: .value("Views", point.views))
-                                    .foregroundStyle(accentColor.gradient).cornerRadius(4)
-                            } else {
-                                AreaMark(x: .value("Date", xKey), y: .value("Views", point.views))
-                                    .interpolationMethod(.catmullRom)
-                                    .foregroundStyle(LinearGradient(colors: [accentColor.opacity(0.36), accentColor.opacity(0.02)], startPoint: .top, endPoint: .bottom))
-                                LineMark(x: .value("Date", xKey), y: .value("Views", point.views))
-                                    .interpolationMethod(.catmullRom).lineStyle(StrokeStyle(lineWidth: 2.2, lineCap: .round)).foregroundStyle(accentColor)
+                        let points = snapshot.trendPoints
+                        let useBars = (snapshot.scope == .week || points.count <= 14)
+                        let tickIndices = sparseTrendTickIndices(count: points.count)
+                        Chart {
+                            ForEach(Array(points.enumerated()), id: \.offset) { idx, point in
+                                if useBars {
+                                    BarMark(x: .value("Index", idx), y: .value("Views", point.views))
+                                        .foregroundStyle(accentColor.gradient).cornerRadius(4)
+                                } else {
+                                    AreaMark(x: .value("Index", idx), y: .value("Views", point.views))
+                                        .interpolationMethod(.monotone)
+                                        .foregroundStyle(LinearGradient(colors: [accentColor.opacity(0.32), accentColor.opacity(0.02)], startPoint: .top, endPoint: .bottom))
+                                    LineMark(x: .value("Index", idx), y: .value("Views", point.views))
+                                        .interpolationMethod(.monotone)
+                                        .lineStyle(StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                                        .foregroundStyle(accentColor)
+                                }
                             }
                         }
-                        .chartXAxis { AxisMarks(values: .automatic(desiredCount: 6)) { _ in AxisValueLabel().font(.caption2) } }
+                        .chartXScale(domain: (useBars ? -0.5 : 0.0)...Double(max(1, points.count - 1)) + (useBars ? 0.5 : 0.0))
+                        .chartXAxis {
+                            AxisMarks(values: tickIndices) { value in
+                                if let idx = value.as(Int.self), points.indices.contains(idx) {
+                                    AxisValueLabel {
+                                        Text(points[idx].label)
+                                            .font(.caption2.monospacedDigit())
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                        }
                         .chartYAxis {
                             AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { _ in
                                 AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [3])).foregroundStyle(Color.secondary.opacity(0.24))
@@ -367,11 +385,15 @@ struct MacStatsDashboardView: View {
                             .foregroundStyle(isPeak ? accentColor : Color.secondary.opacity(colorScheme == .dark ? 0.34 : 0.25))
                             .cornerRadius(3)
                     }
-                    .chartXScale(domain: 0...23)
+                    .chartXScale(domain: -0.5...23.5)
                     .chartXAxis {
                         AxisMarks(values: [0, 6, 12, 18, 23]) { value in
                             if let hour = value.as(Int.self) {
-                                AxisValueLabel { Text(String(format: "%02d", hour)).font(.caption2.monospacedDigit()) }
+                                AxisValueLabel {
+                                    Text(String(format: "%02d", hour))
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                }
                             }
                         }
                     }
@@ -379,6 +401,20 @@ struct MacStatsDashboardView: View {
                 }
             }
         }
+    }
+
+    private func sparseTrendTickIndices(count: Int) -> [Int] {
+        guard count > 1 else { return count == 1 ? [0] : [] }
+        if count <= 7 { return Array(0..<count) }
+        if count == 12 { return [0, 2, 4, 6, 8, 10, 11] }
+        let targetTicks = 6
+        var result: [Int] = []
+        let step = Double(count - 1) / Double(targetTicks - 1)
+        for i in 0..<targetTicks {
+            let idx = Int((Double(i) * step).rounded())
+            if result.last != idx { result.append(min(max(0, idx), count - 1)) }
+        }
+        return result
     }
 
     private func leaderboardsRow(snapshot: StatsSnapshot) -> some View {

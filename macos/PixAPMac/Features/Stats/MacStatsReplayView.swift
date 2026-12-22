@@ -371,7 +371,7 @@ struct MacStatsReplayView: View {
                 BarMark(x: .value("Hour", bucket.hour), y: .value("Score", max(0.06, bucket.score)))
                     .foregroundStyle(isPeak ? Color.white : Color.white.opacity(0.24)).cornerRadius(4)
             }
-            .chartXScale(domain: 0...23)
+            .chartXScale(domain: -0.5...23.5)
             .chartXAxis {
                 AxisMarks(values: [0, 6, 12, 18, 23]) { value in
                     if let hour = value.as(Int.self) {
