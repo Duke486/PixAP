@@ -116,9 +116,7 @@ struct AboutDebugMenuSheetView: View {
                                 symbol: "hand.wave"
                             )
                             Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.caption)
-                                .foregroundStyle(.tertiary)
+                            SettingsRowChevron()
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
@@ -137,9 +135,7 @@ struct AboutDebugMenuSheetView: View {
                                 symbol: "book.pages"
                             )
                             Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.caption)
-                                .foregroundStyle(.tertiary)
+                            SettingsRowChevron()
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
@@ -273,6 +269,7 @@ struct AboutDebugMenuSheetView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .listSectionSpacing(PixAPLayoutTokens.settingsSectionSpacing)
             .scrollContentBackground(.hidden)
             .background(Color.pixapGroupedBackground.ignoresSafeArea())
             .navigationTitle(model.l10n("debug_menu_title", fallback: "调试菜单"))

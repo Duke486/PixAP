@@ -139,7 +139,7 @@ struct MacFeedArtistStripView: View {
                     }
                     allFollowingButton
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, MacLayoutTokens.pageSideInset)
                 .padding(.vertical, 4)
             }
             .frame(height: Self.stripHeight)

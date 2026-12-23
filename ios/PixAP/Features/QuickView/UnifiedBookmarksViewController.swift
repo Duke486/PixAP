@@ -421,7 +421,7 @@ final class UnifiedBookmarksViewController: UIViewController,
         updateBackButtonVisibility()
         view.addSubview(topTabBar)
 
-        subControl.preferredControlHeight = 36
+        subControl.preferredControlHeight = PixAPLayoutTokens.segmentHeightPage
         subControl.horizontalItemPadding = 14
         subControl.translatesAutoresizingMaskIntoConstraints = false
         subControl.addTarget(self, action: #selector(handleSubControlChanged), for: .valueChanged)
@@ -551,7 +551,7 @@ final class UnifiedBookmarksViewController: UIViewController,
         }
 
         let pad = UIDevice.current.isPadOrMac(for: view.bounds.size)
-        let side: CGFloat = pad ? 16 : 12
+        let side = PixAPLayoutTokens.pageSideInset(isPadLayout: pad)
         let sec = UIEdgeInsets(top: 6, left: side, bottom: 12, right: side)
         if waterfall.sectionInsets != sec {
             waterfall.sectionInsets = sec

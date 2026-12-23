@@ -12,17 +12,23 @@ struct MacInfuseArtworkShelf: View {
     let illusts: [PixivIllust]
     let rowHeight: CGFloat
     let showAuthor: Bool
+    /// Leading/trailing inset of the card row. Defaults to the page edge;
+    /// pass 0 when the shelf already sits inside a padded card so cards
+    /// align with the card's header instead of double-insetting.
+    let horizontalInset: CGFloat
     let onAction: (MacArtworkCardAction) -> Void
 
     init(
         illusts: [PixivIllust],
-        rowHeight: CGFloat = 268,
+        rowHeight: CGFloat = MacLayoutTokens.artworkShelfRowHeight,
         showAuthor: Bool = false,
+        horizontalInset: CGFloat = MacLayoutTokens.pageSideInset,
         onAction: @escaping (MacArtworkCardAction) -> Void
     ) {
         self.illusts = illusts
         self.rowHeight = rowHeight
         self.showAuthor = showAuthor
+        self.horizontalInset = horizontalInset
         self.onAction = onAction
     }
 
@@ -48,7 +54,7 @@ struct MacInfuseArtworkShelf: View {
         let entries = visibleEntries
 
         MacHorizontalScrollView(stepWidth: 420, showsIndicators: false) {
-            LazyHStack(alignment: .top, spacing: 12) {
+            LazyHStack(alignment: .top, spacing: MacLayoutTokens.shelfTileSpacing) {
                 ForEach(entries, id: \.illust.id) { entry in
                     MacInfuseArtworkCard(
                         illust: entry.illust,
@@ -60,7 +66,7 @@ struct MacInfuseArtworkShelf: View {
                     )
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, horizontalInset)
             .padding(.vertical, 4)
         }
         .frame(height: imageHeight + footerHeight + 8)

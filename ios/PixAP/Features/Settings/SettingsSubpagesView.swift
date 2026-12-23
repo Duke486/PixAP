@@ -49,6 +49,17 @@ struct SettingsRowLabel: View {
     }
 }
 
+/// Disclosure chevron for hand-rolled settings rows — one spec everywhere
+/// (root list, subpages, account sheet), matching the system NavigationLink
+/// chevron weight so pushed pages never show a different arrow.
+struct SettingsRowChevron: View {
+    var body: some View {
+        Image(systemName: "chevron.right")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.tertiary)
+    }
+}
+
 struct SettingsPageStyleModifier: ViewModifier {
     let title: String
     let pageKey: String
@@ -57,6 +68,7 @@ struct SettingsPageStyleModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .listStyle(.insetGrouped)
+            .listSectionSpacing(PixAPLayoutTokens.settingsSectionSpacing)
             .scrollContentBackground(.hidden)
             .background(Color.pixapGroupedBackground.ignoresSafeArea())
             .macSettingsPolish()
@@ -541,7 +553,7 @@ struct QualitySettingsView: View {
                 HStack {
                     SettingsRowLabel(title: model.l10n("finder_save_folder"), detail: folderLabel)
                     Spacer()
-                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                    SettingsRowChevron()
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
@@ -917,13 +929,15 @@ struct ThemeSettingsView: View {
         let s = model.settings
 
         List {
-            // 用户决策：色彩模式固定三档（跟随系统 / 浅色 / 深色），统一使用单层真液态玻璃 LiquidGlassSegmentBar，禁止裸 UISegmentedControl 或双层卡片套玻璃。
+            // 用户决策：色彩模式固定三档（跟随系统 / 浅色 / 深色），统一使用单层真液态玻璃 LiquidGlassSegmentedBar，禁止裸 UISegmentedControl 或双层卡片套玻璃。
             Section {
-                LiquidGlassSegmentBar(
+                LiquidGlassSegmentedBar(
                     titles: [model.l10n("system"), model.l10n("light"), model.l10n("dark")],
-                    selectedIndex: Binding(get: { min(max(0, model.settings.themeMode), 2) }, set: { model.setThemeMode($0) })
+                    selectedIndex: Binding(get: { min(max(0, model.settings.themeMode), 2) }, set: { model.setThemeMode($0) }),
+                    height: PixAPLayoutTokens.segmentHeightStandalone,
+                    apportionsByContent: false,
+                    fillsProposedWidth: true
                 )
-                .frame(height: 38)
                 .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                 .listRowBackground(Color.clear)
                 .accessibilityIdentifier("settings-theme-appearance")
@@ -934,7 +948,7 @@ struct ThemeSettingsView: View {
                     HStack {
                         SettingsRowLabel(title: model.l10n("seed_color"), symbol: "eyedropper")
                         Spacer()
-                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                        SettingsRowChevron()
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())

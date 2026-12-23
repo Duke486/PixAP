@@ -220,7 +220,7 @@ struct MacSearchView: View {
                 }
             }
         }
-        .padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 10)
+        .padding(.horizontal, MacLayoutTokens.pageSideInset).padding(.top, 14).padding(.bottom, 10)
         .animation(.easeOut(duration: 0.18), value: hasActiveSearch)
     }
 
@@ -293,7 +293,7 @@ struct MacSearchView: View {
                             }
                         }
                     )
-                    .padding(.horizontal, 18)
+                    .padding(.horizontal, MacLayoutTokens.pageSideInset)
                     .padding(.vertical, 12)
                 }
             case .artist:
@@ -314,7 +314,7 @@ struct MacSearchView: View {
                             }
                         }
                     }
-                    .padding(.horizontal, 18).padding(.vertical, 12)
+                    .padding(.horizontal, MacLayoutTokens.pageSideInset).padding(.vertical, 12)
                     if isLoadingMore { ProgressView().controlSize(.small).padding(.bottom, 18) }
                 }
             }
@@ -373,7 +373,7 @@ struct MacSearchView: View {
                     }
                 }
             }
-            .padding(.horizontal, 18).padding(.bottom, 24)
+            .padding(.horizontal, MacLayoutTokens.pageSideInset).padding(.bottom, 24)
         }
     }
 

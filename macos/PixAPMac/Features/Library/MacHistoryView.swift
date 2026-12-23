@@ -232,7 +232,7 @@ struct MacHistoryView: View {
                 .help(l10n("clear_history", fallback: "清空历史"))
             }
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, MacLayoutTokens.pageSideInset)
         .padding(.vertical, 12)
     }
 
@@ -266,7 +266,7 @@ struct MacHistoryView: View {
             colorScheme == .dark ? Color.white.opacity(0.08) : Color.primary.opacity(0.05),
             in: RoundedRectangle(cornerRadius: 10, style: .continuous)
         )
-        .padding(.horizontal, 18)
+        .padding(.horizontal, MacLayoutTokens.pageSideInset)
         .padding(.bottom, 10)
     }
 
@@ -326,7 +326,7 @@ struct MacHistoryView: View {
                         appState.handleNovelAction(action)
                     }
                 )
-                .padding(.horizontal, 18)
+                .padding(.horizontal, MacLayoutTokens.pageSideInset)
                 .padding(.bottom, 24)
             }
         }

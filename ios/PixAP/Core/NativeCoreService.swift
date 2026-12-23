@@ -408,9 +408,10 @@ final class NativeCoreService: Sendable {
     }
 
     private func mapComments(_ raw: [PixivComment], runtime rt: PixAPRuntime) -> [CommentDisplayItem] {
-        let muteSnap = rt.muteStore.snapshot()
+        // 评论屏蔽：评论者黑名单 / 旧版单条屏蔽 / 关键词·正则规则，命中整条不显示、不留占位。
+        let blockSnap = rt.muteStore.commentBlockSnapshot()
         return raw.compactMap { c in
-            if muteSnap.isCommentMuted(commentId: c.id) { return nil }
+            if blockSnap.isBlocked(c) { return nil }
             let (avP, avU) = resolveLocalOrRemote(c.user.profileImageUrls.medium, runtime: rt)
             return CommentDisplayItem(
                 id: c.id,
@@ -527,6 +528,24 @@ final class NativeCoreService: Sendable {
 
     func muteComment(commentId: Int, summary: String) {
         runtime.muteComment(commentId: commentId, summary: summary)
+    }
+
+    /// 把评论者加入评论黑名单（评论专用，不影响其作品展示）。
+    @discardableResult
+    func blockCommentUser(userId: Int, name: String) -> Bool {
+        (try? runtime.muteStore.addCommentBlockedUser(userId: userId, name: name)) != nil
+    }
+
+    /// 新增评论关键词/正则规则。校验失败返回校验结果，成功返回 nil。
+    func addCommentKeywordRule(pattern: String, isRegex: Bool) -> CommentKeywordRuleValidation? {
+        do {
+            _ = try runtime.muteStore.addCommentKeywordRule(pattern: pattern, isRegex: isRegex)
+            return nil
+        } catch let error as CommentKeywordRuleError {
+            return error.validation
+        } catch {
+            return .invalidRegex(message: error.localizedDescription)
+        }
     }
 
     // MARK: - Bookmark Detail & Tag Editor

@@ -9,7 +9,7 @@ extension Notification.Name {
 ///
 /// Supports cursor pagination, `NativeErrorStateView` retry, expandable threaded replies,
 /// official Pixiv stamp picker (`PixivOfficialStamp.catalog`), AI comment translation,
-/// and long-press context menus (reply, copy, mute).
+/// and long-press context menus (reply, copy, block commenter / block keyword).
 final class ArtworkCommentsSheetController: UIViewController,
     UITableViewDataSource,
     UITableViewDelegate,
@@ -88,6 +88,7 @@ final class ArtworkCommentsSheetController: UIViewController,
     private var replyGenerationByParentID: [Int: Int] = [:]
     private var replyTasksByParentID: [Int: Task<Void, Never>] = [:]
     private var keyboardObservers: [NSObjectProtocol] = []
+    private var muteObserver: NSObjectProtocol?
 
     // Translation & reply composition state
     private var translatedComments: [Int: String] = [:]
@@ -111,6 +112,7 @@ final class ArtworkCommentsSheetController: UIViewController,
 
     deinit {
         keyboardObservers.forEach { NotificationCenter.default.removeObserver($0) }
+        if let muteObserver { NotificationCenter.default.removeObserver(muteObserver) }
         pendingTableHeightUpdateWorkItem?.cancel()
         fetchCommentsTask?.cancel()
         loadMoreCommentsTask?.cancel()
@@ -149,6 +151,15 @@ final class ArtworkCommentsSheetController: UIViewController,
         buildTableView()
         buildInputBar()
         registerKeyboardObservers()
+        // 评论屏蔽规则变化（本页长按屏蔽、或 iPad 分屏下设置页改动）时，已加载评论即时按新规则消失。
+        // 取消屏蔽的恢复走重新打开/刷新评论时的数据源过滤，不在这里回填已移除的行。
+        muteObserver = NotificationCenter.default.addObserver(
+            forName: .pixapMuteDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.pruneBlockedComments()
+        }
         updateBottomTableInset()
         fetchComments(reset: true)
     }
@@ -727,6 +738,10 @@ final class ArtworkCommentsSheetController: UIViewController,
                 self.rebuildDisplayRows()
                 self.emptyLabel.isHidden = !self.parentComments.isEmpty
                 self.tableView.reloadData()
+                // 整页评论都被屏蔽时自动续拉下一页，避免卡在「暂无评论」空状态。
+                if self.parentComments.isEmpty, let next = self.nextUrl, !next.isEmpty {
+                    self.loadMoreCommentsIfNeeded()
+                }
             }
         } else {
             loadMoreCommentsIfNeeded()
@@ -771,7 +786,12 @@ final class ArtworkCommentsSheetController: UIViewController,
             if !deduped.isEmpty {
                 self.parentComments.append(contentsOf: deduped)
                 self.rebuildDisplayRows()
+                self.emptyLabel.isHidden = true
                 self.tableView.reloadData()
+            } else if self.parentComments.isEmpty,
+                      let next = self.nextUrl, !next.isEmpty, next != cursor {
+                // 续拉的整页也都被屏蔽（或全是重复项）：游标有推进就继续下一页。
+                self.loadMoreCommentsIfNeeded()
             }
         }
     }
@@ -977,49 +997,146 @@ final class ArtworkCommentsSheetController: UIViewController,
         }
     }
 
-    private func muteComment(_ item: CommentDisplayItem) {
-        let summary = item.comment.trimmingCharacters(in: .whitespacesAndNewlines)
-        let summaryText = summary.isEmpty ? item.userName : String(summary.prefix(40))
-        NativeCoreService.shared.muteComment(commentId: item.id, summary: summaryText)
+    // MARK: - Comment Blocking（屏蔽评论者 / 屏蔽关键词）
 
-        activeTranslationHandles.removeValue(forKey: item.id)?.cancel()
-        translatedComments.removeValue(forKey: item.id)
-        showingOriginalIDs.remove(item.id)
+    private func isOwnComment(_ item: CommentDisplayItem) -> Bool {
+        guard let selfId = PixAPRuntime.shared.auth.activeScopeSnapshot.userId,
+              !selfId.isEmpty else { return false }
+        return String(item.userId) == selfId
+    }
 
-        // Prune any reply-thread state owned by this comment so muted parent threads never leak memory.
-        if let orphanedReplies = repliesByParentID.removeValue(forKey: item.id) {
-            for reply in orphanedReplies {
-                activeTranslationHandles.removeValue(forKey: reply.id)?.cancel()
-                translatedComments.removeValue(forKey: reply.id)
-                showingOriginalIDs.remove(reply.id)
+    private func blockCommentUser(_ item: CommentDisplayItem) {
+        guard item.userId > 0 else { return }
+        let ok = NativeCoreService.shared.blockCommentUser(userId: item.userId, name: item.userName)
+        guard ok else {
+            NativeHUD.showError(l10n("comment_block_failed", fallback: "屏蔽失败，请重试"))
+            return
+        }
+        // addCommentBlockedUser 已发 .pixapMuteDidChange，observer 会 prune；这里再显式 prune 一次兜底
+        // （通知投递到 main queue 是异步的，菜单关闭动画期间先把行移除避免闪烁）。
+        pruneBlockedComments()
+        NativeHUD.showSuccess(l10n("comment_user_blocked", fallback: "已屏蔽此用户，其评论将不再显示"))
+    }
+
+    private func presentBlockKeywordPrompt() {
+        let alert = UIAlertController(
+            title: l10n("block_comment_keyword", fallback: "屏蔽关键词"),
+            message: l10n(
+                "block_comment_keyword_hint",
+                fallback: "命中关键词或正则的评论将整条隐藏。可在「设置 → 内容过滤与屏蔽 → 评论屏蔽」中管理。"
+            ),
+            preferredStyle: .alert
+        )
+        alert.addTextField { field in
+            field.placeholder = self.l10n("block_comment_keyword_placeholder", fallback: "输入关键词或正则")
+            field.autocapitalizationType = .none
+            field.autocorrectionType = .no
+            field.clearButtonMode = .whileEditing
+        }
+        let addKeyword = UIAlertAction(
+            title: l10n("add_keyword_rule", fallback: "添加关键词"),
+            style: .default
+        ) { [weak self, weak alert] _ in
+            self?.addKeywordRule(pattern: alert?.textFields?.first?.text ?? "", isRegex: false)
+        }
+        let addRegex = UIAlertAction(
+            title: l10n("add_regex_rule", fallback: "添加正则"),
+            style: .default
+        ) { [weak self, weak alert] _ in
+            self?.addKeywordRule(pattern: alert?.textFields?.first?.text ?? "", isRegex: true)
+        }
+        alert.addAction(addKeyword)
+        alert.addAction(addRegex)
+        alert.addAction(UIAlertAction(title: l10n("cancel", fallback: "取消"), style: .cancel))
+        present(alert, animated: true)
+    }
+
+    private func addKeywordRule(pattern: String, isRegex: Bool) {
+        if let validation = NativeCoreService.shared.addCommentKeywordRule(pattern: pattern, isRegex: isRegex) {
+            NativeHUD.showError(Self.keywordRuleValidationMessage(validation, l10n: l10n))
+            return
+        }
+        pruneBlockedComments()
+        NativeHUD.showSuccess(l10n("comment_keyword_blocked", fallback: "已添加屏蔽规则，命中的评论将不再显示"))
+    }
+
+    static func keywordRuleValidationMessage(
+        _ validation: CommentKeywordRuleValidation,
+        l10n: (String, String) -> String
+    ) -> String {
+        switch validation {
+        case .valid:
+            return ""
+        case .empty:
+            return l10n("comment_rule_empty", "规则不能为空")
+        case .tooLong(let limit):
+            return String(
+                format: l10n("comment_rule_too_long_format", "规则过长，最多 %d 字"),
+                limit
+            )
+        case .invalidRegex:
+            return l10n("comment_rule_invalid_regex", "正则表达式不合法")
+        case .riskyRegex:
+            return l10n("comment_rule_risky_regex", "该正则可能导致卡死（嵌套量词或反向引用），已被拒绝")
+        }
+    }
+
+    /// 按当前评论屏蔽规则移除已加载的父评论与回复（整条消失、不留占位），并清理其翻译/展开状态。
+    /// 父评论被移除时其整楼回复一并移除；回复被移除时只移除该回复。
+    private func pruneBlockedComments() {
+        guard isViewLoaded else { return }
+        let snap = PixAPRuntime.shared.muteStore.commentBlockSnapshot()
+        guard !snap.isEmpty else { return }
+        let isBlocked: (CommentDisplayItem) -> Bool = { item in
+            snap.isBlocked(commentId: item.id, userId: item.userId, commentText: item.comment)
+        }
+
+        var removedIds = Set<Int>()
+        let removedParents = parentComments.filter(isBlocked)
+        for parent in removedParents {
+            removedIds.insert(parent.id)
+            if let orphanedReplies = repliesByParentID.removeValue(forKey: parent.id) {
+                for reply in orphanedReplies { removedIds.insert(reply.id) }
+            }
+            repliesNextUrlByParentID.removeValue(forKey: parent.id)
+            expandedParentIDs.remove(parent.id)
+            loadingReplyParentIDs.remove(parent.id)
+            replyGenerationByParentID.removeValue(forKey: parent.id)
+            replyTasksByParentID.removeValue(forKey: parent.id)?.cancel()
+        }
+        parentComments.removeAll(where: isBlocked)
+        for key in Array(repliesByParentID.keys) {
+            let before = repliesByParentID[key] ?? []
+            let kept = before.filter { !isBlocked($0) }
+            if kept.count != before.count {
+                for reply in before where isBlocked(reply) { removedIds.insert(reply.id) }
+                repliesByParentID[key] = kept
             }
         }
-        repliesNextUrlByParentID.removeValue(forKey: item.id)
-        expandedParentIDs.remove(item.id)
-        loadingReplyParentIDs.remove(item.id)
-        replyGenerationByParentID.removeValue(forKey: item.id)
-        replyTasksByParentID.removeValue(forKey: item.id)?.cancel()
+        guard !removedIds.isEmpty else { return }
 
-        if replyingToID == item.id || replyingParentThreadID == item.id {
+        for id in removedIds {
+            activeTranslationHandles.removeValue(forKey: id)?.cancel()
+            translatedComments.removeValue(forKey: id)
+            showingOriginalIDs.remove(id)
+        }
+        if let replyingToID, removedIds.contains(replyingToID) {
+            clearReplyTarget()
+        } else if let replyingParentThreadID, removedIds.contains(replyingParentThreadID) {
             clearReplyTarget()
         }
-
-        parentComments.removeAll { $0.id == item.id }
-        for key in Array(repliesByParentID.keys) {
-            repliesByParentID[key]?.removeAll { $0.id == item.id }
-        }
-        if let current = totalCommentsCount {
-            let nextCount = max(0, current - 1)
+        if !removedParents.isEmpty, let current = totalCommentsCount {
+            let nextCount = max(0, current - removedParents.count)
             totalCommentsCount = nextCount
             updateTitle()
-            notifyCommentCountChanged(count: nextCount, delta: -1)
-        } else {
-            notifyCommentCountChanged(count: parentComments.count, delta: -1)
+            notifyCommentCountChanged(count: nextCount, delta: -removedParents.count)
         }
         rebuildDisplayRows()
-        emptyLabel.isHidden = !parentComments.isEmpty
+        emptyLabel.isHidden = !parentComments.isEmpty || isLoadingInitial
         tableView.reloadData()
-        NativeHUD.showSuccess(l10n("comment_muted", fallback: "已屏蔽此评论"))
+        if parentComments.isEmpty, let next = nextUrl, !next.isEmpty {
+            loadMoreCommentsIfNeeded()
+        }
     }
 
     // MARK: - UITextViewDelegate
@@ -1181,7 +1298,27 @@ final class ArtworkCommentsSheetController: UIViewController,
                     }
                 )
             }
-            // TODO: 屏蔽评论功能暂删，后续重构为屏蔽发言者、屏蔽评论关键词、AI 评论屏蔽。
+            var blockActions: [UIAction] = []
+            if item.userId > 0, !self.isOwnComment(item) {
+                blockActions.append(
+                    UIAction(
+                        title: self.l10n("block_comment_user", fallback: "屏蔽此用户"),
+                        image: UIImage(systemName: "person.slash"),
+                        attributes: .destructive
+                    ) { [weak self] _ in
+                        self?.blockCommentUser(item)
+                    }
+                )
+            }
+            blockActions.append(
+                UIAction(
+                    title: self.l10n("block_comment_keyword", fallback: "屏蔽关键词"),
+                    image: UIImage(systemName: "eye.slash")
+                ) { [weak self] _ in
+                    self?.presentBlockKeywordPrompt()
+                }
+            )
+            actions.append(UIMenu(title: "", options: .displayInline, children: blockActions))
             return UIMenu(title: "", children: actions)
         }
     }

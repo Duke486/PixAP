@@ -6901,7 +6901,7 @@ private struct NovelReaderRootView: View {
                         novelReaderL10n("novel_toc_tab_bookmarks", fallback: "书签"),
                     ],
                     selectedIndex: $tocSelectedTab,
-                    height: 36
+                    height: PixAPLayoutTokens.segmentHeightPage
                 )
                 .frame(maxWidth: 320)
                 .frame(height: 36)

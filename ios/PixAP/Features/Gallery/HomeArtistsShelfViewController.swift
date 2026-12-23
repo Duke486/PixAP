@@ -126,7 +126,7 @@ final class HomeArtistsShelfViewController: UIViewController,
             collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
             loadingIndicator.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
-            loadingIndicator.topAnchor.constraint(equalTo: safe.topAnchor, constant: 24),
+            loadingIndicator.topAnchor.constraint(equalTo: safe.topAnchor, constant: PixAPLayoutTokens.homeLoadingIndicatorTopOffset),
 
             emptyLabel.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
             emptyLabel.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
@@ -248,14 +248,15 @@ final class HomeArtistsShelfViewController: UIViewController,
     }
 
     private func tileSizeForCurrentWidth() -> CGSize {
-        let isWide = view.bounds.width >= 600
-        return isWide ? CGSize(width: 196, height: 282) : CGSize(width: 168, height: 244)
+        view.bounds.width >= 600 ? PixAPLayoutTokens.shelfTileSizeWide : PixAPLayoutTokens.shelfTileSizePhone
     }
 
     private func horizontalMargin() -> CGFloat {
+        // Same page edge as the illust / manga / novel home tabs.
         let additionalLeft = additionalSafeAreaInsets.left
         let systemLeft = max(0, view.safeAreaInsets.left - additionalLeft)
-        return max(16, max(systemLeft, additionalLeft) + 12)
+        let side = PixAPLayoutTokens.pageSideInset(isPadLayout: UIDevice.current.isPadOrMac(for: view.bounds.size))
+        return side + max(systemLeft, additionalLeft)
     }
 
     // MARK: - Data Fetching

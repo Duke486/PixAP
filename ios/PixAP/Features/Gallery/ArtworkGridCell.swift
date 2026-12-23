@@ -22,6 +22,9 @@ final class ArtworkGridCell: UICollectionViewCell {
     private let pageLabel = UILabel()
     private let ugoiraBadge = UIStackView()
     private let aiBadge = UIStackView()
+    private let shelfProgressTrack = UIView()
+    private let shelfProgressFill = UIView()
+    private var shelfProgressFillWidth: NSLayoutConstraint?
 
     private var infoHeightConstraint: NSLayoutConstraint!
     private var imageToken: UUID?
@@ -99,6 +102,7 @@ final class ArtworkGridCell: UICollectionViewCell {
         authorLabel.text = nil
         bookmarkButton.layer.removeAllAnimations()
         bookmarkButton.transform = .identity
+        shelfProgressTrack.isHidden = true
     }
 
     func cancelTranslation() {
@@ -169,7 +173,7 @@ final class ArtworkGridCell: UICollectionViewCell {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let targetCornerRadius: CGFloat = UIDevice.current.isPadOrMac ? 18 : 14
+        let targetCornerRadius: CGFloat = PixAPLayoutTokens.cardCornerRadius(isPadLayout: UIDevice.current.isPadOrMac)
         if contentView.layer.cornerRadius != targetCornerRadius {
             contentView.layer.cornerRadius = targetCornerRadius
             lastShadowBounds = .zero
@@ -193,7 +197,7 @@ final class ArtworkGridCell: UICollectionViewCell {
     private func updateCardElevation() {
         let dark = traitCollection.userInterfaceStyle == .dark
         // 用户决策：OLED 纯黑深色模式下关闭不可见的黑色投影以减少每张卡片的 GPU 阴影合成开销。
-        layer.shadowOpacity = dark ? 0 : 0.09
+        layer.shadowOpacity = dark ? 0 : PixAPLayoutTokens.cardShadowOpacityLight
         if dark {
             layer.shadowPath = nil
             lastShadowBounds = .zero
@@ -225,6 +229,8 @@ final class ArtworkGridCell: UICollectionViewCell {
         translationPriority: TranslationPriority = .normal,
         translationDebounceMs: Int = 200,
         hideAuthorName: Bool = false,
+        displayTitle: String? = nil,
+        shelfProgress: Double? = nil,
         onToggleBookmark: (() -> Void)? = nil,
         onPrivateBookmark: (() -> Void)? = nil
     ) {
@@ -236,6 +242,8 @@ final class ArtworkGridCell: UICollectionViewCell {
             translationPriority: translationPriority,
             translationDebounceMs: translationDebounceMs,
             hideAuthorName: hideAuthorName,
+            displayTitle: displayTitle,
+            shelfProgress: shelfProgress,
             onToggleBookmark: onToggleBookmark,
             onPrivateBookmark: onPrivateBookmark
         )
@@ -249,11 +257,16 @@ final class ArtworkGridCell: UICollectionViewCell {
         translationPriority: TranslationPriority = .normal,
         translationDebounceMs: Int = 200,
         hideAuthorName: Bool = false,
+        displayTitle: String? = nil,
+        shelfProgress: Double? = nil,
         onToggleBookmark: (() -> Void)? = nil,
         onPrivateBookmark: (() -> Void)? = nil
     ) {
+        // Continue-reading shelves show the series title when available
+        // (matching macOS), falling back to the episode title.
+        let resolvedTitle = (displayTitle?.isEmpty == false) ? displayTitle! : item.title
         representedID = item.id
-        representedTitle = item.title
+        representedTitle = resolvedTitle
         self.hideAuthorName = hideAuthorName
         self.onToggleBookmark = onToggleBookmark
         self.onPrivateBookmark = onPrivateBookmark
@@ -262,8 +275,8 @@ final class ArtworkGridCell: UICollectionViewCell {
 
         titleLabel.font = Self.titleFont
         authorLabel.font = Self.authorFont
-        titleLabel.text = item.title
-        titleLabel.isHidden = item.title.isEmpty
+        titleLabel.text = resolvedTitle
+        titleLabel.isHidden = resolvedTitle.isEmpty
         authorLabel.text = hideAuthorName ? nil : item.authorName
         authorLabel.isHidden = hideAuthorName || item.authorName.isEmpty
         updateBookmarkAppearance()
@@ -271,13 +284,14 @@ final class ArtworkGridCell: UICollectionViewCell {
         infoContainer.isHidden = pureImageMode
         let cardW = bounds.width > 20 ? bounds.width : 175
         infoHeightConstraint.constant = Self.footerHeight(
-            for: item.title, cardWidth: cardW, pureImageMode: pureImageMode, hideAuthorName: hideAuthorName
+            for: resolvedTitle, cardWidth: cardW, pureImageMode: pureImageMode, hideAuthorName: hideAuthorName
         )
+        applyShelfProgress(shelfProgress)
 
         cancelTranslation()
         hasResolvedTranslation = false
-        pendingTranslationParams = (!pureImageMode && !item.title.isEmpty)
-            ? (id: item.id, title: item.title, isR18: item.isNsfw ?? false, priority: translationPriority, debounceMs: translationDebounceMs)
+        pendingTranslationParams = (!pureImageMode && !resolvedTitle.isEmpty)
+            ? (id: item.id, title: resolvedTitle, isR18: item.isNsfw ?? false, priority: translationPriority, debounceMs: translationDebounceMs)
             : nil
         ensureTranslationIfNeeded()
 
@@ -340,6 +354,21 @@ final class ArtworkGridCell: UICollectionViewCell {
             self.artworkView.setArtworkImage(image, animated: true)
             self.applyFooterGlow(from: image, item: item, generation: generation, animated: true)
         }
+    }
+
+    private func applyShelfProgress(_ progress: Double?) {
+        guard let progress, progress > 0 else {
+            shelfProgressTrack.isHidden = true
+            return
+        }
+        shelfProgressTrack.isHidden = false
+        let clamped = CGFloat(min(max(progress, 0.04), 1.0))
+        shelfProgressFillWidth?.isActive = false
+        let width = shelfProgressFill.widthAnchor.constraint(
+            equalTo: shelfProgressTrack.widthAnchor, multiplier: clamped
+        )
+        shelfProgressFillWidth = width
+        width.isActive = true
     }
 
     /// Computes a deterministic ImageIO downsample target for this waterfall card so
@@ -457,13 +486,13 @@ final class ArtworkGridCell: UICollectionViewCell {
         backgroundColor = .clear
         layer.masksToBounds = false
         layer.shadowColor = UIColor.black.cgColor
-        layer.shadowRadius = 10
-        layer.shadowOffset = CGSize(width: 0, height: 4)
+        layer.shadowRadius = PixAPLayoutTokens.cardShadowRadius
+        layer.shadowOffset = CGSize(width: 0, height: PixAPLayoutTokens.cardShadowYOffset)
 
         contentView.backgroundColor = .pixapCardBackground
-        contentView.layer.cornerRadius = UIDevice.current.isPadOrMac ? 18 : 14
+        contentView.layer.cornerRadius = PixAPLayoutTokens.cardCornerRadius(isPadLayout: UIDevice.current.isPadOrMac)
         contentView.layer.cornerCurve = .continuous
-        contentView.layer.borderWidth = 0.5
+        contentView.layer.borderWidth = PixAPLayoutTokens.cardBorderWidth
         contentView.clipsToBounds = true
         updateCardElevation()
         addInteraction(UIPointerInteraction(delegate: self))
@@ -541,6 +570,18 @@ final class ArtworkGridCell: UICollectionViewCell {
         buildBadges()
         contentView.addSubview(badgeEffectView)
 
+        // Continue-reading progress bar, pinned to the media bottom edge exactly
+        // like the novel shelf tile (same height, track, and fill color).
+        shelfProgressTrack.translatesAutoresizingMaskIntoConstraints = false
+        shelfProgressTrack.backgroundColor = UIColor.black.withAlphaComponent(0.35)
+        shelfProgressTrack.isHidden = true
+        shelfProgressTrack.isUserInteractionEnabled = false
+        artworkMediaContainer.addSubview(shelfProgressTrack)
+        shelfProgressFill.translatesAutoresizingMaskIntoConstraints = false
+        shelfProgressFill.backgroundColor = AppleThemeTokens.pixivBlue
+        shelfProgressFill.isUserInteractionEnabled = false
+        shelfProgressTrack.addSubview(shelfProgressFill)
+
         infoHeightConstraint = infoContainer.heightAnchor.constraint(equalToConstant: 54)
         NSLayoutConstraint.activate([
             artworkPlaceholder.topAnchor.constraint(equalTo: contentView.topAnchor),
@@ -573,7 +614,7 @@ final class ArtworkGridCell: UICollectionViewCell {
             footerGlowView.trailingAnchor.constraint(equalTo: infoContainer.trailingAnchor),
             footerGlowView.bottomAnchor.constraint(equalTo: infoContainer.bottomAnchor),
 
-            textStack.leadingAnchor.constraint(equalTo: infoContainer.leadingAnchor, constant: 9),
+            textStack.leadingAnchor.constraint(equalTo: infoContainer.leadingAnchor, constant: PixAPLayoutTokens.cardFooterTextLeadingInset),
             textStack.centerYAnchor.constraint(equalTo: infoContainer.centerYAnchor),
             textStack.trailingAnchor.constraint(equalTo: bookmarkButton.leadingAnchor, constant: -1),
 
@@ -582,8 +623,16 @@ final class ArtworkGridCell: UICollectionViewCell {
             bookmarkButton.widthAnchor.constraint(equalToConstant: 30),
             bookmarkButton.heightAnchor.constraint(equalToConstant: 40),
 
-            badgeEffectView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 8),
-            badgeEffectView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -8)
+            badgeEffectView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: PixAPLayoutTokens.badgeTopInset),
+            badgeEffectView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -PixAPLayoutTokens.badgeTrailingInset),
+
+            shelfProgressTrack.leadingAnchor.constraint(equalTo: artworkMediaContainer.leadingAnchor),
+            shelfProgressTrack.trailingAnchor.constraint(equalTo: artworkMediaContainer.trailingAnchor),
+            shelfProgressTrack.bottomAnchor.constraint(equalTo: artworkMediaContainer.bottomAnchor),
+            shelfProgressTrack.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.progressBarHeight),
+            shelfProgressFill.topAnchor.constraint(equalTo: shelfProgressTrack.topAnchor),
+            shelfProgressFill.leadingAnchor.constraint(equalTo: shelfProgressTrack.leadingAnchor),
+            shelfProgressFill.bottomAnchor.constraint(equalTo: shelfProgressTrack.bottomAnchor)
         ])
     }
 
@@ -603,7 +652,7 @@ final class ArtworkGridCell: UICollectionViewCell {
         pageBadge.alignment = .center
         pageBadge.spacing = 2
         pageBadge.addArrangedSubview(badgeIcon("square.stack.fill"))
-        pageLabel.font = .systemFont(ofSize: 11, weight: .semibold)
+        pageLabel.font = .systemFont(ofSize: PixAPLayoutTokens.badgeFontSize, weight: .semibold)
         pageLabel.textColor = .white
         pageBadge.addArrangedSubview(pageLabel)
 
@@ -629,10 +678,10 @@ final class ArtworkGridCell: UICollectionViewCell {
         badgeEffectView.isHidden = true
 
         NSLayoutConstraint.activate([
-            badgeStack.leadingAnchor.constraint(equalTo: badgeEffectView.contentView.leadingAnchor, constant: 7),
-            badgeStack.trailingAnchor.constraint(equalTo: badgeEffectView.contentView.trailingAnchor, constant: -7),
-            badgeStack.topAnchor.constraint(equalTo: badgeEffectView.contentView.topAnchor, constant: 4),
-            badgeStack.bottomAnchor.constraint(equalTo: badgeEffectView.contentView.bottomAnchor, constant: -4)
+            badgeStack.leadingAnchor.constraint(equalTo: badgeEffectView.contentView.leadingAnchor, constant: PixAPLayoutTokens.badgeHorizontalPadding),
+            badgeStack.trailingAnchor.constraint(equalTo: badgeEffectView.contentView.trailingAnchor, constant: -PixAPLayoutTokens.badgeHorizontalPadding),
+            badgeStack.topAnchor.constraint(equalTo: badgeEffectView.contentView.topAnchor, constant: PixAPLayoutTokens.badgeVerticalPadding),
+            badgeStack.bottomAnchor.constraint(equalTo: badgeEffectView.contentView.bottomAnchor, constant: -PixAPLayoutTokens.badgeVerticalPadding)
         ])
     }
 

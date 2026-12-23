@@ -444,8 +444,8 @@ final class UserProfileViewController: UIViewController,
         let isPadLandscape = pad && view.bounds.width >= 960 && view.bounds.width > view.bounds.height
         let side: CGFloat = isPadLandscape
             ? max(44, min(92, floor((view.bounds.width - 1080) / 2)))
-            : (pad ? 16 : 12)
-        let spacing: CGFloat = pad ? 14 : 10
+            : PixAPLayoutTokens.pageSideInset(isPadLayout: pad)
+        let spacing = PixAPLayoutTokens.gridSpacing(isPadLayout: pad)
         let safe = view.safeAreaInsets
         let targetInsets = UIEdgeInsets(
             top: 0,
@@ -633,7 +633,7 @@ final class UserProfileViewController: UIViewController,
         let initialNarrow = view.bounds.width > 0 ? (view.bounds.width < 440) : !UIDevice.current.isPadOrMac
         isNarrowTopBarLayout = initialNarrow
         pinnedSegmented.translatesAutoresizingMaskIntoConstraints = false
-        pinnedSegmented.preferredControlHeight = 38
+        pinnedSegmented.preferredControlHeight = PixAPLayoutTokens.segmentHeightStandalone
         pinnedSegmented.horizontalItemPadding = initialNarrow ? 6 : (UIDevice.current.isPadOrMac ? 12 : 9)
         let pinnedFontSize: CGFloat = initialNarrow ? 12.5 : 13
         pinnedSegmented.titleFont = .systemFont(ofSize: pinnedFontSize, weight: .medium)
@@ -749,7 +749,7 @@ final class UserProfileViewController: UIViewController,
         view.addSubview(bookmarkFloatingBar)
 
         // 铁律：必须使用单层真液态玻璃 LiquidGlassSegmentedControl，且公开/非公开切换固定为直达胶囊。
-        bookmarkRestrictControl.preferredControlHeight = 38
+        bookmarkRestrictControl.preferredControlHeight = PixAPLayoutTokens.segmentHeightStandalone
         bookmarkRestrictControl.apportionsSegmentWidthsByContent = true
         bookmarkRestrictControl.horizontalItemPadding = 14
         bookmarkRestrictControl.titleFont = .systemFont(ofSize: 13.5, weight: .medium)

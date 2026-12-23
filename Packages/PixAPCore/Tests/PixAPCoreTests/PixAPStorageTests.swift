@@ -190,6 +190,118 @@ final class PixAPStorageTests: XCTestCase {
         mute2.close()
     }
 
+    func testCommentBlockingUserKeywordRegexAndLegacy() throws {
+        let locations = StorageLocations(documentsDirectory: tempRoot, demoMode: false, appGroupDirectory: tempRoot, cachesDirectory: tempRoot)
+        let mute = MuteStore(locations: locations)
+        defer { mute.close() }
+
+        // 评论者黑名单：命中 ID 整条隐藏，与画师屏蔽相互独立。
+        _ = try mute.addCommentBlockedUser(userId: 4242, name: "Spammy")
+        XCTAssertTrue(mute.isCommentUserBlocked(userId: 4242))
+        XCTAssertFalse(mute.isUserMuted(userId: 4242))
+        XCTAssertTrue(mute.isCommentBlocked(commentId: 1, userId: 4242, commentText: "hello"))
+        XCTAssertFalse(mute.isCommentBlocked(commentId: 2, userId: 7, commentText: "hello"))
+
+        // 幂等：重复添加不产生第二条，昵称快照更新。
+        _ = try mute.addCommentBlockedUser(userId: 4242, name: "Spammy2")
+        XCTAssertEqual(mute.commentBlockedUsers.count, 1)
+        XCTAssertEqual(mute.commentBlockedUsers.first?.name, "Spammy2")
+
+        // 普通关键词大小写不敏感；正则规则命中；停用后不命中。
+        let keyword = try mute.addCommentKeywordRule(pattern: "Free Coins", isRegex: false)
+        XCTAssertTrue(mute.isCommentBlocked(commentId: 3, userId: 7, commentText: "get FREE COINS now"))
+        let regex = try mute.addCommentKeywordRule(pattern: #"https?://\S+\.example"#, isRegex: true)
+        XCTAssertTrue(mute.isCommentBlocked(commentId: 4, userId: 7, commentText: "see https://x.example/a"))
+        try mute.setCommentKeywordRuleEnabled(id: keyword.id!, isEnabled: false)
+        XCTAssertFalse(mute.isCommentBlocked(commentId: 3, userId: 7, commentText: "get FREE COINS now"))
+        try mute.deleteCommentKeywordRule(id: regex.id!)
+        XCTAssertFalse(mute.isCommentBlocked(commentId: 4, userId: 7, commentText: "see https://x.example/a"))
+
+        // 旧版单条评论屏蔽继续生效。
+        _ = try mute.addBanComment(commentId: "9001", name: "legacy")
+        XCTAssertTrue(mute.isCommentBlocked(commentId: 9001, userId: 7, commentText: "anything"))
+
+        // 快照过滤整页评论。
+        let snap = mute.commentBlockSnapshot()
+        let comments = [
+            PixivComment(id: 1, comment: "hi", date: "", user: PixivUser(id: 4242, name: "Spammy")),
+            PixivComment(id: 2, comment: "hi", date: "", user: PixivUser(id: 7, name: "Ok")),
+            PixivComment(id: 9001, comment: "hi", date: "", user: PixivUser(id: 7, name: "Ok")),
+        ]
+        XCTAssertEqual(snap.filtering(comments).map(\.id), [2])
+
+        // 解除屏蔽后恢复。
+        try mute.removeCommentBlockedUser(userId: 4242)
+        XCTAssertFalse(mute.isCommentBlocked(commentId: 1, userId: 4242, commentText: "hello"))
+    }
+
+    func testCommentKeywordRuleValidationRejectsBadRegex() throws {
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "  ", isRegex: false), .empty)
+        XCTAssertEqual(
+            CommentKeywordRuleRecord.validate(pattern: String(repeating: "a", count: 101), isRegex: false),
+            .tooLong(limit: CommentKeywordRuleRecord.maxKeywordLength)
+        )
+        XCTAssertEqual(
+            CommentKeywordRuleRecord.validate(pattern: String(repeating: "a", count: 201), isRegex: true),
+            .tooLong(limit: CommentKeywordRuleRecord.maxRegexLength)
+        )
+        if case .invalidRegex = CommentKeywordRuleRecord.validate(pattern: "([", isRegex: true) {
+        } else {
+            XCTFail("expected invalidRegex")
+        }
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "(a+)+$", isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: #"((a+))+"#, isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: #"(a)\1"#, isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "a{0,100000}", isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: #"^https?://\S+$"#, isRegex: true), .valid)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "(foo|bar) baz", isRegex: true), .valid)
+
+        // 无效/停用规则过滤时跳过，不误伤。
+        let invalid = CommentKeywordRuleRecord(pattern: "([", isRegex: true, isEnabled: true)
+        XCTAssertFalse(invalid.matches(commentText: "(["))
+        let disabled = CommentKeywordRuleRecord(pattern: "spam", isRegex: false, isEnabled: false)
+        XCTAssertFalse(disabled.matches(commentText: "spam spam"))
+
+        // 超长评论：正则只匹配前 2000 字，尾部命中漏检（防卡死取舍），头部命中正常。
+        let tailRule = CommentKeywordRuleRecord(pattern: "needle", isRegex: true, isEnabled: true)
+        let longText = String(repeating: "x", count: 3000) + "needle"
+        XCTAssertFalse(tailRule.matches(commentText: longText))
+        XCTAssertTrue(tailRule.matches(commentText: "needle" + longText))
+
+        // 保存时校验拦截：坏正则不落库。
+        let locations = StorageLocations(documentsDirectory: tempRoot, demoMode: false, appGroupDirectory: tempRoot, cachesDirectory: tempRoot)
+        let mute = MuteStore(locations: locations)
+        defer { mute.close() }
+        XCTAssertThrowsError(try mute.addCommentKeywordRule(pattern: "(a+)+", isRegex: true))
+        XCTAssertTrue(mute.commentKeywordRules.isEmpty)
+    }
+
+    func testCommentBlockingExportImportRoundTrip() throws {
+        let locations = StorageLocations(documentsDirectory: tempRoot, demoMode: false, appGroupDirectory: tempRoot, cachesDirectory: tempRoot)
+        let mute = MuteStore(locations: locations)
+        _ = try mute.addCommentBlockedUser(userId: 555, name: "Blocked")
+        _ = try mute.addCommentKeywordRule(pattern: "spamword", isRegex: false)
+        let regexRule = try mute.addCommentKeywordRule(pattern: #"a+b"#, isRegex: true)
+        try mute.setCommentKeywordRuleEnabled(id: regexRule.id!, isEnabled: false)
+        let exported = try mute.exportJSON()
+        mute.close()
+
+        let dir2 = tempRoot.appendingPathComponent("import_comment_block", isDirectory: true)
+        let mute2 = MuteStore(locations: StorageLocations(documentsDirectory: dir2, demoMode: false, appGroupDirectory: dir2, cachesDirectory: dir2))
+        defer { mute2.close() }
+        try mute2.importJSON(exported)
+        XCTAssertEqual(mute2.commentBlockedUsers.map(\.userId), ["555"])
+        XCTAssertEqual(mute2.commentKeywordRules.count, 2)
+        XCTAssertEqual(mute2.commentKeywordRules.first { $0.isRegex }?.isEnabled, false)
+        XCTAssertTrue(mute2.isCommentBlocked(commentId: 1, userId: 555, commentText: "hi"))
+        XCTAssertTrue(mute2.isCommentBlocked(commentId: 2, userId: 7, commentText: "spamword here"))
+
+        // 重复导入幂等，不产生重复规则。
+        try mute2.importJSON(exported)
+        XCTAssertEqual(mute2.commentBlockedUsers.count, 1)
+        XCTAssertEqual(mute2.commentKeywordRules.count, 2)
+    }
+
     func testSchemaUpgradesAndJsonCompatibilityForHistoryTagsTasksGlanceNovels() throws {
         let groupDir = tempRoot.appendingPathComponent("Group", isDirectory: true)
         let locations = StorageLocations(documentsDirectory: tempRoot, demoMode: false, appGroupDirectory: groupDir, cachesDirectory: tempRoot)

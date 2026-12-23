@@ -129,7 +129,7 @@ struct MacSearchFilterBar: View {
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 18)
+            .padding(.horizontal, MacLayoutTokens.pageSideInset)
             .padding(.vertical, 6)
         }
     }

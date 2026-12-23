@@ -25,8 +25,9 @@ final class HomeNovelFeedViewController: UIViewController {
         @Published var revision: Int = 0
         @Published var topSafeInset: CGFloat = 0
         @Published var bottomSafeInset: CGFloat = 0
-        @Published var horizontalMargin: CGFloat = 14
-        @Published var trailingMargin: CGFloat = 14
+        @Published var horizontalMargin: CGFloat = PixAPLayoutTokens.pageSideInsetPhone
+        @Published var trailingMargin: CGFloat = PixAPLayoutTokens.pageSideInsetPhone
+        @Published var gridSpacing: CGFloat = PixAPLayoutTokens.gridSpacingPhone
         @Published var isWideLayout: Bool = false
         @Published var scrollToTopToken: Int = 0
     }
@@ -210,8 +211,12 @@ final class HomeNovelFeedViewController: UIViewController {
     }
 
     private func switcherRestingOffsetY() -> CGFloat {
-        if model.continueCards.isEmpty { return 4 }
-        return model.isWideLayout ? 186 : 244
+        // Identical geometry to the manga tab: same shelf block height and
+        // row spacing, so the switcher never jumps between home tabs.
+        PixAPLayoutTokens.homeModeSwitcherRestingOffsetY(
+            hasContinueReading: !model.continueCards.isEmpty,
+            rowSpacing: model.gridSpacing
+        )
     }
 
     private func applyInsets() {
@@ -219,9 +224,13 @@ final class HomeNovelFeedViewController: UIViewController {
         let safe = view.safeAreaInsets
         let additional = additionalSafeAreaInsets.left
         let systemLeft = max(0, safe.left - additional)
-        let hInset = max(14, max(systemLeft, additional) + 12)
-        let tInset = max(14, safe.right + 12)
+        let systemRight = max(0, safe.right - additionalSafeAreaInsets.right)
+        let side = PixAPLayoutTokens.pageSideInset(isPadLayout: UIDevice.current.isPadOrMac(for: view.bounds.size))
+        let hInset = side + max(systemLeft, additional)
+        let tInset = side + systemRight
         let wide = view.bounds.width >= 680
+        let spacing = PixAPLayoutTokens.gridSpacing(isPadLayout: view.bounds.width >= 600)
+        if abs(model.gridSpacing - spacing) > 0.5 { model.gridSpacing = spacing }
         if abs(model.topSafeInset - safe.top) > 0.5 { model.topSafeInset = safe.top }
         if abs(model.bottomSafeInset - safe.bottom) > 0.5 { model.bottomSafeInset = safe.bottom }
         if abs(model.horizontalMargin - hInset) > 0.5 { model.horizontalMargin = hInset }
@@ -503,25 +512,29 @@ private struct HomeNovelScrollRootView: View {
         let _ = model.revision
         let lang = PixAPRuntime.shared.settings.language
         let gridCols = model.isWideLayout
-            ? [GridItem(.flexible(), spacing: 12, alignment: .top), GridItem(.flexible(), spacing: 12, alignment: .top)]
+            ? [GridItem(.flexible(), spacing: model.gridSpacing, alignment: .top), GridItem(.flexible(), spacing: model.gridSpacing, alignment: .top)]
             : [GridItem(.flexible())]
         ScrollViewReader { proxy in
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 0) {
                     Color.clear
-                        .frame(height: max(0, model.topSafeInset) + 4)
+                        .frame(height: max(0, model.topSafeInset) + 8)
                         .id("home_novel_top_anchor")
 
                     if !model.continueCards.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
+                        // Geometry mirrors the manga tab's Infuse shelf cell exactly
+                        // (host padding + plain header + gap + row insets + tile),
+                        // so title, cards, and the switcher below never jump.
+                        VStack(alignment: .leading, spacing: PixAPLayoutTokens.shelfHeaderToCardsSpacing) {
                             Text(PixAPL10n.text("continue_reading", language: lang, fallback: "继续阅读"))
                                 .font(.system(size: 17, weight: .bold))
                                 .foregroundStyle(.primary)
+                                .frame(height: PixAPLayoutTokens.shelfPlainHeaderHeight, alignment: .leading)
                                 .padding(.leading, model.horizontalMargin)
                                 .padding(.trailing, model.trailingMargin)
 
                             ScrollView(.horizontal, showsIndicators: false) {
-                                LazyHStack(spacing: 12) {
+                                LazyHStack(spacing: PixAPLayoutTokens.shelfTileSpacing) {
                                     ForEach(model.continueCards, id: \.id) { card in
                                         if model.isWideLayout {
                                             HomeContinueNovelPadCardView(
@@ -539,10 +552,12 @@ private struct HomeNovelScrollRootView: View {
                                 }
                                 .padding(.leading, model.horizontalMargin)
                                 .padding(.trailing, model.trailingMargin)
-                                .padding(.vertical, 2)
+                                .padding(.top, PixAPLayoutTokens.shelfRowTopInset)
+                                .padding(.bottom, PixAPLayoutTokens.shelfRowBottomInset)
                             }
                         }
-                        .padding(.bottom, 10)
+                        .padding(.top, PixAPLayoutTokens.shelfHostTopPadding)
+                        .padding(.bottom, PixAPLayoutTokens.shelfHostBottomPadding + model.gridSpacing)
                     }
 
                     // Fixed 40pt resting slot for floating `推荐 | 最新` switcher (zero GeometryReader / onGeometryChange feedback during .zoom)
@@ -569,10 +584,10 @@ private struct HomeNovelScrollRootView: View {
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity)
-                                .padding(.top, 60)
+                                .padding(.top, 48)
                         } else {
                             // 用户决策：iPad 首页小说列表采用双列大封面卡片铺展，消除右侧大片空白；iPhone 保持单列卡片。
-                            LazyVGrid(columns: gridCols, spacing: model.isWideLayout ? 12 : 10) {
+                            LazyVGrid(columns: gridCols, spacing: model.gridSpacing) {
                                 ForEach(model.novels, id: \.id) { novel in
                                     NovelCardRowView(
                                         novel: novel,
@@ -599,7 +614,7 @@ private struct HomeNovelScrollRootView: View {
                             }
                         }
                     }
-                    .padding(.top, 10)
+                    .padding(.top, model.gridSpacing)
                     .padding(.bottom, max(20, model.bottomSafeInset + 16))
                 }
                 .coordinateSpace(name: "home_novel_scroll_content")
@@ -621,6 +636,7 @@ private struct HomeNovelScrollRootView: View {
 
 // 用户决策：iPhone「继续阅读」小说卡采用全出血封面 + 右上角暗色磨砂进度角标 + 底部进度条，并接入标题翻译（零 GeometryReader 杜绝转场掉帧）。
 private struct HomeContinueNovelCardView: View {
+    @Environment(\.colorScheme) private var colorScheme
     let card: InfuseNovelShelfCard
     let onTap: () -> Void
 
@@ -639,62 +655,81 @@ private struct HomeContinueNovelCardView: View {
     }
 
     var body: some View {
+        // Outer frame and chrome match the manga continue-reading tile
+        // (`ArtworkGridCell` in the Infuse shelf) exactly: 152x224, same
+        // corner, border, shadow, badge pill, progress bar, and footer type.
+        let tile = PixAPLayoutTokens.continueReadingTileSize
+        let coverHeight = tile.height - PixAPLayoutTokens.cardFooterHeightTwoLineWithAuthor
+        let corner = PixAPLayoutTokens.cardCornerRadius(isPadLayout: false)
+        let isDark = colorScheme == .dark
         Button(action: onTap) {
             VStack(alignment: .leading, spacing: 0) {
                 ZStack(alignment: .topTrailing) {
                     NovelAsyncImageView(source: card.coverPath ?? card.coverURL, contentMode: .fill)
-                        .frame(width: 132, height: 152)
+                        .frame(width: tile.width, height: coverHeight)
                         .clipped()
                         .novelZoomSource(id: card.id, group: "home_novel_continue")
 
                     if let badge = card.badgeText, !badge.isEmpty {
                         Text(badge)
-                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                            .font(.system(size: PixAPLayoutTokens.badgeFontSize, weight: .semibold).monospacedDigit())
                             .foregroundStyle(.white)
-                            .padding(.horizontal, 6.5)
-                            .padding(.vertical, 2.5)
+                            .padding(.horizontal, PixAPLayoutTokens.badgeHorizontalPadding)
+                            .padding(.vertical, PixAPLayoutTokens.badgeVerticalPadding)
                             .background(.ultraThinMaterial, in: Capsule())
                             .environment(\.colorScheme, .dark)
-                            .padding(6)
+                            .padding(.top, PixAPLayoutTokens.badgeTopInset)
+                            .padding(.trailing, PixAPLayoutTokens.badgeTrailingInset)
                     }
 
                     if let progress = card.progress, progress > 0 {
                         VStack {
                             Spacer()
                             ZStack(alignment: .leading) {
-                                Color.black.opacity(0.32)
-                                Color.accentColor
+                                Color.black.opacity(0.35)
+                                Color(uiColor: AppleThemeTokens.pixivBlue)
                                     .scaleEffect(x: min(max(progress, 0.04), 1.0), y: 1, anchor: .leading)
                             }
-                            .frame(height: 3)
+                            .frame(height: PixAPLayoutTokens.progressBarHeight)
                         }
                     }
                 }
-                .frame(width: 132, height: 152)
+                .frame(width: tile.width, height: coverHeight)
                 .clipped()
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(displayTitle)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(.primary)
-                        .lineLimit(1)
+                        .lineLimit(2)
                     if !card.authorName.isEmpty {
                         Text(card.authorName)
-                            .font(.system(size: 11))
+                            .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 7)
-                .frame(width: 132, alignment: .leading)
+                .padding(.horizontal, PixAPLayoutTokens.cardFooterTextLeadingInset)
+                .frame(
+                    width: tile.width,
+                    height: PixAPLayoutTokens.cardFooterHeightTwoLineWithAuthor,
+                    alignment: .leading
+                )
                 .background(Color.pixapCardBackground)
             }
-            .frame(width: 132)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .frame(width: tile.width, height: tile.height)
+            .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(Color(uiColor: .separator).opacity(0.25), lineWidth: 0.5)
+                RoundedRectangle(cornerRadius: corner, style: .continuous)
+                    .strokeBorder(
+                        isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.05),
+                        lineWidth: PixAPLayoutTokens.cardBorderWidth
+                    )
+            )
+            .shadow(
+                color: Color.black.opacity(isDark ? 0 : Double(PixAPLayoutTokens.cardShadowOpacityLight)),
+                radius: PixAPLayoutTokens.cardShadowRadius,
+                y: PixAPLayoutTokens.cardShadowYOffset
             )
         }
         .buttonStyle(.plain)
@@ -742,6 +777,7 @@ private struct HomeContinueNovelCardView: View {
 
 // 用户决策：iPad 小说「继续阅读」采用横版信息卡（左全高封面、右标题/作者/进度条与百分比/直达阅读按钮），接入标题翻译并消除 GeometryReader。
 private struct HomeContinueNovelPadCardView: View {
+    @Environment(\.colorScheme) private var colorScheme
     let card: InfuseNovelShelfCard
     let language: AppLanguage
     let onTapCard: () -> Void
@@ -762,22 +798,24 @@ private struct HomeContinueNovelPadCardView: View {
     }
 
     var body: some View {
-        HStack(spacing: 12) {
+        // Height matches the manga continue-reading tile (224) so the shelf
+        // block and mode switcher never jump between home tabs on iPad.
+        HStack(spacing: 14) {
             NovelAsyncImageView(source: card.coverPath ?? card.coverURL, contentMode: .fill)
-                .frame(width: 88, height: 124)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .frame(width: 140, height: 204)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .novelZoomSource(id: card.id, group: "home_novel_continue")
 
             VStack(alignment: .leading, spacing: 5) {
                 Text(displayTitle)
-                    .font(.system(size: 15, weight: .bold))
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
 
                 if !card.authorName.isEmpty {
                     Text(card.authorName)
-                        .font(.system(size: 12.5, weight: .medium))
+                        .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -788,17 +826,17 @@ private struct HomeContinueNovelPadCardView: View {
                     ZStack(alignment: .leading) {
                         Capsule().fill(Color(uiColor: .tertiarySystemFill))
                         Capsule()
-                            .fill(Color.accentColor)
+                            .fill(Color(uiColor: AppleThemeTokens.pixivBlue))
                             .scaleEffect(x: min(max(progress, 0.04), 1.0), y: 1, anchor: .leading)
                     }
                     .clipShape(Capsule())
-                    .frame(height: 4)
+                    .frame(height: PixAPLayoutTokens.progressBarHeight)
                 }
 
                 HStack(spacing: 8) {
                     if let badge = card.badgeText, !badge.isEmpty {
                         Text(badge)
-                            .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                            .font(.system(size: PixAPLayoutTokens.badgeFontSize, weight: .semibold).monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 4)
@@ -821,13 +859,37 @@ private struct HomeContinueNovelPadCardView: View {
             .padding(.vertical, 2)
         }
         .padding(10)
-        .frame(width: 318, height: 144)
-        .background(Color.pixapCardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(Color(uiColor: .separator).opacity(0.28), lineWidth: 0.5)
+        .frame(width: 360, height: PixAPLayoutTokens.continueReadingTileSize.height)
+        .background(
+            Color.pixapCardBackground,
+            in: RoundedRectangle(
+                cornerRadius: PixAPLayoutTokens.cardCornerRadius(isPadLayout: true),
+                style: .continuous
+            )
         )
-        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(
+                cornerRadius: PixAPLayoutTokens.cardCornerRadius(isPadLayout: true),
+                style: .continuous
+            )
+            .strokeBorder(
+                colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.05),
+                lineWidth: PixAPLayoutTokens.cardBorderWidth
+            )
+        )
+        .shadow(
+            color: Color.black.opacity(
+                colorScheme == .dark ? 0 : Double(PixAPLayoutTokens.cardShadowOpacityLight)
+            ),
+            radius: PixAPLayoutTokens.cardShadowRadius,
+            y: PixAPLayoutTokens.cardShadowYOffset
+        )
+        .contentShape(
+            RoundedRectangle(
+                cornerRadius: PixAPLayoutTokens.cardCornerRadius(isPadLayout: true),
+                style: .continuous
+            )
+        )
         .onTapGesture(perform: onTapCard)
         .onAppear {
             if translatedForID != card.id { triggerTitleTranslation() }

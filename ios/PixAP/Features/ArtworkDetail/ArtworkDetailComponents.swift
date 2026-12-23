@@ -821,7 +821,7 @@ private struct BookmarkTagEditorSheet: View {
                                 l10n("private_bookmark", fallback: "私密收藏"),
                             ],
                             selectedIndex: $restrictIndex,
-                            height: 40
+                            height: PixAPLayoutTokens.segmentHeightStandalone
                         )
                         .frame(maxWidth: .infinity)
                     }

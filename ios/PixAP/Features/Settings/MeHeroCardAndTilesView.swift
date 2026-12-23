@@ -196,9 +196,7 @@ struct MeHeroCardAndTilesView: View {
                         .lineLimit(1)
                 }
                 Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
+                SettingsRowChevron()
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 16)

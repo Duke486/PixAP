@@ -166,7 +166,7 @@ struct MacRankingView: View {
             }
             .fixedSize()
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, MacLayoutTokens.pageSideInset)
         .padding(.vertical, 10)
     }
 
@@ -384,7 +384,7 @@ struct MacRankingView: View {
                     onReachEnd: { fetchRanking(reset: false) },
                     onAction: handleNovelAction
                 )
-                .padding(.horizontal, 16)
+                .padding(.horizontal, MacLayoutTokens.pageSideInset)
                 .padding(.vertical, 14)
             }
         }

@@ -182,7 +182,7 @@ extension SearchResultViewController {
                || abs(currentSize.height - lastMacLayoutSize.height) > 0.5 {
             lastMacLayoutSize = currentSize
             let live = liveDisplayConfig()
-            let targetSpacing: CGFloat = currentSize.width >= 600 ? 14 : 10
+            let targetSpacing: CGFloat = PixAPLayoutTokens.gridSpacing(isPadLayout: currentSize.width >= 600)
             var needsLayoutInvalidate = false
             if live.columns != waterfallLayout.defaultColumns || live.columns != config.columns {
                 config = live

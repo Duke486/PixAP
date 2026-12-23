@@ -163,7 +163,7 @@ struct MacFollowingView: View {
 
             Spacer()
         }
-        .padding(.horizontal, 22)
+        .padding(.horizontal, MacLayoutTokens.pageSideInset)
         .padding(.vertical, 12)
         .frame(maxWidth: 1180)
     }
@@ -190,7 +190,7 @@ struct MacFollowingView: View {
                             }
                     }
                 }
-                .padding(.horizontal, 22)
+                .padding(.horizontal, MacLayoutTokens.pageSideInset)
                 .padding(.top, 4)
                 .padding(.bottom, 28)
                 .frame(maxWidth: 1180)

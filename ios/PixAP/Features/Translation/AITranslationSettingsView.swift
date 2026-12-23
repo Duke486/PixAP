@@ -580,6 +580,7 @@ struct AITranslationSettingsView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .listSectionSpacing(PixAPLayoutTokens.settingsSectionSpacing)
         .scrollContentBackground(.hidden)
         .background(Color.pixapGroupedBackground.ignoresSafeArea())
         .macSettingsPolish().macSettingsDetailContainer()

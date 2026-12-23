@@ -117,7 +117,7 @@ struct MacSpotlightListView: View {
                             }
                     }
                 }
-                .padding(.horizontal, 22)
+                .padding(.horizontal, MacLayoutTokens.pageSideInset)
                 .padding(.top, 16)
                 .padding(.bottom, 28)
                 .frame(maxWidth: .infinity)

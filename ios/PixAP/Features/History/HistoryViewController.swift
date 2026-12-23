@@ -47,6 +47,9 @@ final class HistoryViewController: UIViewController,
     var isSearchBarVisible = false
     private var categoryTopToSearchConstraint: NSLayoutConstraint?
     private var categoryTopToSafeConstraint: NSLayoutConstraint?
+    private var searchCapsuleLeadingConstraint: NSLayoutConstraint?
+    private var searchCapsuleTrailingConstraint: NSLayoutConstraint?
+    private var searchCapsuleHeightConstraint: NSLayoutConstraint?
     var scrollTrackingY: CGFloat = 0
     var scrollDirectionAnchorY: CGFloat = 0
 
@@ -207,6 +210,13 @@ final class HistoryViewController: UIViewController,
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         applyScrollInsets()
+        let isPad = UIDevice.current.isPadOrMac(for: view.bounds.size)
+        let side = PixAPLayoutTokens.pageSideInset(isPadLayout: isPad)
+        if searchCapsuleLeadingConstraint?.constant != side {
+            searchCapsuleLeadingConstraint?.constant = side
+            searchCapsuleTrailingConstraint?.constant = -side
+            searchCapsuleHeightConstraint?.constant = PixAPLayoutTokens.searchCapsuleHeight(isPadLayout: isPad)
+        }
         let currentWidth = collectionView.bounds.width
         if lastSafeAreaInsets != view.safeAreaInsets || abs(currentWidth - lastCollectionWidth) > 1 {
             lastSafeAreaInsets = view.safeAreaInsets
@@ -375,7 +385,7 @@ final class HistoryViewController: UIViewController,
         view.addSubview(searchCapsule)
 
         categorySegmented.translatesAutoresizingMaskIntoConstraints = false
-        categorySegmented.preferredControlHeight = 34
+        categorySegmented.preferredControlHeight = PixAPLayoutTokens.segmentHeightPage
         categorySegmented.horizontalItemPadding = 16
         categorySegmented.apportionsSegmentWidthsByContent = true
         categorySegmented.titleFont = .systemFont(ofSize: 13.5, weight: .medium)
@@ -390,11 +400,24 @@ final class HistoryViewController: UIViewController,
         categoryTopToSafeConstraint = topToSafe
         topToSearch.isActive = false
 
+        let capsuleSide = PixAPLayoutTokens.pageSideInset(isPadLayout: UIDevice.current.isPadOrMac)
+        let capsuleLeading = searchCapsule.leadingAnchor.constraint(
+            equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: capsuleSide
+        )
+        let capsuleTrailing = searchCapsule.trailingAnchor.constraint(
+            equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -capsuleSide
+        )
+        let capsuleHeight = searchCapsule.heightAnchor.constraint(
+            equalToConstant: PixAPLayoutTokens.searchCapsuleHeight(isPadLayout: UIDevice.current.isPadOrMac)
+        )
+        searchCapsuleLeadingConstraint = capsuleLeading
+        searchCapsuleTrailingConstraint = capsuleTrailing
+        searchCapsuleHeightConstraint = capsuleHeight
         NSLayoutConstraint.activate([
             searchCapsule.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
-            searchCapsule.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 14),
-            searchCapsule.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -14),
-            searchCapsule.heightAnchor.constraint(equalToConstant: 42),
+            capsuleLeading,
+            capsuleTrailing,
+            capsuleHeight,
             icon.leadingAnchor.constraint(equalTo: searchCapsule.contentView.leadingAnchor, constant: 14),
             icon.centerYAnchor.constraint(equalTo: searchCapsule.contentView.centerYAnchor),
             icon.widthAnchor.constraint(equalToConstant: 17), icon.heightAnchor.constraint(equalToConstant: 17),
@@ -404,7 +427,7 @@ final class HistoryViewController: UIViewController,
             searchField.bottomAnchor.constraint(equalTo: searchCapsule.contentView.bottomAnchor),
             topToSafe,
             categorySegmented.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
-            categorySegmented.heightAnchor.constraint(equalToConstant: 34),
+            categorySegmented.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.segmentHeightPage),
         ])
     }
 
@@ -414,7 +437,7 @@ final class HistoryViewController: UIViewController,
             // already equals the exact detail-column width on iPad SplitView without double-counting `safe.left`.
             let width = env.container.effectiveContentSize.width
             let isPad = UIDevice.current.isPadOrMac
-            let horizontalInset: CGFloat = 14
+            let horizontalInset = PixAPLayoutTokens.pageSideInset(isPadLayout: isPad)
             let usableWidth = max(120, width - horizontalInset * 2)
             let cols: Int
             if usableWidth >= 820 {
@@ -424,7 +447,7 @@ final class HistoryViewController: UIViewController,
             } else {
                 cols = 2
             }
-            let spacing: CGFloat = isPad ? 14 : 10
+            let spacing: CGFloat = PixAPLayoutTokens.gridSpacing(isPadLayout: isPad)
             let available = max(120, usableWidth - CGFloat(cols - 1) * spacing)
             let cardW = floor(available / CGFloat(cols))
             let cardH = floor(cardW * 1.06 + 54)

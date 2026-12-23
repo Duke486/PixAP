@@ -265,7 +265,7 @@ private struct MacHomeIllustTabView: View {
     }
 
     private var illustHeaderView: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: MacLayoutTokens.homeHeaderBlockSpacing) {
             if !spotlights.isEmpty {
                 spotlightStrip
             }
@@ -280,10 +280,10 @@ private struct MacHomeIllustTabView: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, MacLayoutTokens.pageSideInset)
         }
-        .padding(.top, 12)
-        .padding(.bottom, 8)
+        .padding(.top, MacLayoutTokens.homeHeaderTopPadding)
+        .padding(.bottom, MacLayoutTokens.homeHeaderBottomPadding)
     }
 
     // 用户决策：切换推荐/最新时保留顶部 Pixivision 亮点特辑条常驻显示，避免页面跳动丢失入口。
@@ -309,7 +309,7 @@ private struct MacHomeIllustTabView: View {
                 .buttonStyle(.plain)
                 .glassEffect(.regular.interactive(), in: .capsule)
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, MacLayoutTokens.pageSideInset)
 
             MacHorizontalScrollView(stepWidth: 420, showsIndicators: false) {
                 LazyHStack(spacing: 12) {
@@ -317,7 +317,7 @@ private struct MacHomeIllustTabView: View {
                         spotlightCard(article)
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, MacLayoutTokens.pageSideInset)
             }
         }
     }

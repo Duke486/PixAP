@@ -171,11 +171,10 @@ struct MacHomeArtistsView: View {
                         .lineLimit(1)
                 }
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, MacLayoutTokens.pageSideInset)
 
             MacInfuseArtworkShelf(
                 illusts: expandedIllustsByUser[row.user.id] ?? row.illusts,
-                rowHeight: 268,
                 showAuthor: false,
                 onAction: { action in
                     handleArtworkAction(action, rowUserId: row.user.id)

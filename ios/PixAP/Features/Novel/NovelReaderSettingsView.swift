@@ -344,12 +344,12 @@ struct NovelReaderAppearanceControls: View {
                             novelSettingsL10n("novel_spacing_wide", fallback: "宽松"),
                         ],
                         selectedIndex: lineSpacingPresetBinding,
-                        height: 34,
+                        height: PixAPLayoutTokens.segmentHeightPage,
                         horizontalItemPadding: 10,
                         fontSize: 13
                     )
                     .fixedSize(horizontal: true, vertical: false)
-                    .frame(height: 34)
+                    .frame(height: PixAPLayoutTokens.segmentHeightPage)
                 }
 
                 // 用户决策：小说阅读排版提供段距三档调节，使用单层真液态玻璃分段控件。
@@ -363,12 +363,12 @@ struct NovelReaderAppearanceControls: View {
                     LiquidGlassSegmentedBar(
                         titles: NovelParagraphSpacingPreset.allCases.map(\.title),
                         selectedIndex: paragraphSpacingPresetBinding,
-                        height: 34,
+                        height: PixAPLayoutTokens.segmentHeightPage,
                         horizontalItemPadding: 10,
                         fontSize: 13
                     )
                     .fixedSize(horizontal: true, vertical: false)
-                    .frame(height: 34)
+                    .frame(height: PixAPLayoutTokens.segmentHeightPage)
                 }
 
                 HStack(spacing: 10) {
@@ -381,12 +381,12 @@ struct NovelReaderAppearanceControls: View {
                     LiquidGlassSegmentedBar(
                         titles: NovelMarginPreset.allCases.map(\.title),
                         selectedIndex: marginPresetBinding,
-                        height: 34,
+                        height: PixAPLayoutTokens.segmentHeightPage,
                         horizontalItemPadding: 10,
                         fontSize: 13
                     )
                     .fixedSize(horizontal: true, vertical: false)
-                    .frame(height: 34)
+                    .frame(height: PixAPLayoutTokens.segmentHeightPage)
                 }
 
                 HStack(spacing: 10) {
@@ -399,12 +399,12 @@ struct NovelReaderAppearanceControls: View {
                     LiquidGlassSegmentedBar(
                         titles: readingModeTitles,
                         selectedIndex: readingModeBinding,
-                        height: 34,
+                        height: PixAPLayoutTokens.segmentHeightPage,
                         horizontalItemPadding: 10,
                         fontSize: 13
                     )
                     .fixedSize(horizontal: true, vertical: false)
-                    .frame(height: 34)
+                    .frame(height: PixAPLayoutTokens.segmentHeightPage)
                 }
 
                 // 用户决策：提供多种成熟阅读器级翻页动画（仿真、覆盖、平移、淡入、无），使用单层真液态玻璃分段控件。
@@ -423,13 +423,13 @@ struct NovelReaderAppearanceControls: View {
                     LiquidGlassSegmentedBar(
                         titles: NovelPageTurnStyle.allCases.map(\.title),
                         selectedIndex: pageTurnStyleBinding,
-                        height: 34,
+                        height: PixAPLayoutTokens.segmentHeightPage,
                         apportionsByContent: false,
                         horizontalItemPadding: 8,
                         fillsProposedWidth: true
                     )
                     .frame(maxWidth: .infinity)
-                    .frame(height: 34)
+                    .frame(height: PixAPLayoutTokens.segmentHeightPage)
                     .opacity(isPagedMode ? 1.0 : 0.72)
                     .accessibilityIdentifier("novel-reader-page-turn-style")
                 }

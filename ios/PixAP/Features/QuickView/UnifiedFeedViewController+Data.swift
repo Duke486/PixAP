@@ -639,7 +639,7 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
             let isWide = view.bounds.width >= 600
             let additional = additionalSafeAreaInsets.left
             let effectiveLeft = max(max(0, view.safeAreaInsets.left - additional), additional)
-            cell.shelfView.updateHorizontalInset(effectiveLeft + (isWide ? 16 : 12))
+            cell.shelfView.updateHorizontalInset(effectiveLeft + PixAPLayoutTokens.pageSideInset(isPadLayout: isWide))
             switch row {
             case .manga(let series, let episodes, let loading):
                 let (p, u) = NativeCoreService.shared.resolveLocalOrRemote(series.user.profileImageUrls.medium)
@@ -651,7 +651,7 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                         translatableTitle: true
                     ),
                     items: episodes.map { .artwork($0) },
-                    tileSize: isWide ? CGSize(width: 196, height: 278) : CGSize(width: 166, height: 236),
+                    tileSize: isWide ? PixAPLayoutTokens.shelfTileSizeWide : PixAPLayoutTokens.shelfTileSizePhone,
                     adaptiveAspectWidth: true,
                     nsfwMode: settings.nsfwDisplayMode.rawValue,
                     showAIBadge: settings.feedAIBadge,
@@ -697,7 +697,7 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                         translatableTitle: true
                     ),
                     items: episodes.map { .novel($0) },
-                    tileSize: isWide ? CGSize(width: 176, height: 256) : CGSize(width: 154, height: 224),
+                    tileSize: isWide ? PixAPLayoutTokens.shelfTileSizeWide : PixAPLayoutTokens.shelfTileSizePhone,
                     nsfwMode: settings.nsfwDisplayMode.rawValue,
                     hideCardAuthorName: true,
                     hasMore: episodes.isEmpty, isLoadingMore: loading
@@ -908,9 +908,9 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
 extension UnifiedFeedViewController: UICollectionViewDelegateFlowLayout {
     func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> CGSize {
         let isWide = collectionView.bounds.width >= 600
-        let visible = displayedWatchlistRows
-        let isNovel = visible.indices.contains(indexPath.item) && { if case .novel = visible[indexPath.item] { return true }; return false }()
-        let tileH: CGFloat = isNovel ? (isWide ? 256 : 224) : (isWide ? 278 : 236)
+        // Manga and novel watchlist rows share one tile height, so shelf
+        // rows never change height as they alternate in the list.
+        let tileH = (isWide ? PixAPLayoutTokens.shelfTileSizeWide : PixAPLayoutTokens.shelfTileSizePhone).height
         return CGSize(width: max(200, collectionView.bounds.width), height: InfuseHorizontalShelfCollectionCell.preferredHeight(tileHeight: tileH, hasAvatar: true))
     }
 }

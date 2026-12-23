@@ -171,23 +171,25 @@ struct NativeJobsView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .listSectionSpacing(12)
+        .listSectionSpacing(PixAPLayoutTokens.settingsSectionSpacing)
         .contentMargins(.top, 6, for: .scrollContent)
         .scrollContentBackground(.hidden)
         .background(Color.pixapGroupedBackground.ignoresSafeArea())
         .macSettingsPolish().macSettingsDetailContainer()
         // 用户决策：任务进度筛选胶囊置于顶部安全区插槽并收紧内容顶边距，消除 insetGrouped 顶部多余空隙。
         .safeAreaInset(edge: .top, spacing: 0) {
-            LiquidGlassSegmentBar(
+            LiquidGlassSegmentedBar(
                 titles: [
                     l10n("all", fallback: "全部"),
                     l10n("jobs_filter_running", fallback: "进行中"),
                     l10n("jobs_filter_completed", fallback: "已完成"),
                     l10n("failed", fallback: "失败"),
                 ],
-                selectedIndex: $filterIndex
+                selectedIndex: $filterIndex,
+                height: PixAPLayoutTokens.segmentHeightStandalone,
+                apportionsByContent: false,
+                fillsProposedWidth: true
             )
-            .frame(height: 38)
             .padding(.horizontal, 16)
             .padding(.top, 8)
             .padding(.bottom, 6)
@@ -807,6 +809,7 @@ struct NativeBoardView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .listSectionSpacing(PixAPLayoutTokens.settingsSectionSpacing)
         .scrollContentBackground(.hidden)
         .background(Color.pixapGroupedBackground.ignoresSafeArea())
         .navigationTitle(l10n("bulletin_board", fallback: title.isEmpty ? "告示板" : title))
@@ -931,42 +934,5 @@ struct NativeBoardView: View {
             output.replaceSubrange(fullRange, with: String(scalar))
         }
         return output
-    }
-}
-
-/// SwiftUI wrapper around `LiquidGlassSegmentedControl` so SwiftUI tool pages also obey
-/// the single-layer true Liquid Glass rule (never flat gray `.segmented` Picker).
-struct LiquidGlassSegmentBar: UIViewRepresentable {
-    let titles: [String]
-    @Binding var selectedIndex: Int
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(selectedIndex: $selectedIndex)
-    }
-
-    func makeUIView(context: Context) -> LiquidGlassSegmentedControl {
-        let control = LiquidGlassSegmentedControl(items: titles)
-        control.apportionsSegmentWidthsByContent = false
-        control.preferredControlHeight = 38
-        control.selectedSegmentIndex = selectedIndex
-        control.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .valueChanged)
-        return control
-    }
-
-    func updateUIView(_ uiView: LiquidGlassSegmentedControl, context: Context) {
-        context.coordinator.selectedIndex = $selectedIndex
-        if uiView.titles != titles {
-            uiView.configure(titles: titles, selectedIndex: selectedIndex)
-        } else if uiView.selectedSegmentIndex != selectedIndex {
-            uiView.setSelectedIndex(selectedIndex, animated: true)
-        }
-    }
-
-    final class Coordinator: NSObject {
-        var selectedIndex: Binding<Int>
-        init(selectedIndex: Binding<Int>) { self.selectedIndex = selectedIndex }
-        @objc func changed(_ sender: LiquidGlassSegmentedControl) {
-            selectedIndex.wrappedValue = sender.selectedSegmentIndex
-        }
     }
 }

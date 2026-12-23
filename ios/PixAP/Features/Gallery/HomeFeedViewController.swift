@@ -78,7 +78,7 @@ final class HomeFeedViewController: UIViewController,
         }
     }
 
-    private static let baseSectionInsets = UIEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
+    private static let baseSectionInsets = UIEdgeInsets(top: 8, left: PixAPLayoutTokens.pageSideInsetPhone, bottom: 8, right: PixAPLayoutTokens.pageSideInsetPhone)
     private static let loadMoreThreshold = 6
 
     // MARK: - Stored properties
@@ -385,7 +385,7 @@ final class HomeFeedViewController: UIViewController,
         if currentSize.width > 1, currentSize.height > 1, currentSize != lastSyncedBoundsSize {
             lastSyncedBoundsSize = currentSize
             let live = liveDisplayConfig()
-            let targetSpacing: CGFloat = currentSize.width >= 600 ? 14 : 10
+            let targetSpacing: CGFloat = PixAPLayoutTokens.gridSpacing(isPadLayout: currentSize.width >= 600)
             var needsLayoutInvalidate = false
             if live.columns != waterfallLayout.defaultColumns || live.columns != config.columns {
                 config = live
@@ -431,8 +431,8 @@ final class HomeFeedViewController: UIViewController,
     private func configureCollectionView() {
         waterfallLayout.delegate = self
         waterfallLayout.defaultColumns = max(1, config.columns)
-        waterfallLayout.columnSpacing = isWideCanvas ? 14 : 10
-        waterfallLayout.rowSpacing = isWideCanvas ? 14 : 10
+        waterfallLayout.columnSpacing = PixAPLayoutTokens.gridSpacing(isPadLayout: isWideCanvas)
+        waterfallLayout.rowSpacing = PixAPLayoutTokens.gridSpacing(isPadLayout: isWideCanvas)
         waterfallLayout.sectionInsets = Self.baseSectionInsets
 
         collectionView.dataSource = self
@@ -496,7 +496,7 @@ final class HomeFeedViewController: UIViewController,
         let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
             loadingIndicator.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
-            loadingIndicator.topAnchor.constraint(equalTo: safe.topAnchor, constant: 14),
+            loadingIndicator.topAnchor.constraint(equalTo: safe.topAnchor, constant: PixAPLayoutTokens.homeLoadingIndicatorTopOffset),
 
             emptyLabel.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
             emptyLabel.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
@@ -578,8 +578,9 @@ final class HomeFeedViewController: UIViewController,
         // includes the system safe area. Avoid double-counting it.
         let systemLeft = max(0, safe.left - additional.left)
         var sectionInsets = Self.baseSectionInsets
-        sectionInsets.left += max(systemLeft, additional.left)
-        sectionInsets.right += systemRight
+        let side = PixAPLayoutTokens.pageSideInset(isPadLayout: UIDevice.current.isPadOrMac(for: view.bounds.size))
+        sectionInsets.left = side + max(systemLeft, additional.left)
+        sectionInsets.right = side + systemRight
         if waterfallLayout.sectionInsets != sectionInsets {
             waterfallLayout.sectionInsets = sectionInsets
             waterfallLayout.invalidateLayout()
@@ -869,8 +870,8 @@ final class HomeFeedViewController: UIViewController,
             recommendTitle = nextRecommendTitle
 
             waterfallLayout.defaultColumns = max(1, config.columns)
-            waterfallLayout.columnSpacing = isWideCanvas ? 14 : 10
-            waterfallLayout.rowSpacing = isWideCanvas ? 14 : 10
+            waterfallLayout.columnSpacing = PixAPLayoutTokens.gridSpacing(isPadLayout: isWideCanvas)
+            waterfallLayout.rowSpacing = PixAPLayoutTokens.gridSpacing(isPadLayout: isWideCanvas)
 
             let nothingChanged = !fromCache && topSectionUnchanged && oldArtworks == nextArtworks
             if isViewLoaded && !nothingChanged {
@@ -1347,7 +1348,7 @@ private final class SpotlightCarouselCell: UICollectionViewCell,
             ? contentView.bounds.width
             : (UIDevice.current.isPadOrMac ? 1024 : 390)
         let isWide = containerW >= 600
-        let targetSpacing: CGFloat = isWide ? 14 : 10
+        let targetSpacing: CGFloat = PixAPLayoutTokens.gridSpacing(isPadLayout: isWide)
         if carouselLayout.minimumLineSpacing != targetSpacing {
             carouselLayout.minimumLineSpacing = targetSpacing
         }

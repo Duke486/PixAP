@@ -103,7 +103,7 @@ struct MacHomeMangaTabView: View {
     }
 
     private var mangaHeaderView: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: MacLayoutTokens.homeHeaderBlockSpacing) {
             if appState.runtime.settings.mangaContinueReadingEnabled && !continueEntries.isEmpty {
                 continueReadingShelf
             }
@@ -118,25 +118,25 @@ struct MacHomeMangaTabView: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, MacLayoutTokens.pageSideInset)
         }
-        .padding(.top, 12)
-        .padding(.bottom, 8)
+        .padding(.top, MacLayoutTokens.homeHeaderTopPadding)
+        .padding(.bottom, MacLayoutTokens.homeHeaderBottomPadding)
     }
 
     private var continueReadingShelf: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: MacLayoutTokens.shelfTitleToCardsSpacing) {
             Text(PixAPL10n.text("continue_reading", language: lang, fallback: "继续阅读"))
                 .font(.headline)
-                .padding(.horizontal, 16)
+                .padding(.horizontal, MacLayoutTokens.pageSideInset)
 
             MacHorizontalScrollView(stepWidth: 360, showsIndicators: false) {
-                LazyHStack(spacing: 12) {
+                LazyHStack(spacing: MacLayoutTokens.shelfTileSpacing) {
                     ForEach(continueEntries) { entry in
                         continueMangaCard(entry)
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, MacLayoutTokens.pageSideInset)
             }
         }
     }
@@ -164,7 +164,7 @@ struct MacHomeMangaTabView: View {
                             MacAsyncImageView(urlString: entry.coverURL ?? "", maxPixelSize: 480, contentMode: .fill)
                         }
                     }
-                    .frame(width: 144, height: 196)
+                    .frame(width: MacLayoutTokens.continueReadingMangaCardWidth, height: 196)
                     .clipped()
                     .macContentFilterOverlay(decision: coverDecision, seed: entry.illustId)
 
@@ -188,7 +188,7 @@ struct MacHomeMangaTabView: View {
                     }
                     .padding(8)
                 }
-                .frame(width: 144, height: 196)
+                .frame(width: MacLayoutTokens.continueReadingMangaCardWidth, height: 196)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -199,7 +199,7 @@ struct MacHomeMangaTabView: View {
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
-                    .frame(width: 144, alignment: .leading)
+                    .frame(width: MacLayoutTokens.continueReadingMangaCardWidth, height: 16, alignment: .leading)
             }
         }
         .buttonStyle(.plain)

@@ -706,7 +706,7 @@ final class SearchResultViewController: UIViewController,
 
     private func applyLayoutMetrics() {
         let pad = isPad
-        let side: CGFloat = pad ? 16 : 12
+        let side: CGFloat = PixAPLayoutTokens.pageSideInset(isPadLayout: pad)
         let safe = view.safeAreaInsets
         let targetFilterLeading = safe.left + side
         if let leading = filterStackLeadingConstraint, abs(leading.constant - targetFilterLeading) > 0.5 {
@@ -717,7 +717,7 @@ final class SearchResultViewController: UIViewController,
             trailing.constant = targetFilterTrailing
         }
 
-        let wfSpacing: CGFloat = pad ? 14 : 10
+        let wfSpacing: CGFloat = PixAPLayoutTokens.gridSpacing(isPadLayout: pad)
         let wfInset = illustCollectionView.adjustedContentInset
         let wfLeft = side + max(0, safe.left - wfInset.left)
         let wfRight = side + max(0, safe.right - wfInset.right) + wfInset.left + wfInset.right
@@ -2726,7 +2726,7 @@ extension SearchResultViewController: UICollectionViewDelegateFlowLayout {
         sizeForItemAt indexPath: IndexPath
     ) -> CGSize {
         let pad = isPad
-        let side: CGFloat = pad ? 16 : 12
+        let side: CGFloat = PixAPLayoutTokens.pageSideInset(isPadLayout: pad)
         let spacing: CGFloat = 12
         let adjusted = collectionView.adjustedContentInset
         let sectionInset = (collectionViewLayout as? UICollectionViewFlowLayout)?.sectionInset

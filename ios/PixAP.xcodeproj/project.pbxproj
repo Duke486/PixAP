@@ -106,6 +106,7 @@
 		B10B00022700000100000001 /* PixAPSharedUIComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10B00012700000100000001 /* PixAPSharedUIComponents.swift */; };
 		B30100022700000200000001 /* ProgressiveBlurTopTabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = B30100012700000200000001 /* ProgressiveBlurTopTabBar.swift */; };
 		B30100022700000300000001 /* InfuseHorizontalShelfSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B30100012700000300000001 /* InfuseHorizontalShelfSection.swift */; };
+		B30300022700000100000001 /* PixAPLayoutTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = B30300012700000100000001 /* PixAPLayoutTokens.swift */; };
 		B30200022700000100000001 /* HomeContainerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B30200012700000100000001 /* HomeContainerViewController.swift */; };
 		B30200022700000200000001 /* HomeMangaTabViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B30200012700000200000001 /* HomeMangaTabViewController.swift */; };
 		B30200022700000300000001 /* HomeNovelFeedViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B30200012700000300000001 /* HomeNovelFeedViewController.swift */; };
@@ -172,6 +173,7 @@
 		D30200000000000300000003 /* MacFeedContracts.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30200000000000200000003 /* MacFeedContracts.swift */; };
 		D30200000000000300000004 /* MacImageLoaderCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30200000000000200000004 /* MacImageLoaderCache.swift */; };
 		D30200000000000300000005 /* MacInfuseHorizontalShelf.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30200000000000200000005 /* MacInfuseHorizontalShelf.swift */; };
+		D30800000000000300000001 /* MacLayoutTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30800000000000200000001 /* MacLayoutTokens.swift */; };
 		D30200000000000300000006 /* MacNovelCardGridView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30200000000000200000006 /* MacNovelCardGridView.swift */; };
 		D30200000000000300000007 /* MacWaterfallCollectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30200000000000200000007 /* MacWaterfallCollectionView.swift */; };
 		D30200000000000300000008 /* MacWaterfallLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30200000000000200000008 /* MacWaterfallLayout.swift */; };
@@ -344,6 +346,7 @@
 		B10B00012700000100000001 /* PixAPSharedUIComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PixAPSharedUIComponents.swift; path = DesignSystem/PixAPSharedUIComponents.swift; sourceTree = "<group>"; };
 		B30100012700000200000001 /* ProgressiveBlurTopTabBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ProgressiveBlurTopTabBar.swift; path = DesignSystem/ProgressiveBlurTopTabBar.swift; sourceTree = "<group>"; };
 		B30100012700000300000001 /* InfuseHorizontalShelfSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = InfuseHorizontalShelfSection.swift; path = DesignSystem/InfuseHorizontalShelfSection.swift; sourceTree = "<group>"; };
+		B30300012700000100000001 /* PixAPLayoutTokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PixAPLayoutTokens.swift; path = DesignSystem/PixAPLayoutTokens.swift; sourceTree = "<group>"; };
 		B30200012700000100000001 /* HomeContainerViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HomeContainerViewController.swift; path = Features/Gallery/HomeContainerViewController.swift; sourceTree = "<group>"; };
 		B30200012700000200000001 /* HomeMangaTabViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HomeMangaTabViewController.swift; path = Features/Gallery/HomeMangaTabViewController.swift; sourceTree = "<group>"; };
 		B30200012700000300000001 /* HomeNovelFeedViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HomeNovelFeedViewController.swift; path = Features/Novel/HomeNovelFeedViewController.swift; sourceTree = "<group>"; };
@@ -411,6 +414,7 @@
 		D30200000000000200000003 /* MacFeedContracts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacFeedContracts.swift; sourceTree = "<group>"; };
 		D30200000000000200000004 /* MacImageLoaderCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacImageLoaderCache.swift; sourceTree = "<group>"; };
 		D30200000000000200000005 /* MacInfuseHorizontalShelf.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacInfuseHorizontalShelf.swift; sourceTree = "<group>"; };
+		D30800000000000200000001 /* MacLayoutTokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacLayoutTokens.swift; sourceTree = "<group>"; };
 		D30200000000000200000006 /* MacNovelCardGridView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacNovelCardGridView.swift; sourceTree = "<group>"; };
 		D30200000000000200000007 /* MacWaterfallCollectionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacWaterfallCollectionView.swift; sourceTree = "<group>"; };
 		D30200000000000200000008 /* MacWaterfallLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacWaterfallLayout.swift; sourceTree = "<group>"; };
@@ -611,6 +615,7 @@
 				B10B00012700000100000001 /* PixAPSharedUIComponents.swift */,
 				B30100012700000200000001 /* ProgressiveBlurTopTabBar.swift */,
 				B30100012700000300000001 /* InfuseHorizontalShelfSection.swift */,
+				B30300012700000100000001 /* PixAPLayoutTokens.swift */,
 				B30200012700000100000001 /* HomeContainerViewController.swift */,
 				B30200012700000200000001 /* HomeMangaTabViewController.swift */,
 				B30200012700000300000001 /* HomeNovelFeedViewController.swift */,
@@ -742,6 +747,7 @@
 				D30200000000000200000003 /* MacFeedContracts.swift */,
 				D30200000000000200000004 /* MacImageLoaderCache.swift */,
 				D30200000000000200000005 /* MacInfuseHorizontalShelf.swift */,
+				D30800000000000200000001 /* MacLayoutTokens.swift */,
 				D30200000000000200000006 /* MacNovelCardGridView.swift */,
 				D30200000000000200000007 /* MacWaterfallCollectionView.swift */,
 				D30200000000000200000008 /* MacWaterfallLayout.swift */,
@@ -1118,6 +1124,7 @@
 				B10B00022700000100000001 /* PixAPSharedUIComponents.swift in Sources */,
 				B30100022700000200000001 /* ProgressiveBlurTopTabBar.swift in Sources */,
 				B30100022700000300000001 /* InfuseHorizontalShelfSection.swift in Sources */,
+				B30300022700000100000001 /* PixAPLayoutTokens.swift in Sources */,
 				B30200022700000100000001 /* HomeContainerViewController.swift in Sources */,
 				B30200022700000200000001 /* HomeMangaTabViewController.swift in Sources */,
 				B30200022700000300000001 /* HomeNovelFeedViewController.swift in Sources */,
@@ -1201,6 +1208,7 @@
 				D30200000000000300000003 /* MacFeedContracts.swift in Sources */,
 				D30200000000000300000004 /* MacImageLoaderCache.swift in Sources */,
 				D30200000000000300000005 /* MacInfuseHorizontalShelf.swift in Sources */,
+				D30800000000000300000001 /* MacLayoutTokens.swift in Sources */,
 				D30200000000000300000006 /* MacNovelCardGridView.swift in Sources */,
 				D30200000000000300000007 /* MacWaterfallCollectionView.swift in Sources */,
 				D30200000000000300000008 /* MacWaterfallLayout.swift in Sources */,

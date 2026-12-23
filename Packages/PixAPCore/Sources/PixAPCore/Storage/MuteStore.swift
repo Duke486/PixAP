@@ -127,19 +127,26 @@ public struct MuteExportPayload: Codable, Equatable, Sendable {
     public var bantag: [BanTagRecord]
     public var bancomment: [BanCommentRecord]?
     public var novelMutedKeywords: [String]?
+    /// 评论屏蔽（2026-12-23 重做）：评论者 ID 黑名单与关键词/正则规则。旧备份无此字段，解码为 nil。
+    public var commentBlockedUsers: [CommentBlockedUserRecord]?
+    public var commentKeywordRules: [CommentKeywordRuleRecord]?
 
     public init(
         banillustid: [BanIllustRecord],
         banuserid: [BanUserRecord],
         bantag: [BanTagRecord],
         bancomment: [BanCommentRecord]? = nil,
-        novelMutedKeywords: [String]? = nil
+        novelMutedKeywords: [String]? = nil,
+        commentBlockedUsers: [CommentBlockedUserRecord]? = nil,
+        commentKeywordRules: [CommentKeywordRuleRecord]? = nil
     ) {
         self.banillustid = banillustid
         self.banuserid = banuserid
         self.bantag = bantag
         self.bancomment = bancomment
         self.novelMutedKeywords = novelMutedKeywords
+        self.commentBlockedUsers = commentBlockedUsers
+        self.commentKeywordRules = commentKeywordRules
     }
 }
 
@@ -176,19 +183,23 @@ public final class MuteStore: @unchecked Sendable {
         public let banTags: [BanTagRecord]
         public let commentIds: Set<String>
         public let novelMutedKeywordsLower: [String]
+        /// 评论屏蔽快照（评论者黑名单 + 关键词/正则规则 + 旧版单条评论屏蔽）。
+        public let commentBlock: CommentBlockSnapshot
 
         public init(
             illustIds: Set<String>,
             userIds: Set<String>,
             banTags: [BanTagRecord],
             commentIds: Set<String>,
-            novelMutedKeywordsLower: [String] = []
+            novelMutedKeywordsLower: [String] = [],
+            commentBlock: CommentBlockSnapshot = CommentBlockSnapshot()
         ) {
             self.illustIds = illustIds
             self.userIds = userIds
             self.banTags = banTags
             self.commentIds = commentIds
             self.novelMutedKeywordsLower = novelMutedKeywordsLower
+            self.commentBlock = commentBlock
         }
 
         public func isMuted(
@@ -248,11 +259,14 @@ public final class MuteStore: @unchecked Sendable {
         var cachedIllusts: [BanIllustRecord] = []
         var cachedUsers: [BanUserRecord] = []
         var cachedComments: [BanCommentRecord] = []
+        var cachedCommentBlockedUsers: [CommentBlockedUserRecord] = []
+        var cachedCommentKeywordRules: [CommentKeywordRuleRecord] = []
         var cachedNovelKeywords: [String] = []
 
         var cachedIllustIds: Set<String> = []
         var cachedUserIds: Set<String> = []
         var cachedCommentIds: Set<String> = []
+        var cachedCommentBlockedUserIds: Set<String> = []
         var cachedNovelKeywordsLower: [String] = []
         var loaded = false
     }
@@ -284,6 +298,19 @@ public final class MuteStore: @unchecked Sendable {
         s.cachedComments = try openCommentDBLocked(&s).query("SELECT id, comment_id, name FROM banComment ORDER BY id ASC;").map {
             BanCommentRecord(id: $0.int("id"), commentId: $0.string("comment_id") ?? "", name: $0.string("name") ?? "")
         }
+        s.cachedCommentBlockedUsers = try openCommentDBLocked(&s)
+            .query("SELECT id, user_id, name FROM ban_comment_user ORDER BY id ASC;").map {
+                CommentBlockedUserRecord(id: $0.int("id"), userId: $0.string("user_id") ?? "", name: $0.string("name") ?? "")
+            }
+        s.cachedCommentKeywordRules = try openCommentDBLocked(&s)
+            .query("SELECT id, pattern, is_regex, is_enabled FROM ban_comment_keyword ORDER BY id ASC;").map {
+                CommentKeywordRuleRecord(
+                    id: $0.int("id"),
+                    pattern: $0.string("pattern") ?? "",
+                    isRegex: $0.bool("is_regex"),
+                    isEnabled: $0.bool("is_enabled")
+                )
+            }
         let rawNovelKeywords = try openNovelKeywordDBLocked(&s)
             .query("SELECT id, keyword FROM ban_novel_keyword ORDER BY id ASC;")
             .compactMap { $0.string("keyword")?.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -305,6 +332,7 @@ public final class MuteStore: @unchecked Sendable {
         s.cachedIllustIds = Set(s.cachedIllusts.map(\.illustId))
         s.cachedUserIds = Set(s.cachedUsers.map(\.userId))
         s.cachedCommentIds = Set(s.cachedComments.map(\.commentId))
+        s.cachedCommentBlockedUserIds = Set(s.cachedCommentBlockedUsers.map(\.userId))
         s.loaded = true
     }
 
@@ -323,7 +351,12 @@ public final class MuteStore: @unchecked Sendable {
                 userIds: state.cachedUserIds,
                 banTags: state.cachedTags,
                 commentIds: state.cachedCommentIds,
-                novelMutedKeywordsLower: state.cachedNovelKeywordsLower
+                novelMutedKeywordsLower: state.cachedNovelKeywordsLower,
+                commentBlock: CommentBlockSnapshot(
+                    blockedUserIds: state.cachedCommentBlockedUserIds,
+                    legacyBlockedCommentIds: state.cachedCommentIds,
+                    keywordRules: state.cachedCommentKeywordRules
+                )
             )
         }
     }
@@ -353,6 +386,34 @@ public final class MuteStore: @unchecked Sendable {
         lock.withLock {
             ensureLoadedLocked(&state)
             return state.cachedComments
+        }
+    }
+
+    /// 评论者 ID 黑名单（评论专用，与画师屏蔽 banUsers 独立）。
+    public var commentBlockedUsers: [CommentBlockedUserRecord] {
+        lock.withLock {
+            ensureLoadedLocked(&state)
+            return state.cachedCommentBlockedUsers
+        }
+    }
+
+    /// 评论关键词/正则规则全量（含停用与无效规则，供管理页展示与标示）。
+    public var commentKeywordRules: [CommentKeywordRuleRecord] {
+        lock.withLock {
+            ensureLoadedLocked(&state)
+            return state.cachedCommentKeywordRules
+        }
+    }
+
+    /// 评论屏蔽过滤快照，评论数据源整页过滤时取一次。
+    public func commentBlockSnapshot() -> CommentBlockSnapshot {
+        lock.withLock {
+            ensureLoadedLocked(&state)
+            return CommentBlockSnapshot(
+                blockedUserIds: state.cachedCommentBlockedUserIds,
+                legacyBlockedCommentIds: state.cachedCommentIds,
+                keywordRules: state.cachedCommentKeywordRules
+            )
         }
     }
 
@@ -402,6 +463,20 @@ public final class MuteStore: @unchecked Sendable {
         return lock.withLock {
             ensureLoadedLocked(&state)
             return state.cachedCommentIds.contains(sId)
+        }
+    }
+
+    /// 评论是否被屏蔽（评论者黑名单 / 旧版单条屏蔽 / 关键词·正则规则，任一命中即整条隐藏）。
+    public func isCommentBlocked(commentId: Int, userId: Int, commentText: String) -> Bool {
+        commentBlockSnapshot().isBlocked(commentId: commentId, userId: userId, commentText: commentText)
+    }
+
+    public func isCommentUserBlocked(userId: Int) -> Bool {
+        guard userId > 0 else { return false }
+        let sId = String(userId)
+        return lock.withLock {
+            ensureLoadedLocked(&state)
+            return state.cachedCommentBlockedUserIds.contains(sId)
         }
     }
 
@@ -636,6 +711,155 @@ public final class MuteStore: @unchecked Sendable {
         }
     }
 
+    // MARK: - Comment Blocking Mutations（评论者黑名单 + 关键词/正则规则）
+
+    /// 把评论者加入评论黑名单。已存在时更新昵称快照并返回已有记录（幂等）。
+    @discardableResult
+    public func addCommentBlockedUser(userId: Int, name: String) throws -> CommentBlockedUserRecord {
+        let key = String(userId)
+        let record = try lock.withLock { () throws -> CommentBlockedUserRecord in
+            ensureLoadedLocked(&state)
+            if let idx = state.cachedCommentBlockedUsers.firstIndex(where: { $0.userId == key }) {
+                var existing = state.cachedCommentBlockedUsers[idx]
+                if !name.isEmpty, existing.name != name, let rowId = existing.id {
+                    try openCommentDBLocked(&state).execute(
+                        "UPDATE ban_comment_user SET name = ? WHERE id = ?;",
+                        params: [.text(name), .int(rowId)]
+                    )
+                    existing.name = name
+                    state.cachedCommentBlockedUsers[idx] = existing
+                }
+                return existing
+            }
+            let conn = try openCommentDBLocked(&state)
+            let rowId = try conn.execute(
+                "INSERT INTO ban_comment_user (user_id, name) VALUES (?, ?);",
+                params: [.text(key), .text(name)]
+            )
+            let record = CommentBlockedUserRecord(id: Int(rowId), userId: key, name: name)
+            state.cachedCommentBlockedUsers.append(record)
+            state.cachedCommentBlockedUserIds.insert(key)
+            return record
+        }
+        NotificationCenter.default.postOnMain(name: .pixapMuteDidChange, object: self)
+        return record
+    }
+
+    public func deleteCommentBlockedUser(id: Int) throws {
+        try lock.withLock {
+            try openCommentDBLocked(&state).execute("DELETE FROM ban_comment_user WHERE id = ?;", params: [.int(id)])
+            state.cachedCommentBlockedUsers.removeAll { $0.id == id }
+            state.cachedCommentBlockedUserIds = Set(state.cachedCommentBlockedUsers.map(\.userId))
+        }
+        NotificationCenter.default.postOnMain(name: .pixapMuteDidChange, object: self)
+    }
+
+    /// 按 user ID 解除评论屏蔽（评论区菜单「取消屏蔽此用户」用）。不存在时静默成功。
+    public func removeCommentBlockedUser(userId: Int) throws {
+        let key = String(userId)
+        try lock.withLock {
+            ensureLoadedLocked(&state)
+            guard state.cachedCommentBlockedUserIds.contains(key) else { return }
+            try openCommentDBLocked(&state).execute(
+                "DELETE FROM ban_comment_user WHERE user_id = ?;",
+                params: [.text(key)]
+            )
+            state.cachedCommentBlockedUsers.removeAll { $0.userId == key }
+            state.cachedCommentBlockedUserIds.remove(key)
+        }
+        NotificationCenter.default.postOnMain(name: .pixapMuteDidChange, object: self)
+    }
+
+    /// 新增关键词/正则规则。校验不通过时抛 `CommentKeywordRuleError`，不落库；
+    /// 同类型同 pattern 已存在时返回已有记录（幂等，不重复添加）。
+    @discardableResult
+    public func addCommentKeywordRule(pattern: String, isRegex: Bool) throws -> CommentKeywordRuleRecord {
+        let trimmed = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
+        let validation = CommentKeywordRuleRecord.validate(pattern: trimmed, isRegex: isRegex)
+        guard validation.isValid else {
+            throw CommentKeywordRuleError(validation: validation)
+        }
+        let record = try lock.withLock { () throws -> CommentKeywordRuleRecord in
+            ensureLoadedLocked(&state)
+            if let idx = state.cachedCommentKeywordRules.firstIndex(where: {
+                $0.isRegex == isRegex && $0.pattern == trimmed
+            }) {
+                // 已存在但停用：重新添加视为重新启用，避免「提示已添加却不生效」。
+                var existing = state.cachedCommentKeywordRules[idx]
+                if !existing.isEnabled, let rowId = existing.id {
+                    try openCommentDBLocked(&state).execute(
+                        "UPDATE ban_comment_keyword SET is_enabled = 1 WHERE id = ?;",
+                        params: [.int(rowId)]
+                    )
+                    existing.isEnabled = true
+                    state.cachedCommentKeywordRules[idx] = existing
+                }
+                return existing
+            }
+            let conn = try openCommentDBLocked(&state)
+            let rowId = try conn.execute(
+                "INSERT INTO ban_comment_keyword (pattern, is_regex, is_enabled) VALUES (?, ?, 1);",
+                params: [.text(trimmed), .bool(isRegex)]
+            )
+            let record = CommentKeywordRuleRecord(id: Int(rowId), pattern: trimmed, isRegex: isRegex, isEnabled: true)
+            state.cachedCommentKeywordRules.append(record)
+            return record
+        }
+        NotificationCenter.default.postOnMain(name: .pixapMuteDidChange, object: self)
+        return record
+    }
+
+    /// 修改已有规则（pattern / 类型 / 启停）。校验不通过时抛错且不落库。
+    /// 停用一条无效规则是允许的（校验只在启用状态下拦截，方便用户先停用再慢慢改）。
+    public func updateCommentKeywordRule(
+        id: Int,
+        pattern: String,
+        isRegex: Bool,
+        isEnabled: Bool
+    ) throws {
+        let trimmed = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
+        if isEnabled {
+            let validation = CommentKeywordRuleRecord.validate(pattern: trimmed, isRegex: isRegex)
+            guard validation.isValid else {
+                throw CommentKeywordRuleError(validation: validation)
+            }
+        } else if trimmed.isEmpty {
+            throw CommentKeywordRuleError(validation: .empty)
+        }
+        try lock.withLock {
+            ensureLoadedLocked(&state)
+            try openCommentDBLocked(&state).execute(
+                "UPDATE ban_comment_keyword SET pattern = ?, is_regex = ?, is_enabled = ? WHERE id = ?;",
+                params: [.text(trimmed), .bool(isRegex), .bool(isEnabled), .int(id)]
+            )
+            if let idx = state.cachedCommentKeywordRules.firstIndex(where: { $0.id == id }) {
+                state.cachedCommentKeywordRules[idx] = CommentKeywordRuleRecord(
+                    id: id, pattern: trimmed, isRegex: isRegex, isEnabled: isEnabled
+                )
+            }
+        }
+        NotificationCenter.default.postOnMain(name: .pixapMuteDidChange, object: self)
+    }
+
+    public func setCommentKeywordRuleEnabled(id: Int, isEnabled: Bool) throws {
+        let current = commentKeywordRules.first { $0.id == id }
+        guard let current else { return }
+        try updateCommentKeywordRule(
+            id: id,
+            pattern: current.pattern,
+            isRegex: current.isRegex,
+            isEnabled: isEnabled
+        )
+    }
+
+    public func deleteCommentKeywordRule(id: Int) throws {
+        try lock.withLock {
+            try openCommentDBLocked(&state).execute("DELETE FROM ban_comment_keyword WHERE id = ?;", params: [.int(id)])
+            state.cachedCommentKeywordRules.removeAll { $0.id == id }
+        }
+        NotificationCenter.default.postOnMain(name: .pixapMuteDidChange, object: self)
+    }
+
     // MARK: - JSON Export / Import (100% compatible with Dart `MuteStore`)
 
     public func exportJSON() throws -> Data {
@@ -646,7 +870,9 @@ public final class MuteStore: @unchecked Sendable {
                 banuserid: state.cachedUsers,
                 bantag: state.cachedTags,
                 bancomment: state.cachedComments,
-                novelMutedKeywords: state.cachedNovelKeywords
+                novelMutedKeywords: state.cachedNovelKeywords,
+                commentBlockedUsers: state.cachedCommentBlockedUsers,
+                commentKeywordRules: state.cachedCommentKeywordRules
             )
         }
         return try JSONEncoder().encode(payload)
@@ -683,6 +909,16 @@ public final class MuteStore: @unchecked Sendable {
             guard let raw = root["novelMutedKeywords"] as? [Any],
                   let bytes = try? JSONSerialization.data(withJSONObject: raw) else { return nil }
             return try? decoder.decode([String].self, from: bytes)
+        }()
+        let commentBlockedUserItems: [CommentBlockedUserRecord]? = {
+            guard let raw = root["commentBlockedUsers"] as? [Any],
+                  let bytes = try? JSONSerialization.data(withJSONObject: raw) else { return nil }
+            return try? decoder.decode([CommentBlockedUserRecord].self, from: bytes)
+        }()
+        let commentKeywordRuleItems: [CommentKeywordRuleRecord]? = {
+            guard let raw = root["commentKeywordRules"] as? [Any],
+                  let bytes = try? JSONSerialization.data(withJSONObject: raw) else { return nil }
+            return try? decoder.decode([CommentKeywordRuleRecord].self, from: bytes)
         }()
 
         try lock.withLock {
@@ -827,6 +1063,58 @@ public final class MuteStore: @unchecked Sendable {
                     }
                 }
             }
+            if let items = commentBlockedUserItems {
+                let conn = try openCommentDBLocked(&state)
+                try conn.transaction {
+                    var existingByKey: [String: Int] = [:]
+                    for row in try conn.query("SELECT id, user_id FROM ban_comment_user;") {
+                        if let key = row.string("user_id"), let rowId = row.int("id") {
+                            existingByKey[key] = rowId
+                        }
+                    }
+                    for item in items {
+                        let key = item.userId.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !key.isEmpty else { continue }
+                        if let existingId = existingByKey[key] {
+                            if !item.name.isEmpty {
+                                try conn.execute(
+                                    "UPDATE ban_comment_user SET name = ? WHERE id = ?;",
+                                    params: [.text(item.name), .int(existingId)]
+                                )
+                            }
+                        } else {
+                            let newId = try conn.execute(
+                                "INSERT INTO ban_comment_user (user_id, name) VALUES (?, ?);",
+                                params: [.text(key), .text(item.name)]
+                            )
+                            existingByKey[key] = Int(newId)
+                        }
+                    }
+                }
+            }
+            if let items = commentKeywordRuleItems {
+                let conn = try openCommentDBLocked(&state)
+                try conn.transaction {
+                    // 业务唯一键：(is_regex, pattern)。导入的无效正则原样保留（管理页标示、过滤跳过），
+                    // 不因校验失败丢弃用户备份数据。
+                    var existingKeys = Set<String>()
+                    for row in try conn.query("SELECT pattern, is_regex FROM ban_comment_keyword;") {
+                        if let pattern = row.string("pattern") {
+                            existingKeys.insert("\(row.bool("is_regex") ? 1 : 0)|\(pattern)")
+                        }
+                    }
+                    for item in items {
+                        let pattern = item.pattern.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !pattern.isEmpty else { continue }
+                        let key = "\(item.isRegex ? 1 : 0)|\(pattern)"
+                        guard existingKeys.insert(key).inserted else { continue }
+                        try conn.execute(
+                            "INSERT INTO ban_comment_keyword (pattern, is_regex, is_enabled) VALUES (?, ?, ?);",
+                            params: [.text(pattern), .bool(item.isRegex), .bool(item.isEnabled)]
+                        )
+                    }
+                }
+            }
             try reloadLocked(&state)
         }
     }
@@ -914,8 +1202,10 @@ public final class MuteStore: @unchecked Sendable {
     private func openCommentDBLocked(_ s: inout State) throws -> SQLiteConnection {
         if let commentConn = s.commentConn { return commentConn }
         // Exact legacy filename with double 'n' and camelCase table name `banComment`.
+        // v3（2026-12-23 评论屏蔽重做）：同库新增 ban_comment_user（评论者黑名单）与
+        // ban_comment_keyword（关键词/正则规则）两表，旧 banComment 数据原样保留继续生效。
         let conn = try SQLiteConnection(path: locations.databasePath(named: "banncommentid.db"))
-        try conn.migrate(to: 2, onCreate: { db in
+        try conn.migrate(to: 3, onCreate: { db in
             try db.execute("""
             CREATE TABLE IF NOT EXISTS banComment (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -928,9 +1218,34 @@ public final class MuteStore: @unchecked Sendable {
             if oldVersion < 2 {
                 try db.execute("CREATE INDEX IF NOT EXISTS idx_bancomment_comment_id ON banComment(comment_id);")
             }
+            if oldVersion < 3 {
+                try Self.createCommentBlockingTables(db)
+            }
         })
+        // 防御：库文件 user_version 异常（如旧 sqflite 版本号 > 3）时 migrate 不会建新表，
+        // 这里无条件 IF NOT EXISTS 兜底，保证新表一定存在。
+        try Self.createCommentBlockingTables(conn)
         s.commentConn = conn
         return conn
+    }
+
+    private static func createCommentBlockingTables(_ db: SQLiteConnection) throws {
+        try db.execute("""
+        CREATE TABLE IF NOT EXISTS ban_comment_user (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id TEXT NOT NULL UNIQUE,
+            name TEXT NOT NULL
+        );
+        """)
+        try db.execute("CREATE INDEX IF NOT EXISTS idx_ban_comment_user_user_id ON ban_comment_user(user_id);")
+        try db.execute("""
+        CREATE TABLE IF NOT EXISTS ban_comment_keyword (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            pattern TEXT NOT NULL,
+            is_regex INTEGER NOT NULL DEFAULT 0,
+            is_enabled INTEGER NOT NULL DEFAULT 1
+        );
+        """)
     }
 
     private func openNovelKeywordDBLocked(_ s: inout State) throws -> SQLiteConnection {

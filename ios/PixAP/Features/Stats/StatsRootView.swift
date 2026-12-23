@@ -383,7 +383,7 @@ struct StatsRootView: View {
 
     private var periodControlsSection: some View {
         VStack(spacing: 10) {
-            StatsLiquidGlassSegmentedBar(
+            LiquidGlassSegmentedBar(
                 titles: [
                     l10n("stats_scope_week", "周"),
                     l10n("stats_scope_month", "月"),
@@ -391,8 +391,9 @@ struct StatsRootView: View {
                     l10n("stats_scope_all", "全部"),
                 ],
                 selectedIndex: scopeBinding,
-                apportionsWidthsByContent: false,
-                height: 38
+                height: PixAPLayoutTokens.segmentHeightStandalone,
+                apportionsByContent: false,
+                fillsProposedWidth: true
             )
             .frame(maxWidth: 420)
             .accessibilityIdentifier("stats-scope-segmented")
@@ -1006,6 +1007,7 @@ private struct StatsHiddenTagsSheet: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .listSectionSpacing(PixAPLayoutTokens.settingsSectionSpacing)
             .scrollContentBackground(.hidden)
             .background(Color.pixapGroupedBackground.ignoresSafeArea())
             .navigationTitle(l10n("stats_manage_hidden_tags", "管理隐藏标签"))

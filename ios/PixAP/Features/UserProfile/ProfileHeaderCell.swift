@@ -438,7 +438,7 @@ final class ProfileHeaderCell: UICollectionViewCell {
         followButton.addTarget(self, action: #selector(tapFollow), for: .touchUpInside)
         centeredColumn.addSubview(followButton)
 
-        primaryControl.preferredControlHeight = 38
+        primaryControl.preferredControlHeight = PixAPLayoutTokens.segmentHeightStandalone
         primaryControl.horizontalItemPadding = isPad ? 14 : 11
         primaryControl.apportionsSegmentWidthsByContent = true
         primaryControl.translatesAutoresizingMaskIntoConstraints = false

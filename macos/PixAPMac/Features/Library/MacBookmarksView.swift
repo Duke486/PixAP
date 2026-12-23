@@ -249,7 +249,7 @@ struct MacBookmarksView: View {
                 )
             }
         }
-        .padding(.horizontal, 22)
+        .padding(.horizontal, MacLayoutTokens.pageSideInset)
         .padding(.vertical, 10)
     }
 
@@ -302,7 +302,7 @@ struct MacBookmarksView: View {
                 )
             }
         }
-        .padding(.horizontal, 22)
+        .padding(.horizontal, MacLayoutTokens.pageSideInset)
         .padding(.vertical, 10)
     }
 
@@ -337,7 +337,7 @@ struct MacBookmarksView: View {
                         }
                     }
                 )
-                .padding(.horizontal, 22).padding(.bottom, 24)
+                .padding(.horizontal, MacLayoutTokens.pageSideInset).padding(.bottom, 24)
             }
         }
     }
@@ -360,7 +360,7 @@ struct MacBookmarksView: View {
                             }
                     }
                 }
-                .padding(.horizontal, 22).padding(.bottom, 24)
+                .padding(.horizontal, MacLayoutTokens.pageSideInset).padding(.bottom, 24)
                 if isLoadingMoreMarkers { ProgressView().controlSize(.small).padding(.vertical, 12) }
             }
         }

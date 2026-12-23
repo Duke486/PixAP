@@ -311,7 +311,7 @@ final class ReverseImageSearchViewController: UIViewController,
     private func buildEngineSegmentedControl() {
         engineSegmentedControl.apportionsSegmentWidthsByContent = true
         engineSegmentedControl.horizontalItemPadding = 14
-        engineSegmentedControl.preferredControlHeight = 38
+        engineSegmentedControl.preferredControlHeight = PixAPLayoutTokens.segmentHeightStandalone
         engineSegmentedControl.selectedSegmentIndex = ReverseSearchEngine.allCases.firstIndex(of: selectedEngine) ?? 0
         engineSegmentedControl.addTarget(self, action: #selector(handleEngineChanged), for: .valueChanged)
         engineSegmentedControl.translatesAutoresizingMaskIntoConstraints = false

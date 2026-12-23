@@ -531,7 +531,7 @@ final class UnifiedFeedViewController: UIViewController {
         filterBarContainer.backgroundColor = .clear
         view.addSubview(filterBarContainer)
 
-        filterControl.preferredControlHeight = 36
+        filterControl.preferredControlHeight = PixAPLayoutTokens.segmentHeightPage
         filterControl.horizontalItemPadding = 13
         filterControl.translatesAutoresizingMaskIntoConstraints = false
         filterControl.addTarget(self, action: #selector(handleFilterChanged), for: .valueChanged)
@@ -676,8 +676,8 @@ final class UnifiedFeedViewController: UIViewController {
             watchlistCollectionView.verticalScrollIndicatorInsets = watchlistInsets
         }
 
-        let side: CGFloat = isPadLayout ? 16 : 12
-        let spacing: CGFloat = isPadLayout ? 14 : 10
+        let side = PixAPLayoutTokens.pageSideInset(isPadLayout: isPadLayout)
+        let spacing = PixAPLayoutTokens.gridSpacing(isPadLayout: isPadLayout)
         let leadPad = effectiveLeft + side
         let trailPad = systemRight + side
         let wideNovel = view.bounds.width >= 680

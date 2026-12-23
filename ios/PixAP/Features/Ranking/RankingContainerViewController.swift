@@ -523,7 +523,7 @@ final class RankingContainerViewController: UIViewController,
         subModeScrollView.clipsToBounds = false
         view.addSubview(subModeScrollView)
 
-        subModeControl.preferredControlHeight = 36
+        subModeControl.preferredControlHeight = PixAPLayoutTokens.segmentHeightPage
         subModeControl.horizontalItemPadding = 12
         subModeControl.apportionsSegmentWidthsByContent = true
         subModeControl.translatesAutoresizingMaskIntoConstraints = false
@@ -715,8 +715,8 @@ final class RankingContainerViewController: UIViewController,
         }
 
         let pad = UIDevice.current.isPadOrMac(for: view.bounds.size)
-        let side: CGFloat = pad ? 16 : 12
-        let spacing: CGFloat = pad ? 14 : 10
+        let side = PixAPLayoutTokens.pageSideInset(isPadLayout: pad)
+        let spacing = PixAPLayoutTokens.gridSpacing(isPadLayout: pad)
         let sec = UIEdgeInsets(top: 6, left: side + effectiveLeft, bottom: 12, right: side + systemRight)
         if waterfallLayout.sectionInsets != sec || waterfallLayout.columnSpacing != spacing {
             waterfallLayout.columnSpacing = spacing

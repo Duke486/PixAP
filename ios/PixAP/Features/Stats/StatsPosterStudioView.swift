@@ -120,14 +120,15 @@ struct StatsPosterStudioView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 // Single-layer Liquid Glass layout selector
-                StatsLiquidGlassSegmentedBar(
+                LiquidGlassSegmentedBar(
                     titles: [
                         l10n("stats_poster_layout_long", "完整长图"),
                         l10n("stats_poster_layout_card", "精简卡片"),
                     ],
                     selectedIndex: $layoutKindIndex,
-                    apportionsWidthsByContent: false,
-                    height: 38
+                    height: PixAPLayoutTokens.segmentHeightStandalone,
+                    apportionsByContent: false,
+                    fillsProposedWidth: true
                 )
                 .frame(maxWidth: 320)
                 .padding(.horizontal, 20)

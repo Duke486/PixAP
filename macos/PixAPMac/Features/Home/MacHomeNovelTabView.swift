@@ -64,7 +64,7 @@ struct MacHomeNovelTabView: View {
                             onReachEnd: { loadNovels(reset: false) },
                             onAction: handleNovelAction
                         )
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, MacLayoutTokens.pageSideInset)
                         .padding(.bottom, 20)
                     }
                 }
@@ -113,20 +113,20 @@ struct MacHomeNovelTabView: View {
     }
 
     private var novelHeaderView: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: MacLayoutTokens.homeHeaderBlockSpacing) {
             if !continueCards.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: MacLayoutTokens.shelfTitleToCardsSpacing) {
                     Text(PixAPL10n.text("continue_reading", language: lang, fallback: "继续阅读"))
                         .font(.headline)
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, MacLayoutTokens.pageSideInset)
 
                     MacHorizontalScrollView(stepWidth: 360, showsIndicators: false) {
-                        LazyHStack(spacing: 12) {
+                        LazyHStack(spacing: MacLayoutTokens.shelfTileSpacing) {
                             ForEach(continueCards) { card in
                                 continueNovelCardView(card)
                             }
                         }
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, MacLayoutTokens.pageSideInset)
                     }
                 }
             }
@@ -141,17 +141,17 @@ struct MacHomeNovelTabView: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, MacLayoutTokens.pageSideInset)
         }
-        .padding(.top, 12)
-        .padding(.bottom, 12)
+        .padding(.top, MacLayoutTokens.homeHeaderTopPadding)
+        .padding(.bottom, MacLayoutTokens.homeHeaderBottomPadding)
     }
 
     private func continueNovelCardView(_ card: ContinueNovelCard) -> some View {
         HStack(spacing: 12) {
-            MacAsyncImageView(urlString: card.coverURL, maxPixelSize: 320, contentMode: .fill)
-                .frame(width: 72, height: 96)
-                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            MacAsyncImageView(urlString: card.coverURL, maxPixelSize: 480, contentMode: .fill)
+                .frame(width: 148, height: 198)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
             VStack(alignment: .leading, spacing: 5) {
                 MacTranslatedText(card.title, priority: .normal, debounceMs: 30)
@@ -197,7 +197,7 @@ struct MacHomeNovelTabView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(10)
-        .frame(width: 316, height: 116)
+        .frame(width: MacLayoutTokens.continueReadingNovelCardWidth, height: MacLayoutTokens.continueReadingCardHeight)
         .background(
             colorScheme == .dark ? Color.white.opacity(0.06) : Color.primary.opacity(0.04),
             in: RoundedRectangle(cornerRadius: 14, style: .continuous)

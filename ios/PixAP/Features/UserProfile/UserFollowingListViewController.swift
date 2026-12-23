@@ -255,7 +255,7 @@ final class UserFollowingListViewController: UIViewController,
                 ],
                 selectedIndex: 0
             )
-            restrictControl.preferredControlHeight = 36
+            restrictControl.preferredControlHeight = PixAPLayoutTokens.segmentHeightPage
             restrictControl.apportionsSegmentWidthsByContent = true
             restrictControl.translatesAutoresizingMaskIntoConstraints = false
             restrictControl.addTarget(self, action: #selector(handleRestrictChanged), for: .valueChanged)

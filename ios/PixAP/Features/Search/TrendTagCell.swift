@@ -204,7 +204,7 @@ final class TrendTagCell: UICollectionViewCell {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let targetCornerRadius: CGFloat = UIDevice.current.isPadOrMac ? 18 : 14
+        let targetCornerRadius: CGFloat = PixAPLayoutTokens.cardCornerRadius(isPadLayout: UIDevice.current.isPadOrMac)
         if contentView.layer.cornerRadius != targetCornerRadius {
             contentView.layer.cornerRadius = targetCornerRadius
         }
@@ -212,7 +212,7 @@ final class TrendTagCell: UICollectionViewCell {
 
     private func buildView() {
         contentView.backgroundColor = .pixapCardBackground
-        contentView.layer.cornerRadius = UIDevice.current.isPadOrMac ? 18 : 14
+        contentView.layer.cornerRadius = PixAPLayoutTokens.cardCornerRadius(isPadLayout: UIDevice.current.isPadOrMac)
         contentView.layer.cornerCurve = .continuous
         contentView.clipsToBounds = true
 

@@ -148,7 +148,7 @@ struct MacDownloadsView: View {
                 .disabled(completedCount == 0)
             }
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, MacLayoutTokens.pageSideInset)
         .padding(.vertical, 12)
     }
 
@@ -168,7 +168,7 @@ struct MacDownloadsView: View {
                         downloadJobRow(job)
                     }
                 }
-                .padding(.horizontal, 18)
+                .padding(.horizontal, MacLayoutTokens.pageSideInset)
                 .padding(.vertical, 14)
                 .frame(maxWidth: 1040)
                 .frame(maxWidth: .infinity)

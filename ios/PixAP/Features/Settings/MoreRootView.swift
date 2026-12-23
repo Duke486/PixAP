@@ -1459,7 +1459,7 @@ struct MoreMenuListView: View {
                 }
             }
         }
-        .listStyle(.insetGrouped).listSectionSpacing(12).scrollContentBackground(.hidden)
+        .listStyle(.insetGrouped).listSectionSpacing(PixAPLayoutTokens.settingsSectionSpacing).scrollContentBackground(.hidden)
         .background(Color.pixapGroupedBackground.ignoresSafeArea()).macSettingsPolish().macMoreSidebarLayout()
         .accessibilityIdentifier("settings-page-more")
         .navigationTitle(model.l10n("tab_me", fallback: "我的"))
@@ -1490,9 +1490,7 @@ struct MoreMenuListView: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                Image(systemName: "chevron.right")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
+                SettingsRowChevron()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
@@ -1535,9 +1533,7 @@ struct MoreMenuListView: View {
                     }
                 }
                 Spacer(minLength: 8)
-                Image(systemName: "chevron.right")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
+                SettingsRowChevron()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
@@ -1565,9 +1561,7 @@ struct MoreMenuListView: View {
                             .fontWeight(isSelected ? .semibold : .regular)
                             .foregroundStyle(isSelected ? Color.accentColor : .primary)
                         Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
+                        SettingsRowChevron()
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
@@ -1605,9 +1599,7 @@ struct MoreMenuListView: View {
             HStack {
                 SettingsRowLabel(title: title, detail: detail, symbol: symbol)
                 Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
+                SettingsRowChevron()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
@@ -1783,9 +1775,7 @@ private struct PadLiquidGlassAccountSheet: View {
                                 .font(.body.weight(.medium))
                                 .foregroundStyle(.primary)
                             Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.tertiary)
+                            SettingsRowChevron()
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 14)
@@ -1890,7 +1880,7 @@ private struct NativeAccountSwitcherSheet: View {
                         HStack {
                             Label(sheet.loginTitle, systemImage: "person.badge.plus")
                             Spacer()
-                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                            SettingsRowChevron()
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
@@ -1900,6 +1890,7 @@ private struct NativeAccountSwitcherSheet: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .listSectionSpacing(PixAPLayoutTokens.settingsSectionSpacing)
             .scrollContentBackground(.hidden)
             .background(Color.pixapGroupedBackground.ignoresSafeArea())
             .navigationTitle(sheet.title)

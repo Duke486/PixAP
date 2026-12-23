@@ -654,7 +654,7 @@ final class SearchViewController: UIViewController,
 
         let systemLeft = max(0, safe.left - additional.left)
         let systemRight = max(0, safe.right - additional.right)
-        let baseSide: CGFloat = isPad ? 14 : 12
+        let baseSide = PixAPLayoutTokens.pageSideInset(isPadLayout: isPad)
         let sectionInsets = UIEdgeInsets(
             top: 4,
             left: baseSide + max(systemLeft, additional.left),

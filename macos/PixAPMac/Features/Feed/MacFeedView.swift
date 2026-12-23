@@ -235,7 +235,7 @@ struct MacFeedView: View {
                             }
                         }
                     )
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, MacLayoutTokens.pageSideInset)
                     .padding(.bottom, 20)
                 }
             }
@@ -295,7 +295,7 @@ struct MacFeedView: View {
                     )
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, MacLayoutTokens.pageSideInset)
             .padding(.bottom, 8)
         }
     }
@@ -313,7 +313,7 @@ struct MacFeedView: View {
                 }
                 Spacer()
             }
-            .padding(.horizontal, 18)
+            .padding(.horizontal, MacLayoutTokens.pageSideInset)
             .padding(.vertical, 10)
 
             if isLoadingWatchlist && mangaWatchlist.isEmpty && novelWatchlist.isEmpty {
@@ -345,7 +345,7 @@ struct MacFeedView: View {
                             HStack { Spacer(); ProgressView().controlSize(.small); Spacer() }.padding(.vertical, 10)
                         }
                     }
-                    .padding(.horizontal, 18)
+                    .padding(.horizontal, MacLayoutTokens.pageSideInset)
                     .padding(.bottom, 24)
                 }
             }
@@ -365,7 +365,7 @@ struct MacFeedView: View {
             )
 
             if !episodes.isEmpty {
-                MacInfuseArtworkShelf(illusts: episodes, rowHeight: 264, showAuthor: false) { action in
+                MacInfuseArtworkShelf(illusts: episodes, showAuthor: false, horizontalInset: 0) { action in
                     appState.handleArtworkAction(action) { id, state in
                         if var list = mangaEpisodes[series.id], let idx = list.firstIndex(where: { $0.id == id }) {
                             list[idx].isBookmarked = state

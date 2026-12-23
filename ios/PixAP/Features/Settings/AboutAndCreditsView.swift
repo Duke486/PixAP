@@ -400,9 +400,7 @@ struct AboutSettingsView: View {
                     PixAPExternalLinkIcon(size: 13, lineWidth: 1.35)
                         .foregroundStyle(.tertiary)
                 } else {
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.tertiary)
+                    SettingsRowChevron()
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

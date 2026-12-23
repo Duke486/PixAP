@@ -84,7 +84,7 @@ struct MacBookmarksWatchlistView: View {
 
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 22)
+            .padding(.horizontal, MacLayoutTokens.pageSideInset)
             .padding(.top, 10)
             .padding(.bottom, 12)
             .frame(maxWidth: 1240, alignment: .leading)
@@ -134,7 +134,7 @@ struct MacBookmarksWatchlistView: View {
                                     }
                             }
                         }
-                        .padding(.horizontal, 22)
+                        .padding(.horizontal, MacLayoutTokens.pageSideInset)
                         .padding(.bottom, 24)
 
                         if isLoadingMore {

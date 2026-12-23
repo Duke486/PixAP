@@ -6,7 +6,8 @@ import SwiftUI
 
 /// Native macOS sheet for viewing paginated artwork comments, threaded replies,
 /// inline AI comment translation, and posting text/stamp comments.
-// 用户决策：屏蔽评论功能已暂删，评论区不提供屏蔽评论操作。
+/// 评论屏蔽（2026-12-23 重做）：右键评论可屏蔽评论者或添加关键词/正则规则，
+/// 命中的评论整条隐藏、不留占位；管理入口在 Settings → 过滤屏蔽 → 评论屏蔽。
 struct MacArtworkCommentsSheet: View {
     @EnvironmentObject private var appState: MacAppState
     @Environment(\.dismiss) private var dismiss
@@ -42,6 +43,7 @@ struct MacArtworkCommentsSheet: View {
     @State private var isSending: Bool = false
     @State private var showStampPopover: Bool = false
     @State private var fetchGeneration: UInt64 = 0
+    @State private var showBlockKeywordPrompt = false
     @FocusState private var isComposerFocused: Bool
 
     init(illustId: Int, illustTitle: String) {
@@ -79,6 +81,14 @@ struct MacArtworkCommentsSheet: View {
             }
         }
         .onDisappear { cancelAllTranslations() }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapMuteDidChange)) { _ in
+            pruneBlockedComments()
+        }
+        .sheet(isPresented: $showBlockKeywordPrompt) {
+            MacCommentBlockKeywordPrompt { pattern, isRegex in
+                addKeywordRule(pattern: pattern, isRegex: isRegex)
+            }
+        }
     }
 
     // MARK: - Header
@@ -336,6 +346,88 @@ struct MacArtworkCommentsSheet: View {
         .padding(.horizontal, 16)
         .padding(.vertical, isReply ? 7 : 10)
         .onAppear { requestTranslationIfNeeded(for: comment) }
+        .contextMenu {
+            Button(appState.l10n("reply_comment", fallback: "回复")) {
+                replyingTo = ReplyTarget(
+                    commentId: comment.id,
+                    parentThreadId: parentThreadId,
+                    userName: comment.user.name
+                )
+                isComposerFocused = true
+            }
+            if !comment.comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Button(appState.l10n("copy_comment", fallback: "复制评论")) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(comment.comment, forType: .string)
+                    appState.showToast(appState.l10n("comment_copied", fallback: "已复制评论"))
+                }
+            }
+            Divider()
+            if comment.user.id > 0, !isOwnComment(comment) {
+                Button(appState.l10n("block_comment_user", fallback: "屏蔽此用户"), role: .destructive) {
+                    blockCommentUser(comment)
+                }
+            }
+            Button(appState.l10n("block_comment_keyword", fallback: "屏蔽关键词")) {
+                showBlockKeywordPrompt = true
+            }
+        }
+    }
+
+    // MARK: - Comment Blocking
+
+    private func isOwnComment(_ comment: PixivComment) -> Bool {
+        guard let selfId = appState.activeAccount?.userIdInt else { return false }
+        return comment.user.id == selfId
+    }
+
+    private func blockCommentUser(_ comment: PixivComment) {
+        do {
+            _ = try appState.runtime.muteStore.addCommentBlockedUser(
+                userId: comment.user.id,
+                name: comment.user.name
+            )
+            pruneBlockedComments()
+            appState.showToast(appState.l10n("comment_user_blocked", fallback: "已屏蔽此用户，其评论将不再显示"))
+        } catch {
+            appState.showToast(appState.l10n("comment_block_failed", fallback: "屏蔽失败，请重试"), isError: true)
+        }
+    }
+
+    private func addKeywordRule(pattern: String, isRegex: Bool) -> CommentKeywordRuleValidation? {
+        do {
+            _ = try appState.runtime.muteStore.addCommentKeywordRule(pattern: pattern, isRegex: isRegex)
+            pruneBlockedComments()
+            appState.showToast(appState.l10n("comment_keyword_blocked", fallback: "已添加屏蔽规则，命中的评论将不再显示"))
+            return nil
+        } catch let error as CommentKeywordRuleError {
+            return error.validation
+        } catch {
+            return .invalidRegex(message: error.localizedDescription)
+        }
+    }
+
+    /// 按当前规则移除已加载的父评论与回复（整条消失、不留占位）。
+    private func pruneBlockedComments() {
+        let snap = appState.runtime.muteStore.commentBlockSnapshot()
+        guard !snap.isEmpty else { return }
+        let removedParents = comments.filter { snap.isBlocked($0) }
+        for parent in removedParents {
+            repliesByParent.removeValue(forKey: parent.id)
+            repliesNextURLByParent.removeValue(forKey: parent.id)
+            expandedParentIDs.remove(parent.id)
+            loadingReplyParentIDs.remove(parent.id)
+            translationHandles.removeValue(forKey: parent.id)?.cancel()
+            translatedTextById.removeValue(forKey: parent.id)
+            showingOriginalIDs.remove(parent.id)
+        }
+        comments.removeAll { snap.isBlocked($0) }
+        for key in Array(repliesByParent.keys) {
+            repliesByParent[key]?.removeAll { snap.isBlocked($0) }
+        }
+        if let replyingTo, !comments.contains(where: { $0.id == replyingTo.parentThreadId }) {
+            self.replyingTo = nil
+        }
     }
 
     @ViewBuilder
@@ -458,6 +550,7 @@ struct MacArtworkCommentsSheet: View {
         }
 
         let expectedGen = fetchGeneration
+        let requestedCursor = reset ? nil : nextURL
         do {
             let resp = try await appState.runtime.api.getIllustComments(
                 illustId: illustId,
@@ -465,8 +558,9 @@ struct MacArtworkCommentsSheet: View {
             )
             guard !Task.isCancelled, expectedGen == fetchGeneration else { return }
 
+            let blockSnap = appState.runtime.muteStore.commentBlockSnapshot()
             if reset {
-                comments = resp.comments
+                comments = blockSnap.filtering(resp.comments)
                 repliesByParent.removeAll()
                 repliesNextURLByParent.removeAll()
                 expandedParentIDs.removeAll()
@@ -475,11 +569,17 @@ struct MacArtworkCommentsSheet: View {
                 showingOriginalIDs.removeAll()
             } else {
                 let seen = Set(comments.map(\.id))
-                comments.append(contentsOf: resp.comments.filter { !seen.contains($0.id) })
+                comments.append(contentsOf: blockSnap.filtering(resp.comments).filter { !seen.contains($0.id) })
             }
             nextURL = resp.nextUrl
             if let total = resp.totalComments { totalComments = total }
             errorMessage = nil
+            // 整页评论都被屏蔽时自动续拉下一页，避免卡在空状态。
+            if comments.isEmpty, let next = nextURL, !next.isEmpty, next != requestedCursor {
+                isLoadingInitial = false
+                isLoadingMore = false
+                Task { await loadComments(reset: false) }
+            }
         } catch is CancellationError {
             return
         } catch {
@@ -512,12 +612,13 @@ struct MacArtworkCommentsSheet: View {
         do {
             let resp = try await appState.runtime.api.getIllustCommentReplies(commentId: parentId, nextURL: cursor)
             guard !Task.isCancelled, expectedGen == fetchGeneration else { return }
+            let visibleReplies = appState.runtime.muteStore.commentBlockSnapshot().filtering(resp.comments)
             if cursor == nil {
-                repliesByParent[parentId] = resp.comments
+                repliesByParent[parentId] = visibleReplies
             } else {
                 var existing = repliesByParent[parentId] ?? []
                 let seen = Set(existing.map(\.id))
-                existing.append(contentsOf: resp.comments.filter { !seen.contains($0.id) })
+                existing.append(contentsOf: visibleReplies.filter { !seen.contains($0.id) })
                 repliesByParent[parentId] = existing
             }
             if let next = resp.nextUrl, !next.isEmpty { repliesNextURLByParent[parentId] = next }
@@ -637,5 +738,110 @@ struct MacArtworkCommentsSheet: View {
             return Self.displayDateFormatter.string(from: date)
         }
         return fallback.isEmpty ? raw : fallback
+    }
+}
+
+// MARK: - Shared Comment-Block Keyword Prompt（插画/小说评论区共用）
+
+/// 校验结果的本地化文案（macOS 侧）。iOS 侧同名逻辑在 ArtworkCommentsSheetController。
+func macCommentRuleValidationMessage(
+    _ validation: CommentKeywordRuleValidation,
+    l10n: (String, String) -> String
+) -> String {
+    switch validation {
+    case .valid:
+        return ""
+    case .empty:
+        return l10n("comment_rule_empty", "规则不能为空")
+    case .tooLong(let limit):
+        return String(format: l10n("comment_rule_too_long_format", "规则过长，最多 %d 字"), limit)
+    case .invalidRegex:
+        return l10n("comment_rule_invalid_regex", "正则表达式不合法")
+    case .riskyRegex:
+        return l10n("comment_rule_risky_regex", "该正则可能导致卡死（嵌套量词或反向引用），已被拒绝")
+    }
+}
+
+/// 「屏蔽关键词」弹窗：输入 + 关键词/正则切换 + 实时校验，保存失败不关闭并展示原因。
+struct MacCommentBlockKeywordPrompt: View {
+    @EnvironmentObject private var appState: MacAppState
+    @Environment(\.dismiss) private var dismiss
+
+    /// 返回 nil 表示保存成功；返回校验结果表示失败。
+    let onSave: (String, Bool) -> CommentKeywordRuleValidation?
+
+    @State private var pattern = ""
+    @State private var isRegex = false
+    @State private var errorMessage: String?
+
+    private var validation: CommentKeywordRuleValidation {
+        CommentKeywordRuleRecord.validate(pattern: pattern, isRegex: isRegex)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(appState.l10n("block_comment_keyword", fallback: "屏蔽关键词"))
+                .font(.headline)
+            Text(appState.l10n(
+                "block_comment_keyword_hint",
+                fallback: "命中关键词或正则的评论将整条隐藏。可在「设置 → 过滤屏蔽 → 评论屏蔽」中管理。"
+            ))
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+
+            Picker("", selection: $isRegex) {
+                Text(appState.l10n("comment_rule_kind_keyword", fallback: "关键词")).tag(false)
+                Text(appState.l10n("comment_rule_kind_regex", fallback: "正则")).tag(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+
+            TextField(
+                "",
+                text: $pattern,
+                prompt: Text(isRegex
+                    ? appState.l10n("comment_rule_regex_placeholder", fallback: "输入正则表达式")
+                    : appState.l10n("comment_rule_keyword_placeholder", fallback: "输入关键词"))
+            )
+            .labelsHidden()
+            .textFieldStyle(.roundedBorder)
+            .onSubmit { save() }
+
+            if let errorMessage {
+                Text(errorMessage)
+                    .font(.callout)
+                    .foregroundStyle(.red)
+            } else if !pattern.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      !validation.isValid {
+                Text(macCommentRuleValidationMessage(validation) { key, fallback in
+                    appState.l10n(key, fallback: fallback)
+                })
+                .font(.callout)
+                .foregroundStyle(.red)
+            }
+
+            HStack {
+                Spacer()
+                Button(appState.l10n("cancel", fallback: "取消")) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button(appState.l10n("ok", fallback: "确定")) { save() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!validation.isValid)
+            }
+        }
+        .padding(20)
+        .frame(width: 400)
+    }
+
+    private func save() {
+        guard validation.isValid else { return }
+        if let failure = onSave(pattern, isRegex) {
+            errorMessage = macCommentRuleValidationMessage(failure) { key, fallback in
+                appState.l10n(key, fallback: fallback)
+            }
+        } else {
+            dismiss()
+        }
     }
 }

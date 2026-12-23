@@ -2,12 +2,13 @@ import AppKit
 import PixAPCore
 import SwiftUI
 
-// MARK: - Inline Novel Comments Section (NO Comment Shielding)
+// MARK: - Inline Novel Comments Section
 
 /// Compact inline novel comments view embedded inside `MacNovelInspectorView`.
 /// Supports paginated comments, expandable threaded replies, AI comment translation,
 /// and posting text or official stamp comments.
-// 用户决策：屏蔽评论功能已暂删，评论区不提供屏蔽评论操作。
+/// 评论屏蔽（2026-12-23 重做）：右键评论可屏蔽评论者或添加关键词/正则规则，
+/// 命中的评论整条隐藏、不留占位；管理入口在 Settings → 过滤屏蔽 → 评论屏蔽。
 struct MacNovelCommentsSection: View {
     @EnvironmentObject private var appState: MacAppState
     @Environment(\.macWindowNavigator) private var windowNavigator
@@ -41,6 +42,7 @@ struct MacNovelCommentsSection: View {
     @State private var isSending = false
     @State private var showStampPopover = false
     @State private var fetchGeneration: UInt64 = 0
+    @State private var showBlockKeywordPrompt = false
 
     private var canTranslateComments: Bool {
         translationSettings.isEnabled
@@ -129,6 +131,14 @@ struct MacNovelCommentsSection: View {
             }
         }
         .onDisappear { cancelAllTranslations() }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapMuteDidChange)) { _ in
+            pruneBlockedComments()
+        }
+        .sheet(isPresented: $showBlockKeywordPrompt) {
+            MacCommentBlockKeywordPrompt { pattern, isRegex in
+                addKeywordRule(pattern: pattern, isRegex: isRegex)
+            }
+        }
     }
 
     // MARK: - Composer
@@ -320,6 +330,81 @@ struct MacNovelCommentsSection: View {
             }
         }
         .onAppear { requestTranslationIfNeeded(for: comment) }
+        .contextMenu {
+            Button(appState.l10n("reply_comment", fallback: "回复")) {
+                replyingTo = ReplyTarget(parentThreadId: parentThreadId, userName: comment.user.name)
+            }
+            if !comment.comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Button(appState.l10n("copy_comment", fallback: "复制评论")) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(comment.comment, forType: .string)
+                    appState.showToast(appState.l10n("comment_copied", fallback: "已复制评论"))
+                }
+            }
+            Divider()
+            if comment.user.id > 0, !isOwnComment(comment) {
+                Button(appState.l10n("block_comment_user", fallback: "屏蔽此用户"), role: .destructive) {
+                    blockCommentUser(comment)
+                }
+            }
+            Button(appState.l10n("block_comment_keyword", fallback: "屏蔽关键词")) {
+                showBlockKeywordPrompt = true
+            }
+        }
+    }
+
+    // MARK: - Comment Blocking
+
+    private func isOwnComment(_ comment: PixivComment) -> Bool {
+        guard let selfId = appState.activeAccount?.userIdInt else { return false }
+        return comment.user.id == selfId
+    }
+
+    private func blockCommentUser(_ comment: PixivComment) {
+        do {
+            _ = try appState.runtime.muteStore.addCommentBlockedUser(
+                userId: comment.user.id,
+                name: comment.user.name
+            )
+            pruneBlockedComments()
+            appState.showToast(appState.l10n("comment_user_blocked", fallback: "已屏蔽此用户，其评论将不再显示"))
+        } catch {
+            appState.showToast(appState.l10n("comment_block_failed", fallback: "屏蔽失败，请重试"), isError: true)
+        }
+    }
+
+    private func addKeywordRule(pattern: String, isRegex: Bool) -> CommentKeywordRuleValidation? {
+        do {
+            _ = try appState.runtime.muteStore.addCommentKeywordRule(pattern: pattern, isRegex: isRegex)
+            pruneBlockedComments()
+            appState.showToast(appState.l10n("comment_keyword_blocked", fallback: "已添加屏蔽规则，命中的评论将不再显示"))
+            return nil
+        } catch let error as CommentKeywordRuleError {
+            return error.validation
+        } catch {
+            return .invalidRegex(message: error.localizedDescription)
+        }
+    }
+
+    /// 按当前规则移除已加载的父评论与回复（整条消失、不留占位）。
+    private func pruneBlockedComments() {
+        let snap = appState.runtime.muteStore.commentBlockSnapshot()
+        guard !snap.isEmpty else { return }
+        for parent in comments where snap.isBlocked(parent) {
+            repliesByParent.removeValue(forKey: parent.id)
+            expandedParentIDs.remove(parent.id)
+            loadingReplyParentIDs.remove(parent.id)
+            translationHandles.removeValue(forKey: parent.id)?.cancel()
+            translatedTextById.removeValue(forKey: parent.id)
+            showingOriginalIDs.remove(parent.id)
+        }
+        comments.removeAll { snap.isBlocked($0) }
+        for key in Array(repliesByParent.keys) {
+            repliesByParent[key]?.removeAll { snap.isBlocked($0) }
+        }
+        if let replyingTo, !comments.contains(where: { $0.id == replyingTo.parentThreadId }) {
+            self.replyingTo = nil
+        }
     }
 
     // MARK: - Networking
@@ -337,24 +422,32 @@ struct MacNovelCommentsSection: View {
         }
 
         let expectedGen = fetchGeneration
+        let requestedCursor = reset ? nil : nextURL
         do {
             let resp = try await appState.runtime.api.getNovelComments(
                 novelId: novelId,
                 nextURL: reset ? nil : nextURL
             )
             guard !Task.isCancelled, expectedGen == fetchGeneration else { return }
+            let blockSnap = appState.runtime.muteStore.commentBlockSnapshot()
             if reset {
-                comments = resp.comments
+                comments = blockSnap.filtering(resp.comments)
                 repliesByParent.removeAll()
                 expandedParentIDs.removeAll()
                 translatedTextById.removeAll()
                 showingOriginalIDs.removeAll()
             } else {
                 let seen = Set(comments.map(\.id))
-                comments.append(contentsOf: resp.comments.filter { !seen.contains($0.id) })
+                comments.append(contentsOf: blockSnap.filtering(resp.comments).filter { !seen.contains($0.id) })
             }
             nextURL = resp.nextUrl
             errorMessage = nil
+            // 整页评论都被屏蔽时自动续拉下一页，避免卡在空状态。
+            if comments.isEmpty, let next = nextURL, !next.isEmpty, next != requestedCursor {
+                isLoadingInitial = false
+                isLoadingMore = false
+                Task { await loadComments(reset: false) }
+            }
         } catch is CancellationError {
             return
         } catch {
@@ -382,7 +475,7 @@ struct MacNovelCommentsSection: View {
             do {
                 let resp = try await appState.runtime.api.getNovelCommentReplies(commentId: parentId)
                 guard !Task.isCancelled, expectedGen == fetchGeneration else { return }
-                repliesByParent[parentId] = resp.comments
+                repliesByParent[parentId] = appState.runtime.muteStore.commentBlockSnapshot().filtering(resp.comments)
             } catch {
                 appState.showToast(error.localizedDescription, isError: true)
             }
@@ -416,7 +509,9 @@ struct MacNovelCommentsSection: View {
             if let parentId = target?.parentThreadId {
                 expandedParentIDs.insert(parentId)
                 let resp = try? await appState.runtime.api.getNovelCommentReplies(commentId: parentId)
-                if let resp { repliesByParent[parentId] = resp.comments }
+                if let resp {
+                    repliesByParent[parentId] = appState.runtime.muteStore.commentBlockSnapshot().filtering(resp.comments)
+                }
             } else {
                 await loadComments(reset: true)
             }

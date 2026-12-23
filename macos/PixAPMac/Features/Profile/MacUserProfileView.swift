@@ -174,7 +174,7 @@ struct MacUserProfileView: View {
             }
         }
         .frame(maxWidth: 720, alignment: .leading)
-        .padding(.horizontal, 20).padding(.bottom, 12)
+        .padding(.horizontal, MacLayoutTokens.pageSideInset).padding(.bottom, 12)
         .frame(maxWidth: .infinity, alignment: .center)
     }
 
@@ -376,7 +376,7 @@ struct MacUserProfileView: View {
                                 }
                             }
                         )
-                        .padding(.horizontal, 18).padding(.bottom, 24)
+                        .padding(.horizontal, MacLayoutTokens.pageSideInset).padding(.bottom, 24)
                     }
                 }
             }
