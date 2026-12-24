@@ -26,6 +26,15 @@ enum PixAPLayoutTokens {
         isPadLayout ? gridSpacingPad : gridSpacingPhone
     }
 
+    /// Grid spacing follows the *container width* on every page (wide canvas
+    /// >= 600), while the page side inset follows the device class. Keeping
+    /// the two predicates distinct — and identical across pages — is what
+    /// stops split-view / landscape windows from spacing grids differently
+    /// per tab.
+    static func gridSpacing(containerWidth: CGFloat) -> CGFloat {
+        gridSpacing(isPadLayout: containerWidth >= 600)
+    }
+
     // MARK: - Infuse horizontal shelf
 
     /// Header height for plain title shelves (e.g. 「继续阅读」).
@@ -82,9 +91,16 @@ enum PixAPLayoutTokens {
     static let cardBorderWidth: CGFloat = 0.5
     /// Card footer text leading inset (title / author column).
     static let cardFooterTextLeadingInset: CGFloat = 9
-    /// Footer height with a two-line title + author line (fixed shelf tiles).
+    /// Footer height with a single-line title + author line. Card footers are
+    /// compact/dynamic (single vs two lines by measured title width) on every
+    /// card type — artwork, manga continue-reading, novel shelf tile, home
+    /// novel card — so the cover/footer boundary follows one rule everywhere.
+    static let cardFooterHeightSingleLineWithAuthor: CGFloat = 54
+    /// Footer height with a two-line title + author line.
     static let cardFooterHeightTwoLineWithAuthor: CGFloat = 72
-    /// Footer height with a two-line title and no author line (fixed shelf tiles).
+    /// Footer height with a single-line title and no author line (hidden-author shelves).
+    static let cardFooterHeightSingleLineWithoutAuthor: CGFloat = 40
+    /// Footer height with a two-line title and no author line (hidden-author shelves).
     static let cardFooterHeightTwoLineWithoutAuthor: CGFloat = 48
 
     // MARK: - Media badge pill (page count / GIF / AI / progress %)
@@ -97,6 +113,37 @@ enum PixAPLayoutTokens {
 
     /// Continue-reading progress bar height (manga artwork card & novel card).
     static let progressBarHeight: CGFloat = 3
+
+    // MARK: - Spotlight article card (home carousel / list / article related)
+
+    /// Article-card corner radius, identical in the home carousel, the
+    /// spotlight list and the article page's related collection.
+    static func spotlightCardCornerRadius(isPadLayout: Bool) -> CGFloat {
+        isPadLayout ? 18 : 16
+    }
+    /// Article-card text leading/trailing inset and category-badge inset.
+    static let spotlightCardTextInset: CGFloat = 12
+    static let spotlightCardBadgeInset: CGFloat = 10
+
+    // MARK: - Follow capsule & circular glass button
+
+    /// Follow capsule on artist cards / profile header / artwork detail:
+    /// one font size and content insets everywhere (surface style still
+    /// follows context — filled on cards, glass on the profile header,
+    /// palette colors in artwork detail). The shelf-header mini follow
+    /// button stays smaller (inline hierarchy).
+    static let followCapsuleFontSize: CGFloat = 14
+    static let followCapsuleContentInsets = NSDirectionalEdgeInsets(
+        top: 7, leading: 16, bottom: 7, trailing: 16
+    )
+
+    /// Circular glass icon button tiers: detail-page floating chrome,
+    /// list-page top bars, and the tab-bar leading accessory. Icon point
+    /// size is shared via `configurePixAPCircleGlass`.
+    static let circleGlassButtonSizeDetail: CGFloat = 44
+    static let circleGlassButtonSizeList: CGFloat = 40
+    static let circleGlassButtonSizeAccessory: CGFloat = 36
+    static let circleGlassButtonIconPointSize: CGFloat = 16
 
     // MARK: - Segmented controls
 
@@ -119,6 +166,24 @@ enum PixAPLayoutTokens {
 
     // MARK: - Home loading indicator
 
-    /// Top offset (below safe area) of the home-tab loading indicator.
+    /// Top offset (below safe area) of the home-tab loading indicator on tabs
+    /// without a mode-switcher slot (illust / artists).
     static let homeLoadingIndicatorTopOffset: CGFloat = 24
+    /// Height of the floating mode-switcher resting slot on home manga / novel.
+    static let homeModeSwitcherSlotHeight: CGFloat = 40
+    /// Gap between the mode-switcher slot and the in-flow loading indicator
+    /// (novel tab); the manga overlay spinner uses the same landing spot.
+    static let homeLoadingIndicatorBelowSwitcherGap: CGFloat = 48
+    /// Gap between the mode-switcher slot and the first content row below it.
+    /// On the manga tab this is the waterfall's section bottom (8) + section
+    /// top (8); the novel tab's in-flow list uses the same 16 so the first
+    /// row lands identically on both tabs.
+    static let homeContentGapBelowSwitcher: CGFloat = 16
+
+    /// Top offset (below safe area) of the loading indicator on home tabs with
+    /// a mode switcher: directly below the switcher slot, identical on the
+    /// manga (overlay) and novel (in-flow) tabs, never over the shelf above.
+    static func homeLoadingIndicatorTopOffset(switcherRestingOffsetY: CGFloat) -> CGFloat {
+        switcherRestingOffsetY + homeModeSwitcherSlotHeight + homeLoadingIndicatorBelowSwitcherGap
+    }
 }

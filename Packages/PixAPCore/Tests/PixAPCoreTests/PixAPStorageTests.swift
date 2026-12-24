@@ -255,6 +255,229 @@ final class PixAPStorageTests: XCTestCase {
         XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "a{0,100000}", isRegex: true), .riskyRegex)
         XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: #"^https?://\S+$"#, isRegex: true), .valid)
         XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "(foo|bar) baz", isRegex: true), .valid)
+        // 结构解析器：分支组被量化、双层组、内层花括号量词、相邻重叠量词、量词下界过大都要拦。
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "(a|a)+$", isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "(a|aa)+$", isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "((a)+)+$", isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "(a{1,})+$", isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "a{0,1000}a{0,1000}b", isRegex: true), .riskyRegex)
+        // 两个重叠无界量词在链评分阈值内放行（与 .*foo.*bar 同级），三个起拒绝。
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "[a-z]+[a-z]+$", isRegex: true), .valid)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "[a-z]+[a-z]+[a-z]+$", isRegex: true), .riskyRegex)
+        // 第二轮复查绕过用例：空组/零宽隔开的量词链、(?x) 空格、文本重复的可选
+        // 分支组与有界量词组、字符类内 \x/\p 转义、Unicode 折叠、\Q…\E、
+        // 固定长度但分支重叠的交替组重复，都必须拦下。
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "a+(?:)a+(?:)a+!", isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "(?x)a + a + a + !", isRegex: true), .riskyRegex)
+        XCTAssertEqual(
+            CommentKeywordRuleRecord.validate(pattern: String(repeating: "(a|aa)?", count: 15) + "!", isRegex: true),
+            .riskyRegex
+        )
+        XCTAssertEqual(
+            CommentKeywordRuleRecord.validate(pattern: String(repeating: "(?:a{0,3})", count: 12) + "!", isRegex: true),
+            .riskyRegex
+        )
+        XCTAssertEqual(
+            CommentKeywordRuleRecord.validate(pattern: String(repeating: "(?:a|a)", count: 20) + "!", isRegex: true),
+            .riskyRegex
+        )
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: #"[\x61]+a+[\x61]+a+[\x61]+a+!"#, isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "ſ+s+ſ+s+ſ+s+!", isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: #"[[:digit:]]+5+[[:digit:]]+5+[[:digit:]]+5+!"#, isRegex: true), .riskyRegex)
+        // 正常规则不误伤：原子组/独占量词、分支不重叠的交替组重复、类别签名。
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: ".*foo.*bar", isRegex: true), .valid)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "a++a++a++", isRegex: true), .valid)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "((?>a+))+", isRegex: true), .valid)
+        XCTAssertEqual(
+            CommentKeywordRuleRecord.validate(pattern: String(repeating: "(?:ab|cd)", count: 20) + "!", isRegex: true),
+            .valid
+        )
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: #"[\d]+[\s]+[\d]+"#, isRegex: true), .valid)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "a{1001,}", isRegex: true), .riskyRegex)
+        // 第三轮复查绕过用例：组内链分必须向外传播（(a+a+)a+ 与 a+a+a+ 同级）、
+        // 链分与定长歧义的乘积组合、希腊符号折叠、字符类范围内部藏类别/折叠伙伴、
+        // 超大花括号量词界不能让校验器溢出崩溃。
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "(a+a+)a+!", isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "(a+a+)(a+a+)!", isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "(a+a+|b)a+!", isRegex: true), .riskyRegex)
+        XCTAssertEqual(
+            CommentKeywordRuleRecord.validate(pattern: "a+a+" + String(repeating: "(a|a)", count: 8) + "!", isRegex: true),
+            .riskyRegex
+        )
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "ϐ+β+β+!", isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "[\\u0600-\\u06ff]+\\d+\\d+!", isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "[\\u0178-\\u0180]+s+s+!", isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "(aa){99999999999999999999}", isRegex: true), .riskyRegex)
+        // 第四轮复查绕过用例：组内链分与歧义分是乘积（combinedScore 传播）、
+        // 字素簇藏量词、完整折叠字面量、ICU 类别定义精确化、POSIX 属性与
+        // 集合减法消费、宽范围藏折叠伙伴、链后断言/独占扫描相乘。
+        XCTAssertEqual(
+            CommentKeywordRuleRecord.validate(
+                pattern: "(" + String(repeating: "(a|a)", count: 8)
+                    + String(repeating: "(a|a)?", count: 8) + ")b",
+                isRegex: true
+            ),
+            .riskyRegex
+        )
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "🇯🇵+🇵+🇵+b", isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "👍🏽+🏽+🏽+b", isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "[e\u{301}]+e+e+b", isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "ß+s+s+b", isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "ﬀ+f+f+b", isRegex: true), .riskyRegex)
+        // 第五轮复查 ICU 实测纠正：\s 是 White_Space 属性，VT/NEL 属于 \s。
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "\u{b}+\\s+\\s+b", isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "\u{b}+\\S+\\S+b", isRegex: true), .valid)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "Ⅷ+\\w+\\w+b", isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "[:digit:]+5+5+b", isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "[[a-z]--[b]]+a+a+b", isRegex: true), .riskyRegex)
+        XCTAssertEqual(
+            CommentKeywordRuleRecord.validate(pattern: "[\\uab00-\\uc000]+[\\u1000-\\u2fff]+[\\uab10-\\uc100]+b", isRegex: true),
+            .riskyRegex
+        )
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "a+a+(?=.*spam)", isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "(a+a+)a++a", isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "[\\1]+1+1+b", isRegex: true), .riskyRegex)
+        // 第四轮后正常规则仍放行：断言在最前、独占链、类内 ß 简单折叠。
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "(?=.*spam)(?=.*http).*", isRegex: true), .valid)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "a++a++a++b", isRegex: true), .valid)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "[ß]+s+s+b", isRegex: true), .valid)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "\\w+(?:'\\w+)?", isRegex: true), .valid)
+        // 第五轮复查绕过用例（ICU 实测确认）：多段链分割相乘、被量化的
+        // 原子组、类内 \h/\v 类别与 \b 字面 b、八进制 \0ooo、(?x) 类内/
+        // 量词/组前缀空白、Pattern_White_Space 分隔、wordSet Pc 误含 U+FF65。
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "a+a+ba+a+c$", isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "a+a+ba+a+ca+a+$", isRegex: true), .riskyRegex)
+        XCTAssertEqual(
+            CommentKeywordRuleRecord.validate(
+                pattern: String(repeating: "a{0,255}a{0,255}b", count: 3) + "a{0,255}a{0,255}$",
+                isRegex: true
+            ),
+            .riskyRegex
+        )
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "(a+a+)b(a+a+)c$", isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "(?>a)+(?>a)+(?>a)+b", isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "[\\h]+\\s+\\s+b", isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "[\\v]+\\n+\\n+b", isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "[\\b]+b+b+b", isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "\\0123+S+S+b", isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "\\0377+ÿ+ÿ+b", isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "[\\uFF65-\\uFF65]+\\W+\\W+b", isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "(?x)a{0, 255}a{0, 255}a{0, 255}b", isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "(?x)[a - z]+m+m+m", isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "(?x)[ ^a]+b+b+b", isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "(?x)[ : digit : ]+5+5+b", isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "(?x)( ?:a + a +)a+b", isRegex: true), .riskyRegex)
+        XCTAssertEqual(
+            CommentKeywordRuleRecord.validate(pattern: "(?x)a\u{2028}+a\u{2028}+a\u{2028}+b", isRegex: true),
+            .riskyRegex
+        )
+        // 第五轮后正常规则仍放行：单量词分段、两段链在阈值内、原子组未量化。
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "\\w+\\s+\\w+$", isRegex: true), .valid)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "a+ba+ca+$", isRegex: true), .valid)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "a+a+ba+$", isRegex: true), .valid)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "[a-z]+@[a-z]+\\.[a-z]{2,}$", isRegex: true), .valid)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "(?>a+)(?>a+)(?>a+)b", isRegex: true), .valid)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "(?>a)+(?>a)+b", isRegex: true), .valid)
+        // 第六轮复查绕过用例（ICU 实测确认）：扫描型片段排在可回溯组合
+        // 之后内部扫描全额相乘、链段结束不重置乘积、零长组包裹断言、
+        // 分支包裹扫描乘份数、链分与定长歧义同位置相乘、
+        // (?x) 量词数字被空白拆开。
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "a+(?>(?>a+a+c))", isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "a+a+b(?>(?>a+a+c))", isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "a+(?>(?=a+a+c))", isRegex: true), .riskyRegex)
+        XCTAssertEqual(
+            CommentKeywordRuleRecord.validate(
+                pattern: "a+(?>(?:" + String(repeating: "(a|a)", count: 16) + "b))",
+                isRegex: true
+            ),
+            .riskyRegex
+        )
+        XCTAssertEqual(
+            CommentKeywordRuleRecord.validate(
+                pattern: "(?:(?=a+a+c|a+$))a+a+b",
+                isRegex: true
+            ),
+            .riskyRegex
+        )
+        XCTAssertEqual(
+            CommentKeywordRuleRecord.validate(
+                pattern: "(?:(?=(?:" + String(repeating: "(a|a)", count: 16) + "b))"
+                    + "|(?=(?:" + String(repeating: "(a|a)", count: 16) + "b)))a+b",
+                isRegex: true
+            ),
+            .riskyRegex
+        )
+        XCTAssertEqual(
+            CommentKeywordRuleRecord.validate(
+                pattern: "a+" + String(repeating: "(a|a)", count: 12) + "b",
+                isRegex: true
+            ),
+            .riskyRegex
+        )
+        XCTAssertEqual(
+            CommentKeywordRuleRecord.validate(
+                pattern: "a+" + String(repeating: "(a|a)", count: 8) + "b",
+                isRegex: true
+            ),
+            .valid
+        )
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "(?x)a{0,2 55}a{0,2 55}a{0,2 55}b", isRegex: true), .riskyRegex)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "(?x)a{2 55}", isRegex: true), .valid)
+        // 第七轮复查绕过用例（ICU 实测确认）：分支成本求和在顶层/断言/
+        // 原子组内漏检、高分组合之后逐字拆开的长定长串漏检、
+        // 确定性扫描被精确量词重复。
+        let ambiguousBranch = String(repeating: "(a|a)", count: 16) + "b"
+        XCTAssertEqual(
+            CommentKeywordRuleRecord.validate(pattern: ambiguousBranch + "|" + ambiguousBranch, isRegex: true),
+            .riskyRegex
+        )
+        XCTAssertEqual(
+            CommentKeywordRuleRecord.validate(pattern: "(?=" + ambiguousBranch + "|" + ambiguousBranch + ")", isRegex: true),
+            .riskyRegex
+        )
+        XCTAssertEqual(
+            CommentKeywordRuleRecord.validate(pattern: "(?>" + ambiguousBranch + "|" + ambiguousBranch + ")", isRegex: true),
+            .riskyRegex
+        )
+        XCTAssertEqual(
+            CommentKeywordRuleRecord.validate(pattern: "a+a+" + String(repeating: "a", count: 50) + "c", isRegex: true),
+            .riskyRegex
+        )
+        XCTAssertEqual(
+            CommentKeywordRuleRecord.validate(pattern: ".*.*" + String(repeating: "a", count: 50) + "b", isRegex: true),
+            .riskyRegex
+        )
+        XCTAssertEqual(
+            CommentKeywordRuleRecord.validate(
+                pattern: String(repeating: "(a|a)", count: 16) + String(repeating: "a", count: 5) + "c",
+                isRegex: true
+            ),
+            .riskyRegex
+        )
+        XCTAssertEqual(
+            CommentKeywordRuleRecord.validate(pattern: "(?>a+a+c){100}a+a+", isRegex: true),
+            .riskyRegex
+        )
+        // 第七轮后正常规则仍放行：串前只有单个量词的关键词写法、
+        // 分支关键词、单个原子扫描精确重复少量次。
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: ".*hello.*", isRegex: true), .valid)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: ".*hello world.*", isRegex: true), .valid)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "(spam|广告|推广)", isRegex: true), .valid)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "(?>a+a+c){2}", isRegex: true), .valid)
+        // 第六轮后正常规则仍放行：单个原子扫描、分隔符后的原子扫描、
+        // 多关键词断言、两个重叠无界量词（产品口径不变）。
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "(?>(?>a+a+c))", isRegex: true), .valid)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "a+b(?>(?>a+a+c))", isRegex: true), .valid)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: ".*foo.*bar", isRegex: true), .valid)
+        // 第三轮阈值重校后正常规则仍放行：两个无界量词、多关键词断言、组内链单独出现。
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "(a+a+)b", isRegex: true), .valid)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "(?=.*spam)(?=.*http).*", isRegex: true), .valid)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "(?=.*a)(?=.*b)(?=.*c).*", isRegex: true), .valid)
+        // 字面写法不误伤：字符类里的括号量词、转义括号。
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "[(a+)+]", isRegex: true), .valid)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: #"\(\w+\)+"#, isRegex: true), .valid)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: #"\w+\s+\w+"#, isRegex: true), .valid)
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "(?:https?|ftp)://\\S+", isRegex: true), .valid)
 
         // 无效/停用规则过滤时跳过，不误伤。
         let invalid = CommentKeywordRuleRecord(pattern: "([", isRegex: true, isEnabled: true)
@@ -262,11 +485,15 @@ final class PixAPStorageTests: XCTestCase {
         let disabled = CommentKeywordRuleRecord(pattern: "spam", isRegex: false, isEnabled: false)
         XCTAssertFalse(disabled.matches(commentText: "spam spam"))
 
-        // 超长评论：正则只匹配前 2000 字，尾部命中漏检（防卡死取舍），头部命中正常。
+        // 超长评论：正则只匹配前 512 个 Unicode scalar，尾部命中漏检
+        // （防卡死取舍），头部命中正常。组合标记把字素簇撑长时同样
+        // 按 scalar 截断（第七轮复查：512 簇可达 1024 scalar）。
         let tailRule = CommentKeywordRuleRecord(pattern: "needle", isRegex: true, isEnabled: true)
         let longText = String(repeating: "x", count: 3000) + "needle"
         XCTAssertFalse(tailRule.matches(commentText: longText))
         XCTAssertTrue(tailRule.matches(commentText: "needle" + longText))
+        let combiningText = String(repeating: "a\u{0301}", count: 300) + "needle"
+        XCTAssertFalse(tailRule.matches(commentText: combiningText))
 
         // 保存时校验拦截：坏正则不落库。
         let locations = StorageLocations(documentsDirectory: tempRoot, demoMode: false, appGroupDirectory: tempRoot, cachesDirectory: tempRoot)
@@ -300,6 +527,120 @@ final class PixAPStorageTests: XCTestCase {
         try mute2.importJSON(exported)
         XCTAssertEqual(mute2.commentBlockedUsers.count, 1)
         XCTAssertEqual(mute2.commentKeywordRules.count, 2)
+    }
+
+    func testCommentBlockingLegacyDBMigrationPersistenceAndOldBackup() throws {
+        let locations = StorageLocations(documentsDirectory: tempRoot, demoMode: false, appGroupDirectory: tempRoot, cachesDirectory: tempRoot)
+
+        // 种一个 v2 旧库：只有 banComment 表与一条旧单条屏蔽。
+        let legacyPath = tempRoot.appendingPathComponent("banncommentid.db").path
+        let raw = try SQLiteConnection(path: legacyPath)
+        try raw.execute("""
+        CREATE TABLE banComment (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            comment_id TEXT NOT NULL,
+            name TEXT NOT NULL
+        );
+        """)
+        try raw.execute("INSERT INTO banComment (comment_id, name) VALUES ('31337', 'legacy spam');")
+        try raw.setUserVersion(2)
+        raw.close()
+
+        let mute = MuteStore(locations: locations)
+        // 旧单条屏蔽迁移后继续生效，新表可用。
+        XCTAssertTrue(mute.isCommentBlocked(commentId: 31337, userId: 7, commentText: "hi"))
+        _ = try mute.addCommentBlockedUser(userId: 606, name: "Blocked")
+        _ = try mute.addCommentKeywordRule(pattern: "加微信", isRegex: false)
+        mute.close()
+
+        // 重启（新实例）后黑名单/规则/旧屏蔽都还在，库版本已升到 3。
+        let reopened = MuteStore(locations: locations)
+        defer { reopened.close() }
+        XCTAssertTrue(reopened.isCommentUserBlocked(userId: 606))
+        XCTAssertTrue(reopened.isCommentBlocked(commentId: 1, userId: 7, commentText: "来加微信吧"))
+        XCTAssertTrue(reopened.isCommentBlocked(commentId: 31337, userId: 7, commentText: "hi"))
+        // 画师屏蔽不连带隐藏评论（两套独立）。
+        _ = try reopened.addBanUser(userId: "777", name: "Artist")
+        XCTAssertFalse(reopened.isCommentBlocked(commentId: 2, userId: 777, commentText: "hello"))
+        let verify = try SQLiteConnection(path: legacyPath, readOnly: true)
+        XCTAssertEqual(try verify.userVersion(), 3)
+        verify.close()
+
+        // 旧备份（无评论屏蔽字段）导入不报错、不清掉现有规则。
+        let oldBackup = """
+        {"banillustid":[],"banuserid":[],"bantag":[],"bancomment":[{"comment_id":"424242","name":"old"}]}
+        """
+        try reopened.importJSON(Data(oldBackup.utf8))
+        XCTAssertTrue(reopened.isCommentBlocked(commentId: 424242, userId: 7, commentText: "hi"))
+        XCTAssertTrue(reopened.isCommentUserBlocked(userId: 606))
+    }
+
+    func testCommentBlockingDuplicateUpdateAndImportNormalization() throws {
+        let locations = StorageLocations(documentsDirectory: tempRoot, demoMode: false, appGroupDirectory: tempRoot, cachesDirectory: tempRoot)
+        let mute = MuteStore(locations: locations)
+        defer { mute.close() }
+
+        // 大小写不敏感重复添加返回同一条，不产生第二条。
+        let first = try mute.addCommentKeywordRule(pattern: "Spam", isRegex: false)
+        let again = try mute.addCommentKeywordRule(pattern: "spam", isRegex: false)
+        XCTAssertEqual(first.id, again.id)
+        XCTAssertEqual(mute.commentKeywordRules.count, 1)
+
+        // 编辑成与已有规则重复 → 抛 duplicate，不落库。
+        let other = try mute.addCommentKeywordRule(pattern: "other", isRegex: false)
+        XCTAssertThrowsError(
+            try mute.updateCommentKeywordRule(id: other.id!, pattern: "SPAM", isRegex: false, isEnabled: true)
+        ) { error in
+            XCTAssertEqual((error as? CommentKeywordRuleError)?.validation, .duplicate)
+        }
+        XCTAssertEqual(mute.commentKeywordRules.first { $0.id == other.id }?.pattern, "other")
+
+        // 编辑不存在的规则抛错，不静默假装成功。
+        XCTAssertThrowsError(
+            try mute.updateCommentKeywordRule(id: 999999, pattern: "x", isRegex: false, isEnabled: true)
+        )
+
+        // 正则唯一键按原文比较：\b 与 \B 是不同规则，不能误判重复。
+        _ = try mute.addCommentKeywordRule(pattern: #"\bspam"#, isRegex: true)
+        _ = try mute.addCommentKeywordRule(pattern: #"\Bspam"#, isRegex: true)
+        XCTAssertEqual(mute.commentKeywordRules.filter { $0.isRegex }.count, 2)
+        // 以停用状态重复添加正在生效的规则抛 duplicate，不静默保存成启用。
+        XCTAssertThrowsError(
+            try mute.addCommentKeywordRule(pattern: "spam", isRegex: false, isEnabled: false)
+        ) { error in
+            XCTAssertEqual((error as? CommentKeywordRuleError)?.validation, .duplicate)
+        }
+        XCTAssertTrue(mute.commentKeywordRules.first { $0.id == first.id }?.isEnabled == true)
+
+        // 新增停用无效正则允许保存（与编辑路径一致），启用时被拦。
+        let draft = try mute.addCommentKeywordRule(pattern: "([", isRegex: true, isEnabled: false)
+        XCTAssertFalse(draft.isEnabled)
+        XCTAssertThrowsError(try mute.setCommentKeywordRuleEnabled(id: draft.id!, isEnabled: true))
+
+        // 导入规范化：前导零/数字型 user_id、缺 name、坏记录逐条容错；
+        // is_regex/is_enabled 整数型；无效正则原样保留但不生效。
+        let backup = """
+        {"commentBlockedUsers":[
+           {"user_id":"0123","name":"Zero"},
+           {"user_id":456},
+           {"user_id":"not-a-number","name":"Bad"},
+           {"user_id":"-9","name":"Negative"},
+           "garbage"
+         ],
+         "commentKeywordRules":[
+           {"pattern":"imported","is_regex":0,"is_enabled":1},
+           {"pattern":"([","is_regex":1,"is_enabled":1},
+           {"pattern":"IMPORTED","is_regex":false,"is_enabled":true}
+         ]}
+        """
+        try mute.importJSON(Data(backup.utf8))
+        XCTAssertTrue(mute.isCommentUserBlocked(userId: 123))
+        XCTAssertTrue(mute.isCommentUserBlocked(userId: 456))
+        XCTAssertEqual(mute.commentBlockedUsers.count, 2)
+        XCTAssertTrue(mute.isCommentBlocked(commentId: 1, userId: 7, commentText: "IMPORTED stuff"))
+        XCTAssertEqual(mute.commentKeywordRules.filter { $0.pattern.lowercased() == "imported" }.count, 1)
+        XCTAssertTrue(mute.commentKeywordRules.contains { $0.pattern == "([" && !$0.isValid })
+        XCTAssertFalse(mute.isCommentBlocked(commentId: 2, userId: 7, commentText: "(["))
     }
 
     func testSchemaUpgradesAndJsonCompatibilityForHistoryTagsTasksGlanceNovels() throws {

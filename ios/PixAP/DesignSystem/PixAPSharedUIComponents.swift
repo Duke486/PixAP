@@ -8,7 +8,7 @@ extension UIButton {
     func configurePixAPCircleGlass(symbol: String, label: String) {
         let icon = UIImage(
             systemName: symbol,
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: PixAPLayoutTokens.circleGlassButtonIconPointSize, weight: .semibold)
         )
         configurePixAPCircleGlass(image: icon, label: label)
     }

@@ -593,25 +593,17 @@ extension NovelReaderViewController {
     }
 
     func installFloatingBackButton() {
-        var config = UIButton.Configuration.glass()
-        config.cornerStyle = .capsule
-        config.image = UIImage(
-            systemName: "chevron.backward",
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+        floatingBackButton.configurePixAPCircleGlass(
+            symbol: "chevron.backward",
+            label: PixAPL10n.text("back", language: PixAPRuntime.shared.settings.language, fallback: "返回")
         )
-        config.baseForegroundColor = .label
-        config.contentInsets = .zero
-        floatingBackButton.configuration = config
-        floatingBackButton.applyLiquidGlassButtonStyle()
-        floatingBackButton.translatesAutoresizingMaskIntoConstraints = false
-        floatingBackButton.accessibilityLabel = PixAPL10n.text("back", language: PixAPRuntime.shared.settings.language, fallback: "返回")
         floatingBackButton.addTarget(self, action: #selector(handleFloatingBackTapped), for: .touchUpInside)
         view.addSubview(floatingBackButton)
         NSLayoutConstraint.activate([
             floatingBackButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
             floatingBackButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 10),
-            floatingBackButton.widthAnchor.constraint(equalToConstant: 40),
-            floatingBackButton.heightAnchor.constraint(equalToConstant: 40),
+            floatingBackButton.widthAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeList),
+            floatingBackButton.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeList),
         ])
         syncFloatingBackButton(chromeHidden: startWithChromeHidden, animated: false)
     }
