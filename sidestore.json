@@ -103,15 +103,25 @@
           "NSFaceIDUsageDescription": "Protect your app, browsing history, and local statistics with Face ID."
         }
       },
-      "version": "3.0.0",
-      "buildVersion": "577",
-      "date": "2026-12-22T17:13:12Z",
-      "versionDate": "2026-12-22T17:13:12Z",
+      "version": "3.0.1",
+      "buildVersion": "578",
+      "date": "2026-12-24T15:45:38Z",
+      "versionDate": "2026-12-24T15:45:38Z",
       "minOSVersion": "26.0",
-      "versionDescription": "### The Next Step in Browsing\n\n- Redesigned navigation uniting Illustrations, Manga, Novels, and Artists across Home, Rankings, Feed, Me, and Search\n- Added smooth zoom transitions across the app with edge-swipe and pull-down dismissal\n- Added Recommended Artists in Home and Continue Reading shelves for Manga and Novels\n- Added per-category Ranking customization with drag-to-reorder\n- Unified Feed across followed works and Watchlist with quick filtering via the top artist bar\n- Reorganized Bookmarks into Illustrations·Manga, Novels, and Watchlist with local tag filtering, exclusion, and standalone import/export\n- Added inline media-type switching, trending tags, and floating history/suggestions in Search\n- Streamlined AI translation settings with 20 built-in providers and optional separate routing for restricted content\n- Added a direct \"Show Restricted Content\" switch in Stats; legacy comment blocking is temporarily retired for a future redesign",
-      "downloadURL": "https://github.com/Duke486/PixAP/releases/download/v3.0.0/PixAP-iOS.ipa",
-      "size": 18336024,
+      "versionDescription": "- Holiday Atmosphere: Added fun seasonal decorations you can enable during holidays.\n- Novel Translation: Upgraded batch paragraph translation with an auto-split option for long bilingual paragraphs.\n- Comment Blocking: Added blocking by author and keyword.\n- macOS: Rebuilt the three-mode novel reader and added borderless fullscreen viewing.\n- Fixed navigation transitions, ranking reorder, and UI issues.",
+      "downloadURL": "https://github.com/Duke486/PixAP/releases/download/v3.0.1/PixAP-iOS.ipa",
+      "size": 29896885,
       "versions": [
+        {
+          "version": "3.0.1",
+          "buildVersion": "578",
+          "date": "2026-12-24T15:45:38Z",
+          "versionDate": "2026-12-24T15:45:38Z",
+          "minOSVersion": "26.0",
+          "localizedDescription": "- Holiday Atmosphere: Added fun seasonal decorations you can enable during holidays.\n- Novel Translation: Upgraded batch paragraph translation with an auto-split option for long bilingual paragraphs.\n- Comment Blocking: Added blocking by author and keyword.\n- macOS: Rebuilt the three-mode novel reader and added borderless fullscreen viewing.\n- Fixed navigation transitions, ranking reorder, and UI issues.",
+          "downloadURL": "https://github.com/Duke486/PixAP/releases/download/v3.0.1/PixAP-iOS.ipa",
+          "size": 29896885
+        },
         {
           "version": "3.0.0",
           "buildVersion": "577",
@@ -151,26 +161,16 @@
           "localizedDescription": "> Want to subscribe via SideStore, AltStore, or other sources? One-click subscribe from the [project homepage](https://github.com/Duke486/PixAP).\n\nSmall bug fixes and smoothness improvements.\n\n- Fixed history bookmark states occasionally going out of sync after restarts or refreshes, with stricter multi-account isolation.\n- Fixed artwork detail pages occasionally not starting at the top when opened from History and other feeds.\n- Improved stability and overall responsiveness across networking, animated artwork playback, and image loading.\n\n### Installation\n\n`PixAP-iOS.ipa` works on iPhone and iPad (requires iOS / iPadOS 26.0+). Sign and sideload with your preferred tool, and verify with `PixAP-iOS.sha256`.",
           "downloadURL": "https://github.com/Duke486/PixAP/releases/download/v2.4.1/PixAP-iOS.ipa",
           "size": 16942510
-        },
-        {
-          "version": "2.4.0",
-          "buildVersion": "572",
-          "date": "2026-12-13T17:14:43Z",
-          "versionDate": "2026-12-13T17:14:43Z",
-          "minOSVersion": "26.0",
-          "localizedDescription": "> Want to subscribe via SideStore, AltStore, or other sources? One-click subscribe from the [project homepage](https://github.com/Duke486/PixAP).\n\n**Major Update**: A major refresh for novels, unified history, and smoother everyday performance.\n\n- **Refreshed Novel Experience**: Redesigned novel details, series chapters, and novel search, with automatic last-read tracking per series and smoother page turns and bilingual translation.\n- **Unified History & Privacy Lock**: Illustration and novel history now live in one place with separate clear options, plus new History & Stats Lock and Filter History toggles.\n- **Easier Viewing & Search**: Tap to translate images right from the photo viewer bar, one-tap save all in artwork detail (or long-press a single image), and enjoy a pinned search bar with a quick scroll-to-top button.\n- **Faster & More Reliable**: Noticeably smoother long-manga scrolling, animated artwork playback, feed loading, and cache handling.\n\n### Installation\n\n`PixAP-iOS.ipa` works on iPhone and iPad (requires iOS / iPadOS 26.0+). Sign and sideload with your preferred tool, and verify with `PixAP-iOS.sha256`.",
-          "downloadURL": "https://github.com/Duke486/PixAP/releases/download/v2.4.0/PixAP-iOS.ipa",
-          "size": 16526416
         }
       ]
     }
   ],
   "news": [
     {
-      "title": "PixAP 3.0.0",
-      "identifier": "pixap-release-3.0.0-577",
-      "caption": "PixAP 3.0.0 is out.",
-      "date": "2026-12-22T17:13:12Z",
+      "title": "PixAP 3.0.1",
+      "identifier": "pixap-release-3.0.1-578",
+      "caption": "PixAP 3.0.1 is out.",
+      "date": "2026-12-24T15:45:38Z",
       "tintColor": "#42A5F5",
       "imageURL": "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/posters/v3-01-hero-home.jpg",
       "notify": false,
