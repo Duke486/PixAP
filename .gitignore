@@ -1,112 +1,42 @@
-# Miscellaneous
-*.class
-*.log
-*.pyc
-*.swp
+# macOS & Editor Metadata
 .DS_Store
-.atom/
-.buildlog/
+*.swp
+*.log
 .history
-.svn/
-
-# IntelliJ related
-*.iml
-*.ipr
-*.iws
 .idea/
-.i18nconfig.json
-# The .vscode folder contains launch configuration and tasks you configure in
-# VS Code which you may wish to be included in version control, so this line
-# is commented out by default.
-#.vscode/
-# Flutter/Dart/Pub related
-**/doc/api/
-.dart_tool/
-**/.dart_tool/
-.flutter-plugins
-.flutter-plugins-dependencies
-.packages
-.pub-cache/
-.pub/
+/.vscode/
+
+# SwiftPM & Xcode Build Artifacts
 /build/
 **/build/
-**/*.g.dart
-**/*.freezed.dart
-/lib/generated/
-
-# iOS/XCode related
 **/.build/
 **/.swiftpm/
-**/ios/**/*.mode1v3
-**/ios/**/*.mode2v3
-**/ios/**/*.moved-aside
-**/ios/**/*.pbxuser
-**/ios/**/*.perspectivev3
-**/ios/**/*sync/
-**/ios/**/.sconsign.dblite
-**/ios/**/.tags*
-**/ios/**/.vagrant/
-**/ios/**/DerivedData/
-**/ios/**/Icon?
-**/ios/**/profile
-**/ios/**/xcuserdata
-**/ios/.generated/
-**/ios/Flutter/App.framework
-**/ios/Flutter/Flutter.framework
-**/ios/Flutter/Generated.xcconfig
-**/ios/Flutter/app.flx
-**/ios/Flutter/app.zip
-**/ios/Flutter/flutter_assets/
-**/ios/Flutter/flutter_export_environment.sh
-**/ios/ServiceDefinitions.json
-**/ios/Runner/GeneratedPluginRegistrant.*
-**/ios/Flutter/ephemeral/
-**/ios/Flutter/flutter_native_integration.env
+**/DerivedData/
+**/xcuserdata/
+*.pbxuser
+!default.pbxuser
+*.mode1v3
+!default.mode1v3
+*.mode2v3
+!default.mode2v3
+*.perspectivev3
+!default.perspectivev3
+*.moved-aside
+*.xccheckout
+*.xcscmblueprint
 
-# macOS/XCode related
-**/macos/**/*.mode1v3
-**/macos/**/*.mode2v3
-**/macos/**/*.moved-aside
-**/macos/**/*.pbxuser
-**/macos/**/*.perspectivev3
-**/macos/**/*sync/
-**/macos/**/.sconsign.dblite
-**/macos/**/.tags*
-**/macos/**/.vagrant/
-**/macos/**/DerivedData/
-**/macos/**/Icon?
-**/macos/**/Pods/
-**/macos/**/.symlinks/
-**/macos/**/xcuserdata
-**/macos/Flutter/ephemeral/
-**/macos/Flutter/GeneratedPluginRegistrant.swift
-**/macos/Flutter/Flutter-Debug.xcconfig
-**/macos/Flutter/Flutter-Release.xcconfig
+# Python & Cloudflare Worker Tooling
+__pycache__/
+*.py[cod]
+**/node_modules/
+cloudflare/update-worker/.wrangler/
 
-# Rust (rhttp plugin) related
-**/rust/target/
-**/rust/.cargo/
-
-# Exceptions to above rules.
-!**/ios/**/default.mode1v3
-!**/ios/**/default.mode2v3
-!**/ios/**/default.pbxuser
-!**/ios/**/default.perspectivev3
-!/packages/flutter_tools/test/data/dart_dependencies_test/**/.packages
-/.vscode/
+# Local Scratch & Outputs
 /outputs/
 misc/
-msic
 
-/lib/src/generated/
-# Local iOS toolchain paths
-/ios/Flutter/LocalToolchain.xcconfig
-
-# Local agent instructions (kept private on local machine)
+# Local Private Agent Rules, Prototypes & Engineering Archives (never commit)
 /AGENTS.md
-
-# Local 3.0 web prototype (non-shipped design scratchpad)
 /prototype-v3/
-
-# Local private engineering notes & decision archives
 /docs/local/
+/scripts/dev_install.sh

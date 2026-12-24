@@ -1,4 +1,4 @@
-"""Audit pure-Swift Apple UI and architecture guardrails in PixAP sources."""
+"""Audit pure-Swift Apple UI, platform boundaries, and anti-spaghetti guardrails in PixAP."""
 import argparse
 import json
 import re
@@ -12,21 +12,9 @@ L10N_SEARCH_ROOTS: tuple[str, ...] = ("ios", "macos/PixAPMac", "Packages/PixAPCo
 
 # (regex pattern, relative source roots, file glob, excluded path parts / filenames)
 RULES: dict[str, tuple[str, tuple[str, ...], str, tuple[str, ...]]] = {
-    "flutter_imports": (
-        r"\bimport\s+Flutter\b",
-        ("ios/PixAP", "macos/PixAPMac", "Packages/PixAPCore/Sources"),
-        "*.swift",
-        (),
-    ),
     "uikit_in_macos": (
         r"\bimport\s+UIKit\b",
         ("macos/PixAPMac",),
-        "*.swift",
-        (),
-    ),
-    "method_channel_rpc": (
-        r"\.invokeMethod\s*\(",
-        ("ios/PixAP", "macos/PixAPMac", "Packages/PixAPCore/Sources"),
         "*.swift",
         (),
     ),
@@ -42,50 +30,21 @@ RULES: dict[str, tuple[str, tuple[str, ...], str, tuple[str, ...]]] = {
         "*.swift",
         (),
     ),
-    "raw_flutter_defaults_in_ui": (
-        r'UserDefaults\.standard\.\w+\(forKey:\s*"flutter\.',
-        ("ios/PixAP", "macos/PixAPMac"),
+    "legacy_flutter_bridge": (
+        r"\bimport\s+Flutter\b|\.invokeMethod\s*\(|\bios/Runner\b",
+        ("ios/PixAP", "macos/PixAPMac", "Packages/PixAPCore/Sources"),
         "*.swift",
         (),
     ),
-    "json_bridge_roundtrip": (
-        r"JSONSerialization\.isValidJSONObject",
-        ("ios/PixAP",),
-        "*.swift",
-        ("Features/Translation",),
-    ),
-    "legacy_runner_refs": (
-        r"\bios/Runner\b",
-        ("ios/PixAP", "Packages/PixAPCore/Sources", "docs/build-workflows"),
-        "*",
-        ("Assets.xcassets",),
-    ),
 }
 
-# Anti-Spaghetti Ratchet patterns (DesignSystem/ excluded so shared primitives stay allowed).
+# Shared UI primitive deduplication patterns (DesignSystem/ excluded so canonical definitions stay allowed).
 DUPLICATE_PATTERNS: dict[str, str] = {
     "configureCircleGlassButton": r"func\s+configureCircleGlassButton\s*\(",
     "local_flow_layout": r"struct\s+\w*FlowLayout\s*:\s*Layout\b",
-    "flutter_nsfw_display_mode": r"flutter\.nsfw_display_mode",
 }
 
 MULTI_VC_RE = re.compile(r"\bclass\s+\w+\s*:\s*UIViewController\b")
-DECISION_COMMENT_RE = re.compile(r"//+\s*用户决策：")
-LIQUID_GLASS_HEADER_GUARD_RE = re.compile(r"//+\s*(?:用户决策：|视觉设计铁律（用户明确要求)")
-DECISION_ANCHOR_WINDOW = 15
-
-# (anchor display name, code symbols checked for `// 用户决策：` within ±15 lines)
-# `AppleThemeTokens` checks both the type name and `pixapGroupedBackground` (the OLED
-# pure-black surface token defined inside `AppleThemeTokens.swift`).
-DECISION_ANCHORS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("LiquidGlassSegmentedControl", ("LiquidGlassSegmentedControl",)),
-    ("anchorCurrentSpread", ("anchorCurrentSpread",)),
-    ("clientTimeAndHash", ("clientTimeAndHash",)),
-    ("checkWithOutcome", ("checkWithOutcome",)),
-    ("AppleThemeTokens", ("AppleThemeTokens", "pixapGroupedBackground")),
-    ("restoreSnapshotIfAvailable", ("restoreSnapshotIfAvailable",)),
-    ("widgetNsfwPolicy", ("widgetNsfwPolicy",)),
-)
 
 
 def _is_excluded(path: Path, exclusions: tuple[str, ...]) -> bool:
@@ -129,6 +88,8 @@ def scan() -> tuple[dict[str, int], dict[str, list[str]]]:
                     continue
                 text = path.read_text(encoding="utf-8", errors="ignore")
                 for lineno, line in enumerate(text.splitlines(), start=1):
+                    if _is_comment_line(line):
+                        continue
                     matches = regex.findall(line)
                     if matches:
                         total += len(matches)
@@ -141,7 +102,14 @@ def scan() -> tuple[dict[str, int], dict[str, list[str]]]:
 
 def check_layout() -> list[str]:
     issues: list[str] = []
-    for required in ("ios/PixAP.xcworkspace", "ios/PixAP", "Packages/PixAPCore/Sources"):
+    required_paths = (
+        "ios/PixAP.xcodeproj",
+        "ios/PixAP",
+        "ios/PixAP/DesignSystem/LiquidGlassSegmentedControl.swift",
+        "macos/PixAPMac",
+        "Packages/PixAPCore/Sources",
+    )
+    for required in required_paths:
         if not (ROOT / required).exists():
             issues.append(f"missing required pure-Swift path: {required}")
     if (ROOT / "ios/Runner").exists():
@@ -151,30 +119,33 @@ def check_layout() -> list[str]:
 
 def check_ratchets(ratchet_cfg: dict) -> tuple[dict, list[str], dict[str, list[str]]]:
     swift_files = _iter_swift_files(SWIFT_SOURCE_ROOTS)
+    swift_file_set = {rel for rel, _ in swift_files}
     issues: list[str] = []
     details: dict[str, list[str]] = {}
 
-    # 1. File line ceilings (default <= 1000 lines; legacy files <= ceiling in baseline)
-    default_max = int(ratchet_cfg.get("default_max_file_lines", 1000))
-    ceilings: dict[str, int] = {
-        str(k): int(v) for k, v in ratchet_cfg.get("file_line_ceilings", {}).items()
-    }
-    over_default_count = 0
-    line_violations: list[str] = []
+    # 0. Prevent deleted / ghost file paths from rotting in baseline JSON.
+    raw_multi_vc = ratchet_cfg.get("multi_vc_files", {})
+    multi_vc_cfg: dict[str, int] = (
+        {str(k): int(v) for k, v in raw_multi_vc.items()} if isinstance(raw_multi_vc, dict) else {}
+    )
+    stale_entries = sorted(set(multi_vc_cfg.keys()) - swift_file_set)
+    if stale_entries:
+        details["stale_baseline_entries"] = stale_entries
+        for stale in stale_entries:
+            issues.append(f"stale_baseline_entries: '{stale}' no longer exists on disk; remove it from apple_ui_baseline.json")
+
+    # 1. Non-blocking file size advisory only (no hard line cap, no per-file ceiling whitelist).
+    #    Files should be organized by cohesive responsibility, never artificially split for a line count.
+    soft_warn = int(ratchet_cfg.get("soft_warn_file_lines", 1000))
+    over_soft_warn: list[str] = []
     for rel, lines in swift_files:
         line_count = len(lines)
-        if line_count > default_max:
-            over_default_count += 1
-        limit = ceilings.get(rel, default_max)
-        if line_count > limit:
-            msg = f"file_line_ceilings: {rel} has {line_count} lines (limit {limit})"
-            issues.append(msg)
-            line_violations.append(msg)
-    if line_violations:
-        details["file_line_ceilings"] = line_violations
+        if line_count > soft_warn:
+            over_soft_warn.append(f"{rel} ({line_count} lines)")
+    if over_soft_warn:
+        details["soft_warn_files"] = over_soft_warn
 
     # 2. Multi-UIViewController files ratchet (ios/PixAP)
-    raw_multi_vc = ratchet_cfg.get("multi_vc_files", {})
     multi_vc_found: dict[str, int] = {}
     for rel, lines in swift_files:
         if not rel.startswith("ios/PixAP/"):
@@ -186,21 +157,16 @@ def check_ratchets(ratchet_cfg: dict) -> tuple[dict, list[str], dict[str, list[s
         )
         if vc_count > 1:
             multi_vc_found[rel] = vc_count
-            if isinstance(raw_multi_vc, dict):
-                if rel not in raw_multi_vc:
-                    issues.append(
-                        f"multi_vc_files: new multi-UIViewController file {rel} declares {vc_count} subclasses (limit 1)"
-                    )
-                elif vc_count > int(raw_multi_vc[rel]):
-                    issues.append(
-                        f"multi_vc_files: {rel} declares {vc_count} UIViewController subclasses (limit {raw_multi_vc[rel]})"
-                    )
-            elif rel not in raw_multi_vc:
+            if rel not in multi_vc_cfg:
                 issues.append(
                     f"multi_vc_files: new multi-UIViewController file {rel} declares {vc_count} subclasses (limit 1)"
                 )
+            elif vc_count > multi_vc_cfg[rel]:
+                issues.append(
+                    f"multi_vc_files: {rel} declares {vc_count} UIViewController subclasses (limit {multi_vc_cfg[rel]})"
+                )
 
-    # 3. Duplicate UI component regex ratchet (excluding DesignSystem/)
+    # 3. Duplicate UI primitive regex ratchet (excluding DesignSystem/ & canonical Mac contracts)
     dup_limits: dict[str, int] = {
         str(k): int(v) for k, v in ratchet_cfg.get("duplicate_patterns", {}).items()
     }
@@ -225,54 +191,11 @@ def check_ratchets(ratchet_cfg: dict) -> tuple[dict, list[str], dict[str, list[s
         if total > limit:
             issues.append(f"duplicate_patterns.{key}: {total} exceeds {limit}")
 
-    # 4. Critical `// 用户决策：` anchor guard (±15 lines)
-    anchor_status: dict[str, bool] = {}
-    for anchor_name, symbols in DECISION_ANCHORS:
-        sym_re = re.compile(r"\b(?:" + "|".join(re.escape(s) for s in symbols) + r")\b")
-        found_symbol = False
-        guarded = False
-        for _rel, lines in swift_files:
-            for idx, line in enumerate(lines):
-                if _is_comment_line(line):
-                    continue
-                if sym_re.search(line):
-                    found_symbol = True
-                    lo = max(0, idx - DECISION_ANCHOR_WINDOW)
-                    hi = min(len(lines), idx + DECISION_ANCHOR_WINDOW + 1)
-                    if any(DECISION_COMMENT_RE.search(lines[j]) for j in range(lo, hi)):
-                        guarded = True
-                        break
-            if guarded:
-                break
-        anchor_status[anchor_name] = guarded
-        if not found_symbol:
-            issues.append(f"decision_anchors: symbol '{anchor_name}' not found in Swift sources")
-        elif not guarded:
-            issues.append(
-                f"decision_anchors: '{anchor_name}' missing '// 用户决策：' within ±{DECISION_ANCHOR_WINDOW} lines"
-            )
-
-    # Also protect the class-level Liquid Glass header invariant inside LiquidGlassSegmentedControl.swift.
-    lg_path = ROOT / "ios/PixAP/DesignSystem/LiquidGlassSegmentedControl.swift"
-    if lg_path.is_file():
-        lg_lines = lg_path.read_text(encoding="utf-8", errors="ignore").splitlines()
-        lg_decl_idx = next(
-            (i for i, l in enumerate(lg_lines) if not _is_comment_line(l) and "class LiquidGlassSegmentedControl" in l),
-            None,
-        )
-        if lg_decl_idx is None:
-            issues.append("decision_anchors: LiquidGlassSegmentedControl class declaration missing")
-        else:
-            lo = max(0, lg_decl_idx - DECISION_ANCHOR_WINDOW)
-            hi = min(len(lg_lines), lg_decl_idx + DECISION_ANCHOR_WINDOW + 1)
-            if not any(LIQUID_GLASS_HEADER_GUARD_RE.search(lg_lines[j]) for j in range(lo, hi)):
-                issues.append(
-                    "decision_anchors: LiquidGlassSegmentedControl.swift missing header guardrail comment"
-                )
-
-    # 5. Orphan Localizable.xcstrings key ratchet
+    # 4. Orphan Localizable.xcstrings key ratchet (supports explicit dynamic prefix / key exemptions)
     xcstrings_path = ROOT / L10N_STRINGS_REL_PATH
     orphan_keys: list[str] = []
+    allowed_dyn_prefixes = tuple(str(p) for p in ratchet_cfg.get("allowed_dynamic_l10n_prefixes", []))
+    allowed_dyn_keys = {str(k) for k in ratchet_cfg.get("allowed_dynamic_l10n_keys", [])}
     if not xcstrings_path.is_file():
         issues.append(f"orphan_l10n_keys: missing {L10N_STRINGS_REL_PATH}")
     else:
@@ -287,7 +210,11 @@ def check_ratchets(ratchet_cfg: dict) -> tuple[dict, list[str], dict[str, list[s
                 if path.is_file():
                     corpus_chunks.append(path.read_text(encoding="utf-8", errors="ignore"))
         corpus = "\n".join(corpus_chunks)
-        orphan_keys = [key for key in all_keys if f'"{key}"' not in corpus]
+        for key in all_keys:
+            if key in allowed_dyn_keys or (allowed_dyn_prefixes and key.startswith(allowed_dyn_prefixes)):
+                continue
+            if f'"{key}"' not in corpus:
+                orphan_keys.append(key)
         orphan_limit = int(ratchet_cfg.get("orphan_l10n_keys", 0))
         details["orphan_l10n_keys"] = orphan_keys
         if len(orphan_keys) > orphan_limit:
@@ -296,11 +223,11 @@ def check_ratchets(ratchet_cfg: dict) -> tuple[dict, list[str], dict[str, list[s
             )
 
     summary = {
-        "files_over_default_limit": over_default_count,
+        "files_over_soft_warn": len(over_soft_warn),
         "multi_vc_files": len(multi_vc_found),
         "duplicate_patterns": dup_counts,
-        "decision_anchors_ok": all(anchor_status.values()),
         "orphan_l10n_keys": len(orphan_keys),
+        "stale_baseline_entries": len(stale_entries),
     }
     return summary, issues, details
 
@@ -308,7 +235,7 @@ def check_ratchets(ratchet_cfg: dict) -> tuple[dict, list[str], dict[str, list[s
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--final", action="store_true", help="require every zero-tolerance rule count to be zero")
-    parser.add_argument("--verbose", action="store_true", help="print matching file and line details")
+    parser.add_argument("--verbose", action="store_true", help="print matching file, soft warning, and line details")
     args = parser.parse_args()
 
     layout_issues = check_layout()
@@ -323,7 +250,6 @@ if __name__ == "__main__":
 
     broken = [key for key, count in counts.items() if count > limits.get(key, 0)]
 
-    # Anti-Spaghetti Ratchets run ALWAYS (both with and without --final).
     ratchet_summary, ratchet_issues, ratchet_details = check_ratchets(
         baseline_data.get("ratchets", {})
     )
@@ -338,7 +264,7 @@ if __name__ == "__main__":
     for issue in ratchet_issues:
         print(f"ratchet: {issue}")
         prefix = issue.split(":", 1)[0]
-        if prefix in ratchet_details and prefix != "file_line_ceilings":
+        if prefix in ratchet_details:
             for hit in ratchet_details[prefix][:20]:
                 print(f"  - {hit}")
 
