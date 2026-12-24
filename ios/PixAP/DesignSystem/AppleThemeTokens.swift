@@ -77,11 +77,7 @@ extension UIColor {
         if trait.userInterfaceStyle == .dark {
             return .black
         }
-        #if targetEnvironment(macCatalyst)
-        return UIColor(red: 0.949, green: 0.949, blue: 0.969, alpha: 1) // #F2F2F7 clear grouped canvas contrast on Mac
-        #else
         return UIColor.systemGroupedBackground.resolvedColor(with: trait)
-        #endif
     }
 
     /// Elevated card / grouped list row background: deep charcoal `#131315` in OLED Dark mode,
@@ -90,11 +86,7 @@ extension UIColor {
         if trait.userInterfaceStyle == .dark {
             return UIColor(red: 0.075, green: 0.075, blue: 0.082, alpha: 1)
         }
-        #if targetEnvironment(macCatalyst)
-        return .white
-        #else
         return UIColor.secondarySystemGroupedBackground.resolvedColor(with: trait)
-        #endif
     }
 }
 

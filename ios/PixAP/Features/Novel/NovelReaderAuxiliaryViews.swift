@@ -119,7 +119,6 @@ struct NovelInTextSearchSheet: View {
                 .foregroundStyle(.secondary)
 
             TextField(novelAuxL10n("novel_search_placeholder", fallback: "搜索正文关键词…"), text: $query)
-                .macCleanTextField()
                 .font(.system(size: 15))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -320,11 +319,9 @@ final class NovelStatusClockMonitor: ObservableObject {
     private var activeTokens: Set<UUID> = []
     private nonisolated(unsafe) var clockTimer: Timer?
     private nonisolated(unsafe) var didBecomeActiveObserver: NSObjectProtocol?
-    #if !targetEnvironment(macCatalyst)
     private var priorBatteryMonitoringEnabled: Bool = false
     private nonisolated(unsafe) var batteryLevelObserver: NSObjectProtocol?
     private nonisolated(unsafe) var batteryStateObserver: NSObjectProtocol?
-    #endif
 
     private static func currentDisplayClockString() -> String {
         #if targetEnvironment(simulator) || DEBUG
@@ -363,7 +360,6 @@ final class NovelStatusClockMonitor: ObservableObject {
         if nextTime != timeString {
             timeString = nextTime
         }
-        #if !targetEnvironment(macCatalyst)
         if UIDevice.current.isBatteryMonitoringEnabled {
             let lvl = UIDevice.current.batteryLevel
             let st = UIDevice.current.batteryState
@@ -373,7 +369,6 @@ final class NovelStatusClockMonitor: ObservableObject {
             batteryLevel = -1
             batteryState = .unknown
         }
-        #endif
     }
 
     private func startMonitoring() {
@@ -385,7 +380,6 @@ final class NovelStatusClockMonitor: ObservableObject {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshNow() }
         }
-        #if !targetEnvironment(macCatalyst)
         priorBatteryMonitoringEnabled = UIDevice.current.isBatteryMonitoringEnabled
         UIDevice.current.isBatteryMonitoringEnabled = true
         batteryLevelObserver = center.addObserver(
@@ -402,7 +396,6 @@ final class NovelStatusClockMonitor: ObservableObject {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshNow() }
         }
-        #endif
         refreshNow()
         clockTimer?.invalidate()
         let timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
@@ -421,7 +414,6 @@ final class NovelStatusClockMonitor: ObservableObject {
             NotificationCenter.default.removeObserver(obs)
             didBecomeActiveObserver = nil
         }
-        #if !targetEnvironment(macCatalyst)
         if let obs = batteryLevelObserver {
             NotificationCenter.default.removeObserver(obs)
             batteryLevelObserver = nil
@@ -433,7 +425,6 @@ final class NovelStatusClockMonitor: ObservableObject {
         UIDevice.current.isBatteryMonitoringEnabled = priorBatteryMonitoringEnabled
         batteryLevel = -1
         batteryState = .unknown
-        #endif
     }
 }
 
@@ -560,7 +551,6 @@ struct NovelImmersiveStatusInfoView: View {
         HStack(spacing: 6) {
             Text(monitor.timeString)
 
-            #if !targetEnvironment(macCatalyst)
             if level >= 0 {
                 HStack(spacing: 3) {
                     Image(systemName: batterySymbolName(level: level, state: state))
@@ -568,7 +558,6 @@ struct NovelImmersiveStatusInfoView: View {
                     Text("\(batteryPercent(for: level))%")
                 }
             }
-            #endif
 
             if let trailingText, !trailingText.isEmpty {
                 Text(trailingText)

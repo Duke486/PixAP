@@ -47,16 +47,6 @@ enum PixAPRoundedTabFont {
         return base
     }
 
-    static func swiftUIBold(size: CGFloat, language: AppLanguage = PixAPRuntime.shared.settings.language) -> Font {
-        if language == .enUS {
-            return .system(size: size, weight: .bold, design: .rounded)
-        }
-        registerBundledFontIfNeeded()
-        if UIFont(name: bundledPostScriptName, size: size) != nil {
-            return .custom(bundledPostScriptName, size: size)
-        }
-        return .system(size: size, weight: .bold, design: .rounded)
-    }
 }
 
 // MARK: - Progressive Blur Top Tab Bar (Zero Hard Edge)

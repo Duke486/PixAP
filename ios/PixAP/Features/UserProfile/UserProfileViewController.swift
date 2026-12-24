@@ -315,7 +315,7 @@ final class UserProfileViewController: UIViewController,
                 translatedBio = nil
             }
             if category.requiresLayoutRefresh && !category.requiresFeedRefetch {
-                config = macResolvedCurrentDisplayConfig()
+                config = NativeCoreService.shared.currentDisplayConfig()
                 waterfallLayout.defaultColumns = max(1, config.columns)
                 waterfallLayout.invalidateLayout()
                 collectionView.reloadData()
@@ -403,9 +403,10 @@ final class UserProfileViewController: UIViewController,
         let pad = UIDevice.current.isPadOrMac
         waterfallLayout.delegate = self
         waterfallLayout.defaultColumns = pad ? 3 : 2
-        waterfallLayout.columnSpacing = pad ? 14 : 10
-        waterfallLayout.rowSpacing = pad ? 14 : 10
-        waterfallLayout.sectionInsets = UIEdgeInsets(top: 0, left: pad ? 16 : 12, bottom: 14, right: pad ? 16 : 12)
+        waterfallLayout.columnSpacing = PixAPLayoutTokens.gridSpacing(containerWidth: view.bounds.width)
+        waterfallLayout.rowSpacing = PixAPLayoutTokens.gridSpacing(containerWidth: view.bounds.width)
+        let side = PixAPLayoutTokens.pageSideInset(isPadLayout: pad)
+        waterfallLayout.sectionInsets = UIEdgeInsets(top: 0, left: side, bottom: 14, right: side)
         applyWaterfallHorizontalInsets()
 
         collectionView.frame = view.bounds
@@ -444,8 +445,8 @@ final class UserProfileViewController: UIViewController,
         let isPadLandscape = pad && view.bounds.width >= 960 && view.bounds.width > view.bounds.height
         let side: CGFloat = isPadLandscape
             ? max(44, min(92, floor((view.bounds.width - 1080) / 2)))
-            : (pad ? 16 : 12)
-        let spacing: CGFloat = pad ? 14 : 10
+            : PixAPLayoutTokens.pageSideInset(isPadLayout: pad)
+        let spacing = PixAPLayoutTokens.gridSpacing(containerWidth: view.bounds.width)
         let safe = view.safeAreaInsets
         let targetInsets = UIEdgeInsets(
             top: 0,
@@ -548,7 +549,6 @@ final class UserProfileViewController: UIViewController,
         let lang = PixAPRuntime.shared.settings.language
         retryCfg.title = PixAPL10n.text("retry", language: lang, fallback: "重试")
         contentErrorRetryButton.configuration = retryCfg
-        contentErrorRetryButton.applyLiquidGlassButtonStyle()
         contentErrorRetryButton.addTarget(self, action: #selector(handleRetryCurrentContentTab), for: .touchUpInside)
 
         contentErrorStack.axis = .vertical
@@ -633,7 +633,7 @@ final class UserProfileViewController: UIViewController,
         let initialNarrow = view.bounds.width > 0 ? (view.bounds.width < 440) : !UIDevice.current.isPadOrMac
         isNarrowTopBarLayout = initialNarrow
         pinnedSegmented.translatesAutoresizingMaskIntoConstraints = false
-        pinnedSegmented.preferredControlHeight = 38
+        pinnedSegmented.preferredControlHeight = PixAPLayoutTokens.segmentHeightStandalone
         pinnedSegmented.horizontalItemPadding = initialNarrow ? 6 : (UIDevice.current.isPadOrMac ? 12 : 9)
         let pinnedFontSize: CGFloat = initialNarrow ? 12.5 : 13
         pinnedSegmented.titleFont = .systemFont(ofSize: pinnedFontSize, weight: .medium)
@@ -661,19 +661,19 @@ final class UserProfileViewController: UIViewController,
 
             backButton.leadingAnchor.constraint(equalTo: topBar.leadingAnchor),
             backButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            backButton.widthAnchor.constraint(equalToConstant: 44),
-            backButton.heightAnchor.constraint(equalToConstant: 44),
+            backButton.widthAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeDetail),
+            backButton.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeDetail),
 
             moreButton.trailingAnchor.constraint(equalTo: topBar.trailingAnchor),
             moreButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            moreButton.widthAnchor.constraint(equalToConstant: 44),
-            moreButton.heightAnchor.constraint(equalToConstant: 44),
+            moreButton.widthAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeDetail),
+            moreButton.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeDetail),
 
             pinnedSegmented.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             pinnedSegmented.leadingAnchor.constraint(greaterThanOrEqualTo: backButton.trailingAnchor, constant: 6),
             pinnedSegmented.trailingAnchor.constraint(lessThanOrEqualTo: moreButton.leadingAnchor, constant: -6),
             pinnedCenterX,
-            pinnedSegmented.heightAnchor.constraint(equalToConstant: 38),
+            pinnedSegmented.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.segmentHeightStandalone),
         ])
     }
 
@@ -749,7 +749,7 @@ final class UserProfileViewController: UIViewController,
         view.addSubview(bookmarkFloatingBar)
 
         // 铁律：必须使用单层真液态玻璃 LiquidGlassSegmentedControl，且公开/非公开切换固定为直达胶囊。
-        bookmarkRestrictControl.preferredControlHeight = 38
+        bookmarkRestrictControl.preferredControlHeight = PixAPLayoutTokens.segmentHeightStandalone
         bookmarkRestrictControl.apportionsSegmentWidthsByContent = true
         bookmarkRestrictControl.horizontalItemPadding = 14
         bookmarkRestrictControl.titleFont = .systemFont(ofSize: 13.5, weight: .medium)
@@ -771,8 +771,8 @@ final class UserProfileViewController: UIViewController,
             bookmarkFloatingBar.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -14),
             bookmarkFloatingBar.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: 28),
             bookmarkFloatingBar.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -28),
-            bookmarkRestrictControl.heightAnchor.constraint(equalToConstant: 38),
-            bookmarkTagButton.heightAnchor.constraint(equalToConstant: 38),
+            bookmarkRestrictControl.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.segmentHeightStandalone),
+            bookmarkTagButton.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.segmentHeightStandalone),
             bookmarkTagButton.widthAnchor.constraint(lessThanOrEqualToConstant: 240),
         ])
 
@@ -811,7 +811,6 @@ final class UserProfileViewController: UIViewController,
             return out
         }
         bookmarkTagButton.configuration = cfg
-        bookmarkTagButton.applyLiquidGlassButtonStyle()
 
         var actions: [UIAction] = [
             UIAction(
@@ -1097,7 +1096,8 @@ final class UserProfileViewController: UIViewController,
                 showingOriginal: self.showingOriginalBio,
                 animated: false
             )
-            self.macApplyLoadedProfileDisplayConfig(decodedConfig: decoded.config)
+            self.config = decoded.config
+            self.waterfallLayout.defaultColumns = max(1, decoded.config.columns)
             self.waterfallLayout.invalidateLayout()
             self.collectionView.reloadData()
             self.triggerBioTranslationIfNeeded()
@@ -1488,7 +1488,6 @@ final class UserProfileViewController: UIViewController,
         activeDetailSheet = sheetVC
         let nav = UINavigationController(rootViewController: sheetVC)
         nav.modalPresentationStyle = .pageSheet
-        nav.applyMacPreferredSheetSize(width: 520, height: 600)
         if let sheet = nav.sheetPresentationController {
             sheet.detents = [.medium(), .large()]
             sheet.prefersGrabberVisible = true
@@ -1856,7 +1855,7 @@ final class UserProfileViewController: UIViewController,
             return nil
         }
         if primaryTab == PrimaryTab.novels.rawValue {
-            return macNovelContextMenuConfiguration(at: indexPath)
+            return nil
         }
         let items = activeArtworks
         guard items.indices.contains(indexPath.item) else { return nil }
@@ -2056,7 +2055,7 @@ final class UserProfileViewController: UIViewController,
         }
     }
 
-    #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
+    #if targetEnvironment(simulator)
     func selectDemoTab(_ index: Int) {
         loadViewIfNeeded()
         switchPrimaryTab(to: index)

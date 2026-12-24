@@ -180,6 +180,8 @@ final class SearchResultViewController: UIViewController,
     private let filterStack = UIStackView()
     private var filterStackLeadingConstraint: NSLayoutConstraint?
     private var filterStackTrailingConstraint: NSLayoutConstraint?
+    private var searchRowLeadingConstraint: NSLayoutConstraint?
+    private var searchRowTrailingConstraint: NSLayoutConstraint?
     private let filterSheetButton = UIButton(type: .system)
     // 用户决策：搜索筛选栏中的「AI 作品筛选」采用紧凑的液态玻璃下拉胶囊（默认显示「含AI」，菜单顺序：全部（含AI）、只看手绘、只看AI），不占用三段切换条宽度。
     private let aiMenuButton = UIButton(type: .system)
@@ -386,7 +388,7 @@ final class SearchResultViewController: UIViewController,
     }
 
     override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews(); macSyncLayoutSizeIfNeeded()
+        super.viewDidLayoutSubviews()
         applyLayoutMetrics()
         updateFloatingChromeForActiveScrollView(animated: false)
     }
@@ -429,8 +431,8 @@ final class SearchResultViewController: UIViewController,
         view.addSubview(illustCollectionView)
 
         novelLayout.scrollDirection = .vertical
-        novelLayout.minimumLineSpacing = 12
-        novelLayout.minimumInteritemSpacing = 12
+        novelLayout.minimumLineSpacing = PixAPLayoutTokens.gridSpacingPhone
+        novelLayout.minimumInteritemSpacing = PixAPLayoutTokens.gridSpacingPhone
         novelCollectionView.backgroundColor = .clear
         novelCollectionView.alwaysBounceVertical = true
         novelCollectionView.keyboardDismissMode = .onDrag
@@ -448,8 +450,8 @@ final class SearchResultViewController: UIViewController,
         view.addSubview(novelCollectionView)
 
         artistLayout.scrollDirection = .vertical
-        artistLayout.minimumLineSpacing = 12
-        artistLayout.minimumInteritemSpacing = 12
+        artistLayout.minimumLineSpacing = PixAPLayoutTokens.gridSpacingPhone
+        artistLayout.minimumInteritemSpacing = PixAPLayoutTokens.gridSpacingPhone
         artistCollectionView.backgroundColor = .clear
         artistCollectionView.alwaysBounceVertical = true
         artistCollectionView.keyboardDismissMode = .onDrag
@@ -580,10 +582,14 @@ final class SearchResultViewController: UIViewController,
         view.addSubview(scrollToTopButton)
 
         let safe = view.safeAreaLayoutGuide
-        let stackLeading = filterStack.leadingAnchor.constraint(equalTo: filterScrollView.contentLayoutGuide.leadingAnchor, constant: 12)
-        let stackTrailing = filterStack.trailingAnchor.constraint(equalTo: filterScrollView.contentLayoutGuide.trailingAnchor, constant: -12)
+        let stackLeading = filterStack.leadingAnchor.constraint(equalTo: filterScrollView.contentLayoutGuide.leadingAnchor, constant: PixAPLayoutTokens.pageSideInsetPhone)
+        let stackTrailing = filterStack.trailingAnchor.constraint(equalTo: filterScrollView.contentLayoutGuide.trailingAnchor, constant: -PixAPLayoutTokens.pageSideInsetPhone)
         filterStackLeadingConstraint = stackLeading
         filterStackTrailingConstraint = stackTrailing
+        let rowLeading = backButton.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: PixAPLayoutTokens.pageSideInsetPhone)
+        let rowTrailing = queryGlass.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -PixAPLayoutTokens.pageSideInsetPhone)
+        searchRowLeadingConstraint = rowLeading
+        searchRowTrailingConstraint = rowTrailing
 
         // 用户决策（新方案覆盖早期滚出搜索框/右上回顶设计）：搜索框永久置顶配渐进模糊、仅筛选栏随方向显隐、回顶按钮移至右下角 48×48 磨砂液态玻璃（因此顶部搜索框无需伸缩）。
         NSLayoutConstraint.activate([
@@ -593,9 +599,9 @@ final class SearchResultViewController: UIViewController,
             pinnedSearchBarRow.heightAnchor.constraint(equalToConstant: 40),
 
             backButton.topAnchor.constraint(equalTo: pinnedSearchBarRow.topAnchor),
-            backButton.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 12),
-            backButton.widthAnchor.constraint(equalToConstant: 40),
-            backButton.heightAnchor.constraint(equalToConstant: 40),
+            rowLeading,
+            backButton.widthAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeList),
+            backButton.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeList),
 
             scrollToTopButton.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -18),
             scrollToTopButton.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
@@ -604,7 +610,7 @@ final class SearchResultViewController: UIViewController,
 
             queryGlass.topAnchor.constraint(equalTo: pinnedSearchBarRow.topAnchor),
             queryGlass.leadingAnchor.constraint(equalTo: backButton.trailingAnchor, constant: 8),
-            queryGlass.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12),
+            rowTrailing,
             queryGlass.heightAnchor.constraint(equalToConstant: 40),
 
             queryIcon.leadingAnchor.constraint(equalTo: queryGlass.contentView.leadingAnchor, constant: 12),
@@ -676,7 +682,6 @@ final class SearchResultViewController: UIViewController,
             return out
         }
         loadMoreEmptyButton.configuration = loadMoreCfg
-        loadMoreEmptyButton.applyLiquidGlassButtonStyle()
         loadMoreEmptyButton.accessibilityIdentifier = "search-empty-load-next-page"
         loadMoreEmptyButton.isHidden = true
         loadMoreEmptyButton.addTarget(self, action: #selector(handleLoadNextPageFromEmptyState), for: .touchUpInside)
@@ -705,8 +710,7 @@ final class SearchResultViewController: UIViewController,
     }
 
     private func applyLayoutMetrics() {
-        let pad = isPad
-        let side: CGFloat = pad ? 16 : 12
+        let side: CGFloat = PixAPLayoutTokens.pageSideInset(isPadLayout: UIDevice.current.isPadOrMac(for: view.bounds.size))
         let safe = view.safeAreaInsets
         let targetFilterLeading = safe.left + side
         if let leading = filterStackLeadingConstraint, abs(leading.constant - targetFilterLeading) > 0.5 {
@@ -716,8 +720,14 @@ final class SearchResultViewController: UIViewController,
         if let trailing = filterStackTrailingConstraint, abs(trailing.constant - targetFilterTrailing) > 0.5 {
             trailing.constant = targetFilterTrailing
         }
+        if let rowLeading = searchRowLeadingConstraint, abs(rowLeading.constant - side) > 0.5 {
+            rowLeading.constant = side
+        }
+        if let rowTrailing = searchRowTrailingConstraint, abs(rowTrailing.constant + side) > 0.5 {
+            rowTrailing.constant = -side
+        }
 
-        let wfSpacing: CGFloat = pad ? 14 : 10
+        let wfSpacing: CGFloat = PixAPLayoutTokens.gridSpacing(containerWidth: view.bounds.width)
         let wfInset = illustCollectionView.adjustedContentInset
         let wfLeft = side + max(0, safe.left - wfInset.left)
         let wfRight = side + max(0, safe.right - wfInset.right) + wfInset.left + wfInset.right
@@ -752,6 +762,14 @@ final class SearchResultViewController: UIViewController,
             right: side + max(0, safe.right - artistAdjusted.right)
         )
         let geometryChanged = lastLayoutSafeAreaInsets != safe || abs(lastLayoutContainerWidth - view.bounds.width) > 0.5
+        if novelLayout.minimumLineSpacing != wfSpacing || artistLayout.minimumLineSpacing != wfSpacing {
+            novelLayout.minimumLineSpacing = wfSpacing
+            novelLayout.minimumInteritemSpacing = wfSpacing
+            artistLayout.minimumLineSpacing = wfSpacing
+            artistLayout.minimumInteritemSpacing = wfSpacing
+            novelLayout.invalidateLayout()
+            artistLayout.invalidateLayout()
+        }
         if novelLayout.sectionInset != targetNovelInset || geometryChanged {
             novelLayout.sectionInset = targetNovelInset
             novelLayout.invalidateLayout()
@@ -973,7 +991,6 @@ final class SearchResultViewController: UIViewController,
             symbol: "slider.horizontal.3",
             active: sheetCount > 0
         )
-        filterSheetButton.applyLiquidGlassButtonStyle()
 
         let aiActive = filterState.searchAIType != 0
         aiMenuButton.configuration = makePillConfig(
@@ -981,7 +998,6 @@ final class SearchResultViewController: UIViewController,
             symbol: "sparkles",
             active: aiActive
         )
-        aiMenuButton.applyLiquidGlassButtonStyle()
         aiMenuButton.menu = buildAIFilterMenu(language: lang)
 
         let sortActive = filterState.sort != "date_desc" || filterState.popularPreview
@@ -990,7 +1006,6 @@ final class SearchResultViewController: UIViewController,
             symbol: "arrow.up.arrow.down",
             active: sortActive
         )
-        sortMenuButton.applyLiquidGlassButtonStyle()
         sortMenuButton.menu = buildSortMenu()
 
         let minBookmarksActive = filterState.minBookmarks > 0
@@ -1000,7 +1015,6 @@ final class SearchResultViewController: UIViewController,
             symbol: "heart.circle",
             active: minBookmarksActive
         )
-        minBookmarksMenuButton.applyLiquidGlassButtonStyle()
         minBookmarksMenuButton.menu = buildMinBookmarksMenu()
 
         // 用户决策：搜索筛选胶囊使用「人气标签」展示，下拉菜单标题与选项保留完整 `users入り` 标注。
@@ -1010,7 +1024,6 @@ final class SearchResultViewController: UIViewController,
             symbol: "tag",
             active: starActive
         )
-        starMenuButton.applyLiquidGlassButtonStyle()
         starMenuButton.menu = buildStarMenu()
 
         let dateActive = filterState.datePreset != "none"
@@ -1019,7 +1032,6 @@ final class SearchResultViewController: UIViewController,
             symbol: "calendar",
             active: dateActive
         )
-        dateMenuButton.applyLiquidGlassButtonStyle()
         dateMenuButton.menu = buildDateMenu()
 
         var resetCfg = makePillConfig(
@@ -1029,7 +1041,6 @@ final class SearchResultViewController: UIViewController,
         )
         resetCfg.baseForegroundColor = .secondaryLabel
         resetButton.configuration = resetCfg
-        resetButton.applyLiquidGlassButtonStyle()
         resetButton.isHidden = totalActiveCount == 0
         filterScrollView.setNeedsLayout()
     }
@@ -1617,7 +1628,7 @@ final class SearchResultViewController: UIViewController,
         let host = UIHostingController(rootView: sheet)
         // 用户决策：iPad 搜索结果筛选弹窗使用实色分组底色，避免 Liquid Glass formSheet 过于透明影响可读性。
         host.view.backgroundColor = .pixapGroupedBackground
-        host.modalPresentationStyle = isPad ? .formSheet : .pageSheet; host.applyMacPreferredSheetSize(width: 480, height: 500)
+        host.modalPresentationStyle = isPad ? .formSheet : .pageSheet
         if let spc = host.sheetPresentationController {
             spc.detents = [.medium(), .large()]
             spc.prefersGrabberVisible = true
@@ -1641,7 +1652,7 @@ final class SearchResultViewController: UIViewController,
         let host = UIHostingController(rootView: sheet)
         // 用户决策：iPad 搜索结果筛选弹窗使用实色分组底色，避免 Liquid Glass formSheet 过于透明影响可读性。
         host.view.backgroundColor = .pixapGroupedBackground
-        host.modalPresentationStyle = isPad ? .formSheet : .pageSheet; host.applyMacPreferredSheetSize(width: 480, height: 500)
+        host.modalPresentationStyle = isPad ? .formSheet : .pageSheet
         if let spc = host.sheetPresentationController {
             spc.detents = [.medium(), .large()]
             spc.prefersGrabberVisible = true
@@ -2419,7 +2430,6 @@ final class SearchResultViewController: UIViewController,
         contextMenuConfigurationForItemAt indexPath: IndexPath,
         point: CGPoint
     ) -> UIContextMenuConfiguration? {
-        if let macMenu = macContextMenuConfiguration(for: collectionView, at: indexPath) { return macMenu }
         let list = displayedArtworks
         guard collectionView === illustCollectionView, list.indices.contains(indexPath.item) else { return nil }
         let item = list[indexPath.item]
@@ -2659,7 +2669,7 @@ final class SearchResultViewController: UIViewController,
         }
     }
 
-    #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
+    #if targetEnvironment(simulator)
     func selectDemoTab(_ index: Int) {
         loadViewIfNeeded()
         selectSearchDomain(index)
@@ -2726,8 +2736,8 @@ extension SearchResultViewController: UICollectionViewDelegateFlowLayout {
         sizeForItemAt indexPath: IndexPath
     ) -> CGSize {
         let pad = isPad
-        let side: CGFloat = pad ? 16 : 12
-        let spacing: CGFloat = 12
+        let side: CGFloat = PixAPLayoutTokens.pageSideInset(isPadLayout: UIDevice.current.isPadOrMac(for: view.bounds.size))
+        let spacing = PixAPLayoutTokens.gridSpacing(containerWidth: view.bounds.width)
         let adjusted = collectionView.adjustedContentInset
         let sectionInset = (collectionViewLayout as? UICollectionViewFlowLayout)?.sectionInset
             ?? UIEdgeInsets(top: 10, left: side, bottom: 20, right: side)

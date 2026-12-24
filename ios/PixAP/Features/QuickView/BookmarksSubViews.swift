@@ -360,10 +360,10 @@ struct UnifiedBookmarksWatchlistGridView: View {
 
         GeometryReader { geo in
             let isWide = geo.size.width >= 620
+            let gridSpacing = model.gridSpacing
             let columns = isWide
-                ? [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+                ? [GridItem(.flexible(), spacing: gridSpacing), GridItem(.flexible(), spacing: gridSpacing)]
                 : [GridItem(.flexible())]
-            let hPad: CGFloat = isWide ? 16 : 12
 
             ScrollView {
                 if let err = activeError, entries.isEmpty, !model.isLoadingAnyWatchlist {
@@ -384,7 +384,7 @@ struct UnifiedBookmarksWatchlistGridView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.top, 72)
                 } else {
-                    LazyVGrid(columns: columns, spacing: 12) {
+                    LazyVGrid(columns: columns, spacing: gridSpacing) {
                         ForEach(entries) { entry in
                             switch entry {
                             case .manga(let series):
@@ -431,8 +431,9 @@ struct UnifiedBookmarksWatchlistGridView: View {
                             }
                         }
                     }
-                    .padding(.horizontal, hPad)
-                    .padding(.top, 8)
+                    .padding(.leading, model.horizontalLeadingInset)
+                    .padding(.trailing, model.horizontalTrailingInset)
+                    .padding(.top, 6)
                     .padding(.bottom, 16)
 
                     if model.isLoadingAnyWatchlist {
@@ -448,7 +449,8 @@ struct UnifiedBookmarksWatchlistGridView: View {
                                 retryTitle: PixAPL10n.text("retry", language: lang, fallback: "重试"),
                                 action: onRetryManga
                             )
-                            .padding(.horizontal, hPad)
+                            .padding(.leading, model.horizontalLeadingInset)
+                            .padding(.trailing, model.horizontalTrailingInset)
                             .padding(.bottom, 12)
                         }
                         if let novelErr = model.novelWatchlistError, !model.isLoadingNovelWatchlist {
@@ -458,7 +460,8 @@ struct UnifiedBookmarksWatchlistGridView: View {
                                 retryTitle: PixAPL10n.text("retry", language: lang, fallback: "重试"),
                                 action: onRetryNovel
                             )
-                            .padding(.horizontal, hPad)
+                            .padding(.leading, model.horizontalLeadingInset)
+                            .padding(.trailing, model.horizontalTrailingInset)
                             .padding(.bottom, 12)
                         }
                     }
@@ -683,6 +686,215 @@ private struct WatchlistSeriesCoverCardView: View {
         ) { result in
             if case .translated(let translated, _) = result, !translated.isEmpty {
                 translatedTitle = translated
+            }
+        }
+    }
+}
+
+// MARK: - SwiftUI Bridge & Sub-Views
+
+struct NativeBookmarksContainerView: View {
+    let title: String
+
+    var body: some View {
+        // 用户决策：仅垂直方向忽略安全区，水平边界严格留在 iPad 分栏二级页面内，确保顶部切换器与筛选器在二级页内居中。
+        BookmarksControllerRepresentable()
+            .ignoresSafeArea(edges: [.top, .bottom])
+            .toolbar(.hidden, for: .navigationBar)
+            .pixapDisableInteractiveContentPop()
+            .accessibilityIdentifier("settings-page-bookmarks")
+    }
+}
+
+private struct BookmarksControllerRepresentable: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> UnifiedBookmarksViewController {
+        UnifiedBookmarksViewController()
+    }
+    func updateUIViewController(_ uiViewController: UnifiedBookmarksViewController, context: Context) {}
+}
+
+struct UnifiedBookmarksNovelView: View {
+    @ObservedObject var model: UnifiedBookmarksViewController.BookmarksSwiftUIModel
+    let onTapNovel: (PixivNovel) -> Void
+    let onTapMarker: (PixivMarkedNovel) -> Void
+    let onTapAuthor: (PixivUser) -> Void
+    let onTapSeries: (Int) -> Void
+    let onToggleBookmark: (PixivNovel, Bool) -> Void
+    let onLoadMore: () -> Void
+    let onContinueTagSearch: () -> Void
+    let onRetry: () -> Void
+
+    var body: some View {
+        let _ = model.revision
+        let lang = PixAPRuntime.shared.settings.language
+        let isWide = model.isWideLayout
+        let novelSpacing = model.gridSpacing
+        let gridCols = isWide
+            ? [GridItem(.flexible(), spacing: novelSpacing, alignment: .top), GridItem(.flexible(), spacing: novelSpacing, alignment: .top)]
+            : [GridItem(.flexible())]
+        ScrollView {
+            Group {
+                if let err = model.novelErrorMessage,
+                   (model.isNovelMarkersMode ? model.markedNovels.isEmpty : model.novels.isEmpty),
+                   !model.isLoadingNovels {
+                    VStack(spacing: 12) {
+                        Text(err).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        Button(PixAPL10n.text("retry", language: lang, fallback: "重试"), action: onRetry)
+                            .buttonStyle(.borderedProminent)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 72)
+                    .padding(.horizontal, 24)
+                } else if model.isNovelMarkersMode {
+                    if model.markedNovels.isEmpty && !model.isLoadingNovels {
+                        Text(PixAPL10n.text("empty_state_generic", language: lang, fallback: "这里什么也没有喵"))
+                            .font(.callout)
+                            .foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 72)
+                    } else {
+                        LazyVGrid(columns: gridCols, spacing: novelSpacing) {
+                            ForEach(model.markedNovels, id: \.novel.id) { item in
+                                NovelCardRowView(
+                                    novel: item.novel, allowAI: true, isLargeCover: isWide, zoomSourceGroup: "bookmarks_novel",
+                                    onTap: { onTapMarker(item) },
+                                    onTapAuthor: { onTapAuthor(item.novel.user) },
+                                    onTapSeries: onTapSeries,
+                                    onToggleBookmark: { isPrivate in onToggleBookmark(item.novel, isPrivate) }
+                                )
+                                .onAppear {
+                                    if item.novel.id == model.markedNovels.last?.novel.id && model.hasMoreNovels {
+                                        onLoadMore()
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.leading, model.horizontalLeadingInset)
+                        .padding(.trailing, model.horizontalTrailingInset)
+                    }
+                } else {
+                    if model.novels.isEmpty && !model.isLoadingNovels {
+                        VStack(spacing: 12) {
+                            Text(PixAPL10n.text("empty_state_generic", language: lang, fallback: "这里什么也没有喵"))
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                            if model.hasActiveNovelTagFilter && model.hasMoreNovels {
+                                Button(PixAPL10n.text("bookmark_tag_continue_search", language: lang, fallback: "继续查找更多匹配"), action: onContinueTagSearch)
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 72)
+                    } else {
+                        LazyVGrid(columns: gridCols, spacing: novelSpacing) {
+                            ForEach(model.novels, id: \.id) { novel in
+                                NovelCardRowView(
+                                    novel: novel, allowAI: true, isLargeCover: isWide, zoomSourceGroup: "bookmarks_novel",
+                                    onTap: { onTapNovel(novel) },
+                                    onTapAuthor: { onTapAuthor(novel.user) },
+                                    onTapSeries: onTapSeries,
+                                    onToggleBookmark: { isPrivate in onToggleBookmark(novel, isPrivate) }
+                                )
+                                .onAppear {
+                                    if novel.id == model.novels.last?.id && model.hasMoreNovels {
+                                        onLoadMore()
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.leading, model.horizontalLeadingInset)
+                        .padding(.trailing, model.horizontalTrailingInset)
+                    }
+                }
+                if model.isLoadingNovels { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 20) }
+            }
+            .padding(.top, 6)
+            .padding(.bottom, 16)
+        }
+    }
+}
+
+// MARK: - Unified Feed Novel SwiftUI Sub-Views
+
+private struct FeedAvatarStripHostRepresentable: UIViewRepresentable {
+    let stripView: FeedArtistAvatarStripView
+    func makeUIView(context: Context) -> FeedArtistAvatarStripView { stripView }
+    func updateUIView(_ uiView: FeedArtistAvatarStripView, context: Context) {}
+}
+
+struct UnifiedNovelFeedListView: View {
+    @ObservedObject var model: UnifiedFeedViewController.NovelFeedModel
+    let avatarStrip: FeedArtistAvatarStripView
+    let onTapNovel: (PixivNovel) -> Void
+    let onTapAuthor: (PixivNovel) -> Void
+    let onTapSeries: (Int) -> Void
+    let onToggleBookmark: (PixivNovel, Bool) -> Void
+    let onRefresh: () async -> Void
+    let onRetry: () -> Void
+    let onLoadMore: () -> Void
+    let onScrollOffsetChanged: (CGFloat) -> Void
+
+    var body: some View {
+        let _ = model.revision
+        let lang = PixAPRuntime.shared.settings.language
+        ScrollViewReader { proxy in
+            ScrollView(.vertical) {
+                VStack(spacing: 0) {
+                    Color.clear
+                        .frame(height: max(0, model.topInset))
+                        .id("feed_novel_top_anchor")
+
+                    FeedAvatarStripHostRepresentable(stripView: avatarStrip)
+                        .frame(height: FeedArtistAvatarStripView.preferredHeight)
+
+                    // 10pt top gap + 44pt floating filter bar + 10pt bottom gap
+                    Color.clear.frame(height: 64)
+
+                    Group {
+                        if model.novels.isEmpty && model.isLoading {
+                            ProgressView().frame(maxWidth: .infinity).padding(.top, 44)
+                        } else if let err = model.errorMessage, model.novels.isEmpty {
+                            VStack(spacing: 12) {
+                                Text(err).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                                Button(PixAPL10n.text("retry", language: lang, fallback: "重试"), action: onRetry).buttonStyle(.borderedProminent)
+                            }.frame(maxWidth: .infinity).padding(.top, 48).padding(.horizontal, 24)
+                        } else if model.novels.isEmpty {
+                            Text(PixAPL10n.text("empty_state_generic", language: lang, fallback: "这里什么也没有喵"))
+                                .font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 64)
+                        } else {
+                            let novelSpacing = model.gridSpacing
+                            let cols = model.isWideLayout
+                                ? [GridItem(.flexible(), spacing: novelSpacing, alignment: .top), GridItem(.flexible(), spacing: novelSpacing, alignment: .top)]
+                                : [GridItem(.flexible())]
+                            LazyVGrid(columns: cols, spacing: novelSpacing) {
+                                ForEach(model.novels, id: \.id) { novel in
+                                    NovelCardRowView(
+                                        novel: novel, allowAI: false, isLargeCover: model.isWideLayout, zoomSourceGroup: "feed_novel",
+                                        onTap: { onTapNovel(novel) }, onTapAuthor: { onTapAuthor(novel) },
+                                        onTapSeries: onTapSeries, onToggleBookmark: { onToggleBookmark(novel, $0) }
+                                    )
+                                    .onAppear {
+                                        if novel.id == model.novels.last?.id && model.hasMore && !model.isLoading { onLoadMore() }
+                                    }
+                                }
+                            }
+                            .padding(.leading, model.horizontalLeadingInset)
+                            .padding(.trailing, model.horizontalTrailingInset)
+                            if model.isLoading && !model.novels.isEmpty { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 16) }
+                        }
+                    }
+                    .padding(.bottom, max(20, model.bottomInset + 12))
+                }
+            }
+            .refreshable { await onRefresh() }
+            .onScrollGeometryChange(for: CGFloat.self) { geo in
+                geo.contentOffset.y + geo.contentInsets.top
+            } action: { _, newOffset in
+                onScrollOffsetChanged(newOffset)
+            }
+            .onChange(of: model.scrollToTopToken) { _, _ in
+                withAnimation(.easeOut(duration: 0.25)) {
+                    proxy.scrollTo("feed_novel_top_anchor", anchor: .top)
+                }
             }
         }
     }

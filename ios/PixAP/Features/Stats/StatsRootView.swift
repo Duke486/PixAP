@@ -64,7 +64,7 @@ struct StatsRootView: View {
         }
         .animation(.spring(duration: 0.32, bounce: 0.06), value: viewModel.lockState)
         .navigationTitle(l10n("stats_title", "统计"))
-        .macInlineNavigationTitleIfNeeded().macSettingsPolish()
+        .navigationBarTitleDisplayMode(.large)
         .toolbarColorScheme(model.preferredColorScheme, for: .navigationBar)
         .toolbar {
             if viewModel.lockState == .unlocked {
@@ -211,7 +211,7 @@ struct StatsRootView: View {
                         .accessibilityHidden(true)
                 }
             }
-            .macSheetSize(width: 620, height: 720).preferredColorScheme(model.preferredColorScheme)
+            .preferredColorScheme(model.preferredColorScheme)
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
         }
@@ -227,7 +227,7 @@ struct StatsRootView: View {
                         .accessibilityHidden(true)
                 }
             }
-            .macSheetSize(width: 500, height: 540).preferredColorScheme(model.preferredColorScheme)
+            .preferredColorScheme(model.preferredColorScheme)
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
@@ -383,7 +383,7 @@ struct StatsRootView: View {
 
     private var periodControlsSection: some View {
         VStack(spacing: 10) {
-            StatsLiquidGlassSegmentedBar(
+            LiquidGlassSegmentedBar(
                 titles: [
                     l10n("stats_scope_week", "周"),
                     l10n("stats_scope_month", "月"),
@@ -391,8 +391,10 @@ struct StatsRootView: View {
                     l10n("stats_scope_all", "全部"),
                 ],
                 selectedIndex: scopeBinding,
-                apportionsWidthsByContent: false,
-                height: 38
+                height: 38,
+                apportionsByContent: false,
+                fillsProposedWidth: true,
+                selectionAnimation: .spring(duration: 0.30, bounce: 0.08)
             )
             .frame(maxWidth: 420)
             .accessibilityIdentifier("stats-scope-segmented")
@@ -482,7 +484,7 @@ struct StatsRootView: View {
             Image(systemName: "lock.open.trianglebadge.exclamationmark")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Text(l10n(PixAPPlatformCapabilities.statsPasscodeAdvisoryKey, PixAPPlatformCapabilities.statsPasscodeAdvisoryFallback))
+            Text(l10n("stats_passcode_advisory", "开启系统密码或面容 ID 后可自动锁定本页"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Spacer()
@@ -830,7 +832,7 @@ struct StatsRootView: View {
     }
 
     private func triggerDemoModalIfRequested(snapshot: StatsSnapshot?) {
-        #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
+        #if targetEnvironment(simulator)
         guard !didTriggerDemoPresentation,
               PixAPRuntime.shared.isDemoMode,
               let snapshot, !snapshot.isEmptyInScope,

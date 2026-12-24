@@ -13,7 +13,6 @@ private func novelCoordL10nFormat(_ key: String, fallback: String, _ args: CVarA
 
 extension Notification.Name {
     static let pixapNovelBookmarkDidChange = Notification.Name("pixap.novel.bookmarkDidChange")
-    static let pixapNovelWatchlistDidChange = Notification.Name("pixap.novel.watchlistDidChange")
 }
 
 // MARK: - Confirmed Bookmark Sync Registry
@@ -79,15 +78,6 @@ final class NovelBookmarkSyncRegistry {
             copy.totalBookmarks = max(0, copy.totalBookmarks + (m.bookmarked ? 1 : -1))
             return copy
         }
-    }
-
-    func shouldExcludeFromBookmarkList(novelId: Int, isPrivateList: Bool, since requestStartVersion: UInt64) -> Bool {
-        guard currentVersion > requestStartVersion, let m = mutations[novelId], m.version > requestStartVersion else {
-            return false
-        }
-        if !m.bookmarked { return true }
-        if let r = m.restrict { return r != (isPrivateList ? "private" : "public") }
-        return false
     }
 
     private func reset() {

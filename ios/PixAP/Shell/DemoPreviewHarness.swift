@@ -1,4 +1,4 @@
-#if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
+#if targetEnvironment(simulator)
 import PixAPCore
 import UIKit
 
@@ -621,42 +621,6 @@ extension PhoneTabShellController {
                 ))
             }
 
-            #if targetEnvironment(macCatalyst) && DEBUG
-            if let snapshotName = ProcessInfo.processInfo.environment["PIXAP_DEMO_SNAPSHOT_NAME"],
-               !snapshotName.isEmpty,
-               PixAPRuntime.shared.isDemoMode {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in
-                    let activeWindow = self?.view.window
-                        ?? UIApplication.shared.connectedScenes
-                            .compactMap { $0 as? UIWindowScene }
-                            .flatMap(\.windows)
-                            .first(where: \.isKeyWindow)
-                        ?? UIApplication.shared.connectedScenes
-                            .compactMap { $0 as? UIWindowScene }
-                            .flatMap(\.windows)
-                            .first
-                    guard PixAPRuntime.shared.isDemoMode,
-                          let win = activeWindow,
-                          win.bounds.width > 0, win.bounds.height > 0 else {
-                        exit(0)
-                    }
-                    let renderer = UIGraphicsImageRenderer(bounds: win.bounds)
-                    let image = renderer.image { _ in
-                        win.drawHierarchy(in: win.bounds, afterScreenUpdates: true)
-                    }
-                    if let png = image.pngData() {
-                        let payload = "PIXAP_DEMO_PNG_BEGIN\n" + png.base64EncodedString() + "\nPIXAP_DEMO_PNG_END\n"
-                        if let data = payload.data(using: .utf8) {
-                            FileHandle.standardOutput.write(data)
-                        }
-                    }
-                    fflush(stdout)
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                        exit(0)
-                    }
-                }
-            }
-            #endif
         }
     }
 }

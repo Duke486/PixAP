@@ -47,13 +47,15 @@ struct SearchResultFilterSheetView: View {
                 if showsUgoiraFilter {
                     Section(PixAPL10n.text("search_ugoira_filter", language: lang, fallback: "动图筛选")) {
                         // 用户决策：所有分段切换器统一采用单层真液态玻璃 `LiquidGlassSegmentedControl`（此处复用 `LiquidGlassSegmentBar` 桥接），严禁使用裸 SwiftUI 分段样式 Picker。
-                        LiquidGlassSegmentBar(
+                        LiquidGlassSegmentedBar(
                             titles: [
                                 PixAPL10n.text("all", language: lang, fallback: "全部"),
                                 PixAPL10n.text("search_ugoira_only", language: lang, fallback: "仅动图"),
                                 PixAPL10n.text("search_ugoira_exclude", language: lang, fallback: "排除动图"),
                             ],
-                            selectedIndex: $draft.ugoiraFilter
+                            selectedIndex: $draft.ugoiraFilter,
+                            apportionsByContent: false,
+                            fillsProposedWidth: true
                         )
                         .frame(height: 38)
                         .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
@@ -76,11 +78,9 @@ struct SearchResultFilterSheetView: View {
                     ) {
                         draft.reset()
                     }
-                    .macPlainButtonIfNeeded()
                 }
                 .listRowBackground(Color.pixapCardBackground)
             }
-            .macSettingsPolish()
             .scrollContentBackground(.hidden)
             .background(Color.pixapGroupedBackground.ignoresSafeArea())
             .navigationTitle(PixAPL10n.text("filter", language: lang, fallback: "筛选"))

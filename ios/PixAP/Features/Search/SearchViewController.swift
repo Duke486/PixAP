@@ -398,7 +398,6 @@ final class SearchViewController: UIViewController,
 
         searchField.translatesAutoresizingMaskIntoConstraints = false
         searchField.borderStyle = .none
-        searchField.disableMacFocusRing()
         searchField.placeholder = placeholderText
         refreshLandingDomainButton()
         searchField.font = .preferredFont(forTextStyle: .body)
@@ -654,14 +653,18 @@ final class SearchViewController: UIViewController,
 
         let systemLeft = max(0, safe.left - additional.left)
         let systemRight = max(0, safe.right - additional.right)
-        let baseSide: CGFloat = isPad ? 14 : 12
+        let baseSide = PixAPLayoutTokens.pageSideInset(isPadLayout: isPad)
         let sectionInsets = UIEdgeInsets(
             top: 4,
             left: baseSide + max(systemLeft, additional.left),
             bottom: 8,
             right: baseSide + systemRight
         )
-        if waterfall.sectionInsets != sectionInsets {
+        let spacing = PixAPLayoutTokens.gridSpacing(containerWidth: view.bounds.width)
+        if waterfall.sectionInsets != sectionInsets
+            || waterfall.columnSpacing != spacing || waterfall.rowSpacing != spacing {
+            waterfall.columnSpacing = spacing
+            waterfall.rowSpacing = spacing
             waterfall.sectionInsets = sectionInsets
             waterfall.invalidateLayout()
         }
@@ -1981,5 +1984,417 @@ private final class PasteDetectingTextField: UITextField {
         let value = pendingPasteCommand
         pendingPasteCommand = false
         return value
+    }
+}
+
+extension SearchViewController {
+    func makeSuggestionTableView(isPad pad: Bool) -> UITableView {
+        // 用户决策：搜索页输入态在 iPhone 与 iPad 均采用悬浮液态玻璃卡片承载搜索历史与联想，保留底层热搜可见。
+        let tv = UITableView(frame: .zero, style: .plain)
+        tv.translatesAutoresizingMaskIntoConstraints = false
+        tv.backgroundColor = .clear
+        tv.dataSource = self
+        tv.delegate = self
+        tv.rowHeight = 46
+        tv.estimatedRowHeight = 46
+        tv.sectionHeaderTopPadding = 0
+        tv.keyboardDismissMode = .none
+        tv.contentInsetAdjustmentBehavior = .never
+        tv.contentInset = .zero
+        tv.scrollIndicatorInsets = .zero
+        tv.separatorColor = UIColor.separator.withAlphaComponent(0.32)
+        tv.separatorInset = UIEdgeInsets(top: 0, left: 48, bottom: 0, right: 16)
+        return tv
+    }
+
+    func installModeHierarchy(isPad pad: Bool) {
+        NSLayoutConstraint.deactivate(modeLayoutConstraints)
+        NSLayoutConstraint.deactivate(searchRowModeConstraints)
+        modeLayoutConstraints.removeAll()
+        searchRowModeConstraints.removeAll()
+
+        phoneTitleTopConstraint = nil
+        searchRowTopConstraint = nil
+        phoneCancelWidthConstraint = nil
+        phoneCancelLeadingConstraint = nil
+        padTableHeightConstraint = nil
+        padPopoverVisible = false
+
+        tableView.removeFromSuperview()
+        phoneTitleLabel.removeFromSuperview()
+        phoneCancelButton.removeFromSuperview()
+        padDismissBackdrop.removeFromSuperview()
+        padPopoverCard.removeFromSuperview()
+        searchRowContainer.removeFromSuperview()
+
+        let spacing = PixAPLayoutTokens.gridSpacing(containerWidth: view.bounds.width)
+        waterfall.columnSpacing = spacing
+        waterfall.rowSpacing = spacing
+        let side = PixAPLayoutTokens.pageSideInset(isPadLayout: pad)
+        waterfall.sectionInsets = UIEdgeInsets(top: 4, left: side, bottom: 8, right: side)
+        errorStateTopConstraint?.constant = pad ? Self.padHeaderTotalHeight : Self.phoneHeaderTotalHeight
+
+        tableView = makeSuggestionTableView(isPad: pad)
+        let safe = view.safeAreaLayoutGuide
+
+        if pad {
+            padDismissBackdrop.alpha = 0
+            padDismissBackdrop.isHidden = true
+            padPopoverCard.alpha = 0
+            padPopoverCard.isHidden = true
+            collectionView.isHidden = false
+            collectionView.alpha = 1
+
+            searchRowModeConstraints = [
+                searchCapsule.leadingAnchor.constraint(equalTo: searchRowContainer.leadingAnchor),
+                searchCapsule.trailingAnchor.constraint(equalTo: cameraButton.leadingAnchor, constant: -10),
+                searchCapsule.topAnchor.constraint(equalTo: searchRowContainer.topAnchor),
+                searchCapsule.bottomAnchor.constraint(equalTo: searchRowContainer.bottomAnchor),
+
+                cameraButton.trailingAnchor.constraint(equalTo: searchRowContainer.trailingAnchor),
+                cameraButton.centerYAnchor.constraint(equalTo: searchRowContainer.centerYAnchor),
+                cameraButton.widthAnchor.constraint(equalToConstant: 48),
+                cameraButton.heightAnchor.constraint(equalToConstant: 48),
+            ]
+            NSLayoutConstraint.activate(searchRowModeConstraints)
+
+            padPopoverCard.contentView.addSubview(tableView)
+            view.addSubview(padDismissBackdrop)
+            view.addSubview(padPopoverCard)
+            view.addSubview(searchRowContainer)
+
+            let preferredWidth = searchRowContainer.widthAnchor.constraint(equalToConstant: 520)
+            preferredWidth.priority = .defaultHigh
+            let dynamicTableHeight = tableView.heightAnchor.constraint(equalToConstant: 0)
+            dynamicTableHeight.priority = .defaultHigh
+            padTableHeightConstraint = dynamicTableHeight
+
+            modeLayoutConstraints = [
+                searchRowContainer.topAnchor.constraint(equalTo: safe.topAnchor, constant: 10),
+                searchRowContainer.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
+                searchRowContainer.heightAnchor.constraint(equalToConstant: 48),
+                preferredWidth,
+                searchRowContainer.widthAnchor.constraint(lessThanOrEqualTo: safe.widthAnchor, constant: -32),
+
+                padDismissBackdrop.topAnchor.constraint(equalTo: view.topAnchor),
+                padDismissBackdrop.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                padDismissBackdrop.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                padDismissBackdrop.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+                padPopoverCard.topAnchor.constraint(equalTo: searchRowContainer.bottomAnchor, constant: 10),
+                padPopoverCard.centerXAnchor.constraint(equalTo: searchRowContainer.centerXAnchor),
+                padPopoverCard.widthAnchor.constraint(equalTo: searchRowContainer.widthAnchor),
+                padPopoverCard.heightAnchor.constraint(lessThanOrEqualToConstant: 420),
+                padPopoverCard.bottomAnchor.constraint(lessThanOrEqualTo: view.keyboardLayoutGuide.topAnchor, constant: -16),
+
+                tableView.topAnchor.constraint(equalTo: padPopoverCard.contentView.topAnchor, constant: 6),
+                tableView.leadingAnchor.constraint(equalTo: padPopoverCard.contentView.leadingAnchor),
+                tableView.trailingAnchor.constraint(equalTo: padPopoverCard.contentView.trailingAnchor),
+                tableView.bottomAnchor.constraint(equalTo: padPopoverCard.contentView.bottomAnchor, constant: -6),
+                dynamicTableHeight,
+            ]
+            NSLayoutConstraint.activate(modeLayoutConstraints)
+        } else {
+            phoneCancelButton.alpha = 0
+            phoneCancelButton.isHidden = true
+            searchRowContainer.addSubview(phoneCancelButton)
+
+            let cancelWidth = phoneCancelButton.widthAnchor.constraint(equalToConstant: 0)
+            let cancelLead = phoneCancelButton.leadingAnchor.constraint(equalTo: cameraButton.trailingAnchor, constant: 0)
+            phoneCancelWidthConstraint = cancelWidth
+            phoneCancelLeadingConstraint = cancelLead
+
+            searchRowModeConstraints = [
+                searchCapsule.leadingAnchor.constraint(equalTo: searchRowContainer.leadingAnchor),
+                searchCapsule.trailingAnchor.constraint(equalTo: cameraButton.leadingAnchor, constant: -8),
+                searchCapsule.topAnchor.constraint(equalTo: searchRowContainer.topAnchor),
+                searchCapsule.bottomAnchor.constraint(equalTo: searchRowContainer.bottomAnchor),
+
+                cameraButton.centerYAnchor.constraint(equalTo: searchRowContainer.centerYAnchor),
+                cameraButton.widthAnchor.constraint(equalToConstant: 44),
+                cameraButton.heightAnchor.constraint(equalToConstant: 44),
+
+                cancelLead,
+                phoneCancelButton.trailingAnchor.constraint(equalTo: searchRowContainer.trailingAnchor),
+                phoneCancelButton.centerYAnchor.constraint(equalTo: searchRowContainer.centerYAnchor),
+                phoneCancelButton.heightAnchor.constraint(equalToConstant: 42),
+                cancelWidth,
+            ]
+            NSLayoutConstraint.activate(searchRowModeConstraints)
+
+            padDismissBackdrop.alpha = 0
+            padDismissBackdrop.isHidden = true
+            padPopoverCard.alpha = 0
+            padPopoverCard.isHidden = true
+            collectionView.isHidden = false
+            collectionView.alpha = 1
+            phoneTitleLabel.alpha = 1
+            padPopoverCard.contentView.addSubview(tableView)
+            view.addSubview(padDismissBackdrop)
+            view.addSubview(padPopoverCard)
+            view.addSubview(phoneTitleLabel)
+            view.addSubview(searchRowContainer)
+
+            let titleTop = phoneTitleLabel.topAnchor.constraint(equalTo: safe.topAnchor, constant: Self.phoneTitleExpandedTop)
+            let rowTop = searchRowContainer.topAnchor.constraint(equalTo: safe.topAnchor, constant: Self.phoneCapsuleExpandedTop)
+            let dynamicTableHeight = tableView.heightAnchor.constraint(equalToConstant: 0)
+            dynamicTableHeight.priority = .defaultHigh
+            phoneTitleTopConstraint = titleTop
+            searchRowTopConstraint = rowTop
+            padTableHeightConstraint = dynamicTableHeight
+
+            modeLayoutConstraints = [
+                padDismissBackdrop.topAnchor.constraint(equalTo: view.topAnchor),
+                padDismissBackdrop.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                padDismissBackdrop.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                padDismissBackdrop.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+                padPopoverCard.topAnchor.constraint(equalTo: searchRowContainer.bottomAnchor, constant: 8),
+                padPopoverCard.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: PixAPLayoutTokens.pageSideInsetPhone),
+                padPopoverCard.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -PixAPLayoutTokens.pageSideInsetPhone),
+                padPopoverCard.bottomAnchor.constraint(lessThanOrEqualTo: view.keyboardLayoutGuide.topAnchor, constant: -10),
+
+                tableView.topAnchor.constraint(equalTo: padPopoverCard.contentView.topAnchor, constant: 6),
+                tableView.leadingAnchor.constraint(equalTo: padPopoverCard.contentView.leadingAnchor),
+                tableView.trailingAnchor.constraint(equalTo: padPopoverCard.contentView.trailingAnchor),
+                tableView.bottomAnchor.constraint(equalTo: padPopoverCard.contentView.bottomAnchor, constant: -6),
+                dynamicTableHeight,
+
+                titleTop,
+                phoneTitleLabel.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: PixAPLayoutTokens.pageSideInsetPhone),
+                phoneTitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -PixAPLayoutTokens.pageSideInsetPhone),
+
+                rowTop,
+                searchRowContainer.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: PixAPLayoutTokens.pageSideInsetPhone),
+                searchRowContainer.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -PixAPLayoutTokens.pageSideInsetPhone),
+                searchRowContainer.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.searchCapsuleHeight(isPadLayout: false)),
+            ]
+            NSLayoutConstraint.activate(modeLayoutConstraints)
+        }
+    }
+
+    func switchLayoutMode(to nextPad: Bool) {
+        if isSearching {
+            endSearchEditing()
+            setSearching(false)
+        }
+        appliedPadLayout = nextPad
+        installModeHierarchy(isPad: nextPad)
+        applyLocalizedChromeToViews()
+        applyContentInsets()
+        waterfall.invalidateLayout()
+        collectionView.reloadData()
+    }
+}
+
+/// 3.0 Search landing domain selector (`插画 / 漫画 / 小说 / 画师`), placed inside the
+/// right edge of the main search capsule and synced directly into `SearchResultViewController`.
+// 用户决策：3.0 搜索页将作品类型下拉选择器外移至搜索框内右侧；切为「小说」时底层热搜卡立即切换为小说热搜，输入态历史/联想采用悬浮液态玻璃卡而非白底遮挡。
+enum PixAPSearchLandingDomain: Int, CaseIterable {
+    case illust = 0
+    case manga = 1
+    case novel = 2
+    case artist = 3
+
+    func title(language: AppLanguage) -> String {
+        switch self {
+        case .illust: return PixAPL10n.text("home_tab_illust", language: language, fallback: "插画")
+        case .manga: return PixAPL10n.text("home_tab_manga", language: language, fallback: "漫画")
+        case .novel: return PixAPL10n.text("home_tab_novel", language: language, fallback: "小说")
+        case .artist: return PixAPL10n.text("home_tab_artists", language: language, fallback: "画师")
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .illust: return "photo"
+        case .manga: return "book.pages"
+        case .novel: return "text.book.closed"
+        case .artist: return "person.crop.circle"
+        }
+    }
+}
+
+private final class SearchLandingDomainState {
+    var selectedDomain: PixAPSearchLandingDomain = .illust
+    var displayedTrendsDomain: PixAPSearchLandingDomain = .illust
+    var cachedIllustTrends: [TrendTagItem] = []
+    var cachedIllustTagIds: [String: Int] = [:]
+    var cachedNovelTrends: [TrendTagItem] = []
+    var novelTrendTask: Task<Void, Never>?
+    let domainDivider = UIView()
+    let domainButton = UIButton(type: .system)
+}
+
+private var searchLandingDomainStateKey: UInt8 = 0
+
+extension SearchViewController {
+    private var landingDomainState: SearchLandingDomainState {
+        if let existing = objc_getAssociatedObject(self, &searchLandingDomainStateKey) as? SearchLandingDomainState {
+            return existing
+        }
+        let fresh = SearchLandingDomainState()
+        objc_setAssociatedObject(self, &searchLandingDomainStateKey, fresh, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        return fresh
+    }
+
+    var selectedLandingDomain: PixAPSearchLandingDomain {
+        landingDomainState.selectedDomain
+    }
+
+    var displayedTrendsDomain: PixAPSearchLandingDomain {
+        landingDomainState.displayedTrendsDomain
+    }
+
+    var landingDomainButton: UIButton { landingDomainState.domainButton }
+    var landingDomainDivider: UIView { landingDomainState.domainDivider }
+
+    func configureLandingDomainControl() {
+        let state = landingDomainState
+        state.domainDivider.backgroundColor = UIColor.separator.withAlphaComponent(0.35)
+        state.domainDivider.isUserInteractionEnabled = false
+        state.domainDivider.translatesAutoresizingMaskIntoConstraints = false
+
+        state.domainButton.showsMenuAsPrimaryAction = true
+        state.domainButton.translatesAutoresizingMaskIntoConstraints = false
+        state.domainButton.setContentHuggingPriority(.required, for: .horizontal)
+        state.domainButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        state.domainButton.accessibilityIdentifier = "search-landing-domain-dropdown"
+        refreshLandingDomainButton()
+    }
+
+    func refreshLandingDomainButton() {
+        let state = landingDomainState
+        let lang = PixAPRuntime.shared.settings.language
+        let current = state.selectedDomain
+
+        var cfg = UIButton.Configuration.plain()
+        cfg.title = current.title(language: lang)
+        cfg.image = UIImage(
+            systemName: "chevron.down",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
+        )
+        cfg.imagePlacement = .trailing
+        cfg.imagePadding = 3
+        // 用户决策：3.0 搜索模式下拉选择器采用主题强调色。
+        let accent = view.window?.tintColor ?? view.tintColor ?? AppleThemeTokens.pixivBlue
+        cfg.baseForegroundColor = accent
+        cfg.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 7, bottom: 4, trailing: 4)
+        cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 13.5, weight: .semibold)
+            return out
+        }
+        state.domainButton.configuration = cfg
+
+        let actions = PixAPSearchLandingDomain.allCases.map { domain in
+            UIAction(
+                title: domain.title(language: lang),
+                image: UIImage(systemName: domain.symbolName),
+                state: domain == current ? .on : .off
+            ) { [weak self] _ in
+                self?.selectLandingDomain(domain)
+            }
+        }
+        state.domainButton.menu = UIMenu(children: actions)
+    }
+
+    func cacheIllustTrendsForLandingSwitch(tags: [TrendTagItem], illustIds: [String: Int]) {
+        guard !tags.isEmpty else { return }
+        landingDomainState.cachedIllustTrends = tags
+        landingDomainState.cachedIllustTagIds = illustIds
+        if landingDomainState.selectedDomain != .novel {
+            landingDomainState.displayedTrendsDomain = .illust
+        }
+    }
+
+    func selectDemoDomain(_ index: Int) {
+        if let domain = PixAPSearchLandingDomain(rawValue: index) {
+            selectLandingDomain(domain)
+        }
+    }
+
+    func selectLandingDomain(_ domain: PixAPSearchLandingDomain) {
+        let state = landingDomainState
+        guard state.selectedDomain != domain else { return }
+        if PixAPHaptics.isEnabled { PixAPHaptics.selection() }
+        state.selectedDomain = domain
+        refreshLandingDomainButton()
+
+        if domain == .novel {
+            if !state.cachedNovelTrends.isEmpty {
+                state.displayedTrendsDomain = .novel
+                applyLandingTrendTags(state.cachedNovelTrends, illustIds: [:])
+            } else {
+                fetchNovelTrendsForLanding()
+            }
+        } else if !state.cachedIllustTrends.isEmpty {
+            state.displayedTrendsDomain = .illust
+            applyLandingTrendTags(state.cachedIllustTrends, illustIds: state.cachedIllustTagIds)
+        }
+    }
+
+    func fetchNovelTrendsForLanding() {
+        let state = landingDomainState
+        state.novelTrendTask?.cancel()
+        state.novelTrendTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let raw = try await PixAPRuntime.shared.api.getNovelTrendTags()
+                guard !Task.isCancelled else { return }
+                let core = NativeCoreService.shared
+                let mapped: [TrendTagItem] = raw.map { item in
+                    let (p, u) = core.resolveLocalOrRemote(item.coverURL)
+                    return TrendTagItem(
+                        tag: item.tag,
+                        translatedName: item.translatedName,
+                        imagePath: p,
+                        imageUrl: u
+                    )
+                }
+                await MainActor.run {
+                    self.landingDomainState.cachedNovelTrends = mapped
+                    if self.landingDomainState.selectedDomain == .novel {
+                        self.landingDomainState.displayedTrendsDomain = .novel
+                        self.applyLandingTrendTags(mapped, illustIds: [:])
+                    }
+                }
+            } catch {
+                // Keep existing background cards intact if novel trends fail transiently.
+            }
+        }
+    }
+}
+
+/// Clean section header displayed above the Search landing trending tag grid
+/// (`热门插画 Tag` / `热门小说 Tag`).
+final class SearchTrendingHeaderCell: UICollectionViewCell {
+    static let reuseID = "SearchTrendingHeaderCell"
+    static let preferredHeight: CGFloat = 30
+
+    private let titleLabel = UILabel()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        contentView.backgroundColor = .clear
+
+        titleLabel.font = .systemFont(ofSize: 16, weight: .bold)
+        titleLabel.textColor = .label
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(titleLabel)
+
+        NSLayoutConstraint.activate([
+            titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 2),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: contentView.trailingAnchor),
+            titleLabel.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("Use init(frame:)") }
+
+    func configure(title: String) {
+        titleLabel.text = title
     }
 }

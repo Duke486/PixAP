@@ -37,7 +37,7 @@ enum StatsPosterTheme: Int, CaseIterable, Identifiable {
     }
 
     static func demoOverrideTheme() -> StatsPosterTheme? {
-        #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
+        #if targetEnvironment(simulator)
         guard PixAPRuntime.shared.isDemoMode,
               let raw = ProcessInfo.processInfo.environment["PIXAP_DEMO_POSTER_THEME"]?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -120,14 +120,16 @@ struct StatsPosterStudioView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 // Single-layer Liquid Glass layout selector
-                StatsLiquidGlassSegmentedBar(
+                LiquidGlassSegmentedBar(
                     titles: [
                         l10n("stats_poster_layout_long", "完整长图"),
                         l10n("stats_poster_layout_card", "精简卡片"),
                     ],
                     selectedIndex: $layoutKindIndex,
-                    apportionsWidthsByContent: false,
-                    height: 38
+                    height: 38,
+                    apportionsByContent: false,
+                    fillsProposedWidth: true,
+                    selectionAnimation: .spring(duration: 0.30, bounce: 0.08)
                 )
                 .frame(maxWidth: 320)
                 .padding(.horizontal, 20)
@@ -284,7 +286,7 @@ struct StatsPosterStudioView: View {
                             Image(systemName: "arrow.down.to.line")
                                 .font(.subheadline.weight(.semibold))
                         }
-                        Text(macSavePosterButtonTitle)
+                        Text(l10n("stats_poster_save_photos", "保存到相册"))
                             .font(.subheadline.weight(.semibold))
                     }
                     .frame(maxWidth: .infinity)
@@ -471,13 +473,6 @@ struct StatsPosterStudioView: View {
             guard let image = renderHighResPosterImage() else {
                 activeExportAction = nil; NativeHUD.showError(l10n("save_failed", "保存失败")); return
             }
-            if MacFinderSaveManager.shared.saveImageIfConfigured(image, fileName: "PixAP_Stats_\(UUID().uuidString.prefix(8)).png", asPNG: true) { res in
-                self.activeExportAction = nil
-                switch res {
-                case .success: NativeHUD.showSuccess(self.macPosterSavedSuccessMessage)
-                case .failure(let err): NativeHUD.showError(err.localizedDescription)
-                }
-            } { return }
             PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
                 guard status == .authorized || status == .limited else {
                     Task { @MainActor in self.activeExportAction = nil; NativeHUD.showError(self.l10n("stats_photos_denied", "请在系统设置中允许访问相册")) }

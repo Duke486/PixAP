@@ -43,9 +43,9 @@ final class SpotlightListViewController: UIViewController,
         )
         navigationController?.enableSystemEdgeSwipeBack()
 
-        let isPad = UIDevice.current.isPadOrMac
-        flowLayout.minimumLineSpacing = isPad ? 14 : 12
-        flowLayout.minimumInteritemSpacing = isPad ? 14 : 10
+        let spacing = PixAPLayoutTokens.gridSpacing(containerWidth: view.bounds.width)
+        flowLayout.minimumLineSpacing = spacing
+        flowLayout.minimumInteritemSpacing = spacing
 
         collectionView.frame = view.bounds
         collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -113,6 +113,9 @@ final class SpotlightListViewController: UIViewController,
         if lastSafeAreaInsets != safe || abs(lastBoundsWidth - width) > 0.5 {
             lastSafeAreaInsets = safe
             lastBoundsWidth = width
+            let spacing = PixAPLayoutTokens.gridSpacing(containerWidth: width)
+            flowLayout.minimumLineSpacing = spacing
+            flowLayout.minimumInteritemSpacing = spacing
             flowLayout.invalidateLayout()
         }
     }
@@ -232,7 +235,7 @@ final class SpotlightListViewController: UIViewController,
         layout collectionViewLayout: UICollectionViewLayout,
         insetForSectionAt section: Int
     ) -> UIEdgeInsets {
-        let hPad: CGFloat = UIDevice.current.isPadOrMac ? 16 : 12
+        let hPad: CGFloat = PixAPLayoutTokens.pageSideInset(isPadLayout: UIDevice.current.isPadOrMac)
         let safe = view.safeAreaInsets
         let adjusted = collectionView.adjustedContentInset
         return UIEdgeInsets(
@@ -249,7 +252,7 @@ final class SpotlightListViewController: UIViewController,
         sizeForItemAt indexPath: IndexPath
     ) -> CGSize {
         let isPad = UIDevice.current.isPadOrMac
-        let gap: CGFloat = isPad ? 14 : 10
+        let gap: CGFloat = PixAPLayoutTokens.gridSpacing(containerWidth: view.bounds.width)
         // Requirement #6: This popup ALWAYS displays 2 columns!
         let cols: CGFloat = 2
         let adjusted = collectionView.adjustedContentInset
@@ -303,9 +306,9 @@ private final class SpotlightListCardCell: UICollectionViewCell {
     override init(frame: CGRect) {
         super.init(frame: frame)
         contentView.backgroundColor = .pixapCardBackground
-        contentView.layer.cornerRadius = 16
+        contentView.layer.cornerRadius = PixAPLayoutTokens.spotlightCardCornerRadius(isPadLayout: UIDevice.current.isPadOrMac)
         contentView.layer.cornerCurve = .continuous
-        contentView.layer.borderWidth = 0.8
+        contentView.layer.borderWidth = 0.5
         contentView.clipsToBounds = true
         updateBorderColor()
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
@@ -333,7 +336,7 @@ private final class SpotlightListCardCell: UICollectionViewCell {
         metaLabel.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(metaLabel)
 
-        headlineLabel.font = .systemFont(ofSize: 14.5, weight: .bold)
+        headlineLabel.font = .systemFont(ofSize: 15, weight: .bold)
         headlineLabel.textColor = .label
         headlineLabel.numberOfLines = 2
         headlineLabel.lineBreakMode = .byTruncatingTail
@@ -354,13 +357,13 @@ private final class SpotlightListCardCell: UICollectionViewCell {
             coverView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             coverHeightConstraint,
 
-            categoryBadge.topAnchor.constraint(equalTo: coverView.topAnchor, constant: 8),
-            categoryBadge.leadingAnchor.constraint(equalTo: coverView.leadingAnchor, constant: 8),
+            categoryBadge.topAnchor.constraint(equalTo: coverView.topAnchor, constant: PixAPLayoutTokens.spotlightCardBadgeInset),
+            categoryBadge.leadingAnchor.constraint(equalTo: coverView.leadingAnchor, constant: PixAPLayoutTokens.spotlightCardBadgeInset),
             categoryBadge.heightAnchor.constraint(equalToConstant: 20),
 
             metaLabel.topAnchor.constraint(equalTo: coverView.bottomAnchor, constant: 8),
-            metaLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 11),
-            metaLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -11),
+            metaLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: PixAPLayoutTokens.spotlightCardTextInset),
+            metaLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -PixAPLayoutTokens.spotlightCardTextInset),
 
             headlineLabel.topAnchor.constraint(equalTo: metaLabel.bottomAnchor, constant: 3),
             headlineLabel.leadingAnchor.constraint(equalTo: metaLabel.leadingAnchor),

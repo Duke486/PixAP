@@ -38,10 +38,6 @@ private final class NativeLiquidGlassRailView: UIView {
 
     private let glassContainer: UIVisualEffectView
     private let trackGlassView: UIVisualEffectView
-    #if targetEnvironment(macCatalyst)
-    private let macHoverPillView = UIView()
-    private var macHoveredIndex: Int?
-    #endif
     private let restingPillView = UIView()
     private let activeGlassLens: UIVisualEffectView
     private var iconViews: [UIImageView] = []
@@ -179,13 +175,6 @@ private final class NativeLiquidGlassRailView: UIView {
         trackGlassView.clipsToBounds = false
         glassContainer.contentView.addSubview(trackGlassView)
 
-        #if targetEnvironment(macCatalyst)
-        macHoverPillView.layer.cornerCurve = .continuous
-        macHoverPillView.isUserInteractionEnabled = false
-        macHoverPillView.alpha = 0
-        macHoverPillView.backgroundColor = UIColor.label.withAlphaComponent(0.08)
-        trackGlassView.contentView.addSubview(macHoverPillView)
-        #endif
 
         // Subtle resting selection indicator inside the track when idle.
         restingPillView.layer.cornerCurve = .continuous
@@ -233,13 +222,6 @@ private final class NativeLiquidGlassRailView: UIView {
         avatarGlassView.contentView.addSubview(avatarButton)
 
         addInteraction(UIPointerInteraction(delegate: self))
-        #if targetEnvironment(macCatalyst)
-        let toolTipInteraction = UIToolTipInteraction()
-        toolTipInteraction.delegate = self
-        addInteraction(toolTipInteraction)
-        let hoverGesture = UIHoverGestureRecognizer(target: self, action: #selector(handleMacHover(_:)))
-        trackGlassView.addGestureRecognizer(hoverGesture)
-        #endif
         updateVisualState(animated: false)
         syncAccessibilityElements()
     }
@@ -292,16 +274,6 @@ private final class NativeLiquidGlassRailView: UIView {
         restingPillView.center = CGPoint(x: w / 2, y: centerYForIndex(selectedIndex))
         restingPillView.layer.cornerRadius = min(pillW, pillH) / 2
 
-        #if targetEnvironment(macCatalyst)
-        if let hovered = macHoveredIndex, !isFingerDown, hovered != selectedIndex {
-            macHoverPillView.bounds = CGRect(x: 0, y: 0, width: pillW, height: pillH)
-            macHoverPillView.center = CGPoint(x: w / 2, y: centerYForIndex(hovered))
-            macHoverPillView.layer.cornerRadius = min(pillW, pillH) / 2
-            macHoverPillView.alpha = 1
-        } else {
-            macHoverPillView.alpha = 0
-        }
-        #endif
 
         let lensW = w + 10
         let lensH = Self.itemHeight + 6
@@ -325,11 +297,6 @@ private final class NativeLiquidGlassRailView: UIView {
         if !isFingerDown {
             trackedIndex = clamped
         }
-        #if targetEnvironment(macCatalyst)
-        if macHoveredIndex == clamped {
-            updateMacHoverIndex(nil)
-        }
-        #endif
         updateVisualState(animated: animated)
         syncAccessibilityElements()
     }
@@ -422,9 +389,6 @@ private final class NativeLiquidGlassRailView: UIView {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let touch = touches.first else { return }
-        #if targetEnvironment(macCatalyst)
-        updateMacHoverIndex(nil)
-        #endif
         let loc = touch.location(in: trackGlassView)
         lastTouchY = loc.y
         isFingerDown = true
@@ -443,15 +407,6 @@ private final class NativeLiquidGlassRailView: UIView {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        #if targetEnvironment(macCatalyst)
-        if let touch = touches.first {
-            let loc = touch.location(in: trackGlassView)
-            if !trackGlassView.bounds.insetBy(dx: -16, dy: -16).contains(loc) {
-                finishTouchInteraction()
-                return
-            }
-        }
-        #endif
         let finalIndex: Int
         if let touch = touches.first {
             let loc = touch.location(in: trackGlassView)
@@ -522,87 +477,8 @@ private final class NativeLiquidGlassRailView: UIView {
         onTapProfile?()
     }
 
-    #if targetEnvironment(macCatalyst)
-    @objc private func handleMacHover(_ recognizer: UIHoverGestureRecognizer) {
-        switch recognizer.state {
-        case .began, .changed:
-            guard !isFingerDown else {
-                updateMacHoverIndex(nil)
-                return
-            }
-            let pt = recognizer.location(in: trackGlassView)
-            guard trackGlassView.bounds.contains(pt) else {
-                updateMacHoverIndex(nil)
-                return
-            }
-            let rawIndex = Int(floor((pt.y - Self.trackPadding) / Self.itemHeight))
-            if symbols.indices.contains(rawIndex), rawIndex != selectedIndex {
-                updateMacHoverIndex(rawIndex)
-            } else {
-                updateMacHoverIndex(nil)
-            }
-        default:
-            updateMacHoverIndex(nil)
-        }
-    }
-
-    private func updateMacHoverIndex(_ newIndex: Int?) {
-        guard newIndex != macHoveredIndex else { return }
-        macHoveredIndex = newIndex
-        let apply = {
-            if let idx = newIndex, !self.isFingerDown, idx != self.selectedIndex {
-                let w = self.bounds.width > 0 ? self.bounds.width : Self.railWidth
-                let pillW = w - 8
-                let pillH = Self.itemHeight - 6
-                self.macHoverPillView.bounds = CGRect(x: 0, y: 0, width: pillW, height: pillH)
-                self.macHoverPillView.center = CGPoint(x: w / 2, y: self.centerYForIndex(idx))
-                self.macHoverPillView.layer.cornerRadius = min(pillW, pillH) / 2
-                self.macHoverPillView.alpha = 1
-            } else {
-                self.macHoverPillView.alpha = 0
-            }
-        }
-        if UIAccessibility.isReduceMotionEnabled {
-            apply()
-        } else {
-            UIView.animate(
-                withDuration: 0.14,
-                delay: 0,
-                options: [.beginFromCurrentState, .allowUserInteraction],
-                animations: apply
-            )
-        }
-    }
-    #endif
 }
 
-#if targetEnvironment(macCatalyst)
-extension NativeLiquidGlassRailView: UIToolTipInteractionDelegate {
-    func toolTipInteraction(
-        _ interaction: UIToolTipInteraction,
-        configurationAt point: CGPoint
-    ) -> UIToolTipConfiguration? {
-        if hasAccount && !avatarGlassView.isHidden {
-            let avatarPt = convert(point, to: avatarGlassView)
-            if avatarGlassView.bounds.contains(avatarPt),
-               let name = avatarButton.accessibilityLabel, !name.isEmpty {
-                return UIToolTipConfiguration(toolTip: name, in: avatarGlassView.frame)
-            }
-        }
-        let trackPt = convert(point, to: trackGlassView)
-        guard trackGlassView.bounds.contains(trackPt) else { return nil }
-        let idx = Int(floor((trackPt.y - Self.trackPadding) / Self.itemHeight))
-        guard symbols.indices.contains(idx) else { return nil }
-        let fallbackLabels = PixAPL10n.tabLabels(language: PixAPRuntime.shared.settings.language)
-        let title = (titles.indices.contains(idx) && !titles[idx].isEmpty)
-            ? titles[idx]
-            : (fallbackLabels.indices.contains(idx) ? fallbackLabels[idx] : "")
-        guard !title.isEmpty else { return nil }
-        let rect = trackGlassView.convert(itemRect(at: idx), to: self)
-        return UIToolTipConfiguration(toolTip: "\(title) (⌘\(idx + 1))", in: rect)
-    }
-}
-#endif
 
 extension NativeLiquidGlassRailView: UIPointerInteractionDelegate {
     func pointerInteraction(

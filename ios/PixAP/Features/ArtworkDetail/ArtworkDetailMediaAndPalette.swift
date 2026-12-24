@@ -269,7 +269,6 @@ extension ArtworkDetailViewController {
                 cfg.image = UIImage(systemName: ugoiraPlaying ? "pause.fill" : "play.fill")
                 cfg.baseForegroundColor = .white
                 playBtn.configuration = cfg
-                playBtn.applyLiquidGlassButtonStyle()
                 playBtn.translatesAutoresizingMaskIntoConstraints = false
                 playBtn.addTarget(self, action: #selector(toggleUgoiraPlayback), for: .touchUpInside)
                 container.addSubview(playBtn)
@@ -890,7 +889,6 @@ extension ArtworkDetailViewController {
             return out
         }
         button.configuration = cfg
-        button.applyLiquidGlassButtonStyle()
         button.tag = index
         button.translatesAutoresizingMaskIntoConstraints = false
         button.addTarget(self, action: #selector(handleRetryMediaPage(_:)), for: .touchUpInside)

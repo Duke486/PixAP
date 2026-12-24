@@ -385,11 +385,6 @@ final class MoreSettingsModel: ObservableObject {
         }
     }
 
-    func openSearchTag(_ tag: String) {
-        guard !tag.isEmpty else { return }
-        PixAPNavigationBus.navigate(.searchResult(word: tag))
-    }
-
     // MARK: - Quality & Layout Actions
 
     func setLanguage(_ index: Int) {
@@ -409,15 +404,6 @@ final class MoreSettingsModel: ObservableObject {
     func toggleDemoMode(_ enabled: Bool) {
         AppSettingsStore.setDemoModeEnabled(enabled)
         bumpRevision()
-    }
-
-    func presentMacSaveFolderOptions() {
-        presenter.presentMacSaveFolderOptions(
-            isEnglish: runtime.settings.language == .enUS,
-            cancelTitle: l10n("cancel")
-        ) { [weak self] in
-            self?.bumpRevision()
-        }
     }
 
     // MARK: - Theme Actions
@@ -535,23 +521,6 @@ final class MoreSettingsModel: ObservableObject {
             cancelTitle: l10n("cancel")
         ) { [weak self] in
             self?.removeBanIllust(id: id)
-        }
-    }
-
-    func removeBanComment(id: Int) {
-        try? runtime.muteStore.deleteBanComment(id: id)
-        NotificationCenter.default.post(name: .pixapMuteDidChange, object: nil)
-        bumpRevision()
-    }
-
-    func confirmRemoveBanComment(id: Int, displayName: String) {
-        presenter.confirmDestructive(
-            title: l10n("delete"),
-            message: displayName,
-            actionTitle: l10n("delete"),
-            cancelTitle: l10n("cancel")
-        ) { [weak self] in
-            self?.removeBanComment(id: id)
         }
     }
 
@@ -1212,7 +1181,6 @@ struct MoreRootView: View {
                 pendingAccountSheetOutcome = (sheet, outcome)
                 model.accountsSheet = nil
             }
-            .macSheetSize(width: 460, height: 500)
             .preferredColorScheme(preferredScheme)
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
@@ -1236,7 +1204,6 @@ struct MoreRootView: View {
                 onClose: { updateManager.dismissDetails() },
                 preferredColorScheme: preferredScheme
             )
-            .macSheetSize(width: 580, height: 660)
             .preferredColorScheme(preferredScheme)
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
@@ -1265,36 +1232,17 @@ struct MoreRootView: View {
                 let availableWidth = max(0, geo.size.width - effectiveRailPadding)
                 let isLandscapeWide = geo.size.width > geo.size.height && geo.size.width >= 960
                 let isCompactSplit = availableWidth < 720
-                if PixAPPlatformCapabilities.isMacCatalyst {
-                    let fixedColumnWidth: CGFloat = isCompactSplit ? 276 : 336
-                    ZStack {
-                        Color.pixapGroupedBackground.ignoresSafeArea()
-                        NavigationSplitView(columnVisibility: .constant(.all)) {
-                            MoreMenuListView(model: model, split: true)
-                                .navigationSplitViewColumnWidth(fixedColumnWidth)
-                                .toolbar(removing: .sidebarToggle)
-                        } detail: {
-                            NavigationStack {
-                                destinationView(model.selected ?? SettingsDestination.quality.rawValue)
-                                    .navigationDestination(for: String.self) { destinationView($0) }
-                            }
-                            .id(model.selected ?? SettingsDestination.quality.rawValue)
-                        }
-                        .navigationSplitViewStyle(.balanced)
-                        .padding(.leading, effectiveRailPadding)
+                let railLead = max(0, effectiveRailPadding - 8)
+                let sidebarContentWidth: CGFloat = isLandscapeWide ? 408 : (isCompactSplit ? 316 : 364)
+                HStack(spacing: 0) {
+                    NavigationStack {
+                        MoreMenuListView(model: model, split: true)
                     }
-                } else {
-                    let railLead = max(0, effectiveRailPadding - 8)
-                    let sidebarContentWidth: CGFloat = isLandscapeWide ? 408 : (isCompactSplit ? 316 : 364)
-                    HStack(spacing: 0) {
-                        NavigationStack {
-                            MoreMenuListView(model: model, split: true)
-                        }
-                        .padding(.leading, railLead)
-                        .frame(width: railLead + sidebarContentWidth)
-                        .background(Color.pixapGroupedBackground.ignoresSafeArea())
+                    .padding(.leading, railLead)
+                    .frame(width: railLead + sidebarContentWidth)
+                    .background(Color.pixapGroupedBackground.ignoresSafeArea())
 
-                        Rectangle()
+                    Rectangle()
                             .fill(Color(uiColor: .separator).opacity(0.28))
                             .frame(width: 0.5)
                             .ignoresSafeArea()
@@ -1308,7 +1256,6 @@ struct MoreRootView: View {
                         .background(Color.pixapGroupedBackground.ignoresSafeArea())
                     }
                     .background(Color.pixapGroupedBackground.ignoresSafeArea())
-                }
             }
         } else {
             ZStack {
@@ -1445,104 +1392,29 @@ struct MoreMenuListView: View {
                 #endif
                 if model.account != nil && !hideDemoLogout {
                     Button(role: .destructive) { model.logout() } label: {
-                        HStack(spacing: PixAPPlatformCapabilities.isMacCatalyst ? 11 : 8) {
+                        HStack(spacing: 8) {
                             Image(systemName: "rectangle.portrait.and.arrow.right")
-                                .font(PixAPPlatformCapabilities.isMacCatalyst ? .system(size: 15, weight: .medium) : .body)
-                                .frame(width: PixAPPlatformCapabilities.isMacCatalyst ? 22 : 28)
-                            Text(model.l10n("logout")).font(PixAPPlatformCapabilities.isMacCatalyst ? .system(size: 14.5) : .body)
+                                .font(.body)
+                                .frame(width: 28)
+                            Text(model.l10n("logout")).font(.body)
                             Spacer()
                         }
                         .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                     }
-                    .macPlainButtonIfNeeded().listRowBackground(Color.pixapCardBackground)
+                    .listRowBackground(Color.pixapCardBackground)
                     .accessibilityIdentifier("settings-more-logout")
                 }
             }
         }
         .listStyle(.insetGrouped).listSectionSpacing(12).scrollContentBackground(.hidden)
-        .background(Color.pixapGroupedBackground.ignoresSafeArea()).macSettingsPolish().macMoreSidebarLayout()
+        .background(Color.pixapGroupedBackground.ignoresSafeArea())
         .accessibilityIdentifier("settings-page-more")
         .navigationTitle(model.l10n("tab_me", fallback: "我的"))
-        .macInlineNavigationTitleIfNeeded()
+        .navigationBarTitleDisplayMode(.large)
         .toolbarColorScheme(model.preferredColorScheme, for: .navigationBar)
         .onAppear {
             model.ensureAvatarLoadedIfNeeded()
         }
-    }
-
-    private func guestLoginRow() -> some View {
-        Button {
-            model.openLogin()
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "person.crop.circle.fill")
-                    .resizable().scaledToFit().foregroundStyle(Color.accentColor)
-                    .frame(width: PixAPPlatformCapabilities.isMacCatalyst ? 40 : 48, height: PixAPPlatformCapabilities.isMacCatalyst ? 40 : 48)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(model.l10n("login"))
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Text(model.l10n("more_login_subtitle", fallback: "登录后同步收藏与关注"))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                Image(systemName: "chevron.right")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func profileRow(account: AccountRecord) -> some View {
-        let emailDetail: String? = account.mailAddress.isEmpty
-            ? nil
-            : (model.hideEmail ? MoreSettingsModel.maskedEmail(account.mailAddress) : account.mailAddress)
-
-        return Button {
-            model.openProfile()
-        } label: {
-            HStack(spacing: 12) {
-                AccountAvatarCircleView(path: model.avatar, size: PixAPPlatformCapabilities.isMacCatalyst ? 40 : 48)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(account.name)
-                        .font(.headline)
-                        .lineLimit(1)
-                    if let detail = emailDetail, !detail.isEmpty {
-                        HStack(spacing: 6) {
-                            Text(detail)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                            Button {
-                                model.toggleHideEmail()
-                            } label: {
-                                Image(systemName: model.hideEmail ? "eye" : "eye.slash")
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: 28, height: 28)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.borderless)
-                        }
-                    }
-                }
-                Spacer(minLength: 8)
-                Image(systemName: "chevron.right")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 
     @ViewBuilder
@@ -1585,35 +1457,6 @@ struct MoreMenuListView: View {
         .listRowBackground(Color.pixapCardBackground)
     }
 
-    private func featuredEntryCard(
-        title: String,
-        symbol: String,
-        tint: Color,
-        action: @escaping () -> Void
-    ) -> some View {
-        PixAPMorePortalEntryCard(
-            title: title,
-            symbol: symbol,
-            tint: tint,
-            height: PixAPPlatformCapabilities.isMacCatalyst ? 76 : (split ? 90 : 94),
-            action: action
-        )
-    }
-
-    private func actionRow(title: String, detail: String? = nil, symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack {
-                SettingsRowLabel(title: title, detail: detail, symbol: symbol)
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
 }
 
 // MARK: - Account Switcher Sheets

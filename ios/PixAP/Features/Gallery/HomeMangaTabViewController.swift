@@ -30,13 +30,14 @@ final class HomeMangaTabViewController: UIViewController,
         case modeSwitcher
     }
 
-    private static let baseSectionInsets = UIEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
+    private static let baseSectionInsets = UIEdgeInsets(top: 8, left: PixAPLayoutTokens.pageSideInsetPhone, bottom: 8, right: PixAPLayoutTokens.pageSideInsetPhone)
 
     private let waterfall = WaterfallLayout()
     let collectionView: UICollectionView
     private var prefetcher: ArtworkFeedPrefetcher?
     private let refreshControl = UIRefreshControl()
     private let loadingIndicator = UIActivityIndicatorView(style: .medium)
+    private var loadingIndicatorTopConstraint: NSLayoutConstraint?
     private let emptyLabel = UILabel()
     private let errorStateView = NativeErrorStateView()
 
@@ -177,6 +178,11 @@ final class HomeMangaTabViewController: UIViewController,
         refreshSwitcherTitles()
 
         let safe = view.safeAreaLayoutGuide
+        let loadingTop = loadingIndicator.topAnchor.constraint(
+            equalTo: safe.topAnchor,
+            constant: PixAPLayoutTokens.homeLoadingIndicatorTopOffset(switcherRestingOffsetY: switcherRestingOffsetY())
+        )
+        loadingIndicatorTopConstraint = loadingTop
         NSLayoutConstraint.activate([
             collectionView.topAnchor.constraint(equalTo: view.topAnchor),
             collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -184,7 +190,7 @@ final class HomeMangaTabViewController: UIViewController,
             collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
             loadingIndicator.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
-            loadingIndicator.topAnchor.constraint(equalTo: safe.topAnchor, constant: 56),
+            loadingTop,
 
             emptyLabel.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
             emptyLabel.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
@@ -280,15 +286,20 @@ final class HomeMangaTabViewController: UIViewController,
     }
 
     private func switcherRestingOffsetY() -> CGFloat {
-        let hasContinue = headerRows.contains(.continueReading)
-        let continueH: CGFloat = hasContinue
-            ? (InfuseHorizontalShelfCollectionCell.preferredHeight(tileHeight: 224, hasAvatar: false) + waterfall.rowSpacing)
-            : 0
-        return waterfall.sectionInsets.top + continueH
+        PixAPLayoutTokens.homeModeSwitcherRestingOffsetY(
+            hasContinueReading: headerRows.contains(.continueReading),
+            rowSpacing: waterfall.rowSpacing
+        )
     }
 
     private func updateFloatingSwitcherLayout() {
         guard isViewLoaded else { return }
+        let loadingTop = PixAPLayoutTokens.homeLoadingIndicatorTopOffset(
+            switcherRestingOffsetY: switcherRestingOffsetY()
+        )
+        if loadingIndicatorTopConstraint?.constant != loadingTop {
+            loadingIndicatorTopConstraint?.constant = loadingTop
+        }
         floatingModeSwitcher?.syncLayout(
             topPinnedY: view.safeAreaInsets.top + 4,
             restingOffsetY: switcherRestingOffsetY(),
@@ -335,9 +346,13 @@ final class HomeMangaTabViewController: UIViewController,
         let systemLeft = max(0, safe.left - additional.left)
         let systemRight = max(0, safe.right - additional.right)
         var sec = Self.baseSectionInsets
-        sec.left += max(systemLeft, additional.left)
-        sec.right += systemRight
-        if waterfall.sectionInsets != sec {
+        let side = PixAPLayoutTokens.pageSideInset(isPadLayout: UIDevice.current.isPadOrMac(for: view.bounds.size))
+        sec.left = side + max(systemLeft, additional.left)
+        sec.right = side + systemRight
+        let spacing = PixAPLayoutTokens.gridSpacing(isPadLayout: view.bounds.width >= 600)
+        if waterfall.sectionInsets != sec || waterfall.columnSpacing != spacing || waterfall.rowSpacing != spacing {
+            waterfall.columnSpacing = spacing
+            waterfall.rowSpacing = spacing
             waterfall.sectionInsets = sec
             waterfall.invalidateLayout()
         }
@@ -469,13 +484,13 @@ final class HomeMangaTabViewController: UIViewController,
             let caption = rec.entry.seriesTitle?.isEmpty == false ? rec.entry.seriesTitle : rec.entry.title
             return .artwork(rec.card, progress: rec.entry.progress, caption: caption)
         }
-        continueShelfView.updateHorizontalInset(max(12, waterfall.sectionInsets.left))
+        continueShelfView.updateHorizontalInset(waterfall.sectionInsets.left, trailing: waterfall.sectionInsets.right)
         continueShelfView.configure(
             header: InfuseShelfHeaderConfig(
                 title: PixAPL10n.text("continue_reading", language: lang, fallback: "继续阅读")
             ),
             items: shelfItems,
-            tileSize: CGSize(width: 152, height: 224),
+            tileSize: PixAPLayoutTokens.continueReadingTileSize,
             adaptiveAspectWidth: true,
             nsfwMode: config.effectiveNsfwMode,
             showAIBadge: config.showAIBadge,
@@ -789,7 +804,7 @@ final class HomeMangaTabViewController: UIViewController,
         case .header:
             switch headerRows[indexPath.item] {
             case .continueReading:
-                return InfuseHorizontalShelfCollectionCell.preferredHeight(tileHeight: 224, hasAvatar: false)
+                return InfuseHorizontalShelfCollectionCell.preferredHeight(tileHeight: PixAPLayoutTokens.continueReadingTileSize.height, hasAvatar: false)
             case .modeSwitcher:
                 return HomeSubModeSwitcherCell.preferredHeight
             }
@@ -868,10 +883,10 @@ private final class ContinueShelfHostCell: UICollectionViewCell {
         shelf.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(shelf)
         NSLayoutConstraint.activate([
-            shelf.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 8),
+            shelf.topAnchor.constraint(equalTo: contentView.topAnchor, constant: PixAPLayoutTokens.shelfHostTopPadding),
             shelf.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             shelf.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            shelf.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -10),
+            shelf.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -PixAPLayoutTokens.shelfHostBottomPadding),
         ])
     }
 }
@@ -879,7 +894,7 @@ private final class ContinueShelfHostCell: UICollectionViewCell {
 /// Transparent layout spacer cell reserving resting vertical room for `HomeFloatingModeSwitcherOverlay`.
 final class HomeSubModeSwitcherCell: UICollectionViewCell {
     static let reuseID = "HomeSubModeSwitcherCell"
-    static let preferredHeight: CGFloat = 40
+    static let preferredHeight: CGFloat = PixAPLayoutTokens.homeModeSwitcherSlotHeight
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -914,7 +929,7 @@ final class HomeFloatingModeSwitcherOverlay {
         container.backgroundColor = .clear
         hostView.addSubview(container)
 
-        segmentedControl.preferredControlHeight = 36
+        segmentedControl.preferredControlHeight = PixAPLayoutTokens.segmentHeightPage
         segmentedControl.horizontalItemPadding = 24
         segmentedControl.apportionsSegmentWidthsByContent = false
         segmentedControl.subtleGlassStyle = true
@@ -931,10 +946,10 @@ final class HomeFloatingModeSwitcherOverlay {
             topConstraint,
             container.leadingAnchor.constraint(equalTo: hostView.leadingAnchor),
             container.trailingAnchor.constraint(equalTo: hostView.trailingAnchor),
-            container.heightAnchor.constraint(equalToConstant: 40),
+            container.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.homeModeSwitcherSlotHeight),
             centerXConstraint,
             segmentedControl.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-            segmentedControl.heightAnchor.constraint(equalToConstant: 36),
+            segmentedControl.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.segmentHeightPage),
         ])
     }
 

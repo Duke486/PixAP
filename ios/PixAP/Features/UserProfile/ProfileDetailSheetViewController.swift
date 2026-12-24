@@ -285,7 +285,6 @@ final class ProfileDetailSheetViewController: UIViewController {
             return out
         }
         copyIdButton.configuration = copyCfg
-        copyIdButton.applyLiquidGlassButtonStyle()
 
         NativeArtworkImageLoader.shared.cancel(avatarToken)
         avatarToken = nil
@@ -374,7 +373,6 @@ final class ProfileDetailSheetViewController: UIViewController {
                 return out
             }
             btn.configuration = cfg
-            btn.applyLiquidGlassButtonStyle()
             btn.heightAnchor.constraint(equalToConstant: 36).isActive = true
             let targetURL = item.url
             btn.addAction(UIAction { [weak self] _ in

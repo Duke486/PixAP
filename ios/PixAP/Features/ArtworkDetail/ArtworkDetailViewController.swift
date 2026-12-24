@@ -694,20 +694,12 @@ final class ArtworkDetailViewController: UIViewController,
     func resolvedContainerSize() -> CGSize {
         if view.bounds.width > 10 && view.bounds.height > 10 { return view.bounds.size }
         if let winSize = view.window?.bounds.size, winSize.width > 10 && winSize.height > 10 { return winSize }
-        #if targetEnvironment(macCatalyst)
-        if let preferredMacSize = PixAPPlatformCapabilities.macPreferredWindowSize(for: self),
-           preferredMacSize.width > 10 && preferredMacSize.height > 10 {
-            return preferredMacSize
-        }
-        return CGSize(width: 1200, height: 840)
-        #else
         if let sceneSize = UIApplication.shared.connectedScenes
             .compactMap({ $0 as? UIWindowScene })
             .first?.screen.bounds.size, sceneSize.width > 10 && sceneSize.height > 10 {
             return sceneSize
         }
         return UIDevice.current.isPadOrMac ? CGSize(width: 1024, height: 1366) : CGSize(width: 390, height: 844)
-        #endif
     }
 
     // 用户决策：
@@ -989,17 +981,6 @@ final class ArtworkDetailViewController: UIViewController,
         backButton.addTarget(self, action: #selector(handleBack), for: .touchUpInside)
         let longBack = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPressBack(_:)))
         backButton.addGestureRecognizer(longBack)
-        #if targetEnvironment(macCatalyst)
-        backButton.showsMenuAsPrimaryAction = false
-        backButton.menu = UIMenu(title: "", children: [
-            UIAction(
-                title: l10n("back_to_home", fallback: "返回首页"),
-                image: UIImage(systemName: "house")
-            ) { [weak self] _ in
-                self?.onDismissToHome()
-            },
-        ])
-        #endif
 
         configureTopCircleButton(jumpButton, symbol: "chevron.down", label: l10n("artwork_info", fallback: "作品简介"))
         jumpButton.addTarget(self, action: #selector(handleQuickJumpTap), for: .touchUpInside)
@@ -1023,18 +1004,18 @@ final class ArtworkDetailViewController: UIViewController,
 
             backButton.leadingAnchor.constraint(equalTo: topBar.leadingAnchor),
             backButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            backButton.widthAnchor.constraint(equalToConstant: 44),
-            backButton.heightAnchor.constraint(equalToConstant: 44),
+            backButton.widthAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeDetail),
+            backButton.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeDetail),
 
             moreButton.trailingAnchor.constraint(equalTo: topBar.trailingAnchor),
             moreButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            moreButton.widthAnchor.constraint(equalToConstant: 44),
-            moreButton.heightAnchor.constraint(equalToConstant: 44),
+            moreButton.widthAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeDetail),
+            moreButton.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeDetail),
 
             jumpButton.trailingAnchor.constraint(equalTo: moreButton.leadingAnchor, constant: -8),
             jumpButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            jumpButton.widthAnchor.constraint(equalToConstant: 44),
-            jumpButton.heightAnchor.constraint(equalToConstant: 44),
+            jumpButton.widthAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeDetail),
+            jumpButton.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeDetail),
         ])
     }
 
@@ -1048,7 +1029,6 @@ final class ArtworkDetailViewController: UIViewController,
         config.baseForegroundColor = .label
         config.contentInsets = .zero
         button.configuration = config
-        button.applyLiquidGlassButtonStyle()
         button.translatesAutoresizingMaskIntoConstraints = false
         button.accessibilityLabel = label
     }
@@ -1264,24 +1244,7 @@ final class ArtworkDetailViewController: UIViewController,
         // 用户决策：详情页底栏爱心长按直接执行私密收藏并弹出底部轻提示「已私密收藏」。
         configureBottomButton(bookmarkButton, symbol: "heart", label: l10n("bookmark", fallback: "收藏"), action: #selector(handleBookmarkTap))
         bookmarkButton.showsMenuAsPrimaryAction = false
-        #if targetEnvironment(macCatalyst)
-        bookmarkButton.menu = UIMenu(title: "", children: [
-            UIAction(
-                title: l10n("private_bookmark", fallback: "私密收藏"),
-                image: UIImage(systemName: "lock")
-            ) { [weak self] _ in
-                self?.setBookmarked(true, isPrivate: true, showPrivateTip: true)
-            },
-            UIAction(
-                title: l10n("edit_bookmark_tags", fallback: "编辑收藏与标签"),
-                image: UIImage(systemName: "tag")
-            ) { [weak self] _ in
-                self?.presentBookmarkTagEditor()
-            },
-        ])
-        #else
         bookmarkButton.menu = nil
-        #endif
         let heartLongPress = UILongPressGestureRecognizer(target: self, action: #selector(handleBookmarkLongPress(_:)))
         heartLongPress.minimumPressDuration = 0.4
         bookmarkButton.addGestureRecognizer(heartLongPress)
@@ -1320,7 +1283,6 @@ final class ArtworkDetailViewController: UIViewController,
         config.baseForegroundColor = .label
         config.contentInsets = .zero
         button.configuration = config
-        button.applyLiquidGlassButtonStyle()
         button.translatesAutoresizingMaskIntoConstraints = false
         button.accessibilityLabel = label
         button.addTarget(self, action: action, for: .touchUpInside)
@@ -1900,10 +1862,10 @@ final class ArtworkDetailViewController: UIViewController,
             cfg.title = l10n("follow", fallback: "关注")
         }
         cfg.cornerStyle = .capsule
-        cfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 15, bottom: 6, trailing: 15)
+        cfg.contentInsets = PixAPLayoutTokens.followCapsuleContentInsets
         cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var out = incoming
-            out.font = .systemFont(ofSize: 14, weight: .semibold)
+            out.font = .systemFont(ofSize: PixAPLayoutTokens.followCapsuleFontSize, weight: .semibold)
             return out
         }
         followButton.configuration = cfg
@@ -2298,47 +2260,6 @@ final class ArtworkDetailViewController: UIViewController,
                 return
             }
 
-            #if targetEnvironment(macCatalyst)
-            if MacFinderSaveManager.shared.hasConfiguredFolder {
-                let pdfData = await Task.detached(priority: .userInitiated) {
-                    try? Data(contentsOf: pdfURL)
-                }.value
-                guard !Task.isCancelled else {
-                    try? FileManager.default.removeItem(at: pdfURL)
-                    return
-                }
-                if let pdfData {
-                    let fileName = pdfURL.lastPathComponent
-                    let handled = MacFinderSaveManager.shared.saveFileDataIfConfigured(
-                        pdfData,
-                        fileName: fileName
-                    ) { [weak self] result in
-                        guard let self else { return }
-                        switch result {
-                        case .success:
-                            NativeHUD.showSuccess(self.l10n("mac_saved_to_finder", fallback: "已保存到访达目录"))
-                        case .failure(let error):
-                            NativeHUD.showError(error.localizedDescription)
-                        }
-                    }
-                    if handled {
-                        try? FileManager.default.removeItem(at: pdfURL)
-                        return
-                    }
-                } else {
-                    try? FileManager.default.removeItem(at: pdfURL)
-                    NativeHUD.showError(self.l10n("export_pdf_failed", fallback: "导出 PDF 失败"))
-                    return
-                }
-            }
-            guard self.view.window != nil, !self.isBeingDismissed else {
-                try? FileManager.default.removeItem(at: pdfURL)
-                return
-            }
-            MacFileExportCoordinator.shared.exportFile(at: pdfURL, from: self) {
-                try? FileManager.default.removeItem(at: pdfURL)
-            }
-            #else
             let activity = UIActivityViewController(activityItems: [pdfURL], applicationActivities: nil)
             activity.completionWithItemsHandler = { _, _, _, _ in
                 try? FileManager.default.removeItem(at: pdfURL)
@@ -2361,7 +2282,6 @@ final class ArtworkDetailViewController: UIViewController,
                 }
             }
             self.present(activity, animated: true)
-            #endif
         }
     }
 
@@ -3183,5 +3103,130 @@ final class ArtworkDetailViewController: UIViewController,
                 attributed.addAttribute(.link, value: resolved, range: match.range)
             }
         }
+    }
+}
+
+/// Captures originating runtime, account scope, clear epoch, and per-work deletion version
+/// when an artwork detail opens so delayed async writes never leak across accounts/DemoMode
+/// or resurrect cleared history.
+struct MangaProgressOriginContext {
+    weak var runtime: PixAPRuntime?
+    let scope: AuthSessionManager.ActiveAccountScopeSnapshot
+    let clearEpoch: UInt64
+    let deletionVersion: UInt64
+
+    @MainActor
+    static func capture(illustId: Int) -> MangaProgressOriginContext {
+        let rt = PixAPRuntime.shared
+        let scope = rt.auth.activeScopeSnapshot
+        return MangaProgressOriginContext(
+            runtime: rt,
+            scope: scope,
+            clearEpoch: rt.mangaContinueReadingStore.currentClearEpoch(for: scope),
+            deletionVersion: rt.mangaContinueReadingStore.currentDeletionVersion(illustId: illustId, for: scope)
+        )
+    }
+}
+
+// MARK: - 3.0 Manga Continue Reading Progress & Resume Handoff
+
+extension ArtworkDetailViewController {
+    /// Jumps straight to the saved continue-reading page once full manga pages have finished laying out.
+    func applyPendingMangaResumePageIfNeeded() {
+        guard initialMangaPageIndex > 0,
+              !didApplyInitialMangaPageJump,
+              didCompleteDetailFetch,
+              renderedPages.indices.contains(initialMangaPageIndex) else {
+            return
+        }
+        didApplyInitialMangaPageJump = true
+        let targetPage = initialMangaPageIndex
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.renderedPages.indices.contains(targetPage) else { return }
+            self.scrollToMediaPage(at: targetPage, animated: false)
+            self.recordMangaContinueReadingIfEligible(pageIndex: targetPage)
+        }
+    }
+
+    /// Records real manga reading progress (including series info and full content-filter metadata)
+    /// into `MangaContinueReadingStore` across every entry point (Home, Ranking, Feed, Search, Bookmarks).
+    func recordMangaContinueReadingIfEligible(pageIndex explicitPage: Int? = nil) {
+        let rt = PixAPRuntime.shared
+        guard mangaProgressOrigin.runtime === rt else { return }
+        let liveScope = rt.auth.activeScopeSnapshot
+        guard liveScope.matchesActiveSession(mangaProgressOrigin.scope),
+              rt.isDemoMode == mangaProgressOrigin.scope.isDemoMode else {
+            return
+        }
+
+        let seriesId = (detail.seriesId ?? 0) > 0 ? detail.seriesId : nil
+        let isEligibleMedia = isMangaArtwork || seriesId != nil
+        guard isEligibleMedia else { return }
+
+        let totalPages = max(
+            renderedPages.count,
+            detail.expectedPageCount ?? initialCard.pageCount,
+            1
+        )
+        guard seriesId != nil || totalPages >= MangaContinueReadingStore.minimumStandalonePageCount else {
+            return
+        }
+        // Wait for authoritative detail fetch before persisting progress so seriesId/tags/xRestrict
+        // are complete and we don't prematurely mark a 1-page placeholder as finished.
+        guard didCompleteDetailFetch else { return }
+
+        let rawPage = explicitPage ?? currentVisibleMediaPageIndex()
+        let clampedPage = min(max(0, rawPage), totalPages - 1)
+        let coverCandidates: [String?] = [
+            detail.pages.first?.canonicalPreviewUrl,
+            detail.pages.first?.previewUrl,
+            detail.pages.first?.lowPreviewUrl,
+            detail.pages.first?.originalUrl,
+            initialCard.imageUrl,
+            initialCard.imagePath,
+            detail.pages.first?.previewPath,
+        ]
+        let canonicalCoverURL = coverCandidates.compactMap { $0 }.first { ref in
+            !ref.isEmpty && !ref.hasPrefix("/")
+        }
+        if lastRecordedMangaProgressPage == clampedPage {
+            if let canonicalCoverURL {
+                rt.mangaContinueReadingStore.updateCoverURL(canonicalCoverURL, forIllustId: artworkID, liveScope: liveScope)
+            }
+            return
+        }
+        lastRecordedMangaProgressPage = clampedPage
+
+        let tagNames = detail.tags.isEmpty ? initialCard.tags : detail.tags.map(\.name)
+        let isR18G = initialCard.effectiveIsR18G || ArtworkCardItem.inferIsR18G(isR18G: false, tags: tagNames)
+        let isNsfw = detail.isNsfw || initialCard.effectiveIsR18 || isR18G
+        let isSpoiler = initialCard.effectiveIsSpoiler || ArtworkCardItem.inferIsSpoiler(isSpoiler: false, tags: tagNames)
+        let isAI = detail.isAI || initialCard.isAI
+        let coverURL = canonicalCoverURL ?? coverCandidates.compactMap { $0 }.first(where: { !$0.isEmpty })
+
+        let entry = MangaContinueReadingStore.Entry(
+            illustId: artworkID,
+            seriesId: seriesId,
+            seriesTitle: detail.seriesTitle,
+            title: detail.title.isEmpty ? initialCard.title : detail.title,
+            authorId: detail.authorId > 0 ? detail.authorId : initialCard.authorId,
+            authorName: detail.authorName.isEmpty ? initialCard.authorName : detail.authorName,
+            coverURL: coverURL,
+            pageIndex: clampedPage,
+            pageCount: totalPages,
+            isNsfw: isNsfw,
+            isR18G: isR18G,
+            isSpoiler: isSpoiler,
+            isAI: isAI,
+            tags: tagNames,
+            hasContentMetadata: true
+        )
+        rt.mangaContinueReadingStore.record(
+            entry,
+            liveScope: liveScope,
+            expectedScope: mangaProgressOrigin.scope,
+            expectedClearEpoch: mangaProgressOrigin.clearEpoch,
+            expectedDeletionVersion: mangaProgressOrigin.deletionVersion
+        )
     }
 }

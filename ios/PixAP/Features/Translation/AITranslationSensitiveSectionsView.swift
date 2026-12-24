@@ -66,11 +66,9 @@ struct AIProviderURLFieldRow: View {
                     .padding(.vertical, 4)
                     .background(Color.accentColor.opacity(0.11), in: Capsule())
                 }
-                .macCleanMenuButton()
             }
 
             TextField(placeholder, text: $baseURL)
-                .macCleanTextField()
                 .focused($isURLFocused)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -127,7 +125,6 @@ struct AIProviderAPIKeyRow: View {
                 Group {
                     if isEditing {
                         TextField(placeholder, text: $apiKey)
-                            .macCleanTextField()
                             .focused($isFieldFocused)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
@@ -271,7 +268,6 @@ struct AIProviderModelFieldRow: View {
 
             HStack(spacing: 8) {
                 TextField(placeholder, text: $model)
-                    .macCleanTextField()
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .font(.callout.monospaced())
@@ -319,7 +315,6 @@ struct AIProviderModelFieldRow: View {
             )
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
-            .macSheetSize(width: 440, height: 520)
         }
     }
 

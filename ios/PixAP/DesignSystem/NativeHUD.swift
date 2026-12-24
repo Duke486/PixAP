@@ -54,7 +54,6 @@ enum NativeHUD {
         config.cornerStyle = .capsule
 
         let tip = UIButton(configuration: config)
-        tip.applyLiquidGlassButtonStyle()
         tip.isUserInteractionEnabled = false
         tip.translatesAutoresizingMaskIntoConstraints = false
         target.addSubview(tip)
@@ -117,7 +116,6 @@ enum NativeHUD {
         config.imagePadding = 8
         config.cornerStyle = (message.count > 52 || message.contains("\n")) ? .large : .capsule
         let hud = UIButton(configuration: config)
-        hud.applyLiquidGlassButtonStyle()
         // 用户决策：HUD 提示支持多行换行与最大宽度约束，避免 403 诊断等较长提示被单行截断。
         hud.titleLabel?.numberOfLines = 0
         hud.titleLabel?.lineBreakMode = .byWordWrapping
@@ -229,7 +227,6 @@ final class NativeErrorStateView: UIView {
         cfg.imagePadding = 6
         cfg.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20)
         retryButton.configuration = cfg
-        retryButton.applyLiquidGlassButtonStyle()
         retryButton.addTarget(self, action: #selector(handleRetry), for: .touchUpInside)
 
         stack.addArrangedSubview(iconView)

@@ -670,42 +670,6 @@ struct FeedBookmarkSyncTracker {
     }
 }
 
-/// Binds a non-interactive transparent top-safe-area container with `UIScrollEdgeElementContainerInteraction`
-/// so full-bleed scroll views without a navigation bar render a native iOS 26 `.soft` progressive status bar blur.
-@MainActor
-final class StatusBarSoftEdgeHelper {
-    private let container = UIView()
-    private let interaction = UIScrollEdgeElementContainerInteraction()
-    private var heightConstraint: NSLayoutConstraint?
-
-    init(hostView: UIView, scrollView: UIScrollView) {
-        scrollView.topEdgeEffect.isHidden = false
-        scrollView.topEdgeEffect.style = .soft
-        container.translatesAutoresizingMaskIntoConstraints = false
-        container.backgroundColor = .clear
-        container.isUserInteractionEnabled = false
-        interaction.edge = .top
-        interaction.scrollView = scrollView
-        container.addInteraction(interaction)
-        hostView.addSubview(container)
-        let h = container.heightAnchor.constraint(equalToConstant: 0)
-        heightConstraint = h
-        NSLayoutConstraint.activate([
-            container.topAnchor.constraint(equalTo: hostView.topAnchor),
-            container.leadingAnchor.constraint(equalTo: hostView.leadingAnchor),
-            container.trailingAnchor.constraint(equalTo: hostView.trailingAnchor),
-            h,
-        ])
-    }
-
-    func updateTopInset(_ topInset: CGFloat) {
-        if let h = heightConstraint, abs(h.constant - topInset) > 0.5 {
-            h.constant = topInset
-        }
-        container.isHidden = topInset <= 0.5
-    }
-}
-
 // MARK: - Top Drop-Down Liquid Glass Loading Pill (Home Cold Start)
 
 /// Compact circular Liquid Glass loading pill anchored just under the top safe area.
@@ -821,13 +785,6 @@ struct FeedPageSessionCache {
             activeEpoch = liveEpoch
             currentContentEpoch = 0
             entries.removeAll()
-        }
-    }
-
-    mutating func markContentLoaded(epoch: UInt64) {
-        syncEpochIfNeeded()
-        if epoch == activeEpoch {
-            currentContentEpoch = epoch
         }
     }
 

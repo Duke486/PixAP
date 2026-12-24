@@ -258,12 +258,6 @@ final class UgoiraFramePlayer {
         return preloadedImages[index]
     }
 
-    private func circularDistance(from a: Int, to b: Int, count: Int) -> Int {
-        guard count > 0 else { return 0 }
-        let direct = abs(a - b)
-        return min(direct, count - direct)
-    }
-
     private func nextNonFailedIndex(after start: Int) -> Int? {
         let count = frames.count
         guard count > 0 else { return nil }

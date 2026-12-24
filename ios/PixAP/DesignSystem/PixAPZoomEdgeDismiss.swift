@@ -38,10 +38,6 @@ final class PixAPZoomEdgeHotZoneGateGesture: UIPanGestureRecognizer {
     /// Called from `UIGestureRecognizerDelegate.gestureRecognizer(_:shouldReceive:)` so touches outside
     /// active edge hot zones never enter this recognizer or its failure-dependency graph.
     func evaluateTouch(_ touch: UITouch) -> Bool {
-        #if targetEnvironment(macCatalyst)
-        activeEdge = nil
-        return false
-        #else
         // Ignore secondary fingers while already tracking a single-finger edge gesture so
         // `activeEdge` and `touchDownLocation` of an in-flight drag can never be overwritten.
         guard state == .possible, numberOfTouches == 0, let view else { return false }
@@ -64,7 +60,6 @@ final class PixAPZoomEdgeHotZoneGateGesture: UIPanGestureRecognizer {
         }
         activeEdge = nil
         return false
-        #endif
     }
 
     override func reset() {

@@ -16,8 +16,6 @@ final class HomeFeedViewController: UIViewController,
     private enum HomeFeedMode: Int, CaseIterable {
         case recommended = 0
         case newestIllust = 1
-        case newestManga = 2
-        case myPixiv = 3
 
         func title(language: AppLanguage) -> String {
             switch self {
@@ -25,19 +23,6 @@ final class HomeFeedViewController: UIViewController,
                 return PixAPL10n.text("recommend_for_you", language: language, fallback: "为你推荐")
             case .newestIllust:
                 return PixAPL10n.text("home_mode_newest_illust", language: language, fallback: "全站最新插画")
-            case .newestManga:
-                return PixAPL10n.text("home_mode_newest_manga", language: language, fallback: "全站最新漫画")
-            case .myPixiv:
-                return PixAPL10n.text("home_mode_mypixiv", language: language, fallback: "好 P 友")
-            }
-        }
-
-        static func fromSettingKey(_ key: String) -> HomeFeedMode {
-            switch key {
-            case "newest_illust": return .newestIllust
-            case "newest_manga": return .newestManga
-            case "mypixiv": return .myPixiv
-            default: return .recommended
             }
         }
 
@@ -45,8 +30,6 @@ final class HomeFeedViewController: UIViewController,
             switch self {
             case .recommended: return "sparkles"
             case .newestIllust: return "paintbrush"
-            case .newestManga: return "book.pages"
-            case .myPixiv: return "person.2"
             }
         }
     }
@@ -64,7 +47,6 @@ final class HomeFeedViewController: UIViewController,
 
     private struct UpdatePayload: Codable, Sendable, FeedSnapshotFilterable {
         let spotlights: [SpotlightItem]?
-        let users: [RecommendedUserItem]?
         var artworks: [ArtworkCardItem]?
         let config: FeedDisplayConfig?
         let spotlightTitle: String?
@@ -78,7 +60,7 @@ final class HomeFeedViewController: UIViewController,
         }
     }
 
-    private static let baseSectionInsets = UIEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
+    private static let baseSectionInsets = UIEdgeInsets(top: 8, left: PixAPLayoutTokens.pageSideInsetPhone, bottom: 8, right: PixAPLayoutTokens.pageSideInsetPhone)
     private static let loadMoreThreshold = 6
 
     // MARK: - Stored properties
@@ -87,7 +69,6 @@ final class HomeFeedViewController: UIViewController,
     private let collectionView: UICollectionView
     private var artworkPrefetcher: ArtworkFeedPrefetcher?
     private var directDownloadLongPressHandler: ArtworkCardDirectDownloadLongPressHandler?
-    private var statusBarSoftEdge: StatusBarSoftEdgeHelper?
     private var floatingModeSwitcher: HomeFloatingModeSwitcherOverlay?
     private var bookmarkSync = FeedBookmarkSyncTracker()
     let refreshControl = UIRefreshControl()
@@ -100,7 +81,6 @@ final class HomeFeedViewController: UIViewController,
     private var isLoggedIn = true
     private var fetchGeneration = 0
     private var spotlights: [SpotlightItem] = []
-    private var users: [RecommendedUserItem] = []
     private var artworks: [ArtworkCardItem] = []
     private var nextUrl: String?
     private var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
@@ -144,7 +124,6 @@ final class HomeFeedViewController: UIViewController,
         Self.computeHighlightRows(
             isLoggedIn: isLoggedIn,
             spotlights: spotlights,
-            users: users,
             artworks: artworks,
             feedMode: feedMode
         )
@@ -153,7 +132,6 @@ final class HomeFeedViewController: UIViewController,
     private static func computeHighlightRows(
         isLoggedIn: Bool,
         spotlights: [SpotlightItem],
-        users: [RecommendedUserItem],
         artworks: [ArtworkCardItem],
         feedMode: HomeFeedMode
     ) -> [HighlightRow] {
@@ -164,7 +142,7 @@ final class HomeFeedViewController: UIViewController,
         if !spotlights.isEmpty {
             rows.append(.spotlights)
         }
-        if feedMode != .recommended || !users.isEmpty || !artworks.isEmpty {
+        if feedMode != .recommended || !artworks.isEmpty {
             rows.append(.feedHeader)
         }
         return rows
@@ -172,23 +150,17 @@ final class HomeFeedViewController: UIViewController,
 
     // MARK: - Lifecycle
 
-    init(embeddedInHomeContainer: Bool = false) {
+    init(embeddedInHomeContainer: Bool = true) {
         self.embeddedInHomeContainer = embeddedInHomeContainer
         let layout = WaterfallLayout()
         waterfallLayout = layout
         collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
         let settings = PixAPRuntime.shared.settings
-        if embeddedInHomeContainer {
-            // In 3.0 HomeContainer, Manga and Friends live in dedicated tabs; only honor Illust sub-modes here.
-            if case .home(.illust) = settings.welcomeLaunchDestination,
-               settings.welcomeHomeFeedMode == "newest_illust" {
-                self.feedMode = .newestIllust
-            } else {
-                self.feedMode = .recommended
-            }
-        } else if settings.welcomePageType == "home" {
-            // 用户决策：启动页设为首页指定子分类时，冷启直接按目标分类拉取，不错误水合「为你推荐」快照。
-            self.feedMode = HomeFeedMode.fromSettingKey(settings.welcomeHomeFeedMode)
+        if case .home(.illust) = settings.welcomeLaunchDestination,
+           settings.welcomeHomeFeedMode == "newest_illust" {
+            self.feedMode = .newestIllust
+        } else {
+            self.feedMode = .recommended
         }
         super.init(nibName: nil, bundle: nil)
         if feedMode == .recommended {
@@ -385,7 +357,7 @@ final class HomeFeedViewController: UIViewController,
         if currentSize.width > 1, currentSize.height > 1, currentSize != lastSyncedBoundsSize {
             lastSyncedBoundsSize = currentSize
             let live = liveDisplayConfig()
-            let targetSpacing: CGFloat = currentSize.width >= 600 ? 14 : 10
+            let targetSpacing: CGFloat = PixAPLayoutTokens.gridSpacing(isPadLayout: currentSize.width >= 600)
             var needsLayoutInvalidate = false
             if live.columns != waterfallLayout.defaultColumns || live.columns != config.columns {
                 config = live
@@ -431,8 +403,8 @@ final class HomeFeedViewController: UIViewController,
     private func configureCollectionView() {
         waterfallLayout.delegate = self
         waterfallLayout.defaultColumns = max(1, config.columns)
-        waterfallLayout.columnSpacing = isWideCanvas ? 14 : 10
-        waterfallLayout.rowSpacing = isWideCanvas ? 14 : 10
+        waterfallLayout.columnSpacing = PixAPLayoutTokens.gridSpacing(isPadLayout: isWideCanvas)
+        waterfallLayout.rowSpacing = PixAPLayoutTokens.gridSpacing(isPadLayout: isWideCanvas)
         waterfallLayout.sectionInsets = Self.baseSectionInsets
 
         collectionView.dataSource = self
@@ -464,9 +436,9 @@ final class HomeFeedViewController: UIViewController,
         collectionView.register(ArtworkGridCell.self, forCellWithReuseIdentifier: ArtworkGridCell.reuseIdentifier)
         collectionView.register(HomeLoginPromptCell.self, forCellWithReuseIdentifier: HomeLoginPromptCell.reuseIdentifier)
         collectionView.register(SpotlightCarouselCell.self, forCellWithReuseIdentifier: SpotlightCarouselCell.reuseIdentifier)
-        collectionView.register(RecommendedUserStripCell.self, forCellWithReuseIdentifier: RecommendedUserStripCell.reuseIdentifier); collectionView.register(HomeSubModeSwitcherCell.self, forCellWithReuseIdentifier: HomeSubModeSwitcherCell.reuseID)
+        collectionView.register(HomeSubModeSwitcherCell.self, forCellWithReuseIdentifier: HomeSubModeSwitcherCell.reuseID)
         view.addSubview(collectionView)
-        if !embeddedInHomeContainer { statusBarSoftEdge = StatusBarSoftEdgeHelper(hostView: view, scrollView: collectionView) } else {
+        if embeddedInHomeContainer {
             let lang = PixAPRuntime.shared.settings.language
             floatingModeSwitcher = HomeFloatingModeSwitcherOverlay(hostView: view)
             floatingModeSwitcher?.configure(titles: [PixAPL10n.text("recommend", language: lang, fallback: "推荐"), PixAPL10n.text("manga_tab_newest", language: lang, fallback: "最新")], selectedIndex: feedMode == .newestIllust ? 1 : 0)
@@ -496,7 +468,7 @@ final class HomeFeedViewController: UIViewController,
         let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
             loadingIndicator.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
-            loadingIndicator.topAnchor.constraint(equalTo: safe.topAnchor, constant: 14),
+            loadingIndicator.topAnchor.constraint(equalTo: safe.topAnchor, constant: PixAPLayoutTokens.homeLoadingIndicatorTopOffset),
 
             emptyLabel.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
             emptyLabel.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
@@ -508,23 +480,6 @@ final class HomeFeedViewController: UIViewController,
             errorStateView.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
             errorStateView.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
         ])
-    }
-
-    private func makeFeedModeMenu() -> UIMenu {
-        let lang = PixAPRuntime.shared.settings.language
-        let actions = (embeddedInHomeContainer ? [HomeFeedMode.recommended, .newestIllust] : HomeFeedMode.allCases).map { mode in
-            UIAction(
-                title: mode.title(language: lang),
-                image: UIImage(systemName: mode.symbolName),
-                state: mode == feedMode ? .on : .off
-            ) { [weak self] _ in
-                self?.switchFeedMode(to: mode)
-            }
-        }
-        return UIMenu(
-            title: PixAPL10n.text("home_feed_mode_menu", language: lang, fallback: "浏览内容"),
-            children: actions
-        )
     }
 
     private func switchFeedMode(to mode: HomeFeedMode) {
@@ -561,7 +516,6 @@ final class HomeFeedViewController: UIViewController,
         let safe = view.safeAreaInsets
         let additional = additionalSafeAreaInsets
         let topOffset = safe.top
-        statusBarSoftEdge?.updateTopInset(topOffset)
         let contentInsets = UIEdgeInsets(top: topOffset, left: 0, bottom: safe.bottom, right: 0)
         if collectionView.contentInset != contentInsets {
             collectionView.contentInset = contentInsets
@@ -578,8 +532,9 @@ final class HomeFeedViewController: UIViewController,
         // includes the system safe area. Avoid double-counting it.
         let systemLeft = max(0, safe.left - additional.left)
         var sectionInsets = Self.baseSectionInsets
-        sectionInsets.left += max(systemLeft, additional.left)
-        sectionInsets.right += systemRight
+        let side = PixAPLayoutTokens.pageSideInset(isPadLayout: UIDevice.current.isPadOrMac(for: view.bounds.size))
+        sectionInsets.left = side + max(systemLeft, additional.left)
+        sectionInsets.right = side + systemRight
         if waterfallLayout.sectionInsets != sectionInsets {
             waterfallLayout.sectionInsets = sectionInsets
             waterfallLayout.invalidateLayout()
@@ -588,8 +543,6 @@ final class HomeFeedViewController: UIViewController,
                     prompt.updateHorizontalMargins(leading: sectionInsets.left, trailing: sectionInsets.right)
                 } else if let spot = cell as? SpotlightCarouselCell {
                     spot.updateHorizontalMargins(leading: sectionInsets.left, trailing: sectionInsets.right)
-                } else if let strip = cell as? RecommendedUserStripCell {
-                    strip.updateHorizontalMargins(leading: sectionInsets.left, trailing: sectionInsets.right)
                 }
             }
         }
@@ -657,7 +610,6 @@ final class HomeFeedViewController: UIViewController,
                         }
                         let payload = UpdatePayload(
                             spotlights: reset ? snap.spotlights : self.spotlights,
-                            users: reset ? snap.users : self.users,
                             artworks: mergedArtworks,
                             config: snap.config,
                             spotlightTitle: snap.spotlightTitle,
@@ -677,18 +629,8 @@ final class HomeFeedViewController: UIViewController,
                     }
                 }
 
-            case .newestIllust, .newestManga, .myPixiv:
-                let snap: RecommendedMangaSnapshot
-                switch mode {
-                case .newestIllust:
-                    snap = await NativeCoreService.shared.fetchNewIllusts(contentType: "illust", nextUrl: cursor)
-                case .newestManga:
-                    snap = await NativeCoreService.shared.fetchNewIllusts(contentType: "manga", nextUrl: cursor)
-                case .myPixiv:
-                    snap = await NativeCoreService.shared.fetchMyPixivIllusts(nextUrl: cursor)
-                case .recommended:
-                    return
-                }
+            case .newestIllust:
+                let snap = await NativeCoreService.shared.fetchNewIllusts(contentType: "illust", nextUrl: cursor)
                 await MainActor.run {
                     guard self.fetchGeneration == gen else { return }
                     if let err = snap.error {
@@ -710,7 +652,6 @@ final class HomeFeedViewController: UIViewController,
                     // 用户决策：切换首页插画「最新」时保留已加载的亮点横滑栏，不隐藏亮点。
                     let payload = UpdatePayload(
                         spotlights: self.spotlights,
-                        users: [],
                         artworks: mergedArtworks,
                         config: snap.config,
                         spotlightTitle: self.spotlightTitle,
@@ -772,7 +713,6 @@ final class HomeFeedViewController: UIViewController,
         }
         return UpdatePayload(
             spotlights: payload.spotlights,
-            users: payload.users,
             artworks: filteredArtworks,
             config: payload.config,
             spotlightTitle: payload.spotlightTitle,
@@ -791,7 +731,6 @@ final class HomeFeedViewController: UIViewController,
     private func applyDecodedPayload(_ payload: UpdatePayload, fromCache: Bool, isAppendOnly: Bool = false) {
         let oldHighlightRows = highlightRows
         let oldSpotlights = spotlights
-        let oldUsers = users
         let oldArtworks = artworks
         let oldArtworkIDs = oldArtworks.map(\.id)
         let oldConfig = config
@@ -801,7 +740,6 @@ final class HomeFeedViewController: UIViewController,
         let hadPreviousItems = !oldArtworkIDs.isEmpty
 
         let nextSpotlights = payload.spotlights ?? []
-        let nextUsers = payload.users ?? []
         let nextArtworks = payload.artworks ?? []
         // Always derive column count & display flags from live user settings + live viewport geometry
         // (never allow a stale portrait/old-language disk cache snapshot to override current columns or language).
@@ -813,7 +751,6 @@ final class HomeFeedViewController: UIViewController,
         let newHighlightRows = Self.computeHighlightRows(
             isLoggedIn: isLoggedIn,
             spotlights: nextSpotlights,
-            users: nextUsers,
             artworks: nextArtworks,
             feedMode: feedMode
         )
@@ -827,7 +764,6 @@ final class HomeFeedViewController: UIViewController,
 
         let topSectionUnchanged = oldHighlightRows == newHighlightRows
             && oldSpotlights == nextSpotlights
-            && oldUsers == nextUsers
             && oldConfig == nextConfig
             && oldSpotlightTitle == nextSpotlightTitle
             && oldMoreTitle == nextMoreTitle
@@ -844,7 +780,6 @@ final class HomeFeedViewController: UIViewController,
 
         if canIncrementalInsert {
             spotlights = nextSpotlights
-            users = nextUsers
             config = nextConfig
             spotlightTitle = nextSpotlightTitle
             moreTitle = nextMoreTitle
@@ -861,7 +796,6 @@ final class HomeFeedViewController: UIViewController,
             }
         } else {
             spotlights = nextSpotlights
-            users = nextUsers
             artworks = nextArtworks
             config = nextConfig
             spotlightTitle = nextSpotlightTitle
@@ -1072,23 +1006,10 @@ final class HomeFeedViewController: UIViewController,
 
         case .feedHeader:
             let lang = PixAPRuntime.shared.settings.language
-            if embeddedInHomeContainer {
-                let sw = collectionView.dequeueReusableCell(withReuseIdentifier: HomeSubModeSwitcherCell.reuseID, for: indexPath) as! HomeSubModeSwitcherCell
-                floatingModeSwitcher?.configure(titles: [PixAPL10n.text("recommend", language: lang, fallback: "推荐"), PixAPL10n.text("manga_tab_newest", language: lang, fallback: "最新")], selectedIndex: feedMode == .newestIllust ? 1 : 0)
-                syncHomeFloatingSwitcher(fromScroll: false)
-                return sw
-            }
-            let cell = collectionView.dequeueReusableCell(withReuseIdentifier: RecommendedUserStripCell.reuseIdentifier, for: indexPath) as! RecommendedUserStripCell
-            cell.updateHorizontalMargins(leading: leadPad, trailing: trailPad)
-            let headerTitle = feedMode == .recommended ? recommendTitle : feedMode.title(language: lang)
-            cell.configure(users: feedMode == .recommended ? users : [], title: headerTitle, modeMenu: makeFeedModeMenu())
-            cell.macSetOnRefresh { [weak self] in self?.macTriggerRefresh() }
-            cell.onSelectUser = { [weak self] user in
-                guard let self else { return }
-                let profileVC = UserProfileViewController(userId: user.id, initialName: user.name, initialAvatarPath: user.avatarPath, initialAvatarUrl: user.avatarUrl)
-                PixAPProfileZoomPresenter.present(profileVC, userId: user.id, from: self)
-            }
-            return cell
+            let sw = collectionView.dequeueReusableCell(withReuseIdentifier: HomeSubModeSwitcherCell.reuseID, for: indexPath) as! HomeSubModeSwitcherCell
+            floatingModeSwitcher?.configure(titles: [PixAPL10n.text("recommend", language: lang, fallback: "推荐"), PixAPL10n.text("manga_tab_newest", language: lang, fallback: "最新")], selectedIndex: feedMode == .newestIllust ? 1 : 0)
+            syncHomeFloatingSwitcher(fromScroll: false)
+            return sw
         }
     }
 
@@ -1230,11 +1151,11 @@ final class HomeFeedViewController: UIViewController,
         switch feedSection {
         case .highlights:
             let rows = highlightRows
-            guard rows.indices.contains(indexPath.item) else { return RecommendedUserStripCell.preferredHeight }
+            guard rows.indices.contains(indexPath.item) else { return HomeSubModeSwitcherCell.preferredHeight }
             switch rows[indexPath.item] {
             case .loginPrompt: return HomeLoginPromptCell.preferredHeight
             case .spotlights: return SpotlightCarouselCell.preferredHeight(containerWidth: width)
-            case .feedHeader: return embeddedInHomeContainer ? HomeSubModeSwitcherCell.preferredHeight : RecommendedUserStripCell.preferredHeight
+            case .feedHeader: return HomeSubModeSwitcherCell.preferredHeight
             }
         case .artworks:
             guard artworks.indices.contains(indexPath.item) else { return max(1, width * 1.25) }
@@ -1347,9 +1268,10 @@ private final class SpotlightCarouselCell: UICollectionViewCell,
             ? contentView.bounds.width
             : (UIDevice.current.isPadOrMac ? 1024 : 390)
         let isWide = containerW >= 600
-        let targetSpacing: CGFloat = isWide ? 14 : 10
+        let targetSpacing: CGFloat = PixAPLayoutTokens.gridSpacing(isPadLayout: isWide)
         if carouselLayout.minimumLineSpacing != targetSpacing {
             carouselLayout.minimumLineSpacing = targetSpacing
+            carouselLayout.invalidateLayout()
         }
         let headerHeight = Self.topInset + Self.dynamicTitleHeight() + Self.gap + Self.bottomInset
         let cardHeight = carousel.bounds.height > 1
@@ -1421,9 +1343,9 @@ private final class SpotlightCarouselCell: UICollectionViewCell,
         moreButton.addTarget(self, action: #selector(handleMore), for: .touchUpInside)
 
         carouselLayout.scrollDirection = .horizontal
-        carouselLayout.minimumLineSpacing = 10
+        carouselLayout.minimumLineSpacing = PixAPLayoutTokens.gridSpacingPhone
         carouselLayout.minimumInteritemSpacing = 0
-        carouselLayout.sectionInset = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 4)
+        carouselLayout.sectionInset = UIEdgeInsets(top: 0, left: PixAPLayoutTokens.pageSideInsetPad, bottom: 0, right: PixAPLayoutTokens.pageSideInsetPad)
 
         carousel.translatesAutoresizingMaskIntoConstraints = false
         carousel.backgroundColor = .clear
@@ -1441,8 +1363,8 @@ private final class SpotlightCarouselCell: UICollectionViewCell,
         contentView.addSubview(moreButton)
         contentView.addSubview(carousel)
 
-        let titleLead = titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12)
-        let moreTrail = moreButton.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -12)
+        let titleLead = titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: PixAPLayoutTokens.pageSideInsetPad)
+        let moreTrail = moreButton.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -PixAPLayoutTokens.pageSideInsetPad)
         titleLeadingConstraint = titleLead
         moreTrailingConstraint = moreTrail
 
@@ -1697,7 +1619,7 @@ private final class SpotlightCardCell: UICollectionViewCell {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let targetCornerRadius: CGFloat = UIDevice.current.isPadOrMac ? 18 : 16
+        let targetCornerRadius: CGFloat = PixAPLayoutTokens.spotlightCardCornerRadius(isPadLayout: UIDevice.current.isPadOrMac)
         if contentView.layer.cornerRadius != targetCornerRadius {
             contentView.layer.cornerRadius = targetCornerRadius
         }
@@ -1706,7 +1628,7 @@ private final class SpotlightCardCell: UICollectionViewCell {
     private func buildView() {
         contentView.backgroundColor = .pixapCardBackground
         contentView.clipsToBounds = true
-        contentView.layer.cornerRadius = UIDevice.current.isPadOrMac ? 18 : 16
+        contentView.layer.cornerRadius = PixAPLayoutTokens.spotlightCardCornerRadius(isPadLayout: UIDevice.current.isPadOrMac)
         contentView.layer.cornerCurve = .continuous
 
         isAccessibilityElement = true
@@ -1758,8 +1680,8 @@ private final class SpotlightCardCell: UICollectionViewCell {
             imageView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             imageView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
 
-            categoryBadge.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 10),
-            categoryBadge.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 10),
+            categoryBadge.topAnchor.constraint(equalTo: contentView.topAnchor, constant: PixAPLayoutTokens.spotlightCardBadgeInset),
+            categoryBadge.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: PixAPLayoutTokens.spotlightCardBadgeInset),
             categoryBadge.heightAnchor.constraint(equalToConstant: 20),
 
             captionGradientView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
@@ -1767,243 +1689,11 @@ private final class SpotlightCardCell: UICollectionViewCell {
             captionGradientView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
             captionGradientView.heightAnchor.constraint(equalTo: contentView.heightAnchor, multiplier: 0.68),
 
-            textStack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12),
-            textStack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -12),
+            textStack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: PixAPLayoutTokens.spotlightCardTextInset),
+            textStack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -PixAPLayoutTokens.spotlightCardTextInset),
             textStack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -10),
             textStack.topAnchor.constraint(greaterThanOrEqualTo: contentView.topAnchor, constant: 12)
         ])
-    }
-}
-
-// MARK: - Recommended author strip
-
-/// Compact row with the recommendation title on the leading edge and a
-/// horizontally scrolling list of circular author avatars.
-final class RecommendedUserStripCell: UICollectionViewCell {
-    static let reuseIdentifier = "RecommendedUserStripCell"
-
-    private static func titleFont() -> UIFont {
-        UIFontMetrics(forTextStyle: .title2)
-            .scaledFont(for: .systemFont(ofSize: 22, weight: .bold))
-    }
-
-    static var preferredHeight: CGFloat {
-        max(56, ceil(titleFont().lineHeight) + 22)
-    }
-
-    var onSelectUser: ((RecommendedUserItem) -> Void)?
-
-    let titleButton = UIButton(type: .system)
-    let scrollView = UIScrollView()
-    let stackView = UIStackView()
-    private var users: [RecommendedUserItem] = []
-    private var lastTitle: String?
-    private var lastContentSizeCategory: UIContentSizeCategory?
-    private var avatarTokens: [UUID] = []
-    private var titleLeadingConstraint: NSLayoutConstraint?
-    var titleTrailingConstraint: NSLayoutConstraint?
-
-    func updateHorizontalMargins(leading: CGFloat, trailing: CGFloat) {
-        titleLeadingConstraint?.constant = leading; if macUpdateHorizontalMargins(trailing: trailing) { return }
-        titleTrailingConstraint?.constant = -trailing
-        let targetInset = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: trailing)
-        if scrollView.contentInset != targetInset {
-            scrollView.contentInset = targetInset
-        }
-    }
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        buildView()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    deinit {
-        avatarTokens.forEach { NativeArtworkImageLoader.shared.cancel($0) }
-    }
-
-    override func prepareForReuse() {
-        super.prepareForReuse()
-        onSelectUser = nil; macSetOnRefresh(nil)
-        titleButton.menu = nil
-        // Preserve `users` and avatar subviews across reloads so unchanged author
-        // lists never tear down and flicker during pagination or metadata refreshes.
-    }
-
-    func configure(users: [RecommendedUserItem], title: String, modeMenu: UIMenu) {
-        let currentCategory = traitCollection.preferredContentSizeCategory
-        if lastTitle != title || lastContentSizeCategory != currentCategory {
-            lastTitle = title
-            lastContentSizeCategory = currentCategory
-            var cfg = UIButton.Configuration.plain()
-            cfg.title = title
-            cfg.titleLineBreakMode = .byTruncatingTail
-            cfg.image = UIImage(
-                systemName: "chevron.down",
-                withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .bold)
-            )
-            cfg.imagePlacement = .trailing
-            cfg.imagePadding = 5
-            cfg.baseForegroundColor = .label
-            cfg.contentInsets = .zero
-            let font = Self.titleFont()
-            cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-                var out = incoming
-                out.font = font
-                out.foregroundColor = UIColor.label
-                return out
-            }
-            cfg.imageColorTransformer = UIConfigurationColorTransformer { _ in .secondaryLabel }
-            titleButton.configuration = cfg
-        }
-        titleButton.menu = modeMenu
-        titleButton.showsMenuAsPrimaryAction = true
-        scrollView.isHidden = users.isEmpty; macSyncRefreshAccessibilityLabel()
-
-        let needsRebuild = (self.users != users) || (stackView.arrangedSubviews.count != users.count)
-        guard needsRebuild else { return }
-        self.users = users
-        rebuildUsers()
-    }
-
-    private func buildView() {
-        contentView.backgroundColor = .clear
-
-        titleButton.translatesAutoresizingMaskIntoConstraints = false
-        titleButton.contentHorizontalAlignment = .leading
-        titleButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        titleButton.titleLabel?.numberOfLines = 1
-        titleButton.titleLabel?.lineBreakMode = .byTruncatingTail
-        titleButton.setContentHuggingPriority(.required, for: .horizontal)
-        titleButton.setContentCompressionResistancePriority(UILayoutPriority(760), for: .horizontal)
-
-        scrollView.translatesAutoresizingMaskIntoConstraints = false
-        scrollView.showsHorizontalScrollIndicator = false
-        scrollView.showsVerticalScrollIndicator = false
-        scrollView.alwaysBounceHorizontal = true
-        scrollView.contentInsetAdjustmentBehavior = .never
-
-        stackView.translatesAutoresizingMaskIntoConstraints = false
-        stackView.axis = .horizontal
-        stackView.alignment = .fill
-        stackView.distribution = .fill
-        stackView.spacing = 8
-
-        scrollView.addSubview(stackView)
-        contentView.addSubview(titleButton)
-        contentView.addSubview(scrollView)
-
-        let titleLead = titleButton.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12)
-        titleLeadingConstraint = titleLead
-        if macBuildRefreshButtonLayout(titleLead: titleLead) { return }
-        let titleTrail = titleButton.trailingAnchor.constraint(lessThanOrEqualTo: contentView.trailingAnchor, constant: -12)
-        titleTrailingConstraint = titleTrail
-
-        NSLayoutConstraint.activate([
-            titleLead,
-            titleTrail,
-            titleButton.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
-
-            scrollView.leadingAnchor.constraint(equalTo: titleButton.trailingAnchor, constant: 12),
-            scrollView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            scrollView.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
-            scrollView.heightAnchor.constraint(equalToConstant: 38),
-
-            stackView.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
-            stackView.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
-            stackView.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
-            stackView.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
-            stackView.heightAnchor.constraint(equalTo: scrollView.frameLayoutGuide.heightAnchor)
-        ])
-    }
-
-    private func rebuildUsers() {
-        avatarTokens.forEach { NativeArtworkImageLoader.shared.cancel($0) }
-        avatarTokens.removeAll()
-
-        for view in stackView.arrangedSubviews {
-            stackView.removeArrangedSubview(view)
-            view.removeFromSuperview()
-        }
-
-        for (index, user) in users.enumerated() {
-            stackView.addArrangedSubview(makeUserItem(user, index: index))
-        }
-        scrollView.setContentOffset(.zero, animated: false)
-    }
-
-    private func makeUserItem(_ user: RecommendedUserItem, index: Int) -> UIView {
-        let container = UIControl()
-        container.translatesAutoresizingMaskIntoConstraints = false
-        container.tag = index
-        container.isAccessibilityElement = true
-        container.accessibilityLabel = user.name
-        container.accessibilityTraits = .button
-        container.addTarget(self, action: #selector(handleUserTap(_:)), for: .touchUpInside)
-
-        let avatarView = UIImageView()
-        avatarView.translatesAutoresizingMaskIntoConstraints = false
-        avatarView.contentMode = .center
-        avatarView.backgroundColor = .tertiarySystemFill
-        avatarView.tintColor = .tertiaryLabel
-        avatarView.image = UIImage(systemName: "person.fill")
-        avatarView.layer.cornerRadius = 19
-        avatarView.layer.cornerCurve = .continuous
-        avatarView.clipsToBounds = true
-
-        container.addSubview(avatarView)
-
-        NSLayoutConstraint.activate([
-            container.widthAnchor.constraint(equalToConstant: 38),
-
-            avatarView.widthAnchor.constraint(equalToConstant: 38),
-            avatarView.heightAnchor.constraint(equalToConstant: 38),
-            avatarView.topAnchor.constraint(equalTo: container.topAnchor),
-            avatarView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-            avatarView.centerXAnchor.constraint(equalTo: container.centerXAnchor)
-        ])
-
-        if let cached = NativeArtworkImageLoader.shared.cachedImage(
-            path: user.avatarPath,
-            url: user.avatarUrl,
-            maxPixelDimension: 256
-        ) {
-            avatarView.image = cached
-            avatarView.tintColor = nil
-            avatarView.contentMode = .scaleAspectFill
-        } else if let token = NativeArtworkImageLoader.shared.loadImage(
-            path: user.avatarPath,
-            url: user.avatarUrl,
-            maxPixelDimension: 256,
-            associatedView: avatarView,
-            completion: { [weak avatarView] image in
-                guard let avatarView, let image else { return }
-                UIView.transition(
-                    with: avatarView,
-                    duration: 0.22,
-                    options: [.transitionCrossDissolve, .allowUserInteraction],
-                    animations: {
-                        avatarView.image = image
-                        avatarView.tintColor = nil
-                        avatarView.contentMode = .scaleAspectFill
-                    },
-                    completion: nil
-                )
-            }
-        ) {
-            avatarTokens.append(token)
-        }
-
-        return container
-    }
-
-    @objc private func handleUserTap(_ sender: UIControl) {
-        guard users.indices.contains(sender.tag) else { return }
-        onSelectUser?(users[sender.tag])
     }
 }
 

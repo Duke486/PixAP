@@ -155,7 +155,6 @@ struct AppDataSettingsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                 }
-                .macPlainButtonIfNeeded()
                 .settingsRowBackground()
                 .accessibilityIdentifier("settings-data-clear")
             }
@@ -176,8 +175,6 @@ struct AppDataSettingsView: View {
                 pendingFullExportOptions = options
                 showFullExportSheet = false
             }
-            .macSettingsPolish()
-            .macSheetSize(width: 480, height: 420)
             .preferredColorScheme(model.preferredColorScheme)
             .presentationDetents([.medium])
             .presentationDragIndicator(.visible)

@@ -602,7 +602,6 @@ extension NovelReaderViewController {
         config.baseForegroundColor = .label
         config.contentInsets = .zero
         floatingBackButton.configuration = config
-        floatingBackButton.applyLiquidGlassButtonStyle()
         floatingBackButton.translatesAutoresizingMaskIntoConstraints = false
         floatingBackButton.accessibilityLabel = PixAPL10n.text("back", language: PixAPRuntime.shared.settings.language, fallback: "返回")
         floatingBackButton.addTarget(self, action: #selector(handleFloatingBackTapped), for: .touchUpInside)

@@ -771,7 +771,7 @@ extension ArtworkZoomViewController {
         bottomBar.alpha = targetChromeAlpha
     }
 
-    #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
+    #if targetEnvironment(simulator)
     /// Simulator/DemoMode-only helper to inject synthetic translated comic blocks through the exact
     /// production overlay + spotlight guide path without touching real accounts or network APIs.
     func injectDemoTranslatedBlocksForSpotlightPreview(

@@ -37,69 +37,6 @@ final class SettingsSystemPresenter: NSObject, UIDocumentPickerDelegate {
         presenter.present(picker, animated: true)
     }
 
-    func presentMacSaveFolderOptions(
-        isEnglish _: Bool,
-        cancelTitle: String,
-        onUpdate: @escaping () -> Void
-    ) {
-        presentMacSaveFolderOptions(
-            language: PixAPRuntime.shared.settings.language,
-            cancelTitle: cancelTitle,
-            onUpdate: onUpdate
-        )
-    }
-
-    func presentMacSaveFolderOptions(
-        language: AppLanguage,
-        cancelTitle: String,
-        onUpdate: @escaping () -> Void
-    ) {
-        guard let presenter = AppRootCoordinator.visibleViewController() else { return }
-        #if targetEnvironment(macCatalyst)
-        let sheetStyle: UIAlertController.Style = .alert
-        #else
-        let sheetStyle: UIAlertController.Style = .actionSheet
-        #endif
-        let sheet = UIAlertController(
-            title: PixAPL10n.text("save_destination", language: language),
-            message: MacFinderSaveManager.shared.folderDisplayName.map {
-                PixAPL10n.format("current_finder_folder_format", language: language, $0)
-            } ?? PixAPL10n.text("currently_saving_to_photos", language: language),
-            preferredStyle: sheetStyle
-        )
-        sheet.addAction(UIAlertAction(title: PixAPL10n.text("choose_finder_folder", language: language), style: .default) { _ in
-            guard let host = AppRootCoordinator.visibleViewController() else { return }
-            MacFinderSaveManager.shared.presentFolderPicker(from: host) { url in
-                if let url {
-                    NativeHUD.showSuccess(
-                        PixAPL10n.format("saving_to_folder_format", language: language, url.lastPathComponent)
-                    )
-                }
-                onUpdate()
-            }
-        })
-        if MacFinderSaveManager.shared.hasConfiguredFolder {
-            #if targetEnvironment(macCatalyst)
-            sheet.addAction(
-                UIAlertAction(
-                    title: PixAPL10n.text("mac_open_save_folder", language: language, fallback: "在访达中打开"),
-                    style: .default
-                ) { _ in
-                    MacFinderSaveManager.shared.openBookmarkedFolderInFinder()
-                }
-            )
-            #endif
-            sheet.addAction(UIAlertAction(title: PixAPL10n.text("use_photos_library", language: language), style: .destructive) { _ in
-                MacFinderSaveManager.shared.clearFolderBookmark()
-                NativeHUD.showSuccess(PixAPL10n.text("restored_photos_library", language: language))
-                onUpdate()
-            })
-        }
-        sheet.addAction(UIAlertAction(title: cancelTitle, style: .cancel))
-        anchorPopover(of: sheet, to: presenter)
-        presenter.present(sheet, animated: true)
-    }
-
     func presentAIShowSettingsSheet(
         title: String,
         showTitle: String,
@@ -111,11 +48,7 @@ final class SettingsSystemPresenter: NSObject, UIDocumentPickerDelegate {
             do {
                 let current = try await PixAPRuntime.shared.api.getUserAIShowSettings()
                 guard let presenter = AppRootCoordinator.visibleViewController() else { return }
-                #if targetEnvironment(macCatalyst)
-                let sheetStyle: UIAlertController.Style = .alert
-                #else
                 let sheetStyle: UIAlertController.Style = .actionSheet
-                #endif
                 let sheet = UIAlertController(title: title, message: nil, preferredStyle: sheetStyle)
                 let showOption = (current ? "✓ " : "") + showTitle
                 let hideOption = (!current ? "✓ " : "") + partiallyHiddenTitle
@@ -159,11 +92,7 @@ final class SettingsSystemPresenter: NSObject, UIDocumentPickerDelegate {
             do {
                 let current = try await PixAPRuntime.shared.api.getUserRestrictedModeSettings()
                 guard let presenter = AppRootCoordinator.visibleViewController() else { return }
-                #if targetEnvironment(macCatalyst)
-                let sheetStyle: UIAlertController.Style = .alert
-                #else
                 let sheetStyle: UIAlertController.Style = .actionSheet
-                #endif
                 let sheet = UIAlertController(title: title, message: nil, preferredStyle: sheetStyle)
                 let onOption = (current ? "✓ " : "") + enabledTitle
                 let offOption = (!current ? "✓ " : "") + disabledTitle
@@ -263,26 +192,12 @@ final class SettingsSystemPresenter: NSObject, UIDocumentPickerDelegate {
                 try FileManager.default.createDirectory(at: exportDir, withIntermediateDirectories: true)
                 try data.write(to: fileURL, options: [.atomic, .completeFileProtection])
                 await MainActor.run {
-                    #if targetEnvironment(macCatalyst)
-                    let cleanup: () -> Void = {
-                        Task.detached(priority: .utility) {
-                            try? FileManager.default.removeItem(at: fileURL)
-                            try? FileManager.default.removeItem(at: exportDir)
-                        }
-                    }
-                    guard let presenter = AppRootCoordinator.visibleViewController() else {
-                        cleanup()
-                        return
-                    }
-                    MacFileExportCoordinator.shared.exportFile(at: fileURL, from: presenter, onComplete: cleanup)
-                    #else
                     self.shareActivityItems([fileURL]) {
                         Task.detached(priority: .utility) {
                             try? FileManager.default.removeItem(at: fileURL)
                             try? FileManager.default.removeItem(at: exportDir)
                         }
                     }
-                    #endif
                 }
             } catch {
                 try? FileManager.default.removeItem(at: fileURL)
@@ -351,5 +266,29 @@ final class SettingsSystemPresenter: NSObject, UIDocumentPickerDelegate {
                 height: 1
             )
         }
+    }
+}
+
+private final class ThemeColorPicker: UIColorPickerViewController, UIColorPickerViewControllerDelegate, UIAdaptivePresentationControllerDelegate {
+    var onSelectARGB: ((Int?) -> Void)?
+
+    func colorPickerViewControllerDidFinish(_ viewController: UIColorPickerViewController) { finish() }
+    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) { finish() }
+
+    private func finish() {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        let rgb = selectedColor.cgColor.converted(
+            to: CGColorSpace(name: CGColorSpace.sRGB)!,
+            intent: .defaultIntent,
+            options: nil
+        )
+        let callback = onSelectARGB
+        onSelectARGB = nil
+        guard let rgb, UIColor(cgColor: rgb).getRed(&r, green: &g, blue: &b, alpha: &a) else {
+            callback?(nil)
+            return
+        }
+        let argb = Int(bitPattern: UInt(0xFF000000 | (Int((r * 255).rounded()) << 16) | (Int((g * 255).rounded()) << 8) | Int((b * 255).rounded())))
+        callback?(argb)
     }
 }

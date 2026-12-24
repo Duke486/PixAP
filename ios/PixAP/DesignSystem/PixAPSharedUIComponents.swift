@@ -8,7 +8,7 @@ extension UIButton {
     func configurePixAPCircleGlass(symbol: String, label: String) {
         let icon = UIImage(
             systemName: symbol,
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: PixAPLayoutTokens.circleGlassButtonIconPointSize, weight: .semibold)
         )
         configurePixAPCircleGlass(image: icon, label: label)
     }
@@ -21,7 +21,6 @@ extension UIButton {
         cfg.baseForegroundColor = .label
         cfg.contentInsets = .zero
         configuration = cfg
-        applyLiquidGlassButtonStyle()
         translatesAutoresizingMaskIntoConstraints = false
         accessibilityLabel = label
     }
@@ -129,111 +128,6 @@ struct PixAPCardPressButtonStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed ? pressedScale : 1.0)
             .opacity(configuration.isPressed ? 0.92 : 1.0)
             .animation(.spring(response: 0.24, dampingFraction: 0.78), value: configuration.isPressed)
-    }
-}
-
-/// Restrained optical Liquid Glass portal entry card for the top of the More page (Manga / Novel).
-struct PixAPMorePortalEntryCard: View {
-    @Environment(\.colorScheme) private var colorScheme
-    let title: String
-    let symbol: String
-    let tint: Color
-    let height: CGFloat
-    let action: () -> Void
-
-    var body: some View {
-        let isDark = colorScheme == .dark
-        #if targetEnvironment(macCatalyst)
-        let cardCorner: CGFloat = 14
-        let emblemCorner: CGFloat = 9
-        let emblemSize: CGFloat = 34
-        let iconSize: CGFloat = 15.5
-        let titleSize: CGFloat = 14.5
-        let hPad: CGFloat = 13
-        let vPad: CGFloat = 11
-        #else
-        let cardCorner: CGFloat = 22
-        let emblemCorner: CGFloat = 12
-        let emblemSize: CGFloat = 40
-        let iconSize: CGFloat = 18
-        let titleSize: CGFloat = 17
-        let hPad: CGFloat = 15
-        let vPad: CGFloat = 13
-        #endif
-        let cardShape = RoundedRectangle(cornerRadius: cardCorner, style: .continuous)
-        let emblemShape = RoundedRectangle(cornerRadius: emblemCorner, style: .continuous)
-        Button(action: action) {
-            ZStack(alignment: .topLeading) {
-                cardShape.fill(Color.pixapCardBackground)
-                RadialGradient(
-                    colors: [
-                        tint.opacity(isDark ? 0.14 : 0.085),
-                        tint.opacity(isDark ? 0.035 : 0.02),
-                        .clear,
-                    ],
-                    center: UnitPoint(x: 0.22, y: 0.26),
-                    startRadius: 2,
-                    endRadius: 82
-                )
-                .clipShape(cardShape)
-
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(alignment: .top) {
-                        ZStack {
-                            emblemShape.fill(isDark ? Color.white.opacity(0.075) : Color.white.opacity(0.84))
-                            emblemShape.fill(tint.opacity(isDark ? 0.14 : 0.09))
-                            Image(systemName: symbol)
-                                .font(.system(size: iconSize, weight: .semibold))
-                                .foregroundStyle(tint)
-                        }
-                        .frame(width: emblemSize, height: emblemSize)
-                        .overlay(
-                            emblemShape.strokeBorder(
-                                isDark ? Color.white.opacity(0.12) : Color.white.opacity(0.92),
-                                lineWidth: 0.75
-                            )
-                        )
-                        .shadow(color: tint.opacity(isDark ? 0.16 : 0.10), radius: 6, x: 0, y: 3)
-
-                        Spacer(minLength: 4)
-
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.tertiary)
-                            .padding(.top, 5)
-                    }
-
-                    Spacer(minLength: 8)
-
-                    Text(title)
-                        .font(.system(size: titleSize, weight: .semibold))
-                        .tracking(-0.2)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, hPad)
-                .padding(.vertical, vPad)
-            }
-            .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .leading)
-            .overlay(
-                cardShape.strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            isDark ? Color.white.opacity(0.13) : Color.white.opacity(0.85),
-                            isDark ? Color.white.opacity(0.04) : Color.black.opacity(0.06),
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 0.75
-                )
-            )
-            #if !targetEnvironment(macCatalyst)
-            .shadow(color: Color.black.opacity(isDark ? 0.24 : 0.045), radius: isDark ? 10 : 8, x: 0, y: 3)
-            #endif
-            .contentShape(cardShape)
-        }
-        .buttonStyle(PixAPCardPressButtonStyle())
     }
 }
 

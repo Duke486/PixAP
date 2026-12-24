@@ -126,7 +126,7 @@ final class HomeArtistsShelfViewController: UIViewController,
             collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
             loadingIndicator.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
-            loadingIndicator.topAnchor.constraint(equalTo: safe.topAnchor, constant: 24),
+            loadingIndicator.topAnchor.constraint(equalTo: safe.topAnchor, constant: PixAPLayoutTokens.homeLoadingIndicatorTopOffset),
 
             emptyLabel.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
             emptyLabel.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
@@ -240,7 +240,7 @@ final class HomeArtistsShelfViewController: UIViewController,
     private func applyInsets() {
         guard isViewLoaded else { return }
         let safe = view.safeAreaInsets
-        let insets = UIEdgeInsets(top: safe.top + 6, left: 0, bottom: safe.bottom + 12, right: 0)
+        let insets = UIEdgeInsets(top: safe.top + 8, left: 0, bottom: safe.bottom + 12, right: 0)
         if collectionView.contentInset != insets {
             collectionView.contentInset = insets
             collectionView.verticalScrollIndicatorInsets = insets
@@ -248,14 +248,20 @@ final class HomeArtistsShelfViewController: UIViewController,
     }
 
     private func tileSizeForCurrentWidth() -> CGSize {
-        let isWide = view.bounds.width >= 600
-        return isWide ? CGSize(width: 196, height: 282) : CGSize(width: 168, height: 244)
+        view.bounds.width >= 600 ? PixAPLayoutTokens.shelfTileSizeWide : PixAPLayoutTokens.shelfTileSizePhone
     }
 
     private func horizontalMargin() -> CGFloat {
         let additionalLeft = additionalSafeAreaInsets.left
         let systemLeft = max(0, view.safeAreaInsets.left - additionalLeft)
-        return max(16, max(systemLeft, additionalLeft) + 12)
+        let side = PixAPLayoutTokens.pageSideInset(isPadLayout: UIDevice.current.isPadOrMac(for: view.bounds.size))
+        return side + max(systemLeft, additionalLeft)
+    }
+
+    private func horizontalTrailingMargin() -> CGFloat {
+        let systemRight = max(0, view.safeAreaInsets.right - additionalSafeAreaInsets.right)
+        let side = PixAPLayoutTokens.pageSideInset(isPadLayout: UIDevice.current.isPadOrMac(for: view.bounds.size))
+        return side + systemRight
     }
 
     // MARK: - Data Fetching
@@ -469,7 +475,7 @@ final class HomeArtistsShelfViewController: UIViewController,
             ? PixAPL10n.text("followed", language: lang, fallback: "已关注")
             : PixAPL10n.text("follow", language: lang, fallback: "关注")
         let settings = PixAPRuntime.shared.settings
-        cell.shelfView.updateHorizontalInset(horizontalMargin())
+        cell.shelfView.updateHorizontalInset(horizontalMargin(), trailing: horizontalTrailingMargin())
         let hasBio = !(row.bio?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         cell.shelfView.configure(
             header: InfuseShelfHeaderConfig(

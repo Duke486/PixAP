@@ -1,7 +1,4 @@
 import LocalAuthentication
-#if targetEnvironment(macCatalyst)
-import PhotosUI
-#endif
 import PixAPCore
 import UIKit
 
@@ -57,9 +54,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     private var appLockWindow: UIWindow?
     private var appLockOverlay: AppLockOverlayView?
     private var lastBackgroundedUptime: TimeInterval?
-    #if targetEnvironment(macCatalyst)
-    private var lastResignedActiveUptime: TimeInterval?
-    #endif
     private var isAppUnlockedForCurrentLaunch = false
     private var isAuthenticatingAppLock = false
     private var hasAutoPromptedBiometricsForCurrentLock = false
@@ -98,19 +92,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let windowScene = scene as? UIWindowScene else { return }
         Self.registerDelegate(self)
 
-        #if targetEnvironment(macCatalyst)
-        windowScene.title = "PixAP"
-        windowScene.sizeRestrictions?.minimumSize = CGSize(width: 680, height: 560)
-        if let titlebar = windowScene.titlebar {
-            titlebar.titleVisibility = .hidden
-            titlebar.toolbar = nil
-            titlebar.separatorStyle = .none
-        }
-        #endif
 
         // Enforce Global App Lock on cold launch when enabled (bypassed if simulator automated preview specifies a demo page).
         // Resolve lock state BEFORE mounting the root shell so OOBE presentation and stats tracking respect the lock state.
-        #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
+        #if targetEnvironment(simulator)
         let isPreviewLaunch = ProcessInfo.processInfo.environment["PIXAP_DEMO_PAGE"] != nil
         #else
         let isPreviewLaunch = false
@@ -141,7 +126,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 NovelPresenter.shared.dismissIfPresented()
                 PixAPRuntime.resetShared(demoMode: enabled)
                 UpdateManager.shared.resetForRuntimeSwitch()
-                MacFinderSaveManager.shared.syncDownloadManagerHook()
                 Task { await NativeCoreService.shared.wireDownloadMetadataProvider(on: PixAPRuntime.shared) }
                 self.pendingOOBEAfterUnlock = false
                 self.dismissAppLockOverlay(animated: false)
@@ -211,9 +195,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func sceneDidDisconnect(_ scene: UIScene) {
         endStatsSessionIfActive()
-        #if targetEnvironment(macCatalyst)
-        lastResignedActiveUptime = nil
-        #endif
         appLockWindow?.isHidden = true
         appLockWindow?.rootViewController = nil
         appLockWindow = nil
@@ -224,7 +205,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     // 用户决策：按页记录每个 OOBE 页完成状态，升级后若存在未完成的新增 OOBE 页，启动时立即展示未完成页。
     private func shouldLaunchDirectlyIntoOOBE() -> Bool {
         let runtime = PixAPRuntime.shared
-        #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
+        #if targetEnvironment(simulator)
         if let preview = ProcessInfo.processInfo.environment["PIXAP_DEMO_PAGE"] {
             if runtime.isDemoMode {
                 return preview == "oobe_root"
@@ -267,7 +248,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         pendingOOBEAfterUnlock = false
         let generation = rootInstallGeneration
         let steps: [OOBEStep]
-        #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
+        #if targetEnvironment(simulator)
         if PixAPRuntime.shared.isDemoMode,
            ProcessInfo.processInfo.environment["PIXAP_DEMO_PAGE"] == "oobe_root" {
             let env = ProcessInfo.processInfo.environment
@@ -362,7 +343,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             }
             shell.present(oobe, animated: true)
 
-            #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
+            #if targetEnvironment(simulator)
             if PixAPRuntime.shared.isDemoMode,
                ProcessInfo.processInfo.environment["PIXAP_DEMO_PAGE"] == "oobe_root" {
                 self.applySimulatorOOBEDemoScript(to: oobe)
@@ -419,7 +400,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
     }
 
-    #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
+    #if targetEnvironment(simulator)
     private func applySimulatorOOBEDemoScript(to controller: NativeOOBEViewController) {
         let env = ProcessInfo.processInfo.environment
         let selectLang = env["PIXAP_DEMO_OOBE_SELECT_LANG"].flatMap(Int.init)
@@ -471,35 +452,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
     }
 
-    #if targetEnvironment(macCatalyst)
-    @MainActor
-    private func hasActiveSystemPanelPresented() -> Bool {
-        guard var top = window?.rootViewController else { return false }
-        while let presented = top.presentedViewController, !presented.isBeingDismissed {
-            top = presented
-            if top is UIDocumentPickerViewController
-                || top is PHPickerViewController
-                || top is UIActivityViewController {
-                return true
-            }
-        }
-        return false
-    }
-    #endif
 
     func sceneWillResignActive(_ scene: UIScene) {
         endStatsSessionIfActive()
         // Never stack a redundant privacy cover while the system Face ID / Touch ID prompt is presenting.
         guard !isAuthenticatingAppLock else { return }
         let s = PixAPRuntime.shared.settings
-        #if targetEnvironment(macCatalyst)
-        if s.appLockEnabled && !isAppLocked && !hasActiveSystemPanelPresented() {
-            lastResignedActiveUptime = ProcessInfo.processInfo.systemUptime
-        }
-        let shouldMaskOnResign = false
-        #else
         let shouldMaskOnResign = s.nsfwAppSwitcherMask || s.appLockEnabled
-        #endif
         guard shouldMaskOnResign,
               let windowScene = scene as? UIWindowScene, privacyCovers.isEmpty else { return }
         for window in windowScene.windows where !window.isHidden && window !== appLockWindow {
@@ -545,22 +504,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func sceneDidBecomeActive(_ scene: UIScene) {
         privacyCovers.forEach { $0.removeFromSuperview() }
         privacyCovers.removeAll()
-        #if targetEnvironment(macCatalyst)
-        if let resignedUptime = lastResignedActiveUptime {
-            lastResignedActiveUptime = nil
-            let s = PixAPRuntime.shared.settings
-            if s.appLockEnabled && !isAppLocked,
-               let windowScene = scene as? UIWindowScene {
-                let elapsed = max(0, ProcessInfo.processInfo.systemUptime - resignedUptime)
-                if elapsed >= Double(s.appLockTimeoutSeconds) {
-                    isAppUnlockedForCurrentLaunch = false
-                    hasAutoPromptedBiometricsForCurrentLock = false
-                    presentAppLockOverlay(in: windowScene, autoTriggerBiometrics: true)
-                    return
-                }
-            }
-        }
-        #endif
         if isAppLocked, let windowScene = scene as? UIWindowScene {
             let shouldAutoPrompt = !hasAutoPromptedBiometricsForCurrentLock
             presentAppLockOverlay(in: windowScene, autoTriggerBiometrics: shouldAutoPrompt)
@@ -635,9 +578,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let wasLocked = (appLockWindow != nil) || !isAppUnlockedForCurrentLaunch
         isAppUnlockedForCurrentLaunch = true
         hasAutoPromptedBiometricsForCurrentLock = false
-        #if targetEnvironment(macCatalyst)
-        lastResignedActiveUptime = nil
-        #endif
         let lockWin = appLockWindow
         appLockWindow = nil
         appLockOverlay = nil
@@ -698,9 +638,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             let lang = PixAPRuntime.shared.settings.language
             appLockOverlay?.setStatus(
                 PixAPL10n.text(
-                    PixAPPlatformCapabilities.appLockUnavailableKey,
+                    "app_lock_unavailable",
                     language: lang,
-                    fallback: PixAPPlatformCapabilities.appLockUnavailableFallback
+                    fallback: "请先在系统设置中启用设备密码或面容 ID"
                 )
             )
             return
@@ -728,12 +668,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
     }
 
-    #if !targetEnvironment(macCatalyst)
     @available(iOS 26.0, *)
     func preferredWindowingControlStyle(for windowScene: UIWindowScene) -> UIWindowScene.WindowingControlStyle {
         .minimal
     }
-    #endif
 }
 
 /// Dedicated root view controller hosted inside the top-level App Lock `UIWindow`
@@ -781,18 +719,6 @@ private final class AppLockRootViewController: UIViewController {
         becomeFirstResponder()
     }
 
-    #if targetEnvironment(macCatalyst)
-    override var keyCommands: [UIKeyCommand]? {
-        [
-            UIKeyCommand(input: "\r", modifierFlags: [], action: #selector(handleUnlockKeyCommand)),
-            UIKeyCommand(input: " ", modifierFlags: [], action: #selector(handleUnlockKeyCommand)),
-        ]
-    }
-
-    @objc private func handleUnlockKeyCommand() {
-        onUnlockTapped()
-    }
-    #endif
 }
 
 private final class AppLockOverlayView: UIView {
@@ -859,9 +785,9 @@ private final class AppLockOverlayView: UIView {
         title.numberOfLines = 0
 
         statusLabel.text = PixAPL10n.text(
-            PixAPPlatformCapabilities.appLockSubtitleKey,
+            "app_lock_subtitle",
             language: lang,
-            fallback: PixAPPlatformCapabilities.appLockSubtitleFallback
+            fallback: "使用面容 ID、触控 ID 或密码解锁"
         )
         statusLabel.font = UIFontMetrics(forTextStyle: .footnote)
             .scaledFont(for: .systemFont(ofSize: 13.5))
@@ -880,7 +806,6 @@ private final class AppLockOverlayView: UIView {
         cfg.imagePadding = 8
         cfg.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 26, bottom: 12, trailing: 26)
         unlockButton.configuration = cfg
-        unlockButton.applyLiquidGlassButtonStyle()
         unlockButton.addTarget(self, action: #selector(handleUnlock), for: .touchUpInside)
 
         stack.addArrangedSubview(icon)

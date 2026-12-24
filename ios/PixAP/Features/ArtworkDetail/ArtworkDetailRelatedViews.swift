@@ -314,24 +314,6 @@ final class RelatedMasonryGridView: UIView {
             let heartLP = UILongPressGestureRecognizer(target: self, action: #selector(handleBookmarkLongPress(_:)))
             heartLP.minimumPressDuration = 0.4
             bookmarkButton.addGestureRecognizer(heartLP)
-            #if targetEnvironment(macCatalyst)
-            bookmarkButton.applyLiquidGlassButtonStyle()
-            bookmarkButton.showsMenuAsPrimaryAction = false
-            bookmarkButton.menu = UIMenu(title: "", children: [
-                UIDeferredMenuElement.uncached { [weak self] completion in
-                    let title = PixAPL10n.text(
-                        "private_bookmark",
-                        language: PixAPRuntime.shared.settings.language,
-                        fallback: "私密收藏"
-                    )
-                    completion([
-                        UIAction(title: title, image: UIImage(systemName: "lock")) { [weak self] _ in
-                            self?.onPrivateBookmark?()
-                        },
-                    ])
-                },
-            ])
-            #endif
             addSubview(bookmarkButton)
 
             NSLayoutConstraint.activate([

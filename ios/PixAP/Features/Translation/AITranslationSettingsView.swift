@@ -290,7 +290,6 @@ struct AITranslationSettingsView: View {
                             }
                         }
                     }
-                    .macPlainButtonIfNeeded()
                     .disabled(isTesting || isTestingVision || !hasCustomAI)
                     .listRowBackground(Color.pixapCardBackground)
 
@@ -430,36 +429,12 @@ struct AITranslationSettingsView: View {
                                                 .accessibilityHidden(true)
                                         }
                                         Spacer(minLength: 8)
-                                        #if targetEnvironment(macCatalyst)
-                                        Menu {
-                                            Button { settings.imagePrefetchPages = 0 } label: {
-                                                settings.imagePrefetchPages == 0
-                                                    ? AnyView(Label(l10n("translation_image_prefetch_none", fallback: "无"), systemImage: "checkmark"))
-                                                    : AnyView(Text(l10n("translation_image_prefetch_none", fallback: "无")))
-                                            }
-                                            ForEach(1...TranslationSettingsStore.maxImagePrefetchPages, id: \.self) { count in
-                                                Button { settings.imagePrefetchPages = count } label: {
-                                                    settings.imagePrefetchPages == count
-                                                        ? AnyView(Label("\(count)", systemImage: "checkmark"))
-                                                        : AnyView(Text("\(count)"))
-                                                }
-                                            }
-                                        } label: {
-                                            HStack(spacing: 4) {
-                                                Text(settings.imagePrefetchPages == 0 ? l10n("translation_image_prefetch_none", fallback: "无") : "\(settings.imagePrefetchPages)").foregroundStyle(.secondary)
-                                                Image(systemName: "chevron.up.chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary)
-                                            }
-                                        }
-                                        .macCleanMenuButton()
-                                        .accessibilityIdentifier("ai-translation-image-prefetch-picker")
-                                        #else
                                         Picker("", selection: $settings.imagePrefetchPages) {
                                             Text(l10n("translation_image_prefetch_none", fallback: "无")).tag(0)
                                             ForEach(1...TranslationSettingsStore.maxImagePrefetchPages, id: \.self) { count in Text("\(count)").tag(count) }
                                         }
                                         .pickerStyle(.menu).labelsHidden().tint(.secondary).fixedSize(horizontal: true, vertical: false)
                                         .accessibilityIdentifier("ai-translation-image-prefetch-picker")
-                                        #endif
                                     }
                                     .disabled(!settings.autoTranslateImagesOnSwipe)
                                     .opacity(settings.autoTranslateImagesOnSwipe ? 1.0 : 0.45)
@@ -555,7 +530,7 @@ struct AITranslationSettingsView: View {
                                 systemImage: "arrow.counterclockwise"
                             )
                         }
-                        .macPlainButtonIfNeeded().foregroundStyle(.secondary)
+                        .foregroundStyle(.secondary)
                         .listRowBackground(Color.pixapCardBackground)
                     }
                 }
@@ -575,14 +550,15 @@ struct AITranslationSettingsView: View {
                     } label: {
                         Label(l10n("translation_clear_cache", fallback: "清空翻译缓存"), systemImage: "trash")
                     }
-                    .macPlainButtonIfNeeded().listRowBackground(Color.pixapCardBackground)
+                    .listRowBackground(Color.pixapCardBackground)
                 }
             }
         }
         .listStyle(.insetGrouped)
+        .listSectionSpacing(PixAPLayoutTokens.settingsSectionSpacing)
         .scrollContentBackground(.hidden)
         .background(Color.pixapGroupedBackground.ignoresSafeArea())
-        .macSettingsPolish().macSettingsDetailContainer()
+        .macSettingsDetailContainer()
         .navigationTitle(l10n("translation_title", fallback: "翻译"))
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("settings-page-translation")

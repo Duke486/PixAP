@@ -117,9 +117,6 @@ struct AboutSettingsView: View {
                             Text("PixAP")
                                 .font(.title2.weight(.bold))
                                 .foregroundStyle(.primary)
-                            #if targetEnvironment(macCatalyst)
-                            MacBetaBadgeView(l10n: { key, fallback in model.l10n(key, fallback: fallback) })
-                            #endif
                         }
 
                         // 用户决策：打开关于界面立即检查更新，在版本处显示「已是最新 / 有新版本」，有新版本点击直接打开更新详情弹窗。
@@ -137,9 +134,6 @@ struct AboutSettingsView: View {
                 .accessibilityIdentifier("settings-about-brand")
             }
 
-            #if targetEnvironment(macCatalyst)
-            MacBetaAboutNoticeSection(l10n: { key, fallback in model.l10n(key, fallback: fallback) })
-            #endif
 
             Section(header: Text(model.l10n("about_project_section", fallback: "项目与支持"))) {
                 // 用户决策：更多、偏好设置、关于等界面中，凡是会打开浏览器的行与按钮一律使用右上角开口外链矢量图标 PixAPExternalLinkIcon，而非 >。
@@ -255,7 +249,7 @@ struct AboutSettingsView: View {
         }
         .task {
             updateManager.checkImmediatelyForAbout()
-            #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
+            #if targetEnvironment(simulator)
             if PixAPRuntime.shared.isDemoMode,
                (ProcessInfo.processInfo.environment["PIXAP_DEMO_ABOUT_DEBUG"] == "1"
                 || ProcessInfo.processInfo.environment["PIXAP_DEMO_PAGE"] == "about_debug") {
@@ -291,8 +285,6 @@ struct AboutSettingsView: View {
                     showDebugMenu = false
                 }
             )
-            .macSettingsPolish()
-            .macSheetSize(width: 520, height: 600)
             .preferredColorScheme(model.preferredColorScheme)
             .presentationDetents([.fraction(0.72), .large])
             .presentationDragIndicator(.visible)
@@ -303,7 +295,6 @@ struct AboutSettingsView: View {
                 updateManager: updateManager,
                 onClose: { showChangelogSheet = false }
             )
-            .macSheetSize(width: 580, height: 660)
             .preferredColorScheme(model.preferredColorScheme)
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
@@ -400,9 +391,7 @@ struct AboutSettingsView: View {
                     PixAPExternalLinkIcon(size: 13, lineWidth: 1.35)
                         .foregroundStyle(.tertiary)
                 } else {
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.tertiary)
+                    SettingsRowChevron()
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

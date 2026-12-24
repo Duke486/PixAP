@@ -9,12 +9,8 @@ enum AppRoute: Sendable {
     case artwork(id: Int, title: String? = nil, authorName: String? = nil, authorId: Int? = nil)
     case searchResult(word: String)
     case spotlight(SpotlightItem)
-    case mangaFeed
     case jobs
     case login
-    case oobe
-    case webView(url: String)
-    case imageSearch(imagePath: String?)
     case novel(url: String?)
 }
 
@@ -85,12 +81,6 @@ enum AccountAvatarLoader {
                 latestFallbackPathByKey.removeValue(forKey: key)
             }
         }
-    }
-
-    private static func avatarsDirectory(for runtime: PixAPRuntime) -> URL {
-        let dir = runtime.locations.accountAvatarsDirectory
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
     }
 
     private static func persistentAvatarURL(userId: String, imageURL: String, directory: URL) -> URL {

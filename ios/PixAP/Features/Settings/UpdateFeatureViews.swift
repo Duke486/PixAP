@@ -35,11 +35,7 @@ enum SideloadUpdaterApp: String, CaseIterable, Equatable {
     }
 
     static var supportsSideloadDetection: Bool {
-        #if targetEnvironment(macCatalyst)
-        return false
-        #else
         return !ProcessInfo.processInfo.isiOSAppOnMac
-        #endif
     }
 
     @MainActor
@@ -244,7 +240,7 @@ final class UpdateManager: ObservableObject {
             }
             objectWillChange.send()
 
-            #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
+            #if targetEnvironment(simulator)
             if ProcessInfo.processInfo.environment["PIXAP_DEMO_PAGE"] != nil {
                 return
             }
@@ -344,7 +340,7 @@ final class UpdateManager: ObservableObject {
     /// Called on cold launch and foreground return; enforces the configured check interval.
     func checkOnAppLaunchIfNeeded(isColdLaunch: Bool) {
         guard !debugSimulateUpdate else { return }
-        #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
+        #if targetEnvironment(simulator)
         if ProcessInfo.processInfo.environment["PIXAP_DEMO_PAGE"] != nil {
             return
         }
@@ -368,7 +364,7 @@ final class UpdateManager: ObservableObject {
             return
         }
         if runtime.isDemoMode {
-            #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
+            #if targetEnvironment(simulator)
             if let demoState = ProcessInfo.processInfo.environment["PIXAP_DEMO_UPDATE"] {
                 if demoState == "available" {
                     setDebugSimulateUpdate(true)
@@ -808,9 +804,6 @@ struct UpdateDetailSheetView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     heroHeader
-                    #if targetEnvironment(macCatalyst)
-                    MacUpdateLimitedSupportBanner(l10n: l10n)
-                    #endif
                     notesCard
                     if !recentHistoryEntries.isEmpty {
                         RecentReleasesDividerSection(
@@ -908,21 +901,6 @@ struct UpdateDetailSheetView: View {
     // 未检测到时保留「前往下载」主按钮并在下方补充「复制源地址」。
     @ViewBuilder
     private var bottomActionBar: some View {
-        #if targetEnvironment(macCatalyst)
-        MacUpdateBottomActionBar(
-            info: effectiveInfo,
-            l10n: l10n,
-            onIgnoreVersion: onIgnoreVersion,
-            onDownloadMacPackage: { url in
-                if let handler = onDownloadMacPackage {
-                    handler(url)
-                } else {
-                    onDownload()
-                }
-            },
-            onOpenReleasePage: onDownload
-        )
-        #else
         VStack(spacing: 0) {
             Divider().opacity(0.35)
             VStack(spacing: 10) {
@@ -1023,7 +1001,6 @@ struct UpdateDetailSheetView: View {
             .padding(.bottom, 10)
         }
         .background(.ultraThinMaterial)
-        #endif
     }
 }
 

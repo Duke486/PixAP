@@ -151,9 +151,6 @@ final class ReverseImageSearchViewController: UIViewController,
         buildEngineSegmentedControl()
         applyResponsiveLayout(force: true)
         renderState()
-        #if targetEnvironment(macCatalyst)
-        view.addInteraction(UIDropInteraction(delegate: self))
-        #endif
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
             self.updateDynamicBorders()
         }
@@ -204,13 +201,11 @@ final class ReverseImageSearchViewController: UIViewController,
             }
         ]
         // 用户决策：Mac 端不提供拍照识图，隐藏拍照入口（仅保留相册、文件与剪贴板）。
-        #if !targetEnvironment(macCatalyst)
         if UIImagePickerController.isSourceTypeAvailable(.camera) {
             actions.append(UIAction(title: reverseSearchL10n("reverse_search_camera", fallback: "拍照识图"), image: UIImage(systemName: "camera")) { [weak self] _ in
                 self?.presentCameraPicker()
             })
         }
-        #endif
         actions.append(UIAction(title: reverseSearchL10n("reverse_search_from_files", fallback: "从文件选择"), image: UIImage(systemName: "folder")) { [weak self] _ in
             self?.presentFilesPicker()
         })
@@ -311,7 +306,7 @@ final class ReverseImageSearchViewController: UIViewController,
     private func buildEngineSegmentedControl() {
         engineSegmentedControl.apportionsSegmentWidthsByContent = true
         engineSegmentedControl.horizontalItemPadding = 14
-        engineSegmentedControl.preferredControlHeight = 38
+        engineSegmentedControl.preferredControlHeight = PixAPLayoutTokens.segmentHeightStandalone
         engineSegmentedControl.selectedSegmentIndex = ReverseSearchEngine.allCases.firstIndex(of: selectedEngine) ?? 0
         engineSegmentedControl.addTarget(self, action: #selector(handleEngineChanged), for: .valueChanged)
         engineSegmentedControl.translatesAutoresizingMaskIntoConstraints = false
@@ -405,7 +400,6 @@ final class ReverseImageSearchViewController: UIViewController,
         retryCfg.baseForegroundColor = .label
         retryCfg.contentInsets = NSDirectionalEdgeInsets(top: 9, leading: 18, bottom: 9, trailing: 18)
         padRetryButton.configuration = retryCfg
-        padRetryButton.applyLiquidGlassButtonStyle()
         padRetryButton.addTarget(self, action: #selector(handleRetry), for: .touchUpInside)
         padRetryButton.isHidden = true
         padRetryButton.translatesAutoresizingMaskIntoConstraints = false
@@ -595,7 +589,7 @@ final class ReverseImageSearchViewController: UIViewController,
                 engineSegmentedControl.centerXAnchor.constraint(equalTo: collectionView.centerXAnchor),
                 engineSegmentedControl.leadingAnchor.constraint(greaterThanOrEqualTo: collectionView.leadingAnchor, constant: 16),
                 engineSegmentedControl.trailingAnchor.constraint(lessThanOrEqualTo: collectionView.trailingAnchor, constant: -16),
-                engineSegmentedControl.heightAnchor.constraint(equalToConstant: 38),
+                engineSegmentedControl.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.segmentHeightStandalone),
             ]
         } else {
             padSidebar.isHidden = true
@@ -610,7 +604,7 @@ final class ReverseImageSearchViewController: UIViewController,
                 engineSegmentedControl.centerXAnchor.constraint(equalTo: view.centerXAnchor),
                 engineSegmentedControl.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 16),
                 engineSegmentedControl.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -16),
-                engineSegmentedControl.heightAnchor.constraint(equalToConstant: 38),
+                engineSegmentedControl.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.segmentHeightStandalone),
             ]
         }
         NSLayoutConstraint.activate(activeConstraints)
@@ -653,7 +647,10 @@ final class ReverseImageSearchViewController: UIViewController,
     private var statusDetail: String {
         switch phase {
         case .idle:
-            return macIdleStatusDetail
+            let hasCamera = UIImagePickerController.isSourceTypeAvailable(.camera)
+            return hasCamera
+                ? reverseSearchL10n("reverse_search_idle_detail_with_camera", fallback: "支持相册图片、拍照识图、本地文件或剪贴板截图")
+                : reverseSearchL10n("reverse_search_idle_detail_no_camera", fallback: "支持相册图片、本地文件或剪贴板截图")
         case .preparingImage:
             return reverseSearchL10n("reverse_search_preparing_detail", fallback: "正在解析所选图片，马上开始检索")
         case .searching:
@@ -728,9 +725,6 @@ final class ReverseImageSearchViewController: UIViewController,
     }
 
     private func presentCameraPicker() {
-        #if targetEnvironment(macCatalyst)
-        return
-        #else
         guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
             phase = .error(reverseSearchL10n("reverse_search_camera_unavailable", fallback: "当前设备不支持拍照识图，请从相册、文件或剪贴板选择图片。"))
             renderState()
@@ -741,7 +735,6 @@ final class ReverseImageSearchViewController: UIViewController,
         picker.allowsEditing = false
         picker.delegate = self
         present(picker, animated: true)
-        #endif
     }
 
     private func presentFilesPicker() {
@@ -1042,7 +1035,11 @@ final class ReverseImageSearchViewController: UIViewController,
         ) as! SauceStatusCell
         switch phase {
         case .idle:
-            let padIdleText = macPadIdleStatusDetail
+            let padIdleFmt = reverseSearchL10n(
+                "reverse_search_pad_idle_detail_format",
+                fallback: "在左侧或右上角选择相册、拍照、文件或剪贴板图片后，%@ 匹配结果将在此展示"
+            )
+            let padIdleText = String(format: padIdleFmt, selectedEngine.displayName)
             cell.configure(
                 symbol: "camera.viewfinder",
                 tint: .tintColor,
@@ -1140,7 +1137,7 @@ final class ReverseImageSearchViewController: UIViewController,
 
     func requestMoreArtworksForPager() {}
 
-    #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
+    #if targetEnvironment(simulator)
     func triggerDemoPreviewSearch() {
         guard PixAPRuntime.shared.isDemoMode else { return }
         if let path = DemoAssetBundle.filePath(for: "assets/demo/landscape-2.png") {
@@ -1203,7 +1200,6 @@ private final class SaucePhoneQueryHeaderCell: UICollectionViewCell {
         cfg.baseForegroundColor = .label
         cfg.contentInsets = .zero
         changeButton.configuration = cfg
-        changeButton.applyLiquidGlassButtonStyle()
         changeButton.showsMenuAsPrimaryAction = true
         changeButton.accessibilityLabel = reverseSearchL10n("reverse_search_change_image", fallback: "更换图片")
         changeButton.translatesAutoresizingMaskIntoConstraints = false

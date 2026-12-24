@@ -10,26 +10,6 @@ struct SettingsRowLabel: View {
     var symbol: String? = nil
 
     var body: some View {
-        #if targetEnvironment(macCatalyst)
-        HStack(spacing: 11) {
-            if let symbol {
-                Image(systemName: symbol)
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(Color.accentColor)
-                    .frame(width: 22, height: 22, alignment: .center)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 14.5))
-                if let detail, !detail.isEmpty {
-                    Text(detail)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                }
-            }
-        }
-        .padding(.vertical, 2)
-        #else
         HStack {
             if let symbol {
                 Image(systemName: symbol)
@@ -45,7 +25,6 @@ struct SettingsRowLabel: View {
                 }
             }
         }
-        #endif
     }
 }
 
@@ -57,9 +36,9 @@ struct SettingsPageStyleModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .listStyle(.insetGrouped)
+            .listSectionSpacing(PixAPLayoutTokens.settingsSectionSpacing)
             .scrollContentBackground(.hidden)
             .background(Color.pixapGroupedBackground.ignoresSafeArea())
-            .macSettingsPolish()
             .macSettingsDetailContainer()
             .accessibilityIdentifier("settings-page-\(pageKey)")
             .navigationTitle(title)
@@ -75,6 +54,15 @@ extension View {
 
     func settingsRowBackground() -> some View {
         listRowBackground(Color.pixapCardBackground)
+    }
+}
+
+/// Unified disclosure chevron for custom settings rows.
+struct SettingsRowChevron: View {
+    var body: some View {
+        Image(systemName: "chevron.right")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.tertiary)
     }
 }
 
@@ -113,13 +101,10 @@ struct QualitySettingsView: View {
                 Section(header: Text(model.l10n("browsing_gestures", fallback: "手势与交互"))) {
                     // 用户决策：移除冗余的「长按保存时确认」与「详情页保存无需确认」开关，保存直接执行，多图全部保存与导出 PDF 统一收口至详情页右上角三点菜单。
                     // 用户决策：左右滑动切换作品与允许从右侧滑动返回通过边缘热区与中间安全区共存，互不冲突。
-                    #if !targetEnvironment(macCatalyst)
                     settingsToggle(id: "swipe_change_artwork", title: model.l10n("swipe_to_switch_artworks"), keyPath: \.swipeChangeArtwork)
                     settingsToggle(id: "artwork_right_edge_back", title: model.l10n("artwork_right_edge_back"), keyPath: \.artworkRightEdgeBack)
-                    #endif
                     // 用户决策：默认关闭「漫画向右翻页」开关，文案极简无副标题。
                     settingsToggle(id: "manga_zoom_rtl", title: model.l10n("manga_zoom_rtl", fallback: "漫画向右翻页"), keyPath: \.mangaZoomRTL)
-                    #if !targetEnvironment(macCatalyst)
                     // 用户决策：新增单个「长按作品直接下载」开关（默认关闭）；开启后卡片下载全部图片、详情图与大图查看器下载当前单张图，并使原长按菜单失效。
                     Toggle(isOn: Binding(get: { s.longPressDirectDownload }, set: {
                         model.triggerHaptic()
@@ -138,7 +123,6 @@ struct QualitySettingsView: View {
                         if enabled { PixAPHaptics.impact(.light) }
                         model.bumpRevision()
                     }
-                    #endif
                 }
 
                 downloadAndSaveSection(s: s)
@@ -190,11 +174,7 @@ struct QualitySettingsView: View {
             .alert(model.l10n("app_lock_title", fallback: "应用锁"), isPresented: $showAppLockUnavailableAlert) {
                 Button(model.l10n("ok", fallback: "好"), role: .cancel) {}
             } message: {
-                #if targetEnvironment(macCatalyst)
-                Text(model.l10n("app_lock_unavailable_mac", fallback: "请先在系统设置中启用触控 ID 或登录密码"))
-                #else
                 Text(model.l10n("app_lock_unavailable", fallback: "请先在系统设置中启用设备密码或面容 ID"))
-                #endif
             }
             .settingsSubpageStyle(title: model.l10n("quality_setting"), pageKey: "quality", preferredColorScheme: model.preferredColorScheme)
             #if targetEnvironment(simulator) || DEBUG
@@ -438,7 +418,6 @@ struct QualitySettingsView: View {
     @ViewBuilder
     private func layoutSection(s: AppSettingsStore, adaptiveColumnTitle: String) -> some View {
         Section(header: Text(model.l10n("layout_mode", fallback: "显示与布局"))) {
-            #if !targetEnvironment(macCatalyst)
             if isPhone {
                 // 用户决策：iPhone 竖屏始终单栏，通过「允许横屏浏览」开关控制横屏（开启后允许横屏且横屏双栏）。
                 settingsToggle(id: "allow_phone_landscape", title: model.l10n("allow_landscape_browsing"), get: { s.allowPhoneLandscape }) { enabled in
@@ -475,13 +454,9 @@ struct QualitySettingsView: View {
                 title: model.l10n("detail_artwork_avoid_status_bar", fallback: "图片避让状态栏"),
                 keyPath: \.detailArtworkAvoidStatusBar
             )
-            #endif
 
             // 用户决策：移除全平台自适应列宽滑块与预览条；Mac 单一「作品列数」（2~6 + 自适应，默认自适应）；
             // iPad 分别显示「竖屏列数」（2~4 + 自适应）与「横屏列数」（2~6 + 自适应）；手机仅显示数字列数（2~4，无法选择自适应）。
-            #if targetEnvironment(macCatalyst)
-            macColumnCountPicker(s: s, adaptiveTitle: adaptiveColumnTitle)
-            #else
             if isPhone {
                 columnCountPicker(
                     pickerId: "cross_portrait",
@@ -516,7 +491,6 @@ struct QualitySettingsView: View {
                     countKeyPath: \.hCrossCount
                 )
             }
-            #endif
 
             settingsToggle(id: "feed_ai_badge", title: model.l10n("show_feed_ai_badge"), keyPath: \.feedAIBadge)
             // 用户决策：内容过滤与屏蔽统一收口于「更多 → 设置」，不在偏好设置重复放置。
@@ -535,52 +509,9 @@ struct QualitySettingsView: View {
                 selection: Binding(get: { max(0, s.maxRunningTask - 1) }, set: { s.maxRunningTask = $0 + 1; model.bumpRevision() })
             )
 
-            #if targetEnvironment(macCatalyst)
-            let folderLabel = MacFinderSaveManager.shared.folderDisplayName ?? model.l10n("photos_library")
-            Button { model.presentMacSaveFolderOptions() } label: {
-                HStack {
-                    SettingsRowLabel(title: model.l10n("finder_save_folder"), detail: folderLabel)
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .settingsRowBackground()
-            .accessibilityIdentifier("settings-quality-mac_save_folder")
-            #endif
         }
     }
 
-    #if targetEnvironment(macCatalyst)
-    @ViewBuilder
-    private func macColumnCountPicker(s: AppSettingsStore, adaptiveTitle: String) -> some View {
-        let numbers = Array(2...AppSettingsStore.macMaxArtworkColumns)
-        let options = numbers.map(String.init) + [adaptiveTitle]
-        let adaptiveIndex = numbers.count
-        let currentNumber = min(max(2, s.resolvedHCrossCount(preferPadDefaults: true)), AppSettingsStore.macMaxArtworkColumns)
-        qualityPicker(
-            id: "cross_landscape",
-            title: model.l10n("artwork_column_count", fallback: "作品列数"),
-            options: options,
-            selection: Binding(
-                get: { s.hCrossAdapt ? adaptiveIndex : (currentNumber - 2) },
-                set: { idx in
-                    let isAdaptive = (idx == adaptiveIndex)
-                    s.crossAdapt = isAdaptive
-                    s.hCrossAdapt = isAdaptive
-                    if !isAdaptive {
-                        let count = idx + 2
-                        s.crossCount = count
-                        s.hCrossCount = count
-                    }
-                    model.bumpRevision()
-                }
-            )
-        )
-    }
-    #endif
 
     @ViewBuilder
     private func columnCountPicker(
@@ -646,27 +577,23 @@ struct QualitySettingsView: View {
             settingsToggle(id: "history_stats_lock", title: model.l10n("history_stats_lock_title", fallback: "历史与统计锁"), get: { s.historyStatsLockEnabled }, set: handleHistoryStatsLockToggle)
                 .disabled(isAuthenticatingAppLockChange)
 
-            #if !targetEnvironment(macCatalyst)
             settingsToggle(id: "nsfw_mask", title: model.l10n("recent_screen_mask"), keyPath: \.nsfwAppSwitcherMask)
-            #endif
         }
     }
 
     @ViewBuilder
     private func otherSection(s: AppSettingsStore) -> some View {
         Section(header: Text(model.l10n("other", fallback: "其他"))) {
-            if PixAPPlatformCapabilities.supportsAppGroupWidgets {
-                // 用户决策：偏好设置 → 小组件推荐内容增加小字提示：iOS 开启「需要 Face ID」会禁用小组件。
-                qualityPicker(
-                    id: "widget_type",
-                    title: model.l10n("appwidget_recommend_type"),
-                    detail: model.l10n("appwidget_face_id_note", fallback: "iOS开启'需要Face ID'会禁用小组件"),
-                    options: [model.l10n("recommend"), model.l10n("rank"), model.l10n("news")],
-                    selection: Binding(get: { widgetTypes.firstIndex(of: s.widgetIllustType) ?? 0 }, set: { idx in
-                        if widgetTypes.indices.contains(idx) { model.setWidgetRecommendType(widgetTypes[idx]) }
-                    })
-                )
-            }
+            // 用户决策：偏好设置 → 小组件推荐内容增加小字提示：iOS 开启「需要 Face ID」会禁用小组件。
+            qualityPicker(
+                id: "widget_type",
+                title: model.l10n("appwidget_recommend_type"),
+                detail: model.l10n("appwidget_face_id_note", fallback: "iOS开启'需要Face ID'会禁用小组件"),
+                options: [model.l10n("recommend"), model.l10n("rank"), model.l10n("news")],
+                selection: Binding(get: { widgetTypes.firstIndex(of: s.widgetIllustType) ?? 0 }, set: { idx in
+                    if widgetTypes.indices.contains(idx) { model.setWidgetRecommendType(widgetTypes[idx]) }
+                })
+            )
 
             // 用户决策：偏好设置 → 其他 → 演示模式上方新增默认开启的「允许将我计入APP用户量」开关；
             // 下方小字提示完全匿名计数并附蓝色问号图标，点击弹出类「安全无虞」匿名隐私说明气泡。
@@ -919,9 +846,11 @@ struct ThemeSettingsView: View {
         List {
             // 用户决策：色彩模式固定三档（跟随系统 / 浅色 / 深色），统一使用单层真液态玻璃 LiquidGlassSegmentBar，禁止裸 UISegmentedControl 或双层卡片套玻璃。
             Section {
-                LiquidGlassSegmentBar(
+                LiquidGlassSegmentedBar(
                     titles: [model.l10n("system"), model.l10n("light"), model.l10n("dark")],
-                    selectedIndex: Binding(get: { min(max(0, model.settings.themeMode), 2) }, set: { model.setThemeMode($0) })
+                    selectedIndex: Binding(get: { min(max(0, model.settings.themeMode), 2) }, set: { model.setThemeMode($0) }),
+                    apportionsByContent: false,
+                    fillsProposedWidth: true
                 )
                 .frame(height: 38)
                 .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
@@ -934,7 +863,7 @@ struct ThemeSettingsView: View {
                     HStack {
                         SettingsRowLabel(title: model.l10n("seed_color"), symbol: "eyedropper")
                         Spacer()
-                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                        SettingsRowChevron()
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())

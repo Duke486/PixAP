@@ -341,13 +341,6 @@ struct SpotlightItem: Codable, Hashable, Sendable {
     }
 }
 
-struct RecommendedUserItem: Codable, Hashable, Sendable {
-    let id: Int
-    let name: String
-    let avatarPath: String?
-    let avatarUrl: String?
-}
-
 struct TrendTagItem: Codable, Hashable, Sendable {
     let tag: String
     let translatedName: String?
@@ -755,26 +748,6 @@ enum NativeFeedDiskCache {
                     try? fm.removeItem(at: dir.appendingPathComponent("\(filePrefixV3)\(mode)_\(scope)_\(slot).json", isDirectory: false))
                     try? fm.removeItem(at: dir.appendingPathComponent("\(legacyFilePrefixV3)\(mode)_\(scope)_\(slot).json", isDirectory: false))
                     try? fm.removeItem(at: dir.appendingPathComponent("\(legacyFilePrefixV2)\(mode)_\(slot).json", isDirectory: false))
-                }
-            }
-        }
-    }
-
-    /// Purges every live-mode feed disk snapshot across all accounts, serialized on `ioQueue`.
-    static func clearAllLiveAccountSnapshots() {
-        AccountScopeTracker.shared.invalidateCache()
-        guard let dir = cachesDirectoryURL() else { return }
-        let v3LivePrefix = "\(filePrefixV3)live_"
-        let legacyV3LivePrefix = "\(legacyFilePrefixV3)live_"
-        let v2LivePrefix = "\(legacyFilePrefixV2)live_"
-        invalidateInFlightSaves { $0.hasPrefix(v3LivePrefix) }
-        ioQueue.async {
-            let fm = FileManager.default
-            guard let entries = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
-            for url in entries {
-                let name = url.lastPathComponent
-                if name.hasPrefix(v3LivePrefix) || name.hasPrefix(legacyV3LivePrefix) || name.hasPrefix(v2LivePrefix) {
-                    try? fm.removeItem(at: url)
                 }
             }
         }

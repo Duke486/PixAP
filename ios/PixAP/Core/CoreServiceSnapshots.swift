@@ -298,37 +298,6 @@ struct UserSearchSnapshot: Sendable {
     let error: String?
 }
 
-struct WatchlistSeriesItem: Hashable, Sendable {
-    let id: Int
-    let title: String
-    let latestContentId: Int
-    let count: Int
-    let updatedAt: String
-    let userId: Int
-    let authorName: String
-    let coverPath: String?
-    let coverUrl: String?
-    let avatarPath: String?
-    let avatarUrl: String?
-}
-
-enum QuickViewTab: String, Sendable {
-    case bookmark
-    case activity
-    case watchlist
-    case following
-}
-
-struct QuickViewSnapshot: Sendable {
-    let loggedIn: Bool
-    let artworks: [ArtworkCardItem]
-    let users: [UserPreviewItem]
-    let series: [WatchlistSeriesItem]
-    let nextUrl: String?
-    let config: FeedDisplayConfig
-    let error: String?
-}
-
 struct SeriesIllustsSnapshot: Sendable {
     let title: String
     let caption: String
@@ -358,7 +327,6 @@ struct RecommendedMangaSnapshot: Sendable {
 extension NativeCoreService {
     struct HomeFeedSnapshot: Sendable {
         let spotlights: [SpotlightItem]
-        let users: [RecommendedUserItem]
         let artworks: [ArtworkCardItem]
         let nextUrl: String?
         let config: FeedDisplayConfig

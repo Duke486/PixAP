@@ -626,7 +626,7 @@ struct NovelSeriesRootView: View {
 
                 HStack {
                     Button(action: onBack) {
-                        Image(systemName: "chevron.backward").font(.system(size: 15, weight: .semibold)).foregroundStyle(.primary).frame(width: 40, height: 40)
+                        Image(systemName: "chevron.backward").font(.system(size: PixAPLayoutTokens.circleGlassButtonIconPointSize, weight: .semibold)).foregroundStyle(.primary).frame(width: PixAPLayoutTokens.circleGlassButtonSizeList, height: PixAPLayoutTokens.circleGlassButtonSizeList)
                     }
                     .buttonStyle(.plain).glassEffect(.regular.interactive(), in: .circle)
 
@@ -635,7 +635,7 @@ struct NovelSeriesRootView: View {
                     Button {
                         onShare(detail?.title ?? novelSeriesL10n("novel_series_default_title", fallback: "Pixiv 小说系列"))
                     } label: {
-                        Image(systemName: "square.and.arrow.up").font(.system(size: 15, weight: .semibold)).foregroundStyle(.primary).frame(width: 40, height: 40)
+                        Image(systemName: "square.and.arrow.up").font(.system(size: PixAPLayoutTokens.circleGlassButtonIconPointSize, weight: .semibold)).foregroundStyle(.primary).frame(width: PixAPLayoutTokens.circleGlassButtonSizeList, height: PixAPLayoutTokens.circleGlassButtonSizeList)
                     }
                     .buttonStyle(.plain).glassEffect(.regular.interactive(), in: .circle)
                 }
@@ -939,7 +939,6 @@ struct NovelSeriesRootView: View {
         do {
             try await PixAPRuntime.shared.api.toggleWatchlistNovel(seriesId: seriesId, add: next, expectedScope: expectedScope)
             guard NovelSeriesLastReadStore.currentScopeSnapshot().matchesActiveSession(expectedScope) else { return }
-            NotificationCenter.default.post(name: .pixapNovelWatchlistDidChange, object: nil, userInfo: ["seriesId": seriesId, "added": next])
             guard dataResetGeneration == expectedDataGen, isViewVisible else { return }
             NativeHUD.showSuccess(next ? novelSeriesL10n("novel_watchlist_added_toast", fallback: "已加入追更列表") : novelSeriesL10n("novel_watchlist_removed_toast", fallback: "已移出追更列表"))
         } catch {

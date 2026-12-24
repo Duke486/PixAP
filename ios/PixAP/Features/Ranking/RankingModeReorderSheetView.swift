@@ -57,14 +57,6 @@ enum RankingMediaType: Int, CaseIterable, Identifiable {
         }
     }
 
-    func defaultKeys(isDemoMode: Bool) -> [String] {
-        switch self {
-        case .illust: return isDemoMode ? AppSettingsStore.demoRankingModeKeys : AppSettingsStore.allRankingModeKeys
-        case .manga: return isDemoMode ? AppSettingsStore.demoMangaRankingModeKeys : AppSettingsStore.allMangaRankingModeKeys
-        case .novel: return isDemoMode ? AppSettingsStore.demoNovelRankingModeKeys : AppSettingsStore.allNovelRankingModeKeys
-        }
-    }
-
     /// Clean, concise sub-mode label without redundant media prefixes (e.g. "日榜" instead of "漫画日榜"),
     /// unified strictly under the `🆁18` / `🆁18 AI` / `ranking_mode_week_r18` / `ranking_mode_week_r18g` paradigm.
     // 用户决策：3.0 榜单页子标签去除冗余前缀并统一采用 `🆁18` / `🆁18 AI` 命名范式，三类作品各自独立重选与标签拖拽排序。
@@ -304,8 +296,9 @@ struct RankingNovelListHostView: View {
         let _ = model.revision
         let lang = PixAPRuntime.shared.settings.language
         let isWide = model.isWideLayout
+        let novelSpacing = model.gridSpacing
         let gridCols = isWide
-            ? [GridItem(.flexible(), spacing: 12, alignment: .top), GridItem(.flexible(), spacing: 12, alignment: .top)]
+            ? [GridItem(.flexible(), spacing: novelSpacing, alignment: .top), GridItem(.flexible(), spacing: novelSpacing, alignment: .top)]
             : [GridItem(.flexible())]
         ScrollView {
             Group {
@@ -321,7 +314,7 @@ struct RankingNovelListHostView: View {
                     .padding(.top, 48)
                 } else {
                     // 用户决策：iPad 小说排行榜采用双列大封面等高卡片铺展，消除外层 GeometryReader 杜绝 `.zoom` 转场卡顿。
-                    LazyVGrid(columns: gridCols, spacing: isWide ? 12 : 10) {
+                    LazyVGrid(columns: gridCols, spacing: novelSpacing) {
                         ForEach(model.novels, id: \.id) { novel in
                             NovelCardRowView(
                                 novel: novel, allowAI: true, isLargeCover: isWide, zoomSourceGroup: "ranking_novel",
@@ -335,7 +328,8 @@ struct RankingNovelListHostView: View {
                             }
                         }
                     }
-                    .padding(.horizontal, isWide ? 16 : 14)
+                    .padding(.leading, model.horizontalLeadingInset)
+                    .padding(.trailing, model.horizontalTrailingInset)
 
                     if model.isLoading && !model.novels.isEmpty {
                         ProgressView().frame(maxWidth: .infinity).padding(.vertical, 16)

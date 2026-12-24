@@ -840,7 +840,7 @@ final class SpotlightCollectionCardCell: UICollectionViewCell {
     ) -> CGFloat {
         let coverH = round(width * 0.54)
         let hasTags = !(entry.tags ?? []).isEmpty
-        return coverH + (hasTags ? 122 : 102)
+        return coverH + (hasTags ? 118 : 98)
     }
 
     override init(frame: CGRect) {
@@ -870,10 +870,10 @@ final class SpotlightCollectionCardCell: UICollectionViewCell {
 
     private func buildView() {
         contentView.backgroundColor = .pixapCardBackground
-        contentView.layer.cornerRadius = 18
+        contentView.layer.cornerRadius = PixAPLayoutTokens.spotlightCardCornerRadius(isPadLayout: UIDevice.current.isPadOrMac)
         contentView.layer.cornerCurve = .continuous
         contentView.layer.borderWidth = 0.5
-        contentView.layer.borderColor = UIColor.separator.withAlphaComponent(0.20).cgColor
+        contentView.layer.borderColor = UIColor.separator.withAlphaComponent(0.18).cgColor
         contentView.clipsToBounds = true
 
         coverView.contentMode = .scaleAspectFill
@@ -882,7 +882,7 @@ final class SpotlightCollectionCardCell: UICollectionViewCell {
         coverView.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(coverView)
 
-        categoryPill.font = .systemFont(ofSize: 10.5, weight: .semibold)
+        categoryPill.font = .systemFont(ofSize: 10.5, weight: .bold)
         categoryPill.textColor = .white
         categoryPill.backgroundColor = UIColor.black.withAlphaComponent(0.54)
         categoryPill.layer.cornerRadius = 9
@@ -891,7 +891,7 @@ final class SpotlightCollectionCardCell: UICollectionViewCell {
         categoryPill.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(categoryPill)
 
-        metaLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        metaLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
         metaLabel.textColor = .secondaryLabel
         metaLabel.numberOfLines = 1
         metaLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -930,28 +930,28 @@ final class SpotlightCollectionCardCell: UICollectionViewCell {
             coverView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             coverHeightConstraint,
 
-            categoryPill.topAnchor.constraint(equalTo: coverView.topAnchor, constant: 10),
-            categoryPill.leadingAnchor.constraint(equalTo: coverView.leadingAnchor, constant: 10),
+            categoryPill.topAnchor.constraint(equalTo: coverView.topAnchor, constant: PixAPLayoutTokens.spotlightCardBadgeInset),
+            categoryPill.leadingAnchor.constraint(equalTo: coverView.leadingAnchor, constant: PixAPLayoutTokens.spotlightCardBadgeInset),
             categoryPill.heightAnchor.constraint(equalToConstant: 20),
 
-            metaLabel.topAnchor.constraint(equalTo: coverView.bottomAnchor, constant: 10),
-            metaLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12),
+            metaLabel.topAnchor.constraint(equalTo: coverView.bottomAnchor, constant: 8),
+            metaLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: PixAPLayoutTokens.spotlightCardTextInset),
             metaLabel.trailingAnchor.constraint(lessThanOrEqualTo: chevronView.leadingAnchor, constant: -8),
 
             chevronView.centerYAnchor.constraint(equalTo: metaLabel.centerYAnchor),
-            chevronView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -12),
+            chevronView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -PixAPLayoutTokens.spotlightCardTextInset),
 
-            headlineLabel.topAnchor.constraint(equalTo: metaLabel.bottomAnchor, constant: 4),
-            headlineLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12),
-            headlineLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -12),
+            headlineLabel.topAnchor.constraint(equalTo: metaLabel.bottomAnchor, constant: 3),
+            headlineLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: PixAPLayoutTokens.spotlightCardTextInset),
+            headlineLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -PixAPLayoutTokens.spotlightCardTextInset),
 
-            subtitleLabel.topAnchor.constraint(equalTo: headlineLabel.bottomAnchor, constant: 3),
-            subtitleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12),
-            subtitleLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -12),
+            subtitleLabel.topAnchor.constraint(equalTo: headlineLabel.bottomAnchor, constant: 2),
+            subtitleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: PixAPLayoutTokens.spotlightCardTextInset),
+            subtitleLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -PixAPLayoutTokens.spotlightCardTextInset),
 
             tagsLabel.topAnchor.constraint(equalTo: subtitleLabel.bottomAnchor, constant: 4),
-            tagsLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12),
-            tagsLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -12),
+            tagsLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: PixAPLayoutTokens.spotlightCardTextInset),
+            tagsLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -PixAPLayoutTokens.spotlightCardTextInset),
         ])
     }
 
@@ -972,7 +972,7 @@ final class SpotlightCollectionCardCell: UICollectionViewCell {
         categoryPill.text = "  \(style.displayLabel)  "
         categoryPill.backgroundColor = style.accentColor.withAlphaComponent(0.92)
         categoryPill.isHidden = false
-        contentView.layer.borderColor = style.accentColor.withAlphaComponent(0.24).cgColor
+        contentView.layer.borderColor = style.accentColor.withAlphaComponent(0.26).cgColor
         tagsLabel.textColor = style.accentColor
 
         let pub = (entry.publishDate ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1226,10 +1226,10 @@ final class SpotlightWorkCardCell: UICollectionViewCell {
 
     private func buildView() {
         contentView.backgroundColor = .pixapCardBackground
-        contentView.layer.cornerRadius = 18
+        contentView.layer.cornerRadius = PixAPLayoutTokens.spotlightCardCornerRadius(isPadLayout: UIDevice.current.isPadOrMac)
         contentView.layer.cornerCurve = .continuous
         contentView.layer.borderWidth = 0.5
-        contentView.layer.borderColor = UIColor.separator.withAlphaComponent(0.20).cgColor
+        contentView.layer.borderColor = UIColor.separator.withAlphaComponent(0.18).cgColor
         contentView.clipsToBounds = true
 
         headerControl.translatesAutoresizingMaskIntoConstraints = false

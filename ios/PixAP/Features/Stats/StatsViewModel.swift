@@ -5,73 +5,6 @@ import UIKit
 
 // MARK: - Single-Layer Liquid Glass Segmented Control (SwiftUI Bridge)
 
-/// SwiftUI bridge around `LiquidGlassSegmentedControl` so all Stats & Poster segmented controls
-/// strictly uphold the project's single-layer Liquid Glass iron rule (never raw `UISegmentedControl`).
-struct StatsLiquidGlassSegmentedBar: UIViewRepresentable {
-    let titles: [String]
-    @Binding var selectedIndex: Int
-    var apportionsWidthsByContent: Bool = false
-    var height: CGFloat = 38
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(selectedIndex: $selectedIndex)
-    }
-
-    func makeUIView(context: Context) -> LiquidGlassSegmentedControl {
-        let control = LiquidGlassSegmentedControl(items: titles)
-        control.apportionsSegmentWidthsByContent = apportionsWidthsByContent
-        control.preferredControlHeight = height
-        control.setSelectedIndex(selectedIndex, animated: false)
-        control.addTarget(
-            context.coordinator,
-            action: #selector(Coordinator.valueChanged(_:)),
-            for: .valueChanged
-        )
-        return control
-    }
-
-    func updateUIView(_ uiView: LiquidGlassSegmentedControl, context: Context) {
-        context.coordinator.selectedIndex = $selectedIndex
-        uiView.apportionsSegmentWidthsByContent = apportionsWidthsByContent
-        uiView.preferredControlHeight = height
-        if uiView.titles != titles {
-            uiView.configure(titles: titles, selectedIndex: selectedIndex)
-        } else if uiView.selectedSegmentIndex != selectedIndex {
-            uiView.setSelectedIndex(selectedIndex, animated: true)
-        }
-    }
-
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: LiquidGlassSegmentedControl, context: Context) -> CGSize? {
-        let intrinsic = uiView.intrinsicContentSize
-        let width: CGFloat
-        if apportionsWidthsByContent {
-            width = min(proposal.width ?? intrinsic.width, intrinsic.width)
-        } else {
-            width = proposal.width ?? max(intrinsic.width, 260)
-        }
-        return CGSize(width: max(width, 120), height: height)
-    }
-
-    final class Coordinator: NSObject {
-        var selectedIndex: Binding<Int>
-
-        init(selectedIndex: Binding<Int>) {
-            self.selectedIndex = selectedIndex
-        }
-
-        @objc func valueChanged(_ sender: LiquidGlassSegmentedControl) {
-            let idx = sender.selectedSegmentIndex
-            guard idx >= 0 else { return }
-            if selectedIndex.wrappedValue != idx {
-                PixAPHaptics.selection()
-                withAnimation(.spring(duration: 0.30, bounce: 0.08)) {
-                    selectedIndex.wrappedValue = idx
-                }
-            }
-        }
-    }
-}
-
 // MARK: - Formatting & Palette Tokens
 
 enum StatsPalette {
@@ -405,7 +338,7 @@ final class StatsViewModel: ObservableObject {
         gateTask?.cancel()
         syncSettingsFromStore()
 
-        #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
+        #if targetEnvironment(simulator)
         if runtime.isDemoMode, let demoPage = ProcessInfo.processInfo.environment["PIXAP_DEMO_PAGE"] {
             if demoPage == "stats_locked" {
                 hasAnyStoredData = true
@@ -493,7 +426,7 @@ final class StatsViewModel: ObservableObject {
             self.deviceHasPasscode = canAuthenticate
 
             // 用户决策：演示模式永不锁定（显式预览 stats_locked 除外）；当「历史与统计锁」关闭、无统计数据或设备未设密码时直接放行。
-            #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
+            #if targetEnvironment(simulator)
             let forceLockedDemoPreview = self.runtime.isDemoMode
                 && ProcessInfo.processInfo.environment["PIXAP_DEMO_PAGE"] == "stats_locked"
             #else
@@ -558,7 +491,7 @@ final class StatsViewModel: ObservableObject {
     func authenticateToUnlock() {
         guard lockState != .authenticating else { return }
 
-        #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
+        #if targetEnvironment(simulator)
         if runtime.isDemoMode, ProcessInfo.processInfo.environment["PIXAP_DEMO_PAGE"] == "stats_locked" {
             // In automated locked-state screenshot preview, stay locked unless user taps Unlock manually.
         }
@@ -910,20 +843,4 @@ final class StatsViewModel: ObservableObject {
         return built
     }
 
-    /// Builds a fresh snapshot tailored for Replay or Poster (e.g., if user flips hideR18 inside Poster Studio).
-    func buildCustomSnapshot(scope overrideScope: StatsTimeScope? = nil, hideR18 overrideHideR18: Bool? = nil) -> StatsSnapshot? {
-        guard lockState == .unlocked else { return nil }
-        let targetScope = overrideScope ?? (scope == .week ? .month : scope)
-        let targetHide = overrideHideR18 ?? hideR18
-        let store = runtime.activeStatsDisplayStore
-        if runtime.settings.debugMockBrowsingStatsEnabled {
-            store.seedDemoStatsIfNeeded(targetAccountKey: accountKey)
-        }
-        return try? store.buildSnapshot(
-            accountKey: accountKey,
-            scope: targetScope,
-            anchorDate: anchorDate,
-            hideR18: targetHide
-        )
-    }
 }

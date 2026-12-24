@@ -193,9 +193,8 @@ final class NativeSeriesDetailViewController: UIViewController,
 
     private func applyLayoutMetrics() {
         guard isViewLoaded else { return }
-        let pad = UIDevice.current.isPadOrMac && view.bounds.width >= 600
-        let side: CGFloat = pad ? 16 : 12
-        let spacing: CGFloat = pad ? 14 : 10
+        let side: CGFloat = PixAPLayoutTokens.pageSideInset(isPadLayout: UIDevice.current.isPadOrMac(for: view.bounds.size))
+        let spacing: CGFloat = PixAPLayoutTokens.gridSpacing(containerWidth: view.bounds.width)
         let safe = view.safeAreaInsets
         let additional = additionalSafeAreaInsets
         let systemLeft = max(0, safe.left - additional.left)

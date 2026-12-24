@@ -1,3 +1,4 @@
+import SwiftUI
 import UIKit
 
 /// ============================================================================
@@ -47,7 +48,7 @@ final class LiquidGlassSegmentedControl: UIControl {
         }
     }
 
-    var preferredControlHeight: CGFloat = 38 {
+    var preferredControlHeight: CGFloat = PixAPLayoutTokens.segmentHeightStandalone {
         didSet {
             guard preferredControlHeight != oldValue else { return }
             invalidateIntrinsicContentSize()
@@ -106,10 +107,6 @@ final class LiquidGlassSegmentedControl: UIControl {
     private var _selectedIndex: Int = UISegmentedControl.noSegment
     private let glassContainer: UIVisualEffectView
     private let trackGlassView: UIVisualEffectView
-    #if targetEnvironment(macCatalyst)
-    private let macHoverPillView = UIView()
-    private var macHoveredIndex: Int?
-    #endif
     private let restingThumbView = UIView()
     private let activeGlassLens: UIVisualEffectView
     private var titleLabels: [UILabel] = []
@@ -137,11 +134,6 @@ final class LiquidGlassSegmentedControl: UIControl {
 
         super.init(frame: .zero)
         buildHierarchy()
-        #if targetEnvironment(macCatalyst)
-        addInteraction(UIPointerInteraction(delegate: self))
-        let hover = UIHoverGestureRecognizer(target: self, action: #selector(handleMacHover(_:)))
-        addGestureRecognizer(hover)
-        #endif
         if !items.isEmpty {
             configure(titles: items, selectedIndex: 0)
         }
@@ -346,12 +338,6 @@ final class LiquidGlassSegmentedControl: UIControl {
         }
     }
 
-    func segmentMidX(at index: Int) -> CGFloat? {
-        layoutIfNeeded()
-        guard segmentFrames.indices.contains(index) else { return nil }
-        return segmentFrames[index].midX
-    }
-
     // MARK: - Hierarchy & Sizing
 
     private func buildHierarchy() {
@@ -370,13 +356,6 @@ final class LiquidGlassSegmentedControl: UIControl {
         trackGlassView.clipsToBounds = false
         glassContainer.contentView.addSubview(trackGlassView)
 
-        #if targetEnvironment(macCatalyst)
-        macHoverPillView.layer.cornerCurve = .continuous
-        macHoverPillView.isUserInteractionEnabled = false
-        macHoverPillView.alpha = 0
-        macHoverPillView.backgroundColor = UIColor.label.withAlphaComponent(0.08)
-        trackGlassView.contentView.addSubview(macHoverPillView)
-        #endif
 
         restingThumbView.layer.cornerCurve = .continuous
         restingThumbView.isUserInteractionEnabled = false
@@ -404,10 +383,6 @@ final class LiquidGlassSegmentedControl: UIControl {
 
     private func rebuildLabels() {
         cachedNaturalWidths = nil
-        #if targetEnvironment(macCatalyst)
-        macHoveredIndex = nil
-        macHoverPillView.alpha = 0
-        #endif
         titleLabels.forEach { $0.removeFromSuperview() }
         titleLabels = titles.map { text in
             let label = UILabel()
@@ -490,15 +465,6 @@ final class LiquidGlassSegmentedControl: UIControl {
         if !isFingerDown && !isInteractiveSwipeActive && (boundsChanged || restingThumbView.isHidden || restingThumbView.layer.animationKeys() == nil) {
             applyThumbGeometry(forIndex: _selectedIndex)
         }
-        #if targetEnvironment(macCatalyst)
-        if let hovered = macHoveredIndex, segmentFrames.indices.contains(hovered), hovered != _selectedIndex, !isFingerDown {
-            let rect = segmentFrames[hovered]
-            macHoverPillView.frame = rect
-            macHoverPillView.layer.cornerRadius = rect.height * 0.5
-        } else {
-            macHoverPillView.alpha = 0
-        }
-        #endif
         if UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning {
             syncAccessibilityElements()
         }
@@ -565,11 +531,6 @@ final class LiquidGlassSegmentedControl: UIControl {
             self.updateLabelStyles()
             self.applyThumbGeometry(forIndex: self._selectedIndex)
             self.restingThumbView.alpha = self.isFingerDown ? 0 : 1
-            #if targetEnvironment(macCatalyst)
-            if self.macHoveredIndex == self._selectedIndex || self.isFingerDown {
-                self.macHoverPillView.alpha = 0
-            }
-            #endif
         }
         if animated && !UIAccessibility.isReduceMotionEnabled {
             UIView.animate(springDuration: 0.30, bounce: 0.14, animations: changes)
@@ -651,9 +612,6 @@ final class LiquidGlassSegmentedControl: UIControl {
 
         isFingerDown = true
         trackedIndex = idx
-        #if targetEnvironment(macCatalyst)
-        updateMacHoverIndex(nil)
-        #endif
 
         updateLensGeometry(centerX: segmentFrames[idx].midX, referenceIndex: idx)
         activeGlassLens.isHidden = false
@@ -722,12 +680,6 @@ final class LiquidGlassSegmentedControl: UIControl {
     }
 
     override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
-        #if targetEnvironment(macCatalyst)
-        if let touch, !bounds.insetBy(dx: -16, dy: -20).contains(touch.location(in: self)) {
-            finishTracking(commit: false)
-            return
-        }
-        #endif
         finishTracking(commit: true)
     }
 
@@ -781,83 +733,109 @@ final class LiquidGlassSegmentedControl: UIControl {
     }
 }
 
-#if targetEnvironment(macCatalyst)
-private extension LiquidGlassSegmentedControl {
-    @objc func handleMacHover(_ recognizer: UIHoverGestureRecognizer) {
-        switch recognizer.state {
-        case .began, .changed:
-            guard isEnabled, !isFingerDown, !isInteractiveSwipeActive else {
-                updateMacHoverIndex(nil)
-                return
-            }
-            let pt = recognizer.location(in: self)
-            if let idx = segmentFrames.firstIndex(where: { $0.contains(pt) }), idx != _selectedIndex {
-                updateMacHoverIndex(idx)
-            } else {
-                updateMacHoverIndex(nil)
-            }
-        default:
-            updateMacHoverIndex(nil)
+// MARK: - Canonical SwiftUI Bridge (Single-Layer Liquid Glass)
+
+struct LiquidGlassSegmentedBar: UIViewRepresentable {
+    let titles: [String]
+    @Binding var selectedIndex: Int
+    var height: CGFloat = 38
+    var apportionsByContent: Bool = true
+    var horizontalItemPadding: CGFloat = 14
+    var fillsProposedWidth: Bool = false
+    var fontSize: CGFloat = 14
+    var interactiveSwipeProgress: CGFloat? = nil
+    var selectionAnimation: Animation? = nil
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeUIView(context: Context) -> LiquidGlassSegmentedControl {
+        let control = LiquidGlassSegmentedControl()
+        control.preferredControlHeight = height
+        control.apportionsSegmentWidthsByContent = apportionsByContent
+        control.horizontalItemPadding = horizontalItemPadding
+        control.titleFont = .systemFont(ofSize: fontSize, weight: .medium)
+        control.selectedTitleFont = .systemFont(ofSize: fontSize, weight: .semibold)
+        control.addTarget(
+            context.coordinator,
+            action: #selector(Coordinator.valueChanged(_:)),
+            for: .valueChanged
+        )
+        syncSegments(on: control)
+        return control
+    }
+
+    func updateUIView(_ uiView: LiquidGlassSegmentedControl, context: Context) {
+        context.coordinator.parent = self
+        if uiView.preferredControlHeight != height { uiView.preferredControlHeight = height }
+        if uiView.apportionsSegmentWidthsByContent != apportionsByContent { uiView.apportionsSegmentWidthsByContent = apportionsByContent }
+        if uiView.horizontalItemPadding != horizontalItemPadding { uiView.horizontalItemPadding = horizontalItemPadding }
+        if abs(uiView.titleFont.pointSize - fontSize) > 0.1 {
+            uiView.titleFont = .systemFont(ofSize: fontSize, weight: .medium)
+            uiView.selectedTitleFont = .systemFont(ofSize: fontSize, weight: .semibold)
+        }
+        let rebuilt = syncSegments(on: uiView)
+        if let progress = interactiveSwipeProgress {
+            context.coordinator.wasSwiping = true; uiView.setInteractiveSwipeProgress(progress)
+        } else if context.coordinator.wasSwiping {
+            context.coordinator.wasSwiping = false
+            if !rebuilt { uiView.endInteractiveSwipe(commitToIndex: nil, animated: true) }
         }
     }
 
-    func updateMacHoverIndex(_ newIndex: Int?) {
-        guard newIndex != macHoveredIndex else { return }
-        macHoveredIndex = newIndex
-        let apply = {
-            if let idx = newIndex,
-               self.segmentFrames.indices.contains(idx),
-               idx != self._selectedIndex,
-               !self.isFingerDown {
-                let rect = self.segmentFrames[idx]
-                self.macHoverPillView.frame = rect
-                self.macHoverPillView.layer.cornerRadius = rect.height * 0.5
-                self.macHoverPillView.alpha = 1
-            } else {
-                self.macHoverPillView.alpha = 0
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: LiquidGlassSegmentedControl, context: Context) -> CGSize? {
+        let intrinsic = uiView.intrinsicContentSize
+        let width: CGFloat
+        if let proposedWidth = proposal.width, proposedWidth.isFinite {
+            width = fillsProposedWidth ? max(proposedWidth, 120) : min(max(intrinsic.width, 120), proposedWidth)
+        } else {
+            width = max(intrinsic.width, 120)
+        }
+        return CGSize(width: width, height: height)
+    }
+
+    @discardableResult
+    private func syncSegments(on control: LiquidGlassSegmentedControl) -> Bool {
+        var needsRebuild = control.numberOfSegments != titles.count
+        if !needsRebuild {
+            for (idx, title) in titles.enumerated() where control.titleForSegment(at: idx) != title {
+                needsRebuild = true
+                break
             }
         }
-        if UIAccessibility.isReduceMotionEnabled {
-            apply()
+        if needsRebuild {
+            control.removeAllSegments()
+            for (idx, title) in titles.enumerated() {
+                control.insertSegment(withTitle: title, at: idx, animated: false)
+            }
+        }
+        let clamped: Int
+        if titles.isEmpty || selectedIndex == UISegmentedControl.noSegment {
+            clamped = UISegmentedControl.noSegment
         } else {
-            UIView.animate(
-                withDuration: 0.14,
-                delay: 0,
-                options: [.beginFromCurrentState, .allowUserInteraction],
-                animations: apply
-            )
+            clamped = min(max(0, selectedIndex), titles.count - 1)
+        }
+        if control.selectedSegmentIndex != clamped {
+            control.setSelectedIndex(clamped, animated: !needsRebuild && control.window != nil)
+        }
+        return needsRebuild
+    }
+
+    final class Coordinator: NSObject {
+        var parent: LiquidGlassSegmentedBar
+        var wasSwiping = false
+        init(_ parent: LiquidGlassSegmentedBar) { self.parent = parent }
+
+        @objc func valueChanged(_ sender: LiquidGlassSegmentedControl) {
+            let idx = sender.selectedSegmentIndex
+            guard idx >= 0, idx != parent.selectedIndex else { return }
+            PixAPHaptics.selection()
+            if let anim = parent.selectionAnimation {
+                withAnimation(anim) { parent.selectedIndex = idx }
+            } else {
+                parent.selectedIndex = idx
+            }
         }
     }
 }
-
-extension LiquidGlassSegmentedControl: UIPointerInteractionDelegate {
-    func pointerInteraction(_ interaction: UIPointerInteraction, regionFor request: UIPointerRegionRequest, defaultRegion: UIPointerRegion) -> UIPointerRegion? {
-        for (idx, frame) in segmentFrames.enumerated() where frame.contains(request.location) {
-            return UIPointerRegion(rect: frame, identifier: idx as NSNumber)
-        }
-        return nil
-    }
-
-    func pointerInteraction(_ interaction: UIPointerInteraction, styleFor region: UIPointerRegion) -> UIPointerStyle? {
-        guard let idx = (region.identifier as? NSNumber)?.intValue,
-              segmentFrames.indices.contains(idx) else {
-            return nil
-        }
-        let params = UIPreviewParameters()
-        params.backgroundColor = .clear
-        let targetView: UIView
-        let shapeRect: CGRect
-        if titleLabels.indices.contains(idx), titleLabels[idx].window != nil {
-            targetView = titleLabels[idx]
-            shapeRect = convert(segmentFrames[idx], to: targetView.superview ?? self)
-        } else {
-            guard window != nil else { return nil }
-            targetView = self
-            shapeRect = segmentFrames[idx]
-        }
-        let preview = UITargetedPreview(view: targetView, parameters: params)
-        let shape = UIPointerShape.roundedRect(shapeRect, radius: shapeRect.height * 0.5)
-        return UIPointerStyle(effect: .hover(preview), shape: shape)
-    }
-}
-#endif

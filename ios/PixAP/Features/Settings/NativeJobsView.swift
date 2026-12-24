@@ -165,27 +165,28 @@ struct NativeJobsView: View {
                                 Button { retry(job) } label: { Label(l10n("retry", fallback: "重试"), systemImage: "arrow.clockwise") }.tint(.blue)
                             }
                         }
-                        .macJobRowContextMenu(job: job, retryLabel: l10n("retry", fallback: "重试"), openFolderLabel: l10n("mac_open_save_folder_in_finder", fallback: "在访达中打开保存目录"), deleteLabel: l10n("delete", fallback: "删除"), onRetry: { retry(job) }, onDelete: { delete(job) })
                     }
                 }
             }
         }
         .listStyle(.insetGrouped)
-        .listSectionSpacing(12)
+        .listSectionSpacing(PixAPLayoutTokens.settingsSectionSpacing)
         .contentMargins(.top, 6, for: .scrollContent)
         .scrollContentBackground(.hidden)
         .background(Color.pixapGroupedBackground.ignoresSafeArea())
-        .macSettingsPolish().macSettingsDetailContainer()
+        .macSettingsDetailContainer()
         // 用户决策：任务进度筛选胶囊置于顶部安全区插槽并收紧内容顶边距，消除 insetGrouped 顶部多余空隙。
         .safeAreaInset(edge: .top, spacing: 0) {
-            LiquidGlassSegmentBar(
+            LiquidGlassSegmentedBar(
                 titles: [
                     l10n("all", fallback: "全部"),
                     l10n("jobs_filter_running", fallback: "进行中"),
                     l10n("jobs_filter_completed", fallback: "已完成"),
                     l10n("failed", fallback: "失败"),
                 ],
-                selectedIndex: $filterIndex
+                selectedIndex: $filterIndex,
+                apportionsByContent: false,
+                fillsProposedWidth: true
             )
             .frame(height: 38)
             .padding(.horizontal, 16)
@@ -218,7 +219,6 @@ struct NativeJobsView: View {
                     } label: {
                         Label(l10n("jobs_clear_completed", fallback: "清除已完成记录"), systemImage: "checkmark.circle")
                     }
-                    macOpenSaveFolderToolbarButton()
                     Divider()
                     Button(role: .destructive) {
                         showClearAllConfirm = true
@@ -236,7 +236,7 @@ struct NativeJobsView: View {
                 clearJobs(onlyCompleted: false)
             }
         } message: {
-            Text(macClearAllJobsMessageText)
+            Text(l10n("jobs_clear_all_message", fallback: "已保存到相册的图片不会被删除。"))
         }
         .onAppear {
             let s = PixAPRuntime.shared.settings
@@ -248,7 +248,6 @@ struct NativeJobsView: View {
             language = s.language; themeMode = s.themeMode
             r18FilterRule = s.r18FilterRule; r18gFilterRule = s.r18gFilterRule
         }
-        .macOnRefreshDetailRequested { Task { await loadJobsAsync() } }
         .environment(\.locale, Locale(identifier: language.localeIdentifier))
         .refreshable {
             await loadJobsAsync()
@@ -828,7 +827,6 @@ struct NativeBoardView: View {
             language = s.language; themeMode = s.themeMode
             r18FilterRule = s.r18FilterRule; r18gFilterRule = s.r18gFilterRule
         }
-        .macOnRefreshDetailRequested { Task { await load(refresh: true) } }
         .environment(\.locale, Locale(identifier: language.localeIdentifier))
     }
 
@@ -931,42 +929,5 @@ struct NativeBoardView: View {
             output.replaceSubrange(fullRange, with: String(scalar))
         }
         return output
-    }
-}
-
-/// SwiftUI wrapper around `LiquidGlassSegmentedControl` so SwiftUI tool pages also obey
-/// the single-layer true Liquid Glass rule (never flat gray `.segmented` Picker).
-struct LiquidGlassSegmentBar: UIViewRepresentable {
-    let titles: [String]
-    @Binding var selectedIndex: Int
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(selectedIndex: $selectedIndex)
-    }
-
-    func makeUIView(context: Context) -> LiquidGlassSegmentedControl {
-        let control = LiquidGlassSegmentedControl(items: titles)
-        control.apportionsSegmentWidthsByContent = false
-        control.preferredControlHeight = 38
-        control.selectedSegmentIndex = selectedIndex
-        control.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .valueChanged)
-        return control
-    }
-
-    func updateUIView(_ uiView: LiquidGlassSegmentedControl, context: Context) {
-        context.coordinator.selectedIndex = $selectedIndex
-        if uiView.titles != titles {
-            uiView.configure(titles: titles, selectedIndex: selectedIndex)
-        } else if uiView.selectedSegmentIndex != selectedIndex {
-            uiView.setSelectedIndex(selectedIndex, animated: true)
-        }
-    }
-
-    final class Coordinator: NSObject {
-        var selectedIndex: Binding<Int>
-        init(selectedIndex: Binding<Int>) { self.selectedIndex = selectedIndex }
-        @objc func changed(_ sender: LiquidGlassSegmentedControl) {
-            selectedIndex.wrappedValue = sender.selectedSegmentIndex
-        }
     }
 }

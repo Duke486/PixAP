@@ -187,7 +187,6 @@ final class NativeCoreService: Sendable {
             let visible = await filterMuted(recResp.illusts, runtime: rt)
             return HomeFeedSnapshot(
                 spotlights: [],
-                users: [],
                 artworks: visible.map { cardItem(from: $0, runtime: rt) },
                 nextUrl: recResp.nextUrl,
                 config: cfg,
@@ -200,33 +199,22 @@ final class NativeCoreService: Sendable {
         let requestScope = rt.auth.activeScopeSnapshot
         async let recTask = rt.api.getRecommend(nextURL: nil)
         async let spotTask = try? rt.api.getSpotlightArticles(nextURL: nil)
-        async let userTask = try? rt.api.getUserRecommended()
         let recResp = try await recTask
         let spotResp = await spotTask
-        let userResp = await userTask
 
         let visible = await filterMuted(recResp.illusts, runtime: rt)
         let spotlights = (spotResp?.spotlightArticles ?? []).map { spotlightItem(from: $0, runtime: rt) }
-        let muteSnap = rt.muteStore.snapshot()
-        let users: [RecommendedUserItem] = (userResp?.userPreviews ?? []).compactMap { p in
-            if muteSnap.isUserMuted(userId: p.user.id) { return nil }
-            let (avP, avU) = resolveLocalOrRemote(p.user.profileImageUrls.medium, runtime: rt)
-            return RecommendedUserItem(id: p.user.id, name: p.user.name, avatarPath: avP, avatarUrl: avU)
-        }
 
         // Publish to Tinker Widget asynchronously (live iOS/iPadOS only, bound to pre-request account scope).
-        #if !targetEnvironment(macCatalyst)
         if !visible.isEmpty && !rt.isDemoMode && rt === PixAPRuntime.shared && rt.auth.activeScopeSnapshot.matchesActiveSession(requestScope) {
             Task.detached(priority: .utility) { [rt] in
                 guard rt === PixAPRuntime.shared else { return }
                 await rt.widgetPublisher.publish(sourceType: "recom", illusts: visible, expectedScope: requestScope)
             }
         }
-        #endif
 
         return HomeFeedSnapshot(
             spotlights: spotlights,
-            users: users,
             artworks: visible.map { cardItem(from: $0, runtime: rt) },
             nextUrl: recResp.nextUrl,
             config: cfg,
@@ -242,36 +230,17 @@ final class NativeCoreService: Sendable {
         let allowAI = mode.contains("ai")
         let resp = try await rt.api.getIllustRanking(mode: mode, date: date, nextURL: nextURL)
         let visible = await filterMuted(resp.illusts, allowAI: allowAI, runtime: rt)
-        #if !targetEnvironment(macCatalyst)
         if nextURL == nil && mode == "day" && !visible.isEmpty && !rt.isDemoMode && rt === PixAPRuntime.shared {
             Task.detached(priority: .utility) { [rt] in
                 guard rt === PixAPRuntime.shared else { return }
                 await rt.widgetPublisher.publish(sourceType: "rank", illusts: visible)
             }
         }
-        #endif
         return RankingPageSnapshot(
             artworks: visible.map { cardItem(from: $0, allowAI: allowAI, runtime: rt) },
             nextUrl: resp.nextUrl,
             config: cfg
         )
-    }
-
-    /// Fetches trending search tags filtered through the active `MuteFilterSnapshot`
-    /// (excluding muted tags, muted cover artworks, muted authors, and hidden content categories).
-    func fetchSearchTrendTags() async throws -> [TrendTagItem] {
-        let rt = self.runtime
-        let rawTags = try await rt.api.getIllustTrendTags()
-        let muteSnap = await rt.makeMuteFilterSnapshot()
-        return mapFilteredTrendTags(rawTags, muteSnapshot: muteSnap, runtime: rt)
-    }
-
-    func fetchAutocomplete(query: String) async -> [(tag: String, translatedName: String?)] {
-        let rt = self.runtime
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
-        let tags = (try? await rt.api.getSearchAutocomplete(word: trimmed)) ?? []
-        return tags.map { ($0.name, $0.translatedName) }
     }
 
     // MARK: - Artwork Detail & Comments
@@ -408,9 +377,9 @@ final class NativeCoreService: Sendable {
     }
 
     private func mapComments(_ raw: [PixivComment], runtime rt: PixAPRuntime) -> [CommentDisplayItem] {
-        let muteSnap = rt.muteStore.snapshot()
+        let blockSnap = rt.muteStore.commentBlockSnapshot()
         return raw.compactMap { c in
-            if muteSnap.isCommentMuted(commentId: c.id) { return nil }
+            if blockSnap.isBlocked(c) { return nil }
             let (avP, avU) = resolveLocalOrRemote(c.user.profileImageUrls.medium, runtime: rt)
             return CommentDisplayItem(
                 id: c.id,
@@ -527,6 +496,22 @@ final class NativeCoreService: Sendable {
 
     func muteComment(commentId: Int, summary: String) {
         runtime.muteComment(commentId: commentId, summary: summary)
+    }
+
+    @discardableResult
+    func blockCommentUser(userId: Int, name: String) -> Bool {
+        (try? runtime.muteStore.addCommentBlockedUser(userId: userId, name: name)) != nil
+    }
+
+    func addCommentKeywordRule(pattern: String, isRegex: Bool) -> CommentKeywordRuleValidation? {
+        do {
+            _ = try runtime.muteStore.addCommentKeywordRule(pattern: pattern, isRegex: isRegex)
+            return nil
+        } catch let error as CommentKeywordRuleError {
+            return error.validation
+        } catch {
+            return .invalidRegex(message: error.localizedDescription)
+        }
     }
 
     // MARK: - Bookmark Detail & Tag Editor
@@ -895,14 +880,6 @@ final class NativeCoreService: Sendable {
         }
     }
 
-    func bookmarkArtwork(id: Int, isPrivate: Bool = false) async {
-        _ = await toggleArtworkBookmark(
-            id: id,
-            currentlyBookmarked: nil,
-            forcePrivate: isPrivate ? true : nil
-        )
-    }
-
     func saveArtwork(id: Int, page: Int = 0) async {
         let rt = self.runtime
         let lang = rt.settings.language
@@ -949,20 +926,9 @@ final class NativeCoreService: Sendable {
         await MainActor.run { NativeHUD.showInfo(PixAPL10n.text("ugoira_encoding_gif", language: lang)) }
         do {
             let description = await buildUgoiraMetadataDescription(id: id, runtime: rt)
-            let useFinder = await MainActor.run { MacFinderSaveManager.shared.hasConfiguredFolder }
-            if useFinder {
-                let gifURL = try await rt.ugoira.renderGIFFile(illustId: id, description: description)
-                defer { try? FileManager.default.removeItem(at: gifURL) }
-                if !rt.isDemoMode && rt === PixAPRuntime.shared {
-                    let data = try Data(contentsOf: gifURL)
-                    try MacFinderSaveManager.writeToBookmarkedFolder(data: data, relativeFileName: "\(id).gif")
-                }
-                await MainActor.run { NativeHUD.showSuccess(PixAPL10n.text("ugoira_gif_saved_finder", language: lang)) }
-            } else {
-                let gifURL = try await rt.ugoira.exportGIFToPhotos(illustId: id, description: description)
-                try? FileManager.default.removeItem(at: gifURL)
-                await MainActor.run { NativeHUD.showSuccess(PixAPL10n.text("ugoira_gif_saved_photos", language: lang)) }
-            }
+            let gifURL = try await rt.ugoira.exportGIFToPhotos(illustId: id, description: description)
+            try? FileManager.default.removeItem(at: gifURL)
+            await MainActor.run { NativeHUD.showSuccess(PixAPL10n.text("ugoira_gif_saved_photos", language: lang)) }
             return true
         } catch {
             await MainActor.run {
@@ -986,10 +952,6 @@ final class NativeCoreService: Sendable {
         } catch {
             return false
         }
-    }
-
-    func followAuthor(userId: Int, follow: Bool, isPrivate: Bool = false) async {
-        _ = await followAuthorWithResult(id: userId, follow: follow, isPrivate: isPrivate)
     }
 
     func openTag(_ tag: String) {
@@ -1184,111 +1146,6 @@ final class NativeCoreService: Sendable {
 
     // MARK: - QuickView & Manga Series
 
-    func fetchQuickView(
-        tab: QuickViewTab,
-        restrict: String = "public",
-        tag: String? = nil,
-        nextUrl: String? = nil
-    ) async -> QuickViewSnapshot {
-        let rt = self.runtime
-        let cfg = await MainActor.run { self.currentDisplayConfig() }
-        guard let account = await rt.auth.activeAccount(), let userId = account.userIdInt else {
-            return QuickViewSnapshot(
-                loggedIn: false,
-                artworks: [],
-                users: [],
-                series: [],
-                nextUrl: nil,
-                config: cfg,
-                error: nil
-            )
-        }
-
-        do {
-            switch tab {
-            case .bookmark:
-                let resp = try await rt.api.getUserBookmarks(userId: userId, restrict: restrict, tag: tag, nextURL: nextUrl)
-                let visible = await filterMuted(resp.illusts, runtime: rt)
-                return QuickViewSnapshot(
-                    loggedIn: true,
-                    artworks: visible.map { cardItem(from: $0, runtime: rt) },
-                    users: [],
-                    series: [],
-                    nextUrl: resp.nextUrl,
-                    config: cfg,
-                    error: nil
-                )
-
-            case .activity:
-                let requestScope = rt.auth.activeScopeSnapshot
-                let resp = try await rt.api.getFollowIllusts(restrict: restrict, nextURL: nextUrl)
-                let visible = await filterMuted(resp.illusts, runtime: rt)
-                #if !targetEnvironment(macCatalyst)
-                if nextUrl == nil && !visible.isEmpty && !rt.isDemoMode && rt === PixAPRuntime.shared && rt.auth.activeScopeSnapshot.matchesActiveSession(requestScope) {
-                    Task.detached(priority: .utility) { [rt] in
-                        guard rt === PixAPRuntime.shared else { return }
-                        await rt.widgetPublisher.publish(sourceType: "follow_illust", illusts: visible, expectedScope: requestScope)
-                    }
-                }
-                #endif
-                return QuickViewSnapshot(loggedIn: true, artworks: visible.map { cardItem(from: $0, runtime: rt) }, users: [], series: [], nextUrl: resp.nextUrl, config: cfg, error: nil)
-
-            case .watchlist:
-                let resp = try await rt.api.getWatchlistManga(nextURL: nextUrl)
-                let seriesList: [WatchlistSeriesItem] = resp.series.map { s in
-                    let (covP, covU) = resolveLocalOrRemote(s.url, runtime: rt)
-                    let (avP, avU) = resolveLocalOrRemote(s.user.profileImageUrls.medium, runtime: rt)
-                    return WatchlistSeriesItem(
-                        id: s.id,
-                        title: s.title,
-                        latestContentId: s.latestContentId,
-                        count: s.publishedContentCount,
-                        updatedAt: s.lastPublishedContentTimestamp,
-                        userId: s.user.id,
-                        authorName: s.user.name,
-                        coverPath: covP,
-                        coverUrl: covU,
-                        avatarPath: avP,
-                        avatarUrl: avU
-                    )
-                }
-                return QuickViewSnapshot(
-                    loggedIn: true,
-                    artworks: [],
-                    users: [],
-                    series: seriesList,
-                    nextUrl: resp.nextUrl,
-                    config: cfg,
-                    error: nil
-                )
-
-            case .following:
-                let resp = try await rt.api.getUserFollowing(userId: userId, restrict: restrict, nextURL: nextUrl)
-                let muteSnap = rt.muteStore.snapshot()
-                let visible = resp.userPreviews.filter { !muteSnap.isUserMuted(userId: $0.user.id) }
-                return QuickViewSnapshot(
-                    loggedIn: true,
-                    artworks: [],
-                    users: visible.map { userPreviewItem(from: $0, runtime: rt) },
-                    series: [],
-                    nextUrl: resp.nextUrl,
-                    config: cfg,
-                    error: nil
-                )
-            }
-        } catch {
-            return QuickViewSnapshot(
-                loggedIn: true,
-                artworks: [],
-                users: [],
-                series: [],
-                nextUrl: nil,
-                config: cfg,
-                error: error.localizedDescription
-            )
-        }
-    }
-
     func fetchQuickViewBookmarkTags(restrict: String = "public") async -> [PixivBookmarkTag] {
         let rt = self.runtime
         guard let uid = await rt.auth.activeAccount()?.userIdInt else {
@@ -1427,28 +1284,6 @@ final class NativeCoreService: Sendable {
         return await rt.board.fetchNotices(forceRefresh: refresh)
     }
 
-    func fetchRecommendedManga(nextUrl: String? = nil) async -> RecommendedMangaSnapshot {
-        let rt = self.runtime
-        let cfg = await MainActor.run { self.currentDisplayConfig() }
-        do {
-            let resp = try await rt.api.getMangaRecommend(nextURL: nextUrl)
-            let visible = await filterMuted(resp.illusts, runtime: rt)
-            return RecommendedMangaSnapshot(
-                artworks: visible.map { cardItem(from: $0, runtime: rt) },
-                nextUrl: resp.nextUrl,
-                config: cfg,
-                error: nil
-            )
-        } catch {
-            return RecommendedMangaSnapshot(
-                artworks: [],
-                nextUrl: nil,
-                config: cfg,
-                error: error.localizedDescription
-            )
-        }
-    }
-
     func fetchNewIllusts(contentType: String = "illust", nextUrl: String? = nil) async -> RecommendedMangaSnapshot {
         let rt = self.runtime
         let cfg = await MainActor.run { self.currentDisplayConfig() }
@@ -1457,51 +1292,6 @@ final class NativeCoreService: Sendable {
             let visible = await filterMuted(resp.illusts, runtime: rt)
             return RecommendedMangaSnapshot(
                 artworks: visible.map { cardItem(from: $0, runtime: rt) },
-                nextUrl: resp.nextUrl,
-                config: cfg,
-                error: nil
-            )
-        } catch {
-            return RecommendedMangaSnapshot(
-                artworks: [],
-                nextUrl: nil,
-                config: cfg,
-                error: error.localizedDescription
-            )
-        }
-    }
-
-    func fetchMyPixivIllusts(nextUrl: String? = nil) async -> RecommendedMangaSnapshot {
-        let rt = self.runtime
-        let cfg = await MainActor.run { self.currentDisplayConfig() }
-        do {
-            let resp = try await rt.api.getMyPixivIllusts(nextURL: nextUrl)
-            let visible = await filterMuted(resp.illusts, runtime: rt)
-            return RecommendedMangaSnapshot(
-                artworks: visible.map { cardItem(from: $0, runtime: rt) },
-                nextUrl: resp.nextUrl,
-                config: cfg,
-                error: nil
-            )
-        } catch {
-            return RecommendedMangaSnapshot(
-                artworks: [],
-                nextUrl: nil,
-                config: cfg,
-                error: error.localizedDescription
-            )
-        }
-    }
-
-    func fetchMangaRanking(mode: String = "day_manga", date: String? = nil, nextUrl: String? = nil) async -> RecommendedMangaSnapshot {
-        let rt = self.runtime
-        let cfg = await MainActor.run { self.currentDisplayConfig() }
-        do {
-            let allowAI = mode.contains("ai")
-            let resp = try await rt.api.getIllustRanking(mode: mode, date: date, nextURL: nextUrl)
-            let visible = await filterMuted(resp.illusts, allowAI: allowAI, runtime: rt)
-            return RecommendedMangaSnapshot(
-                artworks: visible.map { cardItem(from: $0, allowAI: allowAI, runtime: rt) },
                 nextUrl: resp.nextUrl,
                 config: cfg,
                 error: nil
@@ -1593,4 +1383,141 @@ final class NativeCoreService: Sendable {
         }
         return rendered.jpegData(compressionQuality: compressionQuality)
     }
+}
+
+// MARK: - Silent Local Bookmark Tag Indexing & Manga Continue Reading Sync (3.0)
+
+extension NativeCoreService {
+    static func bookmarkAccountKey(for scope: AuthSessionManager.ActiveAccountScopeSnapshot) -> String {
+        "\(scope.isDemoMode ? "demo" : "live"):\(scope.userId ?? "guest")"
+    }
+
+    private func verifyBookmarkIndexScope(
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot,
+        runtime rt: PixAPRuntime
+    ) -> Bool {
+        guard rt === PixAPRuntime.shared else { return false }
+        let live = rt.auth.activeScopeSnapshot
+        return live.accountStoreReadable
+            && live.matchesActiveSession(expectedScope)
+            && rt.isDemoMode == expectedScope.isDemoMode
+    }
+
+    /// Silently indexes a bookmarked artwork's JP + translated tags into `LocalBookmarkTagIndexStore`
+    /// strictly bound to the captured `(runtime, expectedScope)` so cross-account contamination is impossible.
+    func silentlyIndexBookmarkedArtworkTags(
+        workId: Int,
+        tags: [PixivTag],
+        isBookmarked: Bool,
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil,
+        runtime rt: PixAPRuntime? = nil
+    ) {
+        let targetRuntime = rt ?? self.runtime
+        let scope = expectedScope ?? targetRuntime.auth.activeScopeSnapshot
+        guard workId > 0, isBookmarked, verifyBookmarkIndexScope(expectedScope: scope, runtime: targetRuntime) else {
+            return
+        }
+        let inputs = tags.map { BookmarkTagInput(jp: $0.name, translated: $0.translatedName) }
+        try? targetRuntime.bookmarkTagIndexStore.indexWorkTags(
+            accountKey: Self.bookmarkAccountKey(for: scope),
+            mediaType: .illustManga,
+            workId: workId,
+            tags: inputs
+        )
+    }
+
+    func silentlyRemoveBookmarkIndex(
+        workId: Int,
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil,
+        runtime rt: PixAPRuntime? = nil
+    ) {
+        let targetRuntime = rt ?? self.runtime
+        let scope = expectedScope ?? targetRuntime.auth.activeScopeSnapshot
+        guard workId > 0, verifyBookmarkIndexScope(expectedScope: scope, runtime: targetRuntime) else { return }
+        try? targetRuntime.bookmarkTagIndexStore.removeWork(
+            accountKey: Self.bookmarkAccountKey(for: scope),
+            mediaType: .illustManga,
+            workId: workId
+        )
+    }
+
+    func silentlyIndexBookmarkedNovelTags(
+        novelId: Int,
+        tags: [PixivTag],
+        isBookmarked: Bool,
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil,
+        runtime rt: PixAPRuntime? = nil
+    ) {
+        let targetRuntime = rt ?? self.runtime
+        let scope = expectedScope ?? targetRuntime.auth.activeScopeSnapshot
+        guard novelId > 0, isBookmarked, verifyBookmarkIndexScope(expectedScope: scope, runtime: targetRuntime) else {
+            return
+        }
+        let inputs = tags.map { BookmarkTagInput(jp: $0.name, translated: $0.translatedName) }
+        try? targetRuntime.bookmarkTagIndexStore.indexWorkTags(
+            accountKey: Self.bookmarkAccountKey(for: scope),
+            mediaType: .novel,
+            workId: novelId,
+            tags: inputs
+        )
+    }
+
+    func silentlyRemoveNovelBookmarkIndex(
+        novelId: Int,
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil,
+        runtime rt: PixAPRuntime? = nil
+    ) {
+        let targetRuntime = rt ?? self.runtime
+        let scope = expectedScope ?? targetRuntime.auth.activeScopeSnapshot
+        guard novelId > 0, verifyBookmarkIndexScope(expectedScope: scope, runtime: targetRuntime) else { return }
+        try? targetRuntime.bookmarkTagIndexStore.removeWork(
+            accountKey: Self.bookmarkAccountKey(for: scope),
+            mediaType: .novel,
+            workId: novelId
+        )
+    }
+
+    func silentlySyncBookmarkTagIndexAfterToggle(
+        workId: Int,
+        bookmarked: Bool,
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot,
+        runtime rt: PixAPRuntime
+    ) async {
+        guard verifyBookmarkIndexScope(expectedScope: expectedScope, runtime: rt) else { return }
+        if bookmarked {
+            if let cached = await rt.api.cachedIllust(id: workId) {
+                silentlyIndexBookmarkedArtworkTags(
+                    workId: workId,
+                    tags: cached.tags,
+                    isBookmarked: true,
+                    expectedScope: expectedScope,
+                    runtime: rt
+                )
+            }
+        } else {
+            silentlyRemoveBookmarkIndex(
+                workId: workId,
+                expectedScope: expectedScope,
+                runtime: rt
+            )
+        }
+    }
+
+    func removeMangaContinueReading(illustId: Int) {
+        let rt = self.runtime
+        let scope = rt.auth.activeScopeSnapshot
+        rt.mangaContinueReadingStore.remove(illustId: illustId, for: scope)
+        NotificationCenter.default.post(name: .pixapMangaContinueReadingDidChange, object: nil)
+    }
+
+    func clearMangaContinueReading() {
+        let rt = self.runtime
+        let scope = rt.auth.activeScopeSnapshot
+        rt.mangaContinueReadingStore.clearAll(for: scope)
+        NotificationCenter.default.post(name: .pixapMangaContinueReadingDidChange, object: nil)
+    }
+}
+
+extension Notification.Name {
+    static let pixapMangaContinueReadingDidChange = Notification.Name("pixap.mangaContinueReadingDidChange")
 }

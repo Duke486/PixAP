@@ -33,10 +33,6 @@ final class ArtworkPagerViewController: UIViewController,
     private var bookmarkObserver: NSObjectProtocol?
     private var lastAppliedPageScrollEnabled: Bool?
     private var needsPageCacheInvalidation = false
-    #if targetEnvironment(macCatalyst)
-    private let macPrevArtworkButton = UIButton(type: .system)
-    private let macNextArtworkButton = UIButton(type: .system)
-    #endif
     var zoomAnchorCleanup: (() -> Void)?
     /// Optional callback notifying the presenting feed immediately (0ms optimistic / rollback)
     /// when bookmark state changes inside the detail pager.
@@ -174,9 +170,6 @@ final class ArtworkPagerViewController: UIViewController,
             bindActiveDetailForNeighborPrefetch(first)
         }
 
-        #if targetEnvironment(macCatalyst)
-        buildMacArtworkNavigationButtons()
-        #endif
 
         // Install interactive dismiss gestures:
         // - When opened with UIKit `.zoom` (`preferredTransition != nil`): install ONLY the passive
@@ -236,9 +229,6 @@ final class ArtworkPagerViewController: UIViewController,
         currentIndex = target
         pageVC.setViewControllers([vc], direction: .reverse, animated: !UIAccessibility.isReduceMotionEnabled)
         bindActiveDetailForNeighborPrefetch(vc)
-        #if targetEnvironment(macCatalyst)
-        updateMacArtworkArrowVisibility()
-        #endif
     }
 
     @objc func nextArtworkCommand() {
@@ -250,9 +240,6 @@ final class ArtworkPagerViewController: UIViewController,
         currentIndex = target
         pageVC.setViewControllers([vc], direction: .forward, animated: !UIAccessibility.isReduceMotionEnabled)
         bindActiveDetailForNeighborPrefetch(vc)
-        #if targetEnvironment(macCatalyst)
-        updateMacArtworkArrowVisibility()
-        #endif
         requestMoreArtworksIfNearTail(index: target)
     }
 
@@ -288,9 +275,6 @@ final class ArtworkPagerViewController: UIViewController,
             completion?()
             if wasDismissingChildModal {
                 self?.activeDetailController?.syncUgoiraPlaybackState()
-                #if targetEnvironment(macCatalyst)
-                self?.becomeFirstResponder()
-                #endif
             }
         }
     }
@@ -338,9 +322,6 @@ final class ArtworkPagerViewController: UIViewController,
         if swipeEnabled && wasEnabled == false {
             invalidatePageCacheIfIdle()
         }
-        #if targetEnvironment(macCatalyst)
-        updateMacArtworkArrowVisibility()
-        #endif
     }
 
     private func invalidatePageCacheIfIdle() {
@@ -396,16 +377,12 @@ final class ArtworkPagerViewController: UIViewController,
     }
 
     private func installFallbackRightEdgeDismissGesture() {
-        #if targetEnvironment(macCatalyst)
-        return
-        #else
         let rightEdge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleFallbackRightEdgePan(_:)))
         rightEdge.edges = .right
         rightEdge.delegate = self
         rightEdge.isEnabled = PixAPRuntime.shared.settings.artworkRightEdgeBack
         view.addGestureRecognizer(rightEdge)
         fallbackRightEdgePan = rightEdge
-        #endif
     }
 
     private func installFallbackPullDownDismissGesture() {
@@ -416,9 +393,6 @@ final class ArtworkPagerViewController: UIViewController,
     }
 
     private var canTriggerEdgeDismiss: Bool {
-        #if targetEnvironment(macCatalyst)
-        return false
-        #else
         // Do NOT block on `transitionCoordinator == nil`: `.zoom` presentation springs keep
         // `transitionCoordinator` non-nil for ~0.8s after tapping even though the page is visually
         // ready. Allowing non-interactive presentation tails to be interrupted matches native left-edge back.
@@ -427,77 +401,12 @@ final class ArtworkPagerViewController: UIViewController,
             && !zoomEdgeDismissDriver.isTransitioning
             && !(transitionCoordinator?.isInteractive == true)
             && activeDetailController?.isBlockingInteractionForMultiPageJumpGuide != true
-        #endif
     }
 
     private var canTriggerRightEdgeDismiss: Bool {
-        #if targetEnvironment(macCatalyst)
-        return false
-        #else
         PixAPRuntime.shared.settings.artworkRightEdgeBack && canTriggerEdgeDismiss
-        #endif
     }
 
-    #if targetEnvironment(macCatalyst)
-    private func buildMacArtworkNavigationButtons() {
-        let lang = PixAPRuntime.shared.settings.language
-        configureMacArrowButton(
-            macPrevArtworkButton,
-            symbol: "chevron.left",
-            label: PixAPL10n.text("previous_artwork", language: lang, fallback: "上一作品"),
-            action: #selector(previousArtworkCommand)
-        )
-        configureMacArrowButton(
-            macNextArtworkButton,
-            symbol: "chevron.right",
-            label: PixAPL10n.text("next_artwork", language: lang, fallback: "下一作品"),
-            action: #selector(nextArtworkCommand)
-        )
-        view.addSubview(macPrevArtworkButton)
-        view.addSubview(macNextArtworkButton)
-
-        let safe = view.safeAreaLayoutGuide
-        NSLayoutConstraint.activate([
-            macPrevArtworkButton.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
-            macPrevArtworkButton.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-            macPrevArtworkButton.widthAnchor.constraint(equalToConstant: 44),
-            macPrevArtworkButton.heightAnchor.constraint(equalToConstant: 44),
-
-            macNextArtworkButton.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
-            macNextArtworkButton.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-            macNextArtworkButton.widthAnchor.constraint(equalToConstant: 44),
-            macNextArtworkButton.heightAnchor.constraint(equalToConstant: 44),
-        ])
-        updateMacArtworkArrowVisibility()
-    }
-
-    private func configureMacArrowButton(_ button: UIButton, symbol: String, label: String, action: Selector) {
-        var config = UIButton.Configuration.glass()
-        config.cornerStyle = .capsule
-        config.image = UIImage(
-            systemName: symbol,
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)
-        )
-        config.baseForegroundColor = .label
-        config.contentInsets = .zero
-        button.configuration = config
-        button.applyLiquidGlassButtonStyle()
-        button.isPointerInteractionEnabled = true
-        button.translatesAutoresizingMaskIntoConstraints = false
-        button.accessibilityLabel = label
-        button.addTarget(self, action: action, for: .touchUpInside)
-    }
-
-    private func updateMacArtworkArrowVisibility() {
-        guard isViewLoaded else { return }
-        let blocked = activeDetailController?.isBlockingInteractionForMultiPageJumpGuide == true
-        let multi = items.count > 1
-        macPrevArtworkButton.isHidden = blocked || !multi || currentIndex <= 0
-        macNextArtworkButton.isHidden = blocked || !multi || currentIndex >= items.count - 1
-        view.bringSubviewToFront(macPrevArtworkButton)
-        view.bringSubviewToFront(macNextArtworkButton)
-    }
-    #endif
 
     @objc private func handleZoomEdgeHotZoneGate(_ gate: PixAPZoomEdgeHotZoneGateGesture) {
         zoomEdgeDismissDriver.handleGate(
@@ -689,9 +598,6 @@ final class ArtworkPagerViewController: UIViewController,
             || (oldCount <= 1 && items.count > 1)
 
         syncGestureSettings()
-        #if targetEnvironment(macCatalyst)
-        updateMacArtworkArrowVisibility()
-        #endif
         if neighborsChanged {
             invalidatePageCacheIfIdle()
         }
@@ -954,9 +860,6 @@ final class ArtworkPagerViewController: UIViewController,
         currentIndex = idx
         prefetchedNeighborArtworkID = nil
         bindActiveDetailForNeighborPrefetch(detail)
-        #if targetEnvironment(macCatalyst)
-        updateMacArtworkArrowVisibility()
-        #endif
         flushPendingPageCacheInvalidationIfNeeded()
         requestMoreArtworksIfNearTail(index: idx)
     }

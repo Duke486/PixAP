@@ -93,26 +93,6 @@ final class UserFollowingListViewController: UIViewController,
         }
     }
 
-    #if targetEnvironment(macCatalyst)
-    override var canBecomeFirstResponder: Bool { true }
-
-    override var keyCommands: [UIKeyCommand]? {
-        [
-            UIKeyCommand(
-                input: UIKeyCommand.inputEscape,
-                modifierFlags: [],
-                action: #selector(handleBack)
-            )
-        ]
-    }
-
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        if view.window != nil {
-            becomeFirstResponder()
-        }
-    }
-    #endif
 
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
@@ -131,8 +111,8 @@ final class UserFollowingListViewController: UIViewController,
 
     private func buildCollectionView() {
         flowLayout.scrollDirection = .vertical
-        flowLayout.minimumLineSpacing = 12
-        flowLayout.minimumInteritemSpacing = 12
+        flowLayout.minimumLineSpacing = PixAPLayoutTokens.gridSpacingPhone
+        flowLayout.minimumInteritemSpacing = PixAPLayoutTokens.gridSpacingPhone
 
         collectionView.backgroundColor = .clear
         collectionView.alwaysBounceVertical = true
@@ -238,8 +218,8 @@ final class UserFollowingListViewController: UIViewController,
 
             backButton.leadingAnchor.constraint(equalTo: topBar.leadingAnchor),
             backButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            backButton.widthAnchor.constraint(equalToConstant: 40),
-            backButton.heightAnchor.constraint(equalToConstant: 40),
+            backButton.widthAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeList),
+            backButton.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeList),
 
             titleCenterX,
             titleLabel.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
@@ -255,7 +235,7 @@ final class UserFollowingListViewController: UIViewController,
                 ],
                 selectedIndex: 0
             )
-            restrictControl.preferredControlHeight = 36
+            restrictControl.preferredControlHeight = PixAPLayoutTokens.segmentHeightPage
             restrictControl.apportionsSegmentWidthsByContent = true
             restrictControl.translatesAutoresizingMaskIntoConstraints = false
             restrictControl.addTarget(self, action: #selector(handleRestrictChanged), for: .valueChanged)
@@ -264,7 +244,7 @@ final class UserFollowingListViewController: UIViewController,
             NSLayoutConstraint.activate([
                 restrictControl.topAnchor.constraint(equalTo: topBar.bottomAnchor, constant: 8),
                 restrictControl.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
-                restrictControl.heightAnchor.constraint(equalToConstant: 36),
+                restrictControl.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.segmentHeightPage),
             ])
         }
     }
@@ -322,8 +302,8 @@ final class UserFollowingListViewController: UIViewController,
         let usableWidth = max(0, view.bounds.width - adjusted.left - adjusted.right - safeLeftExtra - safeRightExtra)
         // 用户决策：iPad 关注画师列表采用居中双栏卡片网格（最大内容宽 920pt），避免横屏过度铺展。
         let side: CGFloat = isPad
-            ? max(16, floor((usableWidth - min(usableWidth - 32, 920)) / 2))
-            : 12
+            ? max(PixAPLayoutTokens.pageSideInsetPad, floor((usableWidth - min(usableWidth - 32, 920)) / 2))
+            : PixAPLayoutTokens.pageSideInsetPhone
         let targetInset = UIEdgeInsets(
             top: 10,
             left: side + safeLeftExtra,
@@ -331,8 +311,11 @@ final class UserFollowingListViewController: UIViewController,
             right: side + safeRightExtra
         )
         let geometryChanged = lastSafeAreaInsets != safe || abs(lastBoundsWidth - view.bounds.width) > 0.5
-        if flowLayout.sectionInset != targetInset || geometryChanged {
+        let spacing = PixAPLayoutTokens.gridSpacing(containerWidth: view.bounds.width)
+        if flowLayout.sectionInset != targetInset || geometryChanged || flowLayout.minimumLineSpacing != spacing {
             flowLayout.sectionInset = targetInset
+            flowLayout.minimumLineSpacing = spacing
+            flowLayout.minimumInteritemSpacing = spacing
             flowLayout.invalidateLayout()
         }
         lastSafeAreaInsets = safe
@@ -482,33 +465,6 @@ final class UserFollowingListViewController: UIViewController,
         }
     }
 
-    #if targetEnvironment(macCatalyst)
-    func collectionView(
-        _ collectionView: UICollectionView,
-        contextMenuConfigurationForItemAt indexPath: IndexPath,
-        point: CGPoint
-    ) -> UIContextMenuConfiguration? {
-        guard users.indices.contains(indexPath.item) else { return nil }
-        let artist = users[indexPath.item]
-        let lang = PixAPRuntime.shared.settings.language
-        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
-            let openProfile = UIAction(
-                title: PixAPL10n.text("mac_view_artist_profile", language: lang, fallback: "查看画师主页"),
-                image: UIImage(systemName: "person.crop.circle")
-            ) { [weak self] _ in
-                self?.openArtistProfile(artist)
-            }
-            let copyLink = UIAction(
-                title: PixAPL10n.text("mac_copy_artist_link", language: lang, fallback: "复制画师链接"),
-                image: UIImage(systemName: "link")
-            ) { _ in
-                UIPasteboard.general.string = "https://www.pixiv.net/users/\(artist.id)"
-                NativeHUD.showSuccess(PixAPL10n.text("copied", language: lang, fallback: "已复制"))
-            }
-            return UIMenu(title: "", children: [openProfile, copyLink])
-        }
-    }
-    #endif
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         updateRestrictBarForScroll(scrollView)
@@ -523,8 +479,7 @@ final class UserFollowingListViewController: UIViewController,
         layout collectionViewLayout: UICollectionViewLayout,
         sizeForItemAt indexPath: IndexPath
     ) -> CGSize {
-        let side: CGFloat = isPad ? 16 : 12
-        let spacing: CGFloat = 12
+        let spacing = PixAPLayoutTokens.gridSpacing(containerWidth: view.bounds.width)
         let adjusted = collectionView.adjustedContentInset
         let secInset = flowLayout.sectionInset
         let rawWidth = max(

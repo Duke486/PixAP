@@ -26,53 +26,6 @@ struct AppWidgetIllust {
 /// Pure `libsqlite3` widget database reader powered by `PixAPCore.GlanceIllustStore`
 /// (replaces `FMDB` with zero third-party dependencies).
 enum AppWidgetDBManager {
-    /// Fetches up to 40 lightweight metadata candidates (no BLOBs) so offline hit-rate stays 100%
-    /// while thumbnails are loaded one-by-one on demand inside WidgetKit's ~30 MB RAM ceiling.
-    static func fetch() -> [AppWidgetIllust] {
-        GlanceIllustStore.fetchMetadataForWidget(
-            appGroupIdentifier: StorageLocations.appGroupIdentifier,
-            limit: 40
-        ).map { rec in
-            AppWidgetIllust(
-                id: rec.id ?? 0,
-                illustId: rec.illustId,
-                userId: rec.userId,
-                pictureUrl: rec.pictureUrl,
-                largeUrl: rec.largeUrl,
-                thumbnail: nil,
-                title: rec.title,
-                userName: rec.userName,
-                time: Int(rec.time),
-                type: rec.type
-            )
-        }
-    }
-
-    static func thumbnailData(for illust: AppWidgetIllust) -> Data? {
-        GlanceIllustStore.fetchWidgetThumbnail(
-            rowId: illust.id > 0 ? illust.id : nil,
-            illustId: illust.illustId,
-            type: illust.type,
-            appGroupIdentifier: StorageLocations.appGroupIdentifier
-        )
-    }
-
-    /// Reuses a single read-only SQLite connection across all candidate thumbnail lookups
-    /// in one timeline generation pass.
-    static func withThumbnailReader<Result>(_ body: ((AppWidgetIllust) -> Data?) -> Result) -> Result {
-        GlanceIllustStore.withWidgetThumbnailReader(
-            appGroupIdentifier: StorageLocations.appGroupIdentifier
-        ) { reader in
-            body { illust in
-                illust.thumbnail ?? reader.thumbnail(
-                    rowId: illust.id > 0 ? illust.id : nil,
-                    illustId: illust.illustId,
-                    type: illust.type
-                )
-            }
-        }
-    }
-
     /// Reads lightweight metadata candidates, on-demand thumbnails, and the captured account-ownership
     /// commit token within ONE consistent SQLite read transaction so concurrent main-app refreshes or
     /// account switches during async image downloads cannot leak stale personalized entries to WidgetKit.

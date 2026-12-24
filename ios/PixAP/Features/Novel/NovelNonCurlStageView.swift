@@ -52,9 +52,6 @@ struct NovelReaderNonCurlStageView: View {
     let onCommitTurn: (_ direction: Int) -> Void
     let onToggleChrome: () -> Void
     let onSwitchEpisode: (_ direction: Int) -> Void
-    #if targetEnvironment(macCatalyst)
-    var onMacScrollPageTurn: ((_ direction: Int) -> Void)? = nil
-    #endif
 
     @State private var pageTurnProgress: CGFloat = 0 // -1 (to next) ... 0 (rest) ... +1 (to prev)
     @State private var isDraggingPage = false
@@ -405,17 +402,6 @@ struct NovelReaderNonCurlStageView: View {
                     }
                 )
             )
-            #if targetEnvironment(macCatalyst)
-            .gesture(
-                NovelMacScrollPageTurnGesture { direction in
-                    if let onMacScrollPageTurn {
-                        onMacScrollPageTurn(direction)
-                    } else {
-                        performLocalAnimatedTurn(direction: direction, fromDrag: false)
-                    }
-                }
-            )
-            #endif
             .onChange(of: turnRequest) { _, req in
                 guard req.direction != 0 else { return }
                 performLocalAnimatedTurn(direction: req.direction, fromDrag: false)
@@ -425,13 +411,3 @@ struct NovelReaderNonCurlStageView: View {
             }
     }
 }
-
-#if targetEnvironment(macCatalyst)
-extension NovelReaderNonCurlStageView {
-    func onMacScrollPageTurn(_ handler: @escaping (_ direction: Int) -> Void) -> Self {
-        var copy = self
-        copy.onMacScrollPageTurn = handler
-        return copy
-    }
-}
-#endif

@@ -57,11 +57,6 @@ struct HistoryNovelListView: View {
                         .swipeActions {
                             Button(l10n("delete", fallback: "删除"), role: .destructive) { onDeleteNovel(rec.novelId) }
                         }
-                        #if targetEnvironment(macCatalyst)
-                        .contextMenu {
-                            Button(role: .destructive) { onDeleteNovel(rec.novelId) } label: { Label(l10n("delete", fallback: "删除"), systemImage: "trash") }
-                        }
-                        #endif
                     }
                 }
                 .listStyle(.insetGrouped)
@@ -383,42 +378,6 @@ extension HistoryViewController {
         } else {
             changes()
         }
-    }
-
-    // 用户决策：历史记录右上角清空提供三项（清空插画 / 清空小说 / 清空全部历史），事务成功后再提示并刷新。
-    func confirmClearAll() {
-        guard canClearHistory else { return }
-        let sheet = UIAlertController(
-            title: l10n("history_clear_title", fallback: "清空历史记录"),
-            message: l10n("history_clear_message", fallback: "请选择要清空的历史记录范围，此操作无法撤销。"),
-            preferredStyle: .actionSheet
-        )
-        sheet.addAction(UIAlertAction(title: l10n("history_clear_illusts", fallback: "清空插画"), style: .destructive) { [weak self] _ in
-            self?.performClearIllustHistory()
-        })
-        sheet.addAction(UIAlertAction(title: l10n("history_clear_novels", fallback: "清空小说"), style: .destructive) { [weak self] _ in
-            self?.performClearNovelHistory()
-        })
-        sheet.addAction(UIAlertAction(title: l10n("history_clear_all_option", fallback: "清空全部历史"), style: .destructive) { [weak self] _ in
-            self?.performClearAllHistory()
-        })
-        sheet.addAction(UIAlertAction(title: l10n("cancel", fallback: "取消"), style: .cancel))
-        if let pop = sheet.popoverPresentationController {
-            let navBarInWindow = navigationController?.navigationBar.window != nil
-            if navBarInWindow,
-               let trailingBarItem = parent?.navigationItem.rightBarButtonItems?.first
-                   ?? navigationItem.rightBarButtonItems?.first {
-                pop.barButtonItem = trailingBarItem
-            } else {
-                pop.sourceView = view
-                let navBarMaxY = navigationController?.navigationBar.frame.maxY ?? view.safeAreaInsets.top
-                let anchorY = max(16, min(navBarMaxY, max(view.safeAreaInsets.top, 44)))
-                let anchorX = max(16, view.bounds.width - view.safeAreaInsets.right - 32)
-                pop.sourceRect = CGRect(x: anchorX, y: anchorY, width: 1, height: 1)
-                pop.permittedArrowDirections = [.up]
-            }
-        }
-        present(sheet, animated: true)
     }
 
     func performClearIllustHistory() {

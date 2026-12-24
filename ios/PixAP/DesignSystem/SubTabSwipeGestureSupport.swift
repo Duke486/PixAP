@@ -165,9 +165,6 @@ final class SubTabHorizontalSwipeCoordinator: NSObject, UIGestureRecognizerDeleg
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        #if targetEnvironment(macCatalyst)
-        return false
-        #else
         guard isEnabled(),
               let pan = gestureRecognizer as? UIPanGestureRecognizer,
               let hostView else {
@@ -185,7 +182,6 @@ final class SubTabHorizontalSwipeCoordinator: NSObject, UIGestureRecognizerDeleg
         let dominantX = absDx >= 6 ? translation.x : velocity.x
         let delta = dominantX < 0 ? 1 : -1
         return canStep(delta)
-        #endif
     }
 
     func gestureRecognizer(
@@ -471,143 +467,5 @@ private struct PixAPDisableInteractiveContentPopBridge: UIViewControllerRepresen
                 nav.interactiveContentPopGestureRecognizer?.isEnabled = false
             }
         }
-    }
-}
-
-struct SubTabHorizontalSwipeModifier: ViewModifier {
-    let isEnabled: Bool
-    let canStep: (Int) -> Bool
-    let onStep: (Int) -> Void
-    let onDragChanged: ((CGFloat, CGFloat) -> Void)?
-    let onDragEnded: ((Int?) -> Void)?
-
-    func body(content: Content) -> some View {
-        content.background(
-            SubTabSwipeHostRepresentable(
-                isEnabled: isEnabled,
-                canStep: canStep,
-                onStep: onStep,
-                onDragChanged: onDragChanged,
-                onDragEnded: onDragEnded
-            )
-            .allowsHitTesting(false)
-        )
-    }
-}
-
-private struct SubTabSwipeHostRepresentable: UIViewRepresentable {
-    let isEnabled: Bool
-    let canStep: (Int) -> Bool
-    let onStep: (Int) -> Void
-    let onDragChanged: ((CGFloat, CGFloat) -> Void)?
-    let onDragEnded: ((Int?) -> Void)?
-
-    func makeCoordinator() -> Holder {
-        Holder(
-            isEnabled: isEnabled,
-            canStep: canStep,
-            onStep: onStep,
-            onDragChanged: onDragChanged,
-            onDragEnded: onDragEnded
-        )
-    }
-
-    func makeUIView(context: Context) -> AnchorView {
-        let view = AnchorView()
-        view.backgroundColor = .clear
-        view.isUserInteractionEnabled = false
-        view.onMovedToWindow = { [weak holder = context.coordinator] anchor in
-            holder?.attachIfNeeded(from: anchor)
-        }
-        return view
-    }
-
-    func updateUIView(_ uiView: AnchorView, context: Context) {
-        context.coordinator.isEnabled = isEnabled
-        context.coordinator.canStep = canStep
-        context.coordinator.onStep = onStep
-        context.coordinator.onDragChanged = onDragChanged
-        context.coordinator.onDragEnded = onDragEnded
-        context.coordinator.attachIfNeeded(from: uiView)
-    }
-
-    final class AnchorView: UIView {
-        var onMovedToWindow: ((UIView) -> Void)?
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            if window != nil {
-                onMovedToWindow?(self)
-            }
-        }
-    }
-
-    @MainActor
-    final class Holder {
-        var isEnabled: Bool
-        var canStep: (Int) -> Bool
-        var onStep: (Int) -> Void
-        var onDragChanged: ((CGFloat, CGFloat) -> Void)?
-        var onDragEnded: ((Int?) -> Void)?
-        private weak var attachedHost: UIView?
-        private var swipeCoordinator: SubTabHorizontalSwipeCoordinator?
-
-        init(
-            isEnabled: Bool,
-            canStep: @escaping (Int) -> Bool,
-            onStep: @escaping (Int) -> Void,
-            onDragChanged: ((CGFloat, CGFloat) -> Void)?,
-            onDragEnded: ((Int?) -> Void)?
-        ) {
-            self.isEnabled = isEnabled
-            self.canStep = canStep
-            self.onStep = onStep
-            self.onDragChanged = onDragChanged
-            self.onDragEnded = onDragEnded
-        }
-
-        func attachIfNeeded(from anchor: UIView) {
-            // Walk up to the owning UIViewController's root view so pan gestures anywhere on the
-            // SwiftUI sub-tab body are observed consistently.
-            var responder: UIResponder? = anchor
-            var hostVC: UIViewController?
-            while let current = responder {
-                if let vc = current as? UIViewController {
-                    hostVC = vc
-                    break
-                }
-                responder = current.next
-            }
-            guard let targetView = hostVC?.view, attachedHost !== targetView else { return }
-            attachedHost = targetView
-            swipeCoordinator = SubTabHorizontalSwipeCoordinator(
-                hostView: targetView,
-                hitAreaView: anchor,
-                isEnabled: { [weak self] in self?.isEnabled ?? false },
-                canStep: { [weak self] delta in self?.canStep(delta) ?? false },
-                onStep: { [weak self] delta in self?.onStep(delta) },
-                onLiveDragChanged: { [weak self] tx, progress in self?.onDragChanged?(tx, progress) },
-                onLiveDragEnded: { [weak self] committedDelta in self?.onDragEnded?(committedDelta) }
-            )
-        }
-    }
-}
-
-extension View {
-    func subTabHorizontalSwipe(
-        isEnabled: Bool = true,
-        canStep: @escaping (Int) -> Bool,
-        onStep: @escaping (Int) -> Void,
-        onDragChanged: ((CGFloat, CGFloat) -> Void)? = nil,
-        onDragEnded: ((Int?) -> Void)? = nil
-    ) -> some View {
-        modifier(
-            SubTabHorizontalSwipeModifier(
-                isEnabled: isEnabled,
-                canStep: canStep,
-                onStep: onStep,
-                onDragChanged: onDragChanged,
-                onDragEnded: onDragEnded
-            )
-        )
     }
 }

@@ -86,8 +86,8 @@ struct InfuseShelfHeaderConfig: Equatable {
 final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
     nonisolated static let defaultPreloadCount = 4
     nonisolated static let defaultMaxItems = 10
-    nonisolated static let avatarHeaderHeight: CGFloat = 54
-    nonisolated static let plainHeaderHeight: CGFloat = 34
+    nonisolated static let avatarHeaderHeight: CGFloat = PixAPLayoutTokens.shelfAvatarHeaderHeight
+    nonisolated static let plainHeaderHeight: CGFloat = PixAPLayoutTokens.shelfPlainHeaderHeight
 
     private let headerContainer = UIView()
     private let headerTapButton = UIButton(type: .custom)
@@ -106,7 +106,7 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
 
     private var headerConfig: InfuseShelfHeaderConfig?
     private var items: [InfuseShelfMediaItem] = []
-    private var tileSize = CGSize(width: 156, height: 228)
+    private var tileSize = PixAPLayoutTokens.continueReadingTileSize
     private var adaptiveAspectWidth = false
     private var nsfwMode: String = "mask"
     private var showAIBadge: Bool = true
@@ -127,7 +127,9 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
     private var textLeadingToAvatarConstraint: NSLayoutConstraint?
     private var textLeadingToEdgeConstraint: NSLayoutConstraint?
     private var textTrailingConstraint: NSLayoutConstraint?
-    private var currentHorizontalInset: CGFloat = 16
+    private var titleRowTrailingConstraint: NSLayoutConstraint?
+    private var currentHorizontalInset: CGFloat = PixAPLayoutTokens.pageSideInsetPad
+    private var currentTrailingInset: CGFloat = PixAPLayoutTokens.pageSideInsetPad
 
     var onTapHeader: (() -> Void)?
     var onTapAvatar: (() -> Void)?
@@ -142,9 +144,9 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
     override init(frame: CGRect) {
         let layout = UICollectionViewFlowLayout()
         layout.scrollDirection = .horizontal
-        layout.minimumLineSpacing = 12
-        layout.minimumInteritemSpacing = 12
-        layout.sectionInset = UIEdgeInsets(top: 4, left: 16, bottom: 8, right: 16)
+        layout.minimumLineSpacing = PixAPLayoutTokens.shelfTileSpacing
+        layout.minimumInteritemSpacing = PixAPLayoutTokens.shelfTileSpacing
+        layout.sectionInset = UIEdgeInsets(top: PixAPLayoutTokens.shelfRowTopInset, left: PixAPLayoutTokens.pageSideInsetPad, bottom: PixAPLayoutTokens.shelfRowBottomInset, right: PixAPLayoutTokens.pageSideInsetPad)
         self.collectionLayout = layout
         self.collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
         super.init(frame: frame)
@@ -163,7 +165,7 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
     func configure(
         header: InfuseShelfHeaderConfig,
         items newItems: [InfuseShelfMediaItem],
-        tileSize newTileSize: CGSize = CGSize(width: 156, height: 228),
+        tileSize newTileSize: CGSize = PixAPLayoutTokens.continueReadingTileSize,
         adaptiveAspectWidth: Bool = false,
         nsfwMode: String = PixAPRuntime.shared.settings.nsfwDisplayMode.rawValue,
         showAIBadge: Bool = PixAPRuntime.shared.settings.feedAIBadge,
@@ -180,7 +182,7 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
         let adaptiveChanged = self.adaptiveAspectWidth != adaptiveAspectWidth
         self.adaptiveAspectWidth = adaptiveAspectWidth
         if tileSize != newTileSize || adaptiveChanged {
-            tileSize = newTileSize; collectionHeightConstraint?.constant = newTileSize.height + 12
+            tileSize = newTileSize; collectionHeightConstraint?.constant = newTileSize.height + PixAPLayoutTokens.shelfRowTopInset + PixAPLayoutTokens.shelfRowBottomInset
             collectionLayout.invalidateLayout()
         }
         applyHeader(header)
@@ -222,28 +224,33 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
         for cell in collectionView.visibleCells {
             guard let idx = collectionView.indexPath(for: cell), idx.item < items.count else { continue }
             switch items[idx.item] {
-            case .artwork(let art, _, _):
+            case .artwork(let art, let progress, let caption):
                 if let artCell = cell as? ArtworkGridCell {
                     artCell.configure(with: art, config: cfg, hideAuthorName: hideCardAuthorName,
+                                      displayTitle: caption, shelfProgress: progress,
                                       onToggleBookmark: { [weak self] in self?.onToggleArtworkBookmark?(art) },
                                       onPrivateBookmark: { [weak self] in self?.onPrivateArtworkBookmark?(art) })
                     artCell.ensureTranslationIfNeeded()
                 }
             case .novel(let nov):
                 if let novCell = cell as? InfuseNovelTileCell {
-                    novCell.configure(item: nov, nsfwMode: nsfwMode, hideAuthorName: hideCardAuthorName)
+                    novCell.configure(item: nov, nsfwMode: nsfwMode, hideAuthorName: hideCardAuthorName, tileWidth: tileSize.width)
                     novCell.ensureTranslationIfNeeded()
                 }
             }
         }
     }
 
-    func updateHorizontalInset(_ horizontalInset: CGFloat) {
-        let clamped = max(12, horizontalInset)
+    func updateHorizontalInset(_ horizontalInset: CGFloat, trailing trailingInset: CGFloat? = nil) {
+        let clamped = max(PixAPLayoutTokens.pageSideInsetPhone, horizontalInset)
+        let clampedTrailing = max(PixAPLayoutTokens.pageSideInsetPhone, trailingInset ?? horizontalInset)
         currentHorizontalInset = clamped
-        avatarLeadingConstraint?.constant = clamped; textLeadingToEdgeConstraint?.constant = clamped; textTrailingConstraint?.constant = -clamped
-        if abs(collectionLayout.sectionInset.left - clamped) > 0.5 {
-            collectionLayout.sectionInset = UIEdgeInsets(top: 4, left: clamped, bottom: 8, right: clamped)
+        currentTrailingInset = clampedTrailing
+        avatarLeadingConstraint?.constant = clamped; textLeadingToEdgeConstraint?.constant = clamped
+        textTrailingConstraint?.constant = -clampedTrailing; titleRowTrailingConstraint?.constant = -clampedTrailing
+        if abs(collectionLayout.sectionInset.left - clamped) > 0.5
+            || abs(collectionLayout.sectionInset.right - clampedTrailing) > 0.5 {
+            collectionLayout.sectionInset = UIEdgeInsets(top: PixAPLayoutTokens.shelfRowTopInset, left: clamped, bottom: PixAPLayoutTokens.shelfRowBottomInset, right: clampedTrailing)
             collectionLayout.invalidateLayout()
         }
     }
@@ -283,10 +290,6 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
         return (collectionView.cellForItem(at: IndexPath(item: idx, section: 0)) as? InfuseNovelTileCell)?.transitionSourceView
     }
 
-    func allArtworkItems() -> [ArtworkCardItem] {
-        items.compactMap(\.artworkItem)
-    }
-
     private func currentFeedConfig() -> FeedDisplayConfig {
         FeedDisplayConfig(
             columns: 2,
@@ -314,7 +317,7 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
         avatarView.translatesAutoresizingMaskIntoConstraints = false
         avatarView.contentMode = .scaleAspectFill
         avatarView.clipsToBounds = true
-        avatarView.layer.cornerRadius = 23
+        avatarView.layer.cornerRadius = PixAPLayoutTokens.shelfAvatarSize / 2
         avatarView.layer.borderWidth = 0.5
         avatarView.layer.borderColor = UIColor.separator.withAlphaComponent(0.45).cgColor
         avatarView.backgroundColor = UIColor.secondarySystemFill
@@ -393,7 +396,7 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
         let hHeight = headerContainer.heightAnchor.constraint(equalToConstant: Self.avatarHeaderHeight)
         headerHeightConstraint = hHeight
 
-        let avatarW = avatarView.widthAnchor.constraint(equalToConstant: 46)
+        let avatarW = avatarView.widthAnchor.constraint(equalToConstant: PixAPLayoutTokens.shelfAvatarSize)
         avatarWidthConstraint = avatarW
         let avatarLead = avatarView.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor, constant: currentHorizontalInset)
         avatarLeadingConstraint = avatarLead
@@ -404,10 +407,12 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
         textLeadingToEdgeConstraint = leadEdge
         leadEdge.isActive = false
 
-        let trailText = textColumnStack.trailingAnchor.constraint(lessThanOrEqualTo: headerContainer.trailingAnchor, constant: -currentHorizontalInset)
+        let trailText = textColumnStack.trailingAnchor.constraint(lessThanOrEqualTo: headerContainer.trailingAnchor, constant: -currentTrailingInset)
         textTrailingConstraint = trailText
+        let trailTitleRow = titleRowStack.trailingAnchor.constraint(lessThanOrEqualTo: headerContainer.trailingAnchor, constant: -currentTrailingInset)
+        titleRowTrailingConstraint = trailTitleRow
 
-        let cvHeight = collectionView.heightAnchor.constraint(equalToConstant: tileSize.height + 12)
+        let cvHeight = collectionView.heightAnchor.constraint(equalToConstant: tileSize.height + PixAPLayoutTokens.shelfRowTopInset + PixAPLayoutTokens.shelfRowBottomInset)
         collectionHeightConstraint = cvHeight
 
         NSLayoutConstraint.activate([
@@ -416,12 +421,12 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
             headerTapButton.topAnchor.constraint(equalTo: headerContainer.topAnchor), headerTapButton.bottomAnchor.constraint(equalTo: headerContainer.bottomAnchor),
             headerTapButton.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor), headerTapButton.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor),
             avatarLead, avatarView.centerYAnchor.constraint(equalTo: headerContainer.centerYAnchor),
-            avatarW, avatarView.heightAnchor.constraint(equalToConstant: 46),
+            avatarW, avatarView.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.shelfAvatarSize),
             avatarTapButton.topAnchor.constraint(equalTo: avatarView.topAnchor), avatarTapButton.bottomAnchor.constraint(equalTo: avatarView.bottomAnchor),
             avatarTapButton.leadingAnchor.constraint(equalTo: avatarView.leadingAnchor), avatarTapButton.trailingAnchor.constraint(equalTo: avatarView.trailingAnchor),
             leadAvatar, trailText, textColumnStack.centerYAnchor.constraint(equalTo: headerContainer.centerYAnchor),
-            titleRowStack.trailingAnchor.constraint(lessThanOrEqualTo: headerContainer.trailingAnchor, constant: -16),
-            collectionView.topAnchor.constraint(equalTo: headerContainer.bottomAnchor, constant: 6),
+            trailTitleRow,
+            collectionView.topAnchor.constraint(equalTo: headerContainer.bottomAnchor, constant: PixAPLayoutTokens.shelfHeaderToCardsSpacing),
             collectionView.leadingAnchor.constraint(equalTo: leadingAnchor), collectionView.trailingAnchor.constraint(equalTo: trailingAnchor),
             cvHeight, collectionView.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
@@ -458,7 +463,7 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
         triggerHeaderTranslations(for: config)
 
         avatarView.isHidden = !hasAvatar
-        avatarWidthConstraint?.constant = hasAvatar ? 46 : 0
+        avatarWidthConstraint?.constant = hasAvatar ? PixAPLayoutTokens.shelfAvatarSize : 0
         textLeadingToAvatarConstraint?.isActive = hasAvatar
         textLeadingToEdgeConstraint?.isActive = !hasAvatar
 
@@ -585,7 +590,7 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
             return cell
         }
         switch items[indexPath.item] {
-        case .artwork(let item, _, _):
+        case .artwork(let item, let progress, let caption):
             let cell = collectionView.dequeueReusableCell(
                 withReuseIdentifier: ArtworkGridCell.reuseIdentifier, for: indexPath
             ) as! ArtworkGridCell
@@ -593,6 +598,8 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
                 with: item,
                 config: currentFeedConfig(),
                 hideAuthorName: hideCardAuthorName,
+                displayTitle: caption,
+                shelfProgress: progress,
                 onToggleBookmark: { [weak self] in self?.onToggleArtworkBookmark?(item) },
                 onPrivateBookmark: { [weak self] in self?.onPrivateArtworkBookmark?(item) }
             )
@@ -601,7 +608,7 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
             let cell = collectionView.dequeueReusableCell(
                 withReuseIdentifier: InfuseNovelTileCell.reuseID, for: indexPath
             ) as! InfuseNovelTileCell
-            cell.configure(item: novel, nsfwMode: nsfwMode, hideAuthorName: hideCardAuthorName)
+            cell.configure(item: novel, nsfwMode: nsfwMode, hideAuthorName: hideCardAuthorName, tileWidth: tileSize.width)
             return cell
         }
     }
@@ -612,15 +619,28 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
         sizeForItemAt indexPath: IndexPath
     ) -> CGSize {
         guard indexPath.item < items.count else { return CGSize(width: 44, height: tileSize.height) }
-        if adaptiveAspectWidth, case .artwork(let art, _, _) = items[indexPath.item] {
-            // 用户决策：画师推荐与追更横滑卡片与首页 `ArtworkGridCell` 对齐，并按作品真实横纵比例自适应宽度（固定高度）。
-            let footerH: CGFloat = pureImageMode ? 0 : (hideCardAuthorName ? 46 : 54)
-            let imageHeight = max(84, tileSize.height - footerH)
+        if adaptiveAspectWidth, case .artwork(let art, _, let caption) = items[indexPath.item] {
+            let footerTitle = (caption?.isEmpty == false) ? caption! : art.title
             let w = max(1, art.width)
             let h = max(1, art.height)
             let ratio = CGFloat(w) / CGFloat(h)
-            let adaptedW = min(max(imageHeight * ratio, max(152, imageHeight * 0.80)), imageHeight * 1.56)
-            return CGSize(width: round(adaptedW), height: tileSize.height)
+            func adaptedWidth(footerH: CGFloat) -> CGFloat {
+                let imageHeight = max(84, tileSize.height - footerH)
+                return round(min(max(imageHeight * ratio, max(152, imageHeight * 0.80)), imageHeight * 1.56))
+            }
+            let compactFooterH = ArtworkGridCell.footerHeight(
+                for: footerTitle, cardWidth: 100_000,
+                pureImageMode: pureImageMode, hideAuthorName: hideCardAuthorName
+            )
+            let compactW = adaptedWidth(footerH: compactFooterH)
+            let footerAtCompactW = ArtworkGridCell.footerHeight(
+                for: footerTitle, cardWidth: compactW,
+                pureImageMode: pureImageMode, hideAuthorName: hideCardAuthorName
+            )
+            if footerAtCompactW <= compactFooterH {
+                return CGSize(width: compactW, height: tileSize.height)
+            }
+            return CGSize(width: adaptedWidth(footerH: footerAtCompactW), height: tileSize.height)
         }
         return tileSize
     }
@@ -665,10 +685,10 @@ final class InfuseHorizontalShelfCollectionCell: UICollectionViewCell {
         shelfView.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(shelfView)
         NSLayoutConstraint.activate([
-            shelfView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 8),
+            shelfView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: PixAPLayoutTokens.shelfHostTopPadding),
             shelfView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             shelfView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            shelfView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -10),
+            shelfView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -PixAPLayoutTokens.shelfHostBottomPadding),
         ])
     }
 
@@ -682,7 +702,9 @@ final class InfuseHorizontalShelfCollectionCell: UICollectionViewCell {
 
     static func preferredHeight(tileHeight: CGFloat, hasAvatar: Bool = true) -> CGFloat {
         let headerH = hasAvatar ? InfuseHorizontalShelfView.avatarHeaderHeight : InfuseHorizontalShelfView.plainHeaderHeight
-        return 8 + headerH + 6 + (tileHeight + 12) + 10
+        return PixAPLayoutTokens.shelfHostTopPadding + headerH + PixAPLayoutTokens.shelfHeaderToCardsSpacing
+            + PixAPLayoutTokens.shelfRowTopInset + tileHeight + PixAPLayoutTokens.shelfRowBottomInset
+            + PixAPLayoutTokens.shelfHostBottomPadding
     }
 }
 
@@ -721,14 +743,14 @@ private final class InfuseShelfMediaThumbnailView: UIView {
 
         // 视觉铁律：角标使用实时模糊 .systemUltraThinMaterialDark
         badgeBlur.translatesAutoresizingMaskIntoConstraints = false
-        badgeBlur.layer.cornerRadius = 8.5
+        badgeBlur.layer.cornerRadius = 10
         badgeBlur.layer.cornerCurve = .continuous
         badgeBlur.clipsToBounds = true
         badgeBlur.isHidden = true
         addSubview(badgeBlur)
 
         badgeLabel.translatesAutoresizingMaskIntoConstraints = false
-        badgeLabel.font = .systemFont(ofSize: 10.5, weight: .semibold)
+        badgeLabel.font = .systemFont(ofSize: PixAPLayoutTokens.badgeFontSize, weight: .semibold)
         badgeLabel.textColor = .white
         badgeBlur.contentView.addSubview(badgeLabel)
 
@@ -746,11 +768,11 @@ private final class InfuseShelfMediaThumbnailView: UIView {
             imageView.trailingAnchor.constraint(equalTo: trailingAnchor), imageView.bottomAnchor.constraint(equalTo: bottomAnchor),
             nsfwOverlay.topAnchor.constraint(equalTo: topAnchor), nsfwOverlay.leadingAnchor.constraint(equalTo: leadingAnchor),
             nsfwOverlay.trailingAnchor.constraint(equalTo: trailingAnchor), nsfwOverlay.bottomAnchor.constraint(equalTo: bottomAnchor),
-            badgeBlur.topAnchor.constraint(equalTo: topAnchor, constant: 6), badgeBlur.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
-            badgeLabel.topAnchor.constraint(equalTo: badgeBlur.contentView.topAnchor, constant: 2.5), badgeLabel.bottomAnchor.constraint(equalTo: badgeBlur.contentView.bottomAnchor, constant: -2.5),
-            badgeLabel.leadingAnchor.constraint(equalTo: badgeBlur.contentView.leadingAnchor, constant: 6), badgeLabel.trailingAnchor.constraint(equalTo: badgeBlur.contentView.trailingAnchor, constant: -6),
+            badgeBlur.topAnchor.constraint(equalTo: topAnchor, constant: PixAPLayoutTokens.badgeTopInset), badgeBlur.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -PixAPLayoutTokens.badgeTrailingInset),
+            badgeLabel.topAnchor.constraint(equalTo: badgeBlur.contentView.topAnchor, constant: PixAPLayoutTokens.badgeVerticalPadding), badgeLabel.bottomAnchor.constraint(equalTo: badgeBlur.contentView.bottomAnchor, constant: -PixAPLayoutTokens.badgeVerticalPadding),
+            badgeLabel.leadingAnchor.constraint(equalTo: badgeBlur.contentView.leadingAnchor, constant: PixAPLayoutTokens.badgeHorizontalPadding), badgeLabel.trailingAnchor.constraint(equalTo: badgeBlur.contentView.trailingAnchor, constant: -PixAPLayoutTokens.badgeHorizontalPadding),
             progressTrack.leadingAnchor.constraint(equalTo: leadingAnchor), progressTrack.trailingAnchor.constraint(equalTo: trailingAnchor),
-            progressTrack.bottomAnchor.constraint(equalTo: bottomAnchor), progressTrack.heightAnchor.constraint(equalToConstant: 3),
+            progressTrack.bottomAnchor.constraint(equalTo: bottomAnchor), progressTrack.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.progressBarHeight),
             progressFill.topAnchor.constraint(equalTo: progressTrack.topAnchor), progressFill.leadingAnchor.constraint(equalTo: progressTrack.leadingAnchor),
             progressFill.bottomAnchor.constraint(equalTo: progressTrack.bottomAnchor),
         ])
@@ -758,6 +780,14 @@ private final class InfuseShelfMediaThumbnailView: UIView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let badgeH = badgeBlur.bounds.height
+        if badgeH > 0, abs(badgeBlur.layer.cornerRadius - badgeH / 2) > 0.5 {
+            badgeBlur.layer.cornerRadius = badgeH / 2
+        }
+    }
 
     deinit { NativeArtworkImageLoader.shared.cancel(imageToken) }
 
@@ -839,6 +869,9 @@ private final class InfuseNovelTileCell: UICollectionViewCell {
     private var representedTitle: String = ""
     private var representedIsR18: Bool = false
     private var hasResolvedTranslation = false
+    private var hideAuthorName = false
+    private var tileWidth: CGFloat = 0
+    private var displayedTitle: String = ""
 
     var transitionSourceView: UIView { mediaView }
 
@@ -847,13 +880,13 @@ private final class InfuseNovelTileCell: UICollectionViewCell {
         backgroundColor = .clear
         layer.masksToBounds = false
         layer.shadowColor = UIColor.black.cgColor
-        layer.shadowRadius = 8
-        layer.shadowOffset = CGSize(width: 0, height: 3)
+        layer.shadowRadius = PixAPLayoutTokens.cardShadowRadius
+        layer.shadowOffset = CGSize(width: 0, height: PixAPLayoutTokens.cardShadowYOffset)
 
         contentView.backgroundColor = .pixapCardBackground
-        contentView.layer.cornerRadius = 14
+        contentView.layer.cornerRadius = PixAPLayoutTokens.cardCornerRadius(isPadLayout: UIDevice.current.isPadOrMac)
         contentView.layer.cornerCurve = .continuous
-        contentView.layer.borderWidth = 0.5
+        contentView.layer.borderWidth = PixAPLayoutTokens.cardBorderWidth
         contentView.clipsToBounds = true
 
         contentView.addSubview(mediaView)
@@ -868,13 +901,15 @@ private final class InfuseNovelTileCell: UICollectionViewCell {
         textStack.spacing = 2
         textStack.translatesAutoresizingMaskIntoConstraints = false
 
-        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        titleLabel.font = ArtworkGridCell.titleFont
+        titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = .label
         titleLabel.numberOfLines = 2
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
 
-        authorLabel.font = .systemFont(ofSize: 11, weight: .regular)
+        authorLabel.font = ArtworkGridCell.authorFont
+        authorLabel.adjustsFontForContentSizeCategory = true
         authorLabel.textColor = .secondaryLabel
         authorLabel.numberOfLines = 1
         authorLabel.lineBreakMode = .byTruncatingTail
@@ -884,7 +919,7 @@ private final class InfuseNovelTileCell: UICollectionViewCell {
         textStack.addArrangedSubview(authorLabel)
         infoContainer.addSubview(textStack)
 
-        infoHeightConstraint = infoContainer.heightAnchor.constraint(equalToConstant: 48)
+        infoHeightConstraint = infoContainer.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.cardFooterHeightTwoLineWithAuthor)
         NSLayoutConstraint.activate([
             mediaView.topAnchor.constraint(equalTo: contentView.topAnchor),
             mediaView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
@@ -896,25 +931,47 @@ private final class InfuseNovelTileCell: UICollectionViewCell {
             infoContainer.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
             infoHeightConstraint,
 
-            textStack.leadingAnchor.constraint(equalTo: infoContainer.leadingAnchor, constant: 8),
-            textStack.trailingAnchor.constraint(equalTo: infoContainer.trailingAnchor, constant: -8),
+            textStack.leadingAnchor.constraint(equalTo: infoContainer.leadingAnchor, constant: PixAPLayoutTokens.cardFooterTextLeadingInset),
+            textStack.trailingAnchor.constraint(equalTo: infoContainer.trailingAnchor, constant: -PixAPLayoutTokens.cardFooterTextLeadingInset),
             textStack.centerYAnchor.constraint(equalTo: infoContainer.centerYAnchor),
         ])
 
         updateCardAppearance()
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitPreferredContentSizeCategory.self]) { (self: Self, previousTraits) in
             self.updateCardAppearance()
+            if self.traitCollection.preferredContentSizeCategory != previousTraits.preferredContentSizeCategory {
+                self.titleLabel.font = ArtworkGridCell.titleFont
+                self.authorLabel.font = ArtworkGridCell.authorFont
+                self.updateFooterHeight()
+            }
         }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if bounds.width > 20, !displayedTitle.isEmpty {
+            let measured = ArtworkGridCell.footerHeight(
+                for: displayedTitle, cardWidth: bounds.width + 27,
+                pureImageMode: false, hideAuthorName: hideAuthorName
+            )
+            if abs(infoHeightConstraint.constant - measured) > 0.5 {
+                infoHeightConstraint.constant = measured
+            }
+        }
+        let targetCornerRadius = PixAPLayoutTokens.cardCornerRadius(isPadLayout: UIDevice.current.isPadOrMac)
+        if contentView.layer.cornerRadius != targetCornerRadius {
+            contentView.layer.cornerRadius = targetCornerRadius
+        }
+    }
+
     deinit { translationHandle?.cancel() }
 
     private func updateCardAppearance() {
         let dark = traitCollection.userInterfaceStyle == .dark
-        layer.shadowOpacity = dark ? 0 : 0.08
+        layer.shadowOpacity = dark ? 0 : PixAPLayoutTokens.cardShadowOpacityLight
         contentView.layer.borderColor = (dark ? UIColor.white.withAlphaComponent(0.08) : UIColor.black.withAlphaComponent(0.05)).cgColor
     }
 
@@ -925,6 +982,7 @@ private final class InfuseNovelTileCell: UICollectionViewCell {
         representedTitle = ""
         representedIsR18 = false
         hasResolvedTranslation = false
+        displayedTitle = ""
         mediaView.reset()
         titleLabel.text = nil
         authorLabel.text = nil
@@ -948,27 +1006,40 @@ private final class InfuseNovelTileCell: UICollectionViewCell {
             self.translationHandle = nil
             if case .translated(let translated, _) = result, !translated.isEmpty {
                 self.hasResolvedTranslation = true
+                self.displayedTitle = translated
                 self.titleLabel.text = translated
+                self.updateFooterHeight()
             }
         }
     }
 
-    func configure(item: InfuseNovelShelfCard, nsfwMode: String, hideAuthorName: Bool = false) {
+    func configure(item: InfuseNovelShelfCard, nsfwMode: String, hideAuthorName: Bool = false, tileWidth: CGFloat = 0) {
         cancelTranslation()
         representedID = item.id
         representedTitle = item.title
         representedIsR18 = item.isNsfw
         hasResolvedTranslation = false
+        self.hideAuthorName = hideAuthorName
+        self.tileWidth = tileWidth
+        displayedTitle = item.title
         titleLabel.text = item.title
         let showAuthor = !hideAuthorName && !item.authorName.isEmpty
         authorLabel.text = showAuthor ? item.authorName : nil
         authorLabel.isHidden = !showAuthor
-        infoHeightConstraint.constant = showAuthor ? 56 : 46
+        updateFooterHeight()
         mediaView.configure(
             id: item.id, path: item.coverPath, url: item.coverURL,
             effectiveOverlayMode: item.coverMaskMode ?? (item.isNsfw ? nsfwMode : "show"),
             badgeText: item.badgeText,
             progress: item.progress
+        )
+    }
+
+    private func updateFooterHeight() {
+        let width = tileWidth > 20 ? tileWidth : (bounds.width > 20 ? bounds.width : 168)
+        infoHeightConstraint.constant = ArtworkGridCell.footerHeight(
+            for: displayedTitle, cardWidth: width + 27,
+            pureImageMode: false, hideAuthorName: hideAuthorName
         )
     }
 }

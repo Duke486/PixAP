@@ -747,10 +747,10 @@ struct OOBEStatsPrivacyTipView: View {
                 detail: l10n("oobe_stats_tip_local_detail", "所有浏览轨迹与时长仅存于本机，绝不上传至任何服务器。")
             )
             tipRow(
-                symbol: PixAPPlatformCapabilities.oobeBiometricSymbol,
+                symbol: "faceid",
                 tint: .green,
-                title: l10n(PixAPPlatformCapabilities.oobeBiometricTitleKey, PixAPPlatformCapabilities.oobeBiometricTitleFallback),
-                detail: l10n(PixAPPlatformCapabilities.oobeBiometricDetailKey, PixAPPlatformCapabilities.oobeBiometricDetailFallback)
+                title: l10n("oobe_stats_tip_faceid_title", "面容 ID 保护"),
+                detail: l10n("oobe_stats_tip_faceid_detail", "每次进入「统计」页均需生物识别或设备密码验证。")
             )
             tipRow(
                 symbol: "checkmark.seal.fill",
@@ -868,7 +868,6 @@ final class NativeLoginModel: NSObject, ObservableObject, ASWebAuthenticationPre
     }
 
     private func launchSystemAuthSession(url: URL, hasExistingAccount: Bool) {
-        guard macHasActivePresentationWindow() else { return }
         let session = ASWebAuthenticationSession(url: url, callbackURLScheme: "pixiv") { [weak self] callbackURL, error in
             guard let self else { return }
             Task { @MainActor in
@@ -903,7 +902,7 @@ final class NativeLoginModel: NSObject, ObservableObject, ASWebAuthenticationPre
             }
         )
         let nav = UINavigationController(rootViewController: webVC)
-        nav.modalPresentationStyle = .pageSheet; nav.applyMacPreferredSheetSize(width: 620, height: 740)
+        nav.modalPresentationStyle = .pageSheet
         presenter.present(nav, animated: true)
     }
 
@@ -973,7 +972,6 @@ final class NativeLoginModel: NSObject, ObservableObject, ASWebAuthenticationPre
     }
 
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-        if let macAnchor = macPresentationAnchor(for: session) { return macAnchor }
         if let window = presenterProvider?()?.view.window {
             return window
         }
@@ -1087,7 +1085,7 @@ struct NativeLoginView: View {
                             Button(model.l10n("login_register_account", fallback: "注册账号")) {
                                 model.startOAuth(create: true, preferSystemSession: false)
                             }
-                            .font(.footnote).macPlainButtonIfNeeded()
+                            .font(.footnote)
                             Text("|")
                                 .font(.footnote)
                                 .foregroundStyle(.tertiary)
@@ -1100,7 +1098,7 @@ struct NativeLoginView: View {
                                     PixAPExternalLinkIcon(size: 11.5, lineWidth: 1.25)
                                 }
                             }
-                            .font(.footnote).macPlainButtonIfNeeded()
+                            .font(.footnote)
                         }
                         .padding(.horizontal, 20)
                         .padding(.bottom, 20)
@@ -1117,7 +1115,7 @@ struct NativeLoginView: View {
             }
             .sheet(isPresented: $model.showTokenSheet, onDismiss: { model.handleTokenSheetDismissed() }) {
                 NativeTokenSheetView(model: model)
-                    .macSettingsPolish().macSheetSize(width: 480, height: 340)
+
                     .presentationDetents([.medium]).presentationDragIndicator(.visible)
             }
         }
@@ -1170,7 +1168,7 @@ private struct NativeTokenSheetView: View {
                                 )
                             }
                         }
-                        .macCleanTextField().textInputAutocapitalization(.never)
+                        .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .textContentType(.password)
                         .font(.system(.body, design: .monospaced))

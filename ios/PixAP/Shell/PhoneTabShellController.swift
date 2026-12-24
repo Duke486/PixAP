@@ -61,7 +61,7 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
     private var didCheckStartupUpdate = false
     var didApplyInitialLaunchSubroute = false
     private var navObservers: [NSObjectProtocol] = []
-    #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
+    #if targetEnvironment(simulator)
     var reportedStartup = false
     var demoCommentsTransition: PadBottomGlassSheetTransition?
     #endif
@@ -147,7 +147,7 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
         super.viewDidAppear(animated)
         applySettingsFromCore()
         refreshNavigation(animated: false)
-        #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
+        #if targetEnvironment(simulator)
         runSimulatorDemoPreviewIfNeeded()
         #endif
         // 用户决策：首次启动 OOBE 由 SceneDelegate 直接作为根控制器展示，壳层不再在首页出现后延迟弹出 OOBE。
@@ -324,10 +324,6 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
                 presenter.present(reader, animated: true)
             }
 
-        case .mangaFeed:
-            if presentedViewController != nil { dismiss(animated: true) }
-            select(0); homeFeed.selectCategory(.manga, animated: false)
-
         case .jobs:
             moreModel.selected = "jobs"
             moreModel.path = ["jobs"]
@@ -335,38 +331,6 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
 
         case .login:
             presentNativeLogin()
-
-        case .oobe:
-            presentNativeOOBE()
-
-        case .webView(let urlString):
-            guard let url = URL(string: urlString) else { return }
-            presentNativeWebView(url: url, title: nil, isAuth: false)
-
-        case .imageSearch(let sourceArg):
-            presentWhenReady { presenter in
-                let initialSource: ReverseImageSearchViewController.InitialSource
-                switch sourceArg {
-                case "photos": initialSource = .photos
-                case "files": initialSource = .files
-                case "pasteboard": initialSource = .pasteboard
-                default: initialSource = .none
-                }
-                let vc = ReverseImageSearchViewController(initialSource: initialSource)
-                let nav = UINavigationController(rootViewController: vc)
-                nav.enableSystemEdgeSwipeBack(allowModalRootEdgeDismiss: false)
-                if UIDevice.current.isPadOrMac {
-                    nav.modalPresentationStyle = .formSheet
-                    nav.preferredContentSize = CGSize(width: 860, height: 680)
-                } else {
-                    nav.modalPresentationStyle = .pageSheet
-                    if let sheet = nav.sheetPresentationController {
-                        sheet.detents = [.large()]
-                        sheet.prefersGrabberVisible = true
-                    }
-                }
-                presenter.present(nav, animated: true)
-            }
 
         case .novel(let novelUrl):
             if let url = novelUrl, !url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -465,25 +429,6 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
                 }
             }
             presenter.present(vc, animated: true)
-        }
-    }
-
-    private func presentNativeWebView(url: URL, title: String?, isAuth: Bool) {
-        presentWhenReady { presenter in
-            let webVC = NativeWebViewController(
-                url: url,
-                title: title,
-                isAuthFlow: isAuth,
-                onAuthCallback: isAuth ? { callbackUrl in
-                    Task { @MainActor in
-                        _ = await NativeCoreService.shared.completeOAuth(callbackURL: callbackUrl)
-                    }
-                } : nil
-            )
-            let nav = UINavigationController(rootViewController: webVC)
-            nav.modalPresentationStyle = .pageSheet
-            nav.enableSystemEdgeSwipeBack(allowModalRootEdgeDismiss: false)
-            presenter.present(nav, animated: true)
         }
     }
 
@@ -592,19 +537,10 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
     }
 
     @objc func openPreferencesCommand() {
-        if macOpenPreferencesCommand() { return }
         moreModel.selected = "quality"; moreModel.path = ["quality"]; select(4)
     }
 
-    @objc func openAboutAndCheckUpdatesCommand() {
-        if macOpenAboutAndCheckUpdatesCommand() { return }
-        moreModel.selected = "about"; moreModel.path = ["about"]; select(4)
-        UpdateManager.shared.checkImmediatelyForAbout()
-        if case .updateAvailable(let info) = UpdateManager.shared.activeAboutStatus { UpdateManager.shared.openDetails(for: info) }
-    }
-
     @objc func refreshActiveTabCommand() {
-        if macRefreshActiveTabCommand() { return }
         guard let currentTab = selectedTab, let index = destinations.firstIndex(of: currentTab) else { return }
         switch index {
         case 0: homeFeed.fetchFeed(reset: true)

@@ -47,6 +47,9 @@ final class HistoryViewController: UIViewController,
     var isSearchBarVisible = false
     private var categoryTopToSearchConstraint: NSLayoutConstraint?
     private var categoryTopToSafeConstraint: NSLayoutConstraint?
+    private var searchCapsuleLeadingConstraint: NSLayoutConstraint?
+    private var searchCapsuleTrailingConstraint: NSLayoutConstraint?
+    private var searchCapsuleHeightConstraint: NSLayoutConstraint?
     var scrollTrackingY: CGFloat = 0
     var scrollDirectionAnchorY: CGFloat = 0
 
@@ -138,7 +141,7 @@ final class HistoryViewController: UIViewController,
 
     private var isHistoryLockRequired: Bool {
         let rt = PixAPRuntime.shared
-        #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
+        #if targetEnvironment(simulator)
         if rt.isDemoMode, ProcessInfo.processInfo.environment["PIXAP_DEMO_PAGE"] == "history_locked" {
             return true
         }
@@ -207,6 +210,13 @@ final class HistoryViewController: UIViewController,
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         applyScrollInsets()
+        let isPad = UIDevice.current.isPadOrMac(for: view.bounds.size)
+        let side = PixAPLayoutTokens.pageSideInset(isPadLayout: isPad)
+        if searchCapsuleLeadingConstraint?.constant != side {
+            searchCapsuleLeadingConstraint?.constant = side
+            searchCapsuleTrailingConstraint?.constant = -side
+            searchCapsuleHeightConstraint?.constant = PixAPLayoutTokens.searchCapsuleHeight(isPadLayout: isPad)
+        }
         let currentWidth = collectionView.bounds.width
         if lastSafeAreaInsets != view.safeAreaInsets || abs(currentWidth - lastCollectionWidth) > 1 {
             lastSafeAreaInsets = view.safeAreaInsets
@@ -359,7 +369,7 @@ final class HistoryViewController: UIViewController,
         icon.translatesAutoresizingMaskIntoConstraints = false
 
         searchField.translatesAutoresizingMaskIntoConstraints = false
-        searchField.borderStyle = .none; searchField.disableMacFocusRing()
+        searchField.borderStyle = .none
         searchField.placeholder = l10n("history_search_placeholder", fallback: "搜索标题、画师或作品")
         searchField.font = .preferredFont(forTextStyle: .body)
         searchField.returnKeyType = .search
@@ -375,7 +385,7 @@ final class HistoryViewController: UIViewController,
         view.addSubview(searchCapsule)
 
         categorySegmented.translatesAutoresizingMaskIntoConstraints = false
-        categorySegmented.preferredControlHeight = 34
+        categorySegmented.preferredControlHeight = PixAPLayoutTokens.segmentHeightPage
         categorySegmented.horizontalItemPadding = 16
         categorySegmented.apportionsSegmentWidthsByContent = true
         categorySegmented.titleFont = .systemFont(ofSize: 13.5, weight: .medium)
@@ -390,21 +400,34 @@ final class HistoryViewController: UIViewController,
         categoryTopToSafeConstraint = topToSafe
         topToSearch.isActive = false
 
+        let capsuleSide = PixAPLayoutTokens.pageSideInset(isPadLayout: UIDevice.current.isPadOrMac)
+        let capsuleLeading = searchCapsule.leadingAnchor.constraint(
+            equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: capsuleSide
+        )
+        let capsuleTrailing = searchCapsule.trailingAnchor.constraint(
+            equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -capsuleSide
+        )
+        let capsuleHeight = searchCapsule.heightAnchor.constraint(
+            equalToConstant: PixAPLayoutTokens.searchCapsuleHeight(isPadLayout: UIDevice.current.isPadOrMac)
+        )
+        searchCapsuleLeadingConstraint = capsuleLeading
+        searchCapsuleTrailingConstraint = capsuleTrailing
+        searchCapsuleHeightConstraint = capsuleHeight
         NSLayoutConstraint.activate([
             searchCapsule.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
-            searchCapsule.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 14),
-            searchCapsule.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -14),
-            searchCapsule.heightAnchor.constraint(equalToConstant: 42),
-            icon.leadingAnchor.constraint(equalTo: searchCapsule.contentView.leadingAnchor, constant: 14),
+            capsuleLeading,
+            capsuleTrailing,
+            capsuleHeight,
+            icon.leadingAnchor.constraint(equalTo: searchCapsule.contentView.leadingAnchor, constant: 15),
             icon.centerYAnchor.constraint(equalTo: searchCapsule.contentView.centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: 17), icon.heightAnchor.constraint(equalToConstant: 17),
-            searchField.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
+            icon.widthAnchor.constraint(equalToConstant: 18), icon.heightAnchor.constraint(equalToConstant: 18),
+            searchField.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 9),
             searchField.trailingAnchor.constraint(equalTo: searchCapsule.contentView.trailingAnchor, constant: -12),
             searchField.topAnchor.constraint(equalTo: searchCapsule.contentView.topAnchor),
             searchField.bottomAnchor.constraint(equalTo: searchCapsule.contentView.bottomAnchor),
             topToSafe,
             categorySegmented.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
-            categorySegmented.heightAnchor.constraint(equalToConstant: 34),
+            categorySegmented.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.segmentHeightPage),
         ])
     }
 
@@ -414,7 +437,7 @@ final class HistoryViewController: UIViewController,
             // already equals the exact detail-column width on iPad SplitView without double-counting `safe.left`.
             let width = env.container.effectiveContentSize.width
             let isPad = UIDevice.current.isPadOrMac
-            let horizontalInset: CGFloat = 14
+            let horizontalInset = PixAPLayoutTokens.pageSideInset(isPadLayout: isPad)
             let usableWidth = max(120, width - horizontalInset * 2)
             let cols: Int
             if usableWidth >= 820 {
@@ -424,10 +447,11 @@ final class HistoryViewController: UIViewController,
             } else {
                 cols = 2
             }
-            let spacing: CGFloat = isPad ? 14 : 10
+            let spacing: CGFloat = PixAPLayoutTokens.gridSpacing(containerWidth: width)
             let available = max(120, usableWidth - CGFloat(cols - 1) * spacing)
             let cardW = floor(available / CGFloat(cols))
-            let cardH = floor(cardW * 1.06 + 54)
+            let footerReserve = ArtworkGridCell.footerHeight(for: "", cardWidth: 100_000, pureImageMode: false)
+            let cardH = floor(cardW * 1.06 + footerReserve)
 
             let itemSize = NSCollectionLayoutSize(
                 widthDimension: .fractionalWidth(1.0 / CGFloat(cols)),
@@ -519,7 +543,6 @@ final class HistoryViewController: UIViewController,
         cfg.title = l10n("lock_minimal_unlock", fallback: "解锁")
         cfg.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 28, bottom: 10, trailing: 28)
         unlockButton.configuration = cfg
-        unlockButton.applyLiquidGlassButtonStyle()
         unlockButton.addTarget(self, action: #selector(authenticateBiometrics), for: .touchUpInside)
 
         [icon, lockHintLabel, unlockButton].forEach { lockStack.addArrangedSubview($0) }
@@ -571,7 +594,7 @@ final class HistoryViewController: UIViewController,
 
     @objc private func authenticateBiometrics() {
         guard !isUnlocked, !isAuthenticating else { return }
-        #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
+        #if targetEnvironment(simulator)
         if PixAPRuntime.shared.isDemoMode,
            ProcessInfo.processInfo.environment["PIXAP_DEMO_PAGE"] == "history_locked" {
             return
@@ -606,7 +629,7 @@ final class HistoryViewController: UIViewController,
         } else {
             // Fail closed: never expose browsing history when Face ID / device auth is unavailable!
             isAuthenticating = false
-            #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
+            #if targetEnvironment(simulator)
             if PixAPRuntime.shared.isDemoMode {
                 isShowingAuthFailedHint = false
                 unlockAndLoad()
