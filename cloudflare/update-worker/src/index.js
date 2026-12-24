@@ -25,8 +25,8 @@ const MAX_FETCHED_STABLE_RELEASES = 20;
 const CACHE_KEY = "latest_release_v4";
 const CACHE_TTL_SECONDS = 300; // Refresh cached release metadata at most once every 5 minutes
 const DEGRADED_CACHE_TTL_SECONDS = 30; // Short TTL when upstream degraded to tag-only payload without notes
-const UPSTREAM_TIMEOUT_MS = 4000;
-const LOCALIZED_NOTES_TIMEOUT_MS = 6000;
+const UPSTREAM_TIMEOUT_MS = 8000;
+const LOCALIZED_NOTES_TIMEOUT_MS = 10000;
 const REFRESH_FAILURE_BACKOFF_SECONDS = 30;
 
 // Isolate-level memory cache & single-flight promise to prevent D1/upstream cache stampedes.
@@ -792,8 +792,8 @@ async function readExistingCachedPayload(env) {
   return null;
 }
 
-async function headAssetExists(url) {
-  if (!isAllowedReleaseAssetURL(url)) return false;
+async function probeReleaseAssetStatus(url) {
+  if (!isAllowedReleaseAssetURL(url)) return "missing";
   try {
     const resp = await fetch(url, {
       method: "HEAD",
@@ -801,9 +801,15 @@ async function headAssetExists(url) {
       headers: { "User-Agent": "PixAP-Update-Mirror" },
       signal: AbortSignal.timeout(3000),
     });
-    return resp.status === 200 || (resp.status >= 300 && resp.status < 400);
+    if (resp.status === 200 || (resp.status >= 300 && resp.status < 400)) {
+      return "exists";
+    }
+    if (resp.status === 404 || resp.status === 410) {
+      return "missing";
+    }
+    return "unknown";
   } catch {
-    return false;
+    return "unknown";
   }
 }
 
@@ -816,30 +822,43 @@ async function probeFallbackAssetsIfMissing(releases) {
       const encodedTag = encodeURIComponent(rel.tag_name);
       const base = `https://github.com/${GITHUB_REPO}/releases/download/${encodedTag}`;
       const tasks = [];
+      let expectedProbes = 0;
+      let missingProbes = 0;
       if (!rel.ios_download_url && tagPlatform !== "macos") {
+        expectedProbes += 1;
         const ipaURL = `${base}/PixAP-iOS.ipa`;
         tasks.push(
-          headAssetExists(ipaURL).then((ok) => {
-            if (ok) {
+          probeReleaseAssetStatus(ipaURL).then((status) => {
+            if (status === "exists") {
               rel.ios_download_url = ipaURL;
               rel.ios_asset_name = "PixAP-iOS.ipa";
+            } else if (status === "missing") {
+              missingProbes += 1;
             }
           })
         );
       }
       if (!rel.mac_download_url && tagPlatform !== "ios") {
+        expectedProbes += 1;
         const dmgURL = `${base}/PixAP-macOS.dmg`;
         tasks.push(
-          headAssetExists(dmgURL).then((ok) => {
-            if (ok) {
+          probeReleaseAssetStatus(dmgURL).then((status) => {
+            if (status === "exists") {
               rel.mac_download_url = dmgURL;
               rel.mac_asset_name = "PixAP-macOS.dmg";
+            } else if (status === "missing") {
+              missingProbes += 1;
             }
           })
         );
       }
       if (tasks.length) {
         await Promise.all(tasks);
+      }
+      // GitHub releases.atom exposes newly pushed git tags before their Draft Release is published;
+      // drop fallback entries whose probed package assets all explicitly 404 so unpublished tags never leak.
+      if (expectedProbes > 0 && missingProbes === expectedProbes && !rel.ios_download_url && !rel.mac_download_url) {
+        rel._unpublished_tag_only = true;
       }
     })
   );
@@ -858,6 +877,8 @@ async function refreshReleaseCache(env) {
   if (!releases.length || !releases[0].tag_name) return null;
 
   await probeFallbackAssetsIfMissing(releases);
+  releases = releases.filter((r) => r && !r._unpublished_tag_only);
+  if (!releases.length || !releases[0].tag_name) return null;
 
   const { iosCandidates, macCandidates } = selectPlatformStreams(releases);
 
@@ -892,10 +913,17 @@ async function refreshReleaseCache(env) {
   const etagTag = latestTag || macLatestTag || "latest";
 
   const hasNotes = hasUsableReleaseNotes(payloadObj);
+  const latestRel = releases[0];
+  const expectedLocalizedMissing =
+    Boolean(latestRel?.localized_notes_url) &&
+    !hasLocalizedTextMap(payloadObj.localized_bodies) &&
+    !hasLocalizedTextMap(payloadObj.platforms?.ios?.localized_bodies) &&
+    !hasLocalizedTextMap(payloadObj.platforms?.macos?.localized_bodies);
+  const isCompletePayload = hasNotes && !expectedLocalizedMissing;
   const nowSec = Math.floor(Date.now() / 1000);
 
-  // Never downgrade an existing complete cache entry for the same release tags to an empty-notes degraded payload.
-  if (!hasNotes && existingCache && existingCache.hasNotes) {
+  // Never downgrade an existing complete cache entry for the same release tags to a degraded payload.
+  if (!isCompletePayload && existingCache && existingCache.hasNotes) {
     const prevMeta = inspectPayloadMeta(existingCache.payload);
     if (
       prevMeta.tagName === latestTag &&
@@ -920,10 +948,10 @@ async function refreshReleaseCache(env) {
   const payload = JSON.stringify(payloadObj);
   const etag = await computePayloadETag(etagTag, payload);
 
-  memoryReleaseCache = { payload, etag, fetchedAt: nowSec, hasNotes };
+  memoryReleaseCache = { payload, etag, fetchedAt: nowSec, hasNotes: isCompletePayload };
 
-  // Persist complete payloads to D1; skip overwriting D1 with degraded empty-notes payloads so other isolates retry quickly.
-  if (env.DB && hasNotes) {
+  // Persist complete payloads to D1; skip overwriting D1 with degraded payloads so other isolates retry quickly.
+  if (env.DB && isCompletePayload) {
     try {
       await env.DB.prepare(
         `INSERT INTO release_cache (cache_key, payload, etag, fetched_at)
@@ -1300,24 +1328,28 @@ function parseReleaseNotesDocument(rawObj) {
 
 async function fetchReleaseNotesJSONAsset(candidateURL) {
   if (!candidateURL || !isAllowedReleaseAssetURL(candidateURL)) return null;
-  try {
-    const resp = await fetch(candidateURL, {
-      headers: {
-        Accept: "application/json",
-        "User-Agent": "PixAP-Update-Mirror",
-      },
-      redirect: "follow",
-      signal: AbortSignal.timeout(LOCALIZED_NOTES_TIMEOUT_MS),
-    });
-    if (!resp.ok) return null;
-    const contentLength = Number(resp.headers.get("content-length") || "0");
-    if (contentLength > MAX_LOCALIZED_NOTES_BYTES) return null;
-    const text = await resp.text();
-    if (!text || text.length > MAX_LOCALIZED_NOTES_BYTES) return null;
-    return JSON.parse(text);
-  } catch {
-    return null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const resp = await fetch(candidateURL, {
+        headers: {
+          Accept: "application/json",
+          "User-Agent": "PixAP-Update-Mirror",
+        },
+        redirect: "follow",
+        signal: AbortSignal.timeout(LOCALIZED_NOTES_TIMEOUT_MS),
+      });
+      if (resp.status === 404 || resp.status === 410) return null;
+      if (!resp.ok) continue;
+      const contentLength = Number(resp.headers.get("content-length") || "0");
+      if (contentLength > MAX_LOCALIZED_NOTES_BYTES) return null;
+      const text = await resp.text();
+      if (!text || text.length > MAX_LOCALIZED_NOTES_BYTES) return null;
+      return JSON.parse(text);
+    } catch {
+      if (attempt === 1) return null;
+    }
   }
+  return null;
 }
 
 async function fetchReleaseNotesBundle(releaseObj) {
