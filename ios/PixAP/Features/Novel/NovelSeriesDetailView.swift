@@ -626,7 +626,7 @@ struct NovelSeriesRootView: View {
 
                 HStack {
                     Button(action: onBack) {
-                        Image(systemName: "chevron.backward").font(.system(size: 15, weight: .semibold)).foregroundStyle(.primary).frame(width: 40, height: 40)
+                        Image(systemName: "chevron.backward").font(.system(size: PixAPLayoutTokens.circleGlassButtonIconPointSize, weight: .semibold)).foregroundStyle(.primary).frame(width: PixAPLayoutTokens.circleGlassButtonSizeList, height: PixAPLayoutTokens.circleGlassButtonSizeList)
                     }
                     .buttonStyle(.plain).glassEffect(.regular.interactive(), in: .circle)
 
@@ -635,7 +635,7 @@ struct NovelSeriesRootView: View {
                     Button {
                         onShare(detail?.title ?? novelSeriesL10n("novel_series_default_title", fallback: "Pixiv 小说系列"))
                     } label: {
-                        Image(systemName: "square.and.arrow.up").font(.system(size: 15, weight: .semibold)).foregroundStyle(.primary).frame(width: 40, height: 40)
+                        Image(systemName: "square.and.arrow.up").font(.system(size: PixAPLayoutTokens.circleGlassButtonIconPointSize, weight: .semibold)).foregroundStyle(.primary).frame(width: PixAPLayoutTokens.circleGlassButtonSizeList, height: PixAPLayoutTokens.circleGlassButtonSizeList)
                     }
                     .buttonStyle(.plain).glassEffect(.regular.interactive(), in: .circle)
                 }

@@ -69,8 +69,10 @@ final class UnifiedFeedViewController: UIViewController {
         @Published var revision: Int = 0
         @Published var topInset: CGFloat = 0
         @Published var bottomInset: CGFloat = 0
-        @Published var horizontalLeadingInset: CGFloat = 14
-        @Published var horizontalTrailingInset: CGFloat = 14
+        @Published var horizontalLeadingInset: CGFloat = PixAPLayoutTokens.pageSideInsetPhone
+        @Published var horizontalTrailingInset: CGFloat = PixAPLayoutTokens.pageSideInsetPhone
+        /// Grid spacing by container width (>= 600), same predicate as the artwork waterfall.
+        @Published var gridSpacing: CGFloat = PixAPLayoutTokens.gridSpacingPhone
         @Published var isWideLayout: Bool = false
         @Published var scrollToTopToken: Int = 0
     }
@@ -566,7 +568,7 @@ final class UnifiedFeedViewController: UIViewController {
 
             centerX,
             filterControl.centerYAnchor.constraint(equalTo: filterBarContainer.centerYAnchor),
-            filterControl.heightAnchor.constraint(equalToConstant: 36),
+            filterControl.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.segmentHeightPage),
         ])
     }
 
@@ -659,7 +661,7 @@ final class UnifiedFeedViewController: UIViewController {
 
         // 用户决策：筛选器仅在 iPad 靠左，iPhone 居中。
         let isPadLayout = UIDevice.current.isPadOrMac(for: view.bounds.size)
-        filterLeadingConstraint?.constant = effectiveLeft + 16
+        filterLeadingConstraint?.constant = effectiveLeft + PixAPLayoutTokens.pageSideInsetPad
         filterCenterXConstraint?.isActive = !isPadLayout
         filterLeadingConstraint?.isActive = isPadLayout
 
@@ -677,13 +679,14 @@ final class UnifiedFeedViewController: UIViewController {
         }
 
         let side = PixAPLayoutTokens.pageSideInset(isPadLayout: isPadLayout)
-        let spacing = PixAPLayoutTokens.gridSpacing(isPadLayout: isPadLayout)
+        let spacing = PixAPLayoutTokens.gridSpacing(containerWidth: view.bounds.width)
         let leadPad = effectiveLeft + side
         let trailPad = systemRight + side
         let wideNovel = view.bounds.width >= 680
         if abs(novelModel.horizontalLeadingInset - leadPad) > 0.5 { novelModel.horizontalLeadingInset = leadPad }
         if abs(novelModel.horizontalTrailingInset - trailPad) > 0.5 { novelModel.horizontalTrailingInset = trailPad }
         if novelModel.isWideLayout != wideNovel { novelModel.isWideLayout = wideNovel }
+        if abs(novelModel.gridSpacing - spacing) > 0.5 { novelModel.gridSpacing = spacing }
         let sec = UIEdgeInsets(top: 0, left: leadPad, bottom: 8, right: trailPad)
         if waterfallLayout.sectionInsets != sec || waterfallLayout.columnSpacing != spacing {
             waterfallLayout.columnSpacing = spacing
@@ -691,8 +694,8 @@ final class UnifiedFeedViewController: UIViewController {
             waterfallLayout.sectionInsets = sec
             waterfallLayout.invalidateLayout()
         }
-        illustAvatarStrip.updateHorizontalInset(leadPad)
-        novelAvatarStrip.updateHorizontalInset(leadPad)
+        illustAvatarStrip.updateHorizontalInset(leadPad, trailing: trailPad)
+        novelAvatarStrip.updateHorizontalInset(leadPad, trailing: trailPad)
     }
 
     private func updateFilterBarPosition(scrollView: UIScrollView?, animated: Bool) {

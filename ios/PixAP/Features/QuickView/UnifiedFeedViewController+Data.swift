@@ -639,7 +639,9 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
             let isWide = view.bounds.width >= 600
             let additional = additionalSafeAreaInsets.left
             let effectiveLeft = max(max(0, view.safeAreaInsets.left - additional), additional)
-            cell.shelfView.updateHorizontalInset(effectiveLeft + PixAPLayoutTokens.pageSideInset(isPadLayout: isWide))
+            let side = PixAPLayoutTokens.pageSideInset(isPadLayout: UIDevice.current.isPadOrMac(for: view.bounds.size))
+            let systemRight = max(0, view.safeAreaInsets.right - additionalSafeAreaInsets.right)
+            cell.shelfView.updateHorizontalInset(effectiveLeft + side, trailing: systemRight + side)
             switch row {
             case .manga(let series, let episodes, let loading):
                 let (p, u) = NativeCoreService.shared.resolveLocalOrRemote(series.user.profileImageUrls.medium)
@@ -730,7 +732,7 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                 withReuseIdentifier: FeedArtistAvatarStripCollectionCell.reuseID, for: indexPath
             ) as! FeedArtistAvatarStripCollectionCell
             cell.host(illustAvatarStrip)
-            illustAvatarStrip.updateHorizontalInset(waterfallLayout.sectionInsets.left)
+            illustAvatarStrip.updateHorizontalInset(waterfallLayout.sectionInsets.left, trailing: waterfallLayout.sectionInsets.right)
             return cell
 
         case .artworks:
@@ -961,10 +963,11 @@ struct UnifiedNovelFeedListView: View {
                             Text(PixAPL10n.text("empty_state_generic", language: lang, fallback: "这里什么也没有喵"))
                                 .font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 64)
                         } else {
+                            let novelSpacing = model.gridSpacing
                             let cols = model.isWideLayout
-                                ? [GridItem(.flexible(), spacing: 12, alignment: .top), GridItem(.flexible(), spacing: 12, alignment: .top)]
+                                ? [GridItem(.flexible(), spacing: novelSpacing, alignment: .top), GridItem(.flexible(), spacing: novelSpacing, alignment: .top)]
                                 : [GridItem(.flexible())]
-                            LazyVGrid(columns: cols, spacing: model.isWideLayout ? 12 : 10) {
+                            LazyVGrid(columns: cols, spacing: novelSpacing) {
                                 ForEach(model.novels, id: \.id) { novel in
                                     NovelCardRowView(
                                         novel: novel, allowAI: false, isLargeCover: model.isWideLayout, zoomSourceGroup: "feed_novel",

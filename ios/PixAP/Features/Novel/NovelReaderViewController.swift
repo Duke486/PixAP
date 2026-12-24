@@ -6904,7 +6904,7 @@ private struct NovelReaderRootView: View {
                     height: PixAPLayoutTokens.segmentHeightPage
                 )
                 .frame(maxWidth: 320)
-                .frame(height: 36)
+                .frame(height: PixAPLayoutTokens.segmentHeightPage)
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
                 .padding(.bottom, 10)

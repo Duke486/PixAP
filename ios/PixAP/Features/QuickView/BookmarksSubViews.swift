@@ -360,10 +360,12 @@ struct UnifiedBookmarksWatchlistGridView: View {
 
         GeometryReader { geo in
             let isWide = geo.size.width >= 620
+            // Same edge/spacing predicates as the artwork waterfall (injected
+            // by the host); `isWide` only decides the column count.
+            let gridSpacing = model.gridSpacing
             let columns = isWide
-                ? [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+                ? [GridItem(.flexible(), spacing: gridSpacing), GridItem(.flexible(), spacing: gridSpacing)]
                 : [GridItem(.flexible())]
-            let hPad: CGFloat = isWide ? 16 : 12
 
             ScrollView {
                 if let err = activeError, entries.isEmpty, !model.isLoadingAnyWatchlist {
@@ -380,11 +382,12 @@ struct UnifiedBookmarksWatchlistGridView: View {
                     .padding(.horizontal, 24)
                 } else if entries.isEmpty && !model.isLoadingAnyWatchlist {
                     Text(PixAPL10n.text("empty_state_generic", language: lang, fallback: "这里什么也没有喵"))
+                        .font(.callout)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity)
                         .padding(.top, 72)
                 } else {
-                    LazyVGrid(columns: columns, spacing: 12) {
+                    LazyVGrid(columns: columns, spacing: gridSpacing) {
                         ForEach(entries) { entry in
                             switch entry {
                             case .manga(let series):
@@ -431,8 +434,9 @@ struct UnifiedBookmarksWatchlistGridView: View {
                             }
                         }
                     }
-                    .padding(.horizontal, hPad)
-                    .padding(.top, 8)
+                    .padding(.leading, model.horizontalLeadingInset)
+                    .padding(.trailing, model.horizontalTrailingInset)
+                    .padding(.top, 6)
                     .padding(.bottom, 16)
 
                     if model.isLoadingAnyWatchlist {
@@ -448,7 +452,8 @@ struct UnifiedBookmarksWatchlistGridView: View {
                                 retryTitle: PixAPL10n.text("retry", language: lang, fallback: "重试"),
                                 action: onRetryManga
                             )
-                            .padding(.horizontal, hPad)
+                            .padding(.leading, model.horizontalLeadingInset)
+                            .padding(.trailing, model.horizontalTrailingInset)
                             .padding(.bottom, 12)
                         }
                         if let novelErr = model.novelWatchlistError, !model.isLoadingNovelWatchlist {
@@ -458,7 +463,8 @@ struct UnifiedBookmarksWatchlistGridView: View {
                                 retryTitle: PixAPL10n.text("retry", language: lang, fallback: "重试"),
                                 action: onRetryNovel
                             )
-                            .padding(.horizontal, hPad)
+                            .padding(.leading, model.horizontalLeadingInset)
+                            .padding(.trailing, model.horizontalTrailingInset)
                             .padding(.bottom, 12)
                         }
                     }

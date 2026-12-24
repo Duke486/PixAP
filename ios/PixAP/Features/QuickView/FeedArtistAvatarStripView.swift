@@ -39,7 +39,7 @@ final class FeedArtistAvatarStripView: UIView, UICollectionViewDataSource, UICol
         fl.scrollDirection = .horizontal
         fl.minimumLineSpacing = 4
         fl.minimumInteritemSpacing = 4
-        fl.sectionInset = UIEdgeInsets(top: 2, left: 12, bottom: 2, right: 12)
+        fl.sectionInset = UIEdgeInsets(top: 2, left: PixAPLayoutTokens.pageSideInsetPhone, bottom: 2, right: PixAPLayoutTokens.pageSideInsetPhone)
         self.layout = fl
         self.collectionView = UICollectionView(frame: .zero, collectionViewLayout: fl)
         super.init(frame: frame)
@@ -53,10 +53,12 @@ final class FeedArtistAvatarStripView: UIView, UICollectionViewDataSource, UICol
         CGSize(width: UIView.noIntrinsicMetric, height: Self.preferredHeight)
     }
 
-    func updateHorizontalInset(_ leading: CGFloat) {
-        let pad = max(12, leading)
-        if abs(layout.sectionInset.left - pad) > 0.5 || abs(layout.sectionInset.top - 2) > 0.5 {
-            layout.sectionInset = UIEdgeInsets(top: 2, left: pad, bottom: 2, right: 14)
+    func updateHorizontalInset(_ leading: CGFloat, trailing: CGFloat? = nil) {
+        let pad = max(PixAPLayoutTokens.pageSideInsetPhone, leading)
+        let trailPad = max(PixAPLayoutTokens.pageSideInsetPhone, trailing ?? leading)
+        if abs(layout.sectionInset.left - pad) > 0.5 || abs(layout.sectionInset.right - trailPad) > 0.5
+            || abs(layout.sectionInset.top - 2) > 0.5 {
+            layout.sectionInset = UIEdgeInsets(top: 2, left: pad, bottom: 2, right: trailPad)
             layout.invalidateLayout()
         }
     }

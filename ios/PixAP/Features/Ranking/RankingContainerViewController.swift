@@ -19,6 +19,12 @@ final class RankingContainerViewController: UIViewController,
         @Published var errorMessage: String?
         @Published var hasMore = false
         @Published var isWideLayout: Bool = false
+        /// Page side margin + grid spacing injected by the host (same
+        /// predicates as the artwork waterfall; margin only — this host keeps
+        /// SwiftUI safe-area insetting); `isWideLayout` only decides columns.
+        @Published var horizontalLeadingInset: CGFloat = PixAPLayoutTokens.pageSideInsetPhone
+        @Published var horizontalTrailingInset: CGFloat = PixAPLayoutTokens.pageSideInsetPhone
+        @Published var gridSpacing: CGFloat = PixAPLayoutTokens.gridSpacingPhone
         @Published var revision: Int = 0
     }
 
@@ -548,7 +554,7 @@ final class RankingContainerViewController: UIViewController,
             subModeControl.leadingAnchor.constraint(equalTo: subModeScrollView.contentLayoutGuide.leadingAnchor),
             subModeControl.trailingAnchor.constraint(equalTo: subModeScrollView.contentLayoutGuide.trailingAnchor),
             subModeControl.centerYAnchor.constraint(equalTo: subModeScrollView.frameLayoutGuide.centerYAnchor),
-            subModeControl.heightAnchor.constraint(equalToConstant: 36),
+            subModeControl.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.segmentHeightPage),
             subModeScrollView.contentLayoutGuide.heightAnchor.constraint(equalTo: subModeScrollView.frameLayoutGuide.heightAnchor),
         ])
 
@@ -696,7 +702,7 @@ final class RankingContainerViewController: UIViewController,
         let systemLeft = max(0, safe.left - additional.left)
         let systemRight = max(0, safe.right - additional.right)
         let effectiveLeft = max(systemLeft, additional.left)
-        subModeScrollLeadingConstraint?.constant = effectiveLeft + 12
+        subModeScrollLeadingConstraint?.constant = effectiveLeft + PixAPLayoutTokens.pageSideInset(isPadLayout: UIDevice.current.isPadOrMac(for: view.bounds.size))
 
         let subModeHeight: CGFloat = subModeScrollView.isHidden ? 6 : 50
         let contentTop = topBarBottom + subModeHeight
@@ -716,8 +722,11 @@ final class RankingContainerViewController: UIViewController,
 
         let pad = UIDevice.current.isPadOrMac(for: view.bounds.size)
         let side = PixAPLayoutTokens.pageSideInset(isPadLayout: pad)
-        let spacing = PixAPLayoutTokens.gridSpacing(isPadLayout: pad)
+        let spacing = PixAPLayoutTokens.gridSpacing(containerWidth: view.bounds.width)
         let sec = UIEdgeInsets(top: 6, left: side + effectiveLeft, bottom: 12, right: side + systemRight)
+        if abs(novelRankModel.horizontalLeadingInset - side) > 0.5 { novelRankModel.horizontalLeadingInset = side }
+        if abs(novelRankModel.horizontalTrailingInset - side) > 0.5 { novelRankModel.horizontalTrailingInset = side }
+        if abs(novelRankModel.gridSpacing - spacing) > 0.5 { novelRankModel.gridSpacing = spacing }
         if waterfallLayout.sectionInsets != sec || waterfallLayout.columnSpacing != spacing {
             waterfallLayout.columnSpacing = spacing
             waterfallLayout.rowSpacing = spacing

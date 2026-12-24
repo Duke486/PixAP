@@ -42,6 +42,15 @@ final class UnifiedBookmarksViewController: UIViewController,
         @Published var mangaWatchlistError: String?
         @Published var novelWatchlistError: String?
         @Published var isWideLayout: Bool = false
+        /// Page side margin (device class) and grid spacing (container width
+        /// >= 600), injected by the host so the SwiftUI novel / watchlist grids
+        /// land on the same edge as the artwork waterfall in split view and
+        /// landscape — `isWideLayout` (>= 680) only decides column count /
+        /// cover size, never margins. Margin only, no safe-area component:
+        /// these hosts keep SwiftUI safe-area insetting, unlike the feed host.
+        @Published var horizontalLeadingInset: CGFloat = PixAPLayoutTokens.pageSideInsetPhone
+        @Published var horizontalTrailingInset: CGFloat = PixAPLayoutTokens.pageSideInsetPhone
+        @Published var gridSpacing: CGFloat = PixAPLayoutTokens.gridSpacingPhone
         @Published var revision: Int = 0
 
         var isLoadingAnyWatchlist: Bool {
@@ -414,8 +423,8 @@ final class UnifiedBookmarksViewController: UIViewController,
             symbol: "chevron.backward",
             label: PixAPL10n.text("back", language: lang, fallback: "返回")
         )
-        backButton.widthAnchor.constraint(equalToConstant: 36).isActive = true
-        backButton.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        backButton.widthAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeAccessory).isActive = true
+        backButton.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeAccessory).isActive = true
         backButton.addTarget(self, action: #selector(handleBackTap), for: .touchUpInside)
         topTabBar.setLeadingAccessory(backButton)
         updateBackButtonVisibility()
@@ -449,10 +458,10 @@ final class UnifiedBookmarksViewController: UIViewController,
                 constant: -ProgressiveBlurTopTabBar.bottomFeatherExtension + 6
             ),
             subBarStack.centerXAnchor.constraint(equalTo: safeGuide.centerXAnchor),
-            subBarStack.heightAnchor.constraint(equalToConstant: 36),
+            subBarStack.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.segmentHeightPage),
 
-            subControl.heightAnchor.constraint(equalToConstant: 36),
-            tagFilterButton.heightAnchor.constraint(equalToConstant: 36),
+            subControl.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.segmentHeightPage),
+            tagFilterButton.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.segmentHeightPage),
             tagFilterButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 36),
         ])
 
@@ -552,8 +561,19 @@ final class UnifiedBookmarksViewController: UIViewController,
 
         let pad = UIDevice.current.isPadOrMac(for: view.bounds.size)
         let side = PixAPLayoutTokens.pageSideInset(isPadLayout: pad)
-        let sec = UIEdgeInsets(top: 6, left: side, bottom: 12, right: side)
-        if waterfall.sectionInsets != sec {
+        let spacing = PixAPLayoutTokens.gridSpacing(containerWidth: view.bounds.width)
+        // Same edge rule as feed / ranking: page margin plus safe-area / rail,
+        // so the grid edge never slides under the rail or notch.
+        let additional = additionalSafeAreaInsets
+        let effectiveLeft = max(max(0, safe.left - additional.left), additional.left)
+        let systemRight = max(0, safe.right - additional.right)
+        let sec = UIEdgeInsets(top: 6, left: side + effectiveLeft, bottom: 12, right: side + systemRight)
+        if abs(swiftUIModel.horizontalLeadingInset - side) > 0.5 { swiftUIModel.horizontalLeadingInset = side }
+        if abs(swiftUIModel.horizontalTrailingInset - side) > 0.5 { swiftUIModel.horizontalTrailingInset = side }
+        if abs(swiftUIModel.gridSpacing - spacing) > 0.5 { swiftUIModel.gridSpacing = spacing }
+        if waterfall.sectionInsets != sec || waterfall.columnSpacing != spacing || waterfall.rowSpacing != spacing {
+            waterfall.columnSpacing = spacing
+            waterfall.rowSpacing = spacing
             waterfall.sectionInsets = sec
             waterfall.invalidateLayout()
         }
@@ -724,8 +744,9 @@ struct UnifiedBookmarksNovelView: View {
         let _ = model.revision
         let lang = PixAPRuntime.shared.settings.language
         let isWide = model.isWideLayout
+        let novelSpacing = model.gridSpacing
         let gridCols = isWide
-            ? [GridItem(.flexible(), spacing: 12, alignment: .top), GridItem(.flexible(), spacing: 12, alignment: .top)]
+            ? [GridItem(.flexible(), spacing: novelSpacing, alignment: .top), GridItem(.flexible(), spacing: novelSpacing, alignment: .top)]
             : [GridItem(.flexible())]
         ScrollView {
             Group {
@@ -743,9 +764,10 @@ struct UnifiedBookmarksNovelView: View {
                 } else if model.isNovelMarkersMode {
                     if model.markedNovels.isEmpty && !model.isLoadingNovels {
                         Text(PixAPL10n.text("empty_state_generic", language: lang, fallback: "这里什么也没有喵"))
+                            .font(.callout)
                             .foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 72)
                     } else {
-                        LazyVGrid(columns: gridCols, spacing: isWide ? 12 : 10) {
+                        LazyVGrid(columns: gridCols, spacing: novelSpacing) {
                             ForEach(model.markedNovels, id: \.novel.id) { item in
                                 NovelCardRowView(
                                     novel: item.novel, allowAI: true, isLargeCover: isWide, zoomSourceGroup: "bookmarks_novel",
@@ -761,12 +783,14 @@ struct UnifiedBookmarksNovelView: View {
                                 }
                             }
                         }
-                        .padding(.horizontal, isWide ? 16 : 14)
+                        .padding(.leading, model.horizontalLeadingInset)
+                        .padding(.trailing, model.horizontalTrailingInset)
                     }
                 } else {
                     if model.novels.isEmpty && !model.isLoadingNovels {
                         VStack(spacing: 12) {
                             Text(PixAPL10n.text("empty_state_generic", language: lang, fallback: "这里什么也没有喵"))
+                                .font(.callout)
                                 .foregroundStyle(.secondary)
                             if model.hasActiveNovelTagFilter && model.hasMoreNovels {
                                 Button(PixAPL10n.text("bookmark_tag_continue_search", language: lang, fallback: "继续查找更多匹配"), action: onContinueTagSearch)
@@ -777,7 +801,7 @@ struct UnifiedBookmarksNovelView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.top, 72)
                     } else {
-                        LazyVGrid(columns: gridCols, spacing: isWide ? 12 : 10) {
+                        LazyVGrid(columns: gridCols, spacing: novelSpacing) {
                             ForEach(model.novels, id: \.id) { novel in
                                 NovelCardRowView(
                                     novel: novel, allowAI: true, isLargeCover: isWide, zoomSourceGroup: "bookmarks_novel",
@@ -793,12 +817,13 @@ struct UnifiedBookmarksNovelView: View {
                                 }
                             }
                         }
-                        .padding(.horizontal, isWide ? 16 : 14)
+                        .padding(.leading, model.horizontalLeadingInset)
+                        .padding(.trailing, model.horizontalTrailingInset)
                     }
                 }
                 if model.isLoadingNovels { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 20) }
             }
-            .padding(.top, 8)
+            .padding(.top, 6)
             .padding(.bottom, 16)
         }
     }
