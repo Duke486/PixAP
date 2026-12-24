@@ -155,7 +155,22 @@ final class PadBottomGlassSheetPresentationController: UIPresentationController,
         }
     }
 
+    private var isDismissBlockedByModalState: Bool {
+        if presentedViewController.isModalInPresentation {
+            return true
+        }
+        if let nav = presentedViewController as? UINavigationController,
+           nav.topViewController?.isModalInPresentation == true {
+            return true
+        }
+        return false
+    }
+
     @objc private func handleBackdropTap() {
+        if isDismissBlockedByModalState {
+            PixAPHaptics.selection()
+            return
+        }
         presentedViewController.dismiss(animated: true)
     }
 
@@ -272,6 +287,7 @@ final class PadBottomGlassSheetPresentationController: UIPresentationController,
             let currentDrop = presentedView.transform.ty
             let currentH = presentedView.frame.height
             let shouldDismiss = pan.state == .ended
+                && !isDismissBlockedByModalState
                 && (currentDrop > 100 || (currentDrop > 16 && velocityY > 550) || (currentDetent == .medium && velocityY > 900))
             if shouldDismiss {
                 presentedViewController.dismiss(animated: true)

@@ -512,11 +512,17 @@ struct NovelProseBlockRow: View, Equatable {
                                     }
                                 }
                                 .padding(.leading, 10)
+                                .padding(.vertical, 4)
+                                .padding(.trailing, 8)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .fill(theme.secondaryTextColor.opacity(theme == .night ? 0.08 : 0.045))
+                                )
                                 .overlay(alignment: .leading) {
-                                    RoundedRectangle(cornerRadius: 1, style: .continuous)
-                                        .fill(theme.secondaryTextColor.opacity(0.28))
-                                        .frame(width: 2)
-                                        .padding(.vertical, 2)
+                                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                                        .fill(Color.accentColor.opacity(theme == .night ? 0.50 : 0.40))
+                                        .frame(width: 2.5)
+                                        .padding(.vertical, 4)
                                 }
                             }
                         }
@@ -1616,10 +1622,14 @@ private struct NovelPagedProseSliceRow: View, Equatable {
                                 allowLinks: true
                             )
                             .padding(.leading, 10)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(theme.secondaryTextColor.opacity(theme == .night ? 0.075 : 0.04))
+                            )
                             .overlay(alignment: .leading) {
-                                RoundedRectangle(cornerRadius: 1, style: .continuous)
-                                    .fill(theme.secondaryTextColor.opacity(0.28))
-                                    .frame(width: 2)
+                                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                                    .fill(Color.accentColor.opacity(theme == .night ? 0.48 : 0.38))
+                                    .frame(width: 2.5)
                                     .padding(.vertical, 2)
                             }
                         }

@@ -312,9 +312,9 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
                 presenter.present(pager, animated: true)
             }
 
-        case .searchResult(let word):
+        case .searchResult(let word, let initialDomainIndex):
             guard !word.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-            presentSearchResult(word: word)
+            presentSearchResult(word: word, initialDomainIndex: initialDomainIndex)
 
         case .spotlight(let item):
             presentWhenReady { presenter in
@@ -325,9 +325,11 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
             }
 
         case .jobs:
-            moreModel.selected = "jobs"
-            moreModel.path = ["jobs"]
-            select(4)
+            dismissPresentedIfNeededThen { [weak self] in
+                guard let self else { return }
+                self.moreModel.selectDestinationExplicitly("jobs")
+                self.select(4)
+            }
 
         case .login:
             presentNativeLogin()
@@ -336,19 +338,40 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
             if let url = novelUrl, !url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 presentWhenReady { NovelPresenter.shared.present(from: $0, initialNovelURL: url) }
             } else {
-                if presentedViewController != nil { dismiss(animated: true) }
-                select(0); homeFeed.selectCategory(.novel, animated: false)
+                dismissPresentedIfNeededThen { [weak self] in
+                    guard let self else { return }
+                    self.select(0)
+                    self.homeFeed.selectCategory(.novel, animated: false)
+                }
             }
+        }
+    }
+
+    private func dismissPresentedIfNeededThen(_ action: @escaping () -> Void) {
+        guard let presented = presentedViewController else {
+            action()
+            return
+        }
+        if presented.isBeingDismissed {
+            if let coordinator = presented.transitionCoordinator {
+                coordinator.animate(alongsideTransition: nil) { _ in
+                    DispatchQueue.main.async(execute: action)
+                }
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: action)
+            }
+        } else {
+            dismiss(animated: true, completion: action)
         }
     }
 
     // MARK: - Presenters
 
-    private func presentSearchResult(word: String) {
+    private func presentSearchResult(word: String, initialDomainIndex: Int? = nil) {
         presentWhenReady { [weak self] presenter in
             guard let self else { return }
             let fromSearchTab = (self.selectedTab === self.destinations[3]) && (presenter === self)
-            let vc = SearchResultViewController(word: word)
+            let vc = SearchResultViewController(word: word, initialDomainIndex: initialDomainIndex)
             if fromSearchTab {
                 vc.onEditQuery = { [weak self] currentWord in
                     guard let self else { return }
@@ -369,8 +392,13 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
     }
 
     func presentNativeLogin() {
-        presentWhenReady { presenter in
-            if presenter is NativeLoginViewController { return }
+        presentWhenReady { [weak self] presenter in
+            guard let self else { return }
+            var cursor: UIViewController? = self
+            while let current = cursor {
+                if current is NativeLoginViewController { return }
+                cursor = current.presentedViewController
+            }
             let vc = NativeLoginViewController { [weak presenter] in
                 // All feed & account chrome refreshes are driven by `AuthSessionManager`'s
                 // single-point `.pixapAccountDidChange` broadcast; avoid triggering duplicate
@@ -537,7 +565,8 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
     }
 
     @objc func openPreferencesCommand() {
-        moreModel.selected = "quality"; moreModel.path = ["quality"]; select(4)
+        moreModel.selectDestinationExplicitly("quality")
+        select(4)
     }
 
     @objc func refreshActiveTabCommand() {

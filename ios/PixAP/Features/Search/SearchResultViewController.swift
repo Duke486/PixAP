@@ -103,7 +103,8 @@ final class SearchResultViewController: UIViewController,
     var onEditQuery: ((String) -> Void)?
 
     // State
-    static var pendingInitialDomainIndex: Int?; private var selectedTab = 0 // 0 = Illust, 1 = Manga, 2 = Novel, 3 = Artist
+    private var selectedTab = 0 // 0 = Illust, 1 = Manga, 2 = Novel, 3 = Artist
+    private var followGenerationByUserId: [Int: UInt64] = [:]
     private var isPremium = false
     private var filterState = NativeSearchFilterState()
 
@@ -219,9 +220,11 @@ final class SearchResultViewController: UIViewController,
         UIDevice.current.isPadOrMac && view.bounds.width >= 600
     }
 
-    init(word: String) {
+    init(word: String, initialDomainIndex: Int? = nil) {
         self.queryWord = word.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let pending = Self.pendingInitialDomainIndex { self.selectedTab = min(max(0, pending), 3); Self.pendingInitialDomainIndex = nil }
+        if let initialDomainIndex {
+            self.selectedTab = min(max(0, initialDomainIndex), 3)
+        }
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -2386,7 +2389,8 @@ final class SearchResultViewController: UIViewController,
             return
         }
         let list = displayedArtworks
-        guard collectionView === illustCollectionView, list.indices.contains(indexPath.item) else { return }
+        guard collectionView === illustCollectionView, list.indices.contains(indexPath.item),
+              presentedViewController == nil, !isBeingDismissed, transitionCoordinator == nil else { return }
         activeArtistZoomID = nil
         let pager = ArtworkPagerViewController(
             items: list,
@@ -2687,6 +2691,8 @@ final class SearchResultViewController: UIViewController,
 
     private func toggleFollowArtist(userId: Int, forcePrivate: Bool = false) {
         guard let index = artists.firstIndex(where: { $0.id == userId }) else { return }
+        let nextGen = (followGenerationByUserId[userId] ?? 0) &+ 1
+        followGenerationByUserId[userId] = nextGen
         let previousFollowed = artists[index].isFollowed
         let nextFollowed = forcePrivate ? true : !previousFollowed
         artists[index].isFollowed = nextFollowed
@@ -2698,6 +2704,7 @@ final class SearchResultViewController: UIViewController,
                 follow: nextFollowed,
                 isPrivate: forcePrivate
             )
+            guard self.followGenerationByUserId[userId] == nextGen else { return }
             if !ok {
                 if let idx = self.artists.firstIndex(where: { $0.id == userId }) {
                     self.artists[idx].isFollowed = previousFollowed
@@ -2710,7 +2717,8 @@ final class SearchResultViewController: UIViewController,
     }
 
     private func openArtistPreviewPager(artist: UserPreviewItem, initialIndex: Int) {
-        guard !artist.illusts.isEmpty else { return }
+        guard !artist.illusts.isEmpty,
+              presentedViewController == nil, !isBeingDismissed, transitionCoordinator == nil else { return }
         activeArtistZoomID = artist.id
         let pager = ArtworkPagerViewController(
             items: artist.illusts,

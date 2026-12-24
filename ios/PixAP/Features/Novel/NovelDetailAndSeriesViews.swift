@@ -742,7 +742,7 @@ final class NovelSeriesViewController: UIViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         navigationController?.setNavigationBarHidden(true, animated: false)
-        navigationController?.enableSystemEdgeSwipeBack()
+        navigationController?.enableSystemEdgeSwipeBack(allowModalRootEdgeDismiss: navigationController?.preferredTransition == nil)
         refreshCoordinator.notifyAppear()
     }
 }

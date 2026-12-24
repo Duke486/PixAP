@@ -23,6 +23,7 @@ final class RankingContainerViewController: UIViewController,
         @Published var horizontalTrailingInset: CGFloat = PixAPLayoutTokens.pageSideInsetPhone
         @Published var gridSpacing: CGFloat = PixAPLayoutTokens.gridSpacingPhone
         @Published var revision: Int = 0
+        @Published var scrollToTopToken: Int = 0
     }
 
     private let topTabBar = ProgressiveBlurTopTabBar()
@@ -196,7 +197,9 @@ final class RankingContainerViewController: UIViewController,
 
     func scrollToTop() {
         guard isViewLoaded else { return }
-        if selectedMedia != .novel {
+        if selectedMedia == .novel {
+            novelRankModel.scrollToTopToken &+= 1
+        } else {
             let insets = artworkCollectionView.adjustedContentInset
             artworkCollectionView.setContentOffset(CGPoint(x: -insets.left, y: -insets.top), animated: true)
         }
@@ -953,7 +956,8 @@ final class RankingContainerViewController: UIViewController,
     }
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        guard artworks.indices.contains(indexPath.item) else { return }
+        guard artworks.indices.contains(indexPath.item),
+              presentedViewController == nil, !isBeingDismissed, transitionCoordinator == nil else { return }
         let pager = ArtworkPagerViewController(
             items: artworks, initialIndex: indexPath.item,
             nsfwMode: config.effectiveNsfwMode, zoomSource: self

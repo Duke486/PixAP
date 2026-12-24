@@ -104,6 +104,7 @@ final class SearchViewController: UIViewController,
     private var trendTagIllustIds: [String: Int] = [:]
     private var history: [String] = []
     private var historyMutationEpoch: UInt64 = 0
+    private var landingFetchGeneration: UInt64 = 0
     private var suggestions: [SearchSuggestionItem] = []
     private var suggestionCache: [String: [SearchSuggestionItem]] = [:]
     private var aiTranslatedSuggestions: [String: String] = [:]
@@ -751,6 +752,8 @@ final class SearchViewController: UIViewController,
     }
 
     func fetchLanding() {
+        landingFetchGeneration &+= 1
+        let generation = landingFetchGeneration
         let capturedEpoch = historyMutationEpoch
         Task { [weak self] in
             guard let self else { return }
@@ -771,6 +774,7 @@ final class SearchViewController: UIViewController,
                     return TrendTagItem(tag: t.tag, translatedName: t.translatedName, imagePath: p, imageUrl: u)
                 }
                 await MainActor.run {
+                    guard self.landingFetchGeneration == generation else { return }
                     let effectiveHistory = (self.historyMutationEpoch == capturedEpoch) ? historyList : self.history
                     let update = self.makeSearchUpdate(trendTags: trends, trendTagIllustIds: illustIds, history: effectiveHistory, language: lang)
                     self.errorStateView.hide()
@@ -784,6 +788,7 @@ final class SearchViewController: UIViewController,
                 }
             } catch {
                 await MainActor.run {
+                    guard self.landingFetchGeneration == generation else { return }
                     let effectiveHistory = (self.historyMutationEpoch == capturedEpoch) ? historyList : self.history
                     let update = self.makeSearchUpdate(trendTags: nil, trendTagIllustIds: nil, history: effectiveHistory, language: lang)
                     let wasManualRefresh = self.refreshControl.isRefreshing
@@ -904,8 +909,9 @@ final class SearchViewController: UIViewController,
     @objc private func handleQueryChanged() {
         let isPasteAction = searchField.consumePendingPasteFlag() || pendingLinkPasteAutoJump
         pendingLinkPasteAutoJump = false
-        let allowAutoJump = isPasteAction && searchField.markedTextRange == nil
-        handleQueryChange(searchField.text ?? "", allowAutoLinkJump: allowAutoJump)
+        let isComposingIME = searchField.markedTextRange != nil
+        let allowAutoJump = isPasteAction && !isComposingIME
+        handleQueryChange(searchField.text ?? "", allowAutoLinkJump: allowAutoJump, skipRemoteAutocomplete: isComposingIME)
     }
 
     @objc private func handleSubmit() {
@@ -1166,7 +1172,7 @@ final class SearchViewController: UIViewController,
         return false
     }
 
-    private func handleQueryChange(_ text: String, allowAutoLinkJump: Bool = false) {
+    private func handleQueryChange(_ text: String, allowAutoLinkJump: Bool = false, skipRemoteAutocomplete: Bool = false) {
         if allowAutoLinkJump, tryAutoJumpForPastedPixivLink(text) {
             return
         }
@@ -1189,7 +1195,10 @@ final class SearchViewController: UIViewController,
             }
         }
 
-        if text != lastNotifiedQuery {
+        if skipRemoteAutocomplete {
+            autocompleteTask?.cancel()
+            autocompleteTask = nil
+        } else if text != lastNotifiedQuery {
             lastNotifiedQuery = text
             autocompleteTask?.cancel()
             if trimmed.isEmpty {
@@ -1348,8 +1357,7 @@ final class SearchViewController: UIViewController,
         lastNotifiedQuery = trimmed
         _ = try? PixAPRuntime.shared.tagHistoryStore.insert(name: trimmed, translatedName: translatedName, type: 0)
         reloadHistoryFromStore()
-        SearchResultViewController.pendingInitialDomainIndex = selectedLandingDomain.rawValue
-        PixAPNavigationBus.navigate(.searchResult(word: trimmed))
+        PixAPNavigationBus.navigate(.searchResult(word: trimmed, initialDomainIndex: selectedLandingDomain.rawValue))
     }
 
     // MARK: - Actions

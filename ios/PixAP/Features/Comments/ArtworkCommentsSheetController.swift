@@ -875,6 +875,8 @@ final class ArtworkCommentsSheetController: UIViewController,
         placeholderLabel.isHidden = !rawText.isEmpty
         let hasText = !rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         sendButton.isEnabled = hasText && !isSendingComment
+        isModalInPresentation = hasText
+        navigationController?.isModalInPresentation = hasText
     }
 
     private func beginReply(to item: CommentDisplayItem, parentThreadId: Int?) {

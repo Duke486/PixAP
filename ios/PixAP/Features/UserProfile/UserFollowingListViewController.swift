@@ -28,6 +28,7 @@ final class UserFollowingListViewController: UIViewController,
     private var nextUrl: String?
     private var isLoading = false
     private var fetchGeneration = 0
+    private var followGenerationByUserId: [Int: UInt64] = [:]
     private var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
     private var activeArtistZoomID: Int?
     private weak var activePager: ArtworkPagerViewController?
@@ -520,6 +521,8 @@ final class UserFollowingListViewController: UIViewController,
 
     private func toggleFollowArtist(userId: Int, forcePrivate: Bool) {
         guard let index = users.firstIndex(where: { $0.id == userId }) else { return }
+        let nextGen = (followGenerationByUserId[userId] ?? 0) &+ 1
+        followGenerationByUserId[userId] = nextGen
         PixAPHaptics.selection()
         let previousFollowed = users[index].isFollowed
         let next = forcePrivate ? true : !previousFollowed
@@ -532,6 +535,7 @@ final class UserFollowingListViewController: UIViewController,
                 follow: next,
                 isPrivate: forcePrivate
             )
+            guard self.followGenerationByUserId[userId] == nextGen else { return }
             if !ok {
                 if let idx = self.users.firstIndex(where: { $0.id == userId }) {
                     self.users[idx].isFollowed = previousFollowed

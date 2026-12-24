@@ -57,6 +57,7 @@ final class HomeArtistsShelfViewController: UIViewController,
     private weak var activePager: ArtworkPagerViewController?
     private var activeZoomRowUserId: Int?
     private var inFlightWorkFetchUserIds: Set<Int> = []
+    private var followGenerationByUserId: [Int: UInt64] = [:]
     private var bookmarkSync = FeedBookmarkSyncTracker()
 
     var railInset: CGFloat = 0 {
@@ -387,6 +388,8 @@ final class HomeArtistsShelfViewController: UIViewController,
 
     private func toggleFollow(userId: Int, isPrivate: Bool) {
         guard let idx = rows.firstIndex(where: { $0.userId == userId }) else { return }
+        let nextGen = (followGenerationByUserId[userId] ?? 0) &+ 1
+        followGenerationByUserId[userId] = nextGen
         let currentlyFollowed = rows[idx].isFollowed
         let targetFollow = isPrivate ? true : !currentlyFollowed
         rows[idx].isFollowed = targetFollow
@@ -397,6 +400,7 @@ final class HomeArtistsShelfViewController: UIViewController,
             let loggedIn = await PixAPRuntime.shared.auth.isLoggedIn()
             guard loggedIn else {
                 await MainActor.run {
+                    guard self.followGenerationByUserId[userId] == nextGen else { return }
                     if let cur = self.rows.firstIndex(where: { $0.userId == userId }) {
                         self.rows[cur].isFollowed = currentlyFollowed
                         self.refreshRowCell(at: cur)
@@ -413,12 +417,14 @@ final class HomeArtistsShelfViewController: UIViewController,
                 }
                 if isPrivate && targetFollow {
                     await MainActor.run {
+                        guard self.followGenerationByUserId[userId] == nextGen else { return }
                         let lang = PixAPRuntime.shared.settings.language
                         NativeHUD.showSuccess(PixAPL10n.text("quietly_followed", language: lang, fallback: "已悄悄关注"))
                     }
                 }
             } catch {
                 await MainActor.run {
+                    guard self.followGenerationByUserId[userId] == nextGen else { return }
                     if let cur = self.rows.firstIndex(where: { $0.userId == userId }) {
                         self.rows[cur].isFollowed = currentlyFollowed
                         self.refreshRowCell(at: cur)

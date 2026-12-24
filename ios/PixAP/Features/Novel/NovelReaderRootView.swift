@@ -1780,6 +1780,7 @@ struct NovelReaderRootView: View {
                     showImmersiveStatusBar: $viewModel.showImmersiveStatusBar,
                     isBilingualMode: viewModel.isBilingualMode,
                     showBilingualToggle: viewModel.canShowAITranslate,
+                    bilingualAutoSplitLong: viewModel.bilingualAutoSplitLongParagraphs,
                     onAdjustFontSize: { delta in
                         viewModel.adjustFontSize(delta: delta)
                     },
@@ -1791,6 +1792,9 @@ struct NovelReaderRootView: View {
                     },
                     onToggleBilingual: {
                         viewModel.toggleBilingualMode()
+                    },
+                    onToggleBilingualAutoSplitLong: {
+                        viewModel.toggleBilingualAutoSplitLongParagraphs()
                     },
                     onChanged: { repaginate in
                         viewModel.persistTypography(

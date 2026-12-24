@@ -26,11 +26,13 @@ struct NovelReaderAppearanceControls: View {
     @Binding var showImmersiveStatusBar: Bool
     let isBilingualMode: Bool
     let showBilingualToggle: Bool
+    let bilingualAutoSplitLong: Bool
 
     let onAdjustFontSize: (Double) -> Void
     let onCommitFontSizeSlider: () -> Void
     let onSelectFont: (NovelFontChoice) -> Void
     let onToggleBilingual: () -> Void
+    let onToggleBilingualAutoSplitLong: () -> Void
     let onChanged: (_ repaginate: Bool) -> Void
 
     @ObservedObject private var fontManager = NovelFontManager.shared
@@ -486,6 +488,17 @@ struct NovelReaderAppearanceControls: View {
                             .accessibilityIdentifier("novel-reader-bilingual-toggle")
                         }
                     }
+
+                    if showBilingualToggle && isBilingualMode {
+                        toggleChip(
+                            title: novelSettingsL10n("novel_bilingual_auto_split_long", fallback: "双语自动拆解长段落"),
+                            icon: "text.alignleft",
+                            isOn: bilingualAutoSplitLong
+                        ) {
+                            onToggleBilingualAutoSplitLong()
+                        }
+                        .accessibilityIdentifier("novel-reader-bilingual-auto-split-toggle")
+                    }
                 }
             }
             .padding(12)
@@ -630,6 +643,7 @@ final class NovelReaderAppearanceStore: ObservableObject {
     @Published var keepScreenAwake: Bool
     @Published var showImmersiveStatusBar: Bool
     @Published var isBilingualMode: Bool
+    @Published var bilingualAutoSplitLongParagraphs: Bool
 
     private var settingsObserver: NSObjectProtocol?
     private var isApplyingExternalSync = false
@@ -660,6 +674,7 @@ final class NovelReaderAppearanceStore: ObservableObject {
         self.keepScreenAwake = s.novelKeepScreenAwake
         self.showImmersiveStatusBar = s.novelImmersiveStatusBar
         self.isBilingualMode = s.novelBilingualMode
+        self.bilingualAutoSplitLongParagraphs = s.novelBilingualAutoSplitLongParagraphs
 
         settingsObserver = NotificationCenter.default.addObserver(
             forName: .pixapSettingsDidChange,
@@ -706,6 +721,9 @@ final class NovelReaderAppearanceStore: ObservableObject {
         if keepScreenAwake != s.novelKeepScreenAwake { keepScreenAwake = s.novelKeepScreenAwake }
         if showImmersiveStatusBar != s.novelImmersiveStatusBar { showImmersiveStatusBar = s.novelImmersiveStatusBar }
         if isBilingualMode != s.novelBilingualMode { isBilingualMode = s.novelBilingualMode }
+        if bilingualAutoSplitLongParagraphs != s.novelBilingualAutoSplitLongParagraphs {
+            bilingualAutoSplitLongParagraphs = s.novelBilingualAutoSplitLongParagraphs
+        }
     }
 
     func persist() {
@@ -727,6 +745,7 @@ final class NovelReaderAppearanceStore: ObservableObject {
         s.novelKeepScreenAwake = keepScreenAwake
         s.novelImmersiveStatusBar = showImmersiveStatusBar
         s.novelBilingualMode = isBilingualMode
+        s.novelBilingualAutoSplitLongParagraphs = bilingualAutoSplitLongParagraphs
     }
 
     func adjustFontSize(delta: Double) {
@@ -757,6 +776,12 @@ final class NovelReaderAppearanceStore: ObservableObject {
     func toggleBilingual() {
         PixAPHaptics.selection()
         isBilingualMode.toggle()
+        persist()
+    }
+
+    func toggleBilingualAutoSplitLongParagraphs() {
+        PixAPHaptics.selection()
+        bilingualAutoSplitLongParagraphs.toggle()
         persist()
     }
 

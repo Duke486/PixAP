@@ -125,6 +125,13 @@ final class NovelReaderViewModel: ObservableObject {
     @Published var isBilingualMode: Bool {
         didSet { invalidateCombinedScrollBlocksCache() }
     }
+    /// 移动端阅读器选项：双语对照时是否自动按句拆解超长自然段（非双语模式或关闭时严格保持作者原段）。
+    @Published var bilingualAutoSplitLongParagraphs: Bool
+    private var lastBuiltSplitLongParagraphs: Bool = false
+
+    private var shouldSplitLongParagraphs: Bool {
+        isBilingualMode && bilingualAutoSplitLongParagraphs
+    }
     @Published var currentPageIndex: Int = 0
     @Published var paginationRevision: Int = 0
     /// Lightweight observable total-page box observed only by paged footer leaf views so
@@ -239,6 +246,8 @@ final class NovelReaderViewModel: ObservableObject {
     private struct EpisodeTranslationSnapshot {
         let advancedMode: Bool
         let targetLanguage: Int
+        let splitLongParagraphs: Bool
+        let blockCount: Int
         let translatedTitle: String?
         let translatedSeriesTitle: String?
         let translatedCaption: String?
@@ -297,10 +306,12 @@ final class NovelReaderViewModel: ObservableObject {
     private static let scrollSettleDebounceNs: UInt64 = 320_000_000
     private static let progressSaveDebounceNs: UInt64 = 550_000_000
     private static let proseStreamEmitIntervalSec: CFAbsoluteTime = 0.18
-    private static let lookBehindProseBlocks = 1
-    private static let lookAheadProseBlocks = 2
-    private static let maxWindowProseBlocks = 6
-    private static let pagedLookAheadWindowMaxBlocks = 8
+    // Fine-grained paragraph blocks are packed into numbered LLM batches (~680 chars / up to 10 paras)
+    // inside `NovelTranslationEngine`, so a full iPhone/iPad viewport settles in 1–2 batch calls.
+    private static let lookBehindProseBlocks = 3
+    private static let lookAheadProseBlocks = 8
+    private static let maxWindowProseBlocks = 18
+    private static let pagedLookAheadWindowMaxBlocks = 20
 
     init(
         novelId: Int,
@@ -349,6 +360,8 @@ final class NovelReaderViewModel: ObservableObject {
         self.keepScreenAwake = settings.novelKeepScreenAwake
         self.showImmersiveStatusBar = settings.novelImmersiveStatusBar
         self.isBilingualMode = settings.novelBilingualMode
+        self.bilingualAutoSplitLongParagraphs = settings.novelBilingualAutoSplitLongParagraphs
+        self.lastBuiltSplitLongParagraphs = settings.novelBilingualMode && settings.novelBilingualAutoSplitLongParagraphs
 
         // 用户决策：偏好设置「小说阅读设置」与阅读器内样式设置完全双向同步。
         self.settingsObserver = NotificationCenter.default.addObserver(forName: .pixapSettingsDidChange, object: nil, queue: .main) { [weak self] note in
@@ -620,6 +633,7 @@ final class NovelReaderViewModel: ObservableObject {
         let firstLineIndent: Bool
         let showTranslation: Bool
         let isBilingualMode: Bool
+        let bilingualAutoSplitLongParagraphs: Bool
         let themeRaw: String
         let fontRevision: Int
     }
@@ -814,6 +828,8 @@ final class NovelReaderViewModel: ObservableObject {
         let entry = EpisodeTranslationSnapshot(
             advancedMode: settingsSnap.novelAdvancedTranslationEnabled,
             targetLanguage: settingsSnap.targetLanguage.rawValue,
+            splitLongParagraphs: lastBuiltSplitLongParagraphs,
+            blockCount: allBlocks.count,
             translatedTitle: translatedTitle,
             translatedSeriesTitle: translatedSeriesTitle,
             translatedCaption: translatedCaption,
@@ -839,7 +855,9 @@ final class NovelReaderViewModel: ObservableObject {
         }
         guard let cached = Self.episodeTranslationCache[targetNovelId],
               cached.advancedMode == settingsSnap.novelAdvancedTranslationEnabled,
-              cached.targetLanguage == settingsSnap.targetLanguage.rawValue else {
+              cached.targetLanguage == settingsSnap.targetLanguage.rawValue,
+              cached.splitLongParagraphs == lastBuiltSplitLongParagraphs,
+              (allBlocks.isEmpty || cached.blockCount == allBlocks.count) else {
             return
         }
         translatedTitle = cached.translatedTitle
@@ -989,10 +1007,13 @@ final class NovelReaderViewModel: ObservableObject {
         let pixivExplicitPageCount: Int
     }
 
-    private nonisolated static func buildPrebuiltContent(from web: PixivNovelWebResponse) -> PrebuiltNovelContent {
+    private nonisolated static func buildPrebuiltContent(
+        from web: PixivNovelWebResponse,
+        splitLongParagraphs: Bool = false
+    ) -> PrebuiltNovelContent {
         let segments = NovelMarkupParser.parseSegments(from: web)
         let chapters = NovelMarkupParser.extractChapters(from: segments)
-        let blocks = buildBlocks(from: segments, includePageDividers: true)
+        let blocks = buildBlocks(from: segments, includePageDividers: true, splitLongParagraphs: splitLongParagraphs)
         let pageCount = max(1, NovelMarkupParser.splitPages(from: segments).count)
         return PrebuiltNovelContent(
             chapters: chapters,
@@ -1027,6 +1048,7 @@ final class NovelReaderViewModel: ObservableObject {
         let firstLineIndent: Bool
         let showTranslation: Bool
         let isBilingualMode: Bool
+        let bilingualAutoSplitLongParagraphs: Bool
         let themeRaw: String
         let fontRevision: Int
     }
@@ -1056,6 +1078,7 @@ final class NovelReaderViewModel: ObservableObject {
                 firstLineIndent: firstLineIndent,
                 showTranslation: showTranslation,
                 isBilingualMode: isBilingualMode,
+                bilingualAutoSplitLongParagraphs: bilingualAutoSplitLongParagraphs,
                 themeRaw: readerTheme.rawValue,
                 fontRevision: NovelFontManager.shared.fontRevision
             ),
@@ -1084,6 +1107,7 @@ final class NovelReaderViewModel: ObservableObject {
             firstLineIndent: firstLineIndent,
             showTranslation: showTranslation,
             isBilingualMode: isBilingualMode,
+            bilingualAutoSplitLongParagraphs: bilingualAutoSplitLongParagraphs,
             themeRaw: readerTheme.rawValue,
             fontRevision: NovelFontManager.shared.fontRevision
         )
@@ -1637,7 +1661,7 @@ final class NovelReaderViewModel: ObservableObject {
             blocks = prebuiltBlocks
         } else {
             let segments = NovelMarkupParser.parseSegments(from: web)
-            blocks = Self.buildBlocks(from: segments, includePageDividers: true)
+            blocks = Self.buildBlocks(from: segments, includePageDividers: true, splitLongParagraphs: shouldSplitLongParagraphs)
         }
         let inputs = Self.extractTranslationCacheInputs(from: blocks)
         let metadata = Self.makeTranslationMetadata(for: detailNovel, web: web)
@@ -1724,7 +1748,9 @@ final class NovelReaderViewModel: ObservableObject {
         if effectiveShowTranslation {
             if let cached = Self.episodeTranslationCache[detailNovel.id],
                cached.advancedMode == settingsSnap.novelAdvancedTranslationEnabled,
-               cached.targetLanguage == settingsSnap.targetLanguage.rawValue {
+               cached.targetLanguage == settingsSnap.targetLanguage.rawValue,
+               cached.splitLongParagraphs == shouldSplitLongParagraphs,
+               cached.blockCount == prebuilt.blocks.count {
                 mergedTitle = cached.translatedTitle
                 mergedChapters = cached.translatedChapters
                 mergedBlocks = cached.translatedBlocks
@@ -1809,8 +1835,9 @@ final class NovelReaderViewModel: ObservableObject {
                 errorMessage = nil
                 cancelTranslations()
                 let sampleWeb = sample.webData
+                let splitLong = shouldSplitLongParagraphs
                 let prebuilt = await runCancellableDetached(priority: .userInitiated) {
-                    Self.buildPrebuiltContent(from: sampleWeb)
+                    Self.buildPrebuiltContent(from: sampleWeb, splitLongParagraphs: splitLong)
                 }
                 guard !Task.isCancelled else { return }
                 let hydrated = await preloadDiskTranslationHydration(
@@ -1903,8 +1930,9 @@ final class NovelReaderViewModel: ObservableObject {
             errorMessage = nil
             cancelTranslations()
             let cachedWeb = cached.webData
+            let splitLong = shouldSplitLongParagraphs
             let prebuilt = await runCancellableDetached(priority: .userInitiated) {
-                Self.buildPrebuiltContent(from: cachedWeb)
+                Self.buildPrebuiltContent(from: cachedWeb, splitLongParagraphs: splitLong)
             }
             guard !Task.isCancelled,
                   self.loadGeneration == expectedLoadGen,
@@ -1971,8 +1999,9 @@ final class NovelReaderViewModel: ObservableObject {
                 self.isLoading = false
                 return
             }
+            let splitLong = shouldSplitLongParagraphs
             let prebuilt = await runCancellableDetached(priority: .userInitiated) {
-                Self.buildPrebuiltContent(from: web)
+                Self.buildPrebuiltContent(from: web, splitLongParagraphs: splitLong)
             }
             guard !Task.isCancelled,
                   self.loadGeneration == expectedLoadGen,
@@ -2092,11 +2121,12 @@ final class NovelReaderViewModel: ObservableObject {
             builtBlocks = prebuiltContent.blocks
             self.pixivExplicitPageCount = prebuiltContent.pixivExplicitPageCount
         } else {
-            let content = Self.buildPrebuiltContent(from: web)
+            let content = Self.buildPrebuiltContent(from: web, splitLongParagraphs: shouldSplitLongParagraphs)
             self.chapters = content.chapters
             builtBlocks = content.blocks
             self.pixivExplicitPageCount = content.pixivExplicitPageCount
         }
+        self.lastBuiltSplitLongParagraphs = shouldSplitLongParagraphs
         self.allBlocks = builtBlocks
         self.blocksByID = Dictionary(uniqueKeysWithValues: builtBlocks.map { ($0.id, $0) })
 
@@ -2342,11 +2372,18 @@ final class NovelReaderViewModel: ObservableObject {
             isBilingualMode = s.novelBilingualMode
             layoutChanged = true
         }
+        if bilingualAutoSplitLongParagraphs != s.novelBilingualAutoSplitLongParagraphs {
+            bilingualAutoSplitLongParagraphs = s.novelBilingualAutoSplitLongParagraphs
+            layoutChanged = true
+        }
         syncIdleTimer()
+        let didRebuildBlocks = rebuildBlocksForParagraphSplittingIfNeeded()
         if layoutChanged && isPagedMode && isReadingModeActive && !allBlocks.isEmpty {
             if !promoteAppendedScrollEpisodeIfNeededForPagedMode() {
                 reloadLocalBookmarks()
-                rebuildRenderedPages(preservingPosition: true)
+                if !didRebuildBlocks {
+                    rebuildRenderedPages(preservingPosition: true)
+                }
             }
         }
     }
@@ -2375,6 +2412,9 @@ final class NovelReaderViewModel: ObservableObject {
         }
         if s.novelBilingualMode != isBilingualMode {
             s.novelBilingualMode = isBilingualMode
+        }
+        if s.novelBilingualAutoSplitLongParagraphs != bilingualAutoSplitLongParagraphs {
+            s.novelBilingualAutoSplitLongParagraphs = bilingualAutoSplitLongParagraphs
         }
         if s.novelReaderTheme != readerTheme.rawValue {
             s.novelReaderTheme = readerTheme.rawValue
@@ -2462,10 +2502,117 @@ final class NovelReaderViewModel: ObservableObject {
                 NativeHUD.showInfo(novelReaderL10n("novel_enable_translation_hint", fallback: "请先在「更多 → 翻译」中启用翻译"))
             }
         }
-        persistTypography(repaginate: isPagedMode)
-        if isBilingualMode && showTranslation && TranslationService.shared.canTranslate {
+        let didRebuild = rebuildBlocksForParagraphSplittingIfNeeded()
+        persistTypography(repaginate: !didRebuild && isPagedMode)
+        if !didRebuild && isBilingualMode && showTranslation && TranslationService.shared.canTranslate {
             scheduleViewportTranslation(immediate: true)
         }
+    }
+
+    func toggleBilingualAutoSplitLongParagraphs() {
+        PixAPHaptics.selection()
+        bilingualAutoSplitLongParagraphs.toggle()
+        let didRebuild = rebuildBlocksForParagraphSplittingIfNeeded()
+        persistTypography(repaginate: !didRebuild && isPagedMode)
+    }
+
+    @discardableResult
+    private func rebuildBlocksForParagraphSplittingIfNeeded() -> Bool {
+        let nextSplit = shouldSplitLongParagraphs
+        guard nextSplit != lastBuiltSplitLongParagraphs, let web = webData else { return false }
+        lastBuiltSplitLongParagraphs = nextSplit
+        let currentRatio = max(0, min(1, readingProgressFraction))
+        cancelTranslations()
+        let rebuilt = Self.buildPrebuiltContent(from: web, splitLongParagraphs: nextSplit)
+        chapters = rebuilt.chapters
+        allBlocks = rebuilt.blocks
+        var nextBlocksByID = Dictionary(uniqueKeysWithValues: rebuilt.blocks.map { ($0.id, $0) })
+
+        // Rebuild any already-appended continuous-scroll episodes under the same splitting rule so
+        // `blocksByID` stays complete and appended episodes remain translatable.
+        if !scrollAppendedEpisodes.isEmpty {
+            scrollAppendedEpisodes = scrollAppendedEpisodes.map { ep in
+                let epSegments = NovelMarkupParser.parseSegments(from: ep.webData)
+                let epBlocks = Self.buildBlocks(
+                    from: epSegments,
+                    includePageDividers: true,
+                    idOffset: ep.idOffset,
+                    splitLongParagraphs: nextSplit
+                )
+                for b in epBlocks { nextBlocksByID[b.id] = b }
+                return NovelScrollAppendedEpisode(
+                    id: ep.id,
+                    idOffset: ep.idOffset,
+                    prevTitle: ep.prevTitle,
+                    novel: ep.novel,
+                    webData: ep.webData,
+                    episodeOrder: ep.episodeOrder,
+                    blocks: epBlocks
+                )
+            }
+        }
+        blocksByID = nextBlocksByID
+        pixivExplicitPageCount = rebuilt.pixivExplicitPageCount
+
+        // Reset block-ID-keyed caches AND L2 hydration guard so chapter IDs never drift and disk cache hydrates cleanly.
+        translatedBlocks.removeAll()
+        completedProseBlockIDs.removeAll()
+        failedProseTranslationIDs.removeAll()
+        translatedChapters.removeAll()
+        paginatedTranslatedChapters.removeAll()
+        requestedChapterIDs.removeAll()
+        warmedDiskTranslationCacheNovelID = nil
+        translationContentRevision &+= 1
+        titleTranslationRevision &+= 1
+        invalidateCombinedScrollBlocksCache()
+
+        // Map previous reading progress ratio onto the rebuilt block ID space so both scroll & async paged modes stay anchored.
+        let anchorBlockID: Int? = {
+            guard !rebuilt.blocks.isEmpty else { return nil }
+            let idx = min(max(0, Int((currentRatio * Double(max(1, rebuilt.blocks.count - 1))).rounded())), rebuilt.blocks.count - 1)
+            return rebuilt.blocks[idx].id
+        }()
+        if let anchorBlockID {
+            lastVisibleBlockID = anchorBlockID
+        }
+
+        // Immediately hydrate any cached per-paragraph & chapter translations from L1 memory.
+        if showTranslation, let detailNovel = novel, TranslationService.shared.canTranslate {
+            let inputs = Self.extractTranslationCacheInputs(from: rebuilt.blocks)
+            let meta = Self.makeTranslationMetadata(for: detailNovel, web: web)
+            if let syncHit = TranslationService.shared.lookupCachedNovelTranslationsSync(
+                title: detailNovel.title,
+                seriesTitle: detailNovel.series.title ?? web.seriesTitle,
+                chapters: inputs.chapters,
+                proseBlocks: inputs.prose,
+                metadata: meta
+            ) {
+                translatedBlocks = syncHit.translatedBlocks
+                completedProseBlockIDs = Set(syncHit.translatedBlocks.keys)
+                translatedChapters = syncHit.translatedChapters
+                requestedChapterIDs = Set(syncHit.translatedChapters.keys)
+            }
+        }
+
+        if isPagedMode && isReadingModeActive && !allBlocks.isEmpty {
+            rebuildRenderedPages(
+                preservingPosition: true,
+                force: true,
+                preferredAnchorBlockID: anchorBlockID
+            )
+        }
+        if showTranslation && TranslationService.shared.canTranslate {
+            if let detailNovel = novel {
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    await self.hydrateDiskTranslationCacheIfNeeded(for: detailNovel, web: web)
+                    self.scheduleViewportTranslation(immediate: true)
+                }
+            } else {
+                scheduleViewportTranslation(immediate: true)
+            }
+        }
+        return true
     }
 
     func toggleTwoColumnSpread() {
@@ -2791,8 +2938,9 @@ final class NovelReaderViewModel: ObservableObject {
         }
 
         let targetWeb = loadedPair.webData
+        let splitLong = shouldSplitLongParagraphs
         let prebuilt = await runCancellableDetached(priority: .userInitiated) {
-            Self.buildPrebuiltContent(from: targetWeb)
+            Self.buildPrebuiltContent(from: targetWeb, splitLongParagraphs: splitLong)
         }
         guard !Task.isCancelled,
               (isEphemeralPreview || NovelSeriesLastReadStore.currentScopeSnapshot().matchesActiveSession(expectedScope)) else {
@@ -3137,9 +3285,10 @@ final class NovelReaderViewModel: ObservableObject {
 
             let idOffset = (self.scrollAppendedEpisodes.count + 1) * 1_000_000
             let nextWebData = loadedPair.webData
+            let splitLong = self.shouldSplitLongParagraphs
             let epBlocks = await runCancellableDetached(priority: .userInitiated) {
                 let segments = NovelMarkupParser.parseSegments(from: nextWebData)
-                return Self.buildBlocks(from: segments, includePageDividers: true, idOffset: idOffset)
+                return Self.buildBlocks(from: segments, includePageDividers: true, idOffset: idOffset, splitLongParagraphs: splitLong)
             }
             guard !Task.isCancelled,
                   self.novelId == expectedNovelId,
@@ -4242,7 +4391,8 @@ final class NovelReaderViewModel: ObservableObject {
     private nonisolated static func buildBlocks(
         from segments: [NovelParsedSegment],
         includePageDividers: Bool,
-        idOffset: Int = 0
+        idOffset: Int = 0,
+        splitLongParagraphs: Bool = false
     ) -> [NovelRenderBlock] {
         var blocks: [NovelRenderBlock] = []
         var nextID = idOffset + 1
@@ -4251,8 +4401,8 @@ final class NovelReaderViewModel: ObservableObject {
 
         func flushInline() {
             guard !inlineBuffer.isEmpty else { return }
-            let chunks = splitInlineSegmentsIntoChunks(inlineBuffer, targetChars: 420)
-            for chunk in chunks {
+            let paragraphChunks = splitInlineSegmentsIntoParagraphs(inlineBuffer, splitLong: splitLongParagraphs)
+            for chunk in paragraphChunks {
                 let plain = chunk.map { seg -> String in
                     switch seg {
                     case let .text(s): return s
@@ -4261,8 +4411,8 @@ final class NovelReaderViewModel: ObservableObject {
                     case let .pageJump(n): return novelReaderL10nFormat("novel_page_jump_badge_format", fallback: "[跳转至第 %d 页]", n)
                     default: return ""
                     }
-                }.joined()
-                if !plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+                if !plain.isEmpty {
                     blocks.append(.prose(id: nextID, segments: chunk, plainText: plain))
                     nextID += 1
                 }
@@ -4270,54 +4420,59 @@ final class NovelReaderViewModel: ObservableObject {
             inlineBuffer.removeAll(keepingCapacity: true)
         }
 
-        /// Splits long contiguous inline segments on paragraph/newline boundaries into ~420-char blocks
-        /// so `LazyVStack` virtualizes smoothly at 120 FPS and viewport-bounded AI translation never
-        /// dumps an entire 20k-char chapter into a single TextKit view or API call.
-        func splitInlineSegmentsIntoChunks(_ segs: [NovelParsedSegment], targetChars: Int) -> [[NovelParsedSegment]] {
+        /// Splits inline prose segments strictly on author natural paragraph / newline boundaries.
+        /// Only splits long plain-text monolith paragraphs (>280 chars) at sentence boundaries when
+        /// `splitLong == true` (mobile bilingual auto-split toggle ON), preserving author intent otherwise.
+        func splitInlineSegmentsIntoParagraphs(_ segs: [NovelParsedSegment], splitLong: Bool) -> [[NovelParsedSegment]] {
             var result: [[NovelParsedSegment]] = []
             var current: [NovelParsedSegment] = []
-            var currentChars = 0
+
+            func hasRichSegments(_ list: [NovelParsedSegment]) -> Bool {
+                list.contains { seg in
+                    switch seg {
+                    case .ruby, .link, .pageJump: return true
+                    default: return false
+                    }
+                }
+            }
 
             func commitCurrent() {
                 guard !current.isEmpty else { return }
-                result.append(current)
+                if !hasRichSegments(current) {
+                    let combined = current.compactMap { seg -> String? in
+                        if case let .text(s) = seg { return s }
+                        return nil
+                    }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !combined.isEmpty {
+                        if splitLong && combined.count > NovelParagraphSplitter.defaultMaxParagraphChars {
+                            for sentence in NovelParagraphSplitter.splitLongParagraph(combined) {
+                                result.append([.text(sentence)])
+                            }
+                        } else {
+                            result.append([.text(combined)])
+                        }
+                    }
+                } else {
+                    result.append(current)
+                }
                 current.removeAll(keepingCapacity: true)
-                currentChars = 0
             }
 
             for seg in segs {
                 if case let .text(raw) = seg {
-                    let normalized = raw.replacingOccurrences(of: "\r\n", with: "\n")
+                    let normalized = raw.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
                     let lines = normalized.split(separator: "\n", omittingEmptySubsequences: false)
-                    var pieceBuffer = ""
                     for (idx, lineSub) in lines.enumerated() {
-                        let lineStr = String(lineSub)
-                        let hasNewline = idx < lines.count - 1
-                        let addition = hasNewline ? (lineStr + "\n") : lineStr
-                        pieceBuffer.append(addition)
-                        currentChars += addition.count
-
-                        let isParagraphBreak = hasNewline && lineStr.trimmingCharacters(in: .whitespaces).isEmpty
-                        if currentChars >= targetChars && (hasNewline || isParagraphBreak) {
-                            let trimmedPiece = pieceBuffer.trimmingCharacters(in: .newlines)
-                            if !trimmedPiece.isEmpty {
-                                current.append(.text(trimmedPiece))
-                            }
-                            pieceBuffer.removeAll(keepingCapacity: true)
+                        if idx > 0 {
                             commitCurrent()
                         }
-                    }
-                    if !pieceBuffer.isEmpty {
-                        current.append(.text(pieceBuffer))
+                        let lineStr = String(lineSub)
+                        if !lineStr.isEmpty {
+                            current.append(.text(lineStr))
+                        }
                     }
                 } else {
                     current.append(seg)
-                    switch seg {
-                    case let .ruby(base, _): currentChars += base.count
-                    case let .link(title, _): currentChars += title.count
-                    case .pageJump: currentChars += 8
-                    default: break
-                    }
                 }
             }
             commitCurrent()

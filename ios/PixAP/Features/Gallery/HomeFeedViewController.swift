@@ -1018,7 +1018,8 @@ final class HomeFeedViewController: UIViewController,
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         collectionView.deselectItem(at: indexPath, animated: true)
         guard FeedSection(rawValue: indexPath.section) == .artworks,
-              artworks.indices.contains(indexPath.item) else {
+              artworks.indices.contains(indexPath.item),
+              presentedViewController == nil, !isBeingDismissed, transitionCoordinator == nil else {
             return
         }
         let pager = ArtworkPagerViewController(

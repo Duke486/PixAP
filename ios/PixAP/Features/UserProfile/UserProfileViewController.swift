@@ -86,6 +86,7 @@ final class UserProfileViewController: UIViewController,
 
     private var profile: UserProfileSnapshot
     private var profileGeneration = 0
+    private var followGeneration: UInt64 = 0
     private var hasLoadedProfile = false
     private var primaryTab = 0 // 0: illust, 1: manga, 2: novels, 3: bookmarks
     private var bookmarkRestrictIndex = 0 // 0: public, 1: private
@@ -1580,6 +1581,8 @@ final class UserProfileViewController: UIViewController,
 
     private func toggleFollow(isPrivate: Bool = false) {
         guard !profile.isMe else { return }
+        followGeneration &+= 1
+        let generation = followGeneration
         let previousFollowed = profile.isFollowed
         let nextFollowed = isPrivate ? true : !previousFollowed
         profile = profile.withFollowed(nextFollowed)
@@ -1593,6 +1596,7 @@ final class UserProfileViewController: UIViewController,
                 follow: nextFollowed,
                 isPrivate: isPrivate
             )
+            guard self.followGeneration == generation else { return }
             if !ok {
                 self.profile = self.profile.withFollowed(previousFollowed)
                 self.reconfigureVisibleHeaderCell()
@@ -1826,7 +1830,8 @@ final class UserProfileViewController: UIViewController,
         }
 
         let items = activeArtworks
-        guard items.indices.contains(indexPath.item) else { return }
+        guard items.indices.contains(indexPath.item),
+              presentedViewController == nil, !isBeingDismissed, transitionCoordinator == nil else { return }
         let pager = ArtworkPagerViewController(
             items: items,
             initialIndex: indexPath.item,

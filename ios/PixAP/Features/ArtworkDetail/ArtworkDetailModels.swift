@@ -462,7 +462,7 @@ enum PixAPNovelZoomPresenter {
         if preferNavigationPush, let nav = presenter.navigationController {
             let options = makeZoomOptions(for: reader, nav: nil)
             reader.preferredTransition = .zoom(options: options) { _ in resolveSource() }
-            nav.enableSystemEdgeSwipeBack()
+            nav.enableSystemEdgeSwipeBack(allowModalRootEdgeDismiss: nav.preferredTransition == nil)
             nav.pushViewController(reader, animated: true)
             return
         }
@@ -852,7 +852,7 @@ enum PixAPProfileZoomPresenter {
                 return dy > 0 && dy >= abs(dx) && profileVC.isScrolledToTopForZoomDismiss
             }
             profileVC.preferredTransition = .zoom(options: options) { _ in resolveSource() }
-            nav.enableSystemEdgeSwipeBack()
+            nav.enableSystemEdgeSwipeBack(allowModalRootEdgeDismiss: nav.preferredTransition == nil)
             nav.pushViewController(profileVC, animated: true)
             return
         }

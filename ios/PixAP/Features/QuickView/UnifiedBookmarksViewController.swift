@@ -470,7 +470,11 @@ final class UnifiedBookmarksViewController: UIViewController,
     }
 
     @objc private func handleBackTap() {
-        navigationController?.popViewController(animated: true)
+        if let nav = navigationController, nav.viewControllers.count > 1 {
+            nav.popViewController(animated: true)
+        } else {
+            dismiss(animated: true)
+        }
     }
 
     func refreshChrome() {
@@ -644,7 +648,8 @@ final class UnifiedBookmarksViewController: UIViewController,
     }
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        guard displayedArtworks.indices.contains(indexPath.item) else { return }
+        guard displayedArtworks.indices.contains(indexPath.item),
+              presentedViewController == nil, !isBeingDismissed, transitionCoordinator == nil else { return }
         let pager = ArtworkPagerViewController(
             items: displayedArtworks, initialIndex: indexPath.item,
             nsfwMode: config.effectiveNsfwMode, zoomSource: self

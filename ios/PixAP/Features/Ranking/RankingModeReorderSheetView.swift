@@ -300,49 +300,62 @@ struct RankingNovelListHostView: View {
         let gridCols = isWide
             ? [GridItem(.flexible(), spacing: novelSpacing, alignment: .top), GridItem(.flexible(), spacing: novelSpacing, alignment: .top)]
             : [GridItem(.flexible())]
-        ScrollView {
-            Group {
-                if model.novels.isEmpty && model.isLoading {
-                    ProgressView().frame(maxWidth: .infinity).padding(.top, 48)
-                } else if let err = model.errorMessage, model.novels.isEmpty {
-                    VStack(spacing: 12) {
-                        Text(err).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                        Button(PixAPL10n.text("retry", language: lang, fallback: "重试"), action: onRetry)
-                            .buttonStyle(.borderedProminent)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 48)
-                } else {
-                    // 用户决策：iPad 小说排行榜采用双列大封面等高卡片铺展，消除外层 GeometryReader 杜绝 `.zoom` 转场卡顿。
-                    LazyVGrid(columns: gridCols, spacing: novelSpacing) {
-                        ForEach(model.novels, id: \.id) { novel in
-                            NovelCardRowView(
-                                novel: novel, allowAI: true, isLargeCover: isWide, zoomSourceGroup: "ranking_novel",
-                                onTap: { onTapNovel(novel) },
-                                onTapAuthor: { onTapAuthor(novel) },
-                                onTapSeries: onTapSeries,
-                                onToggleBookmark: { isPrivate in onToggleBookmark(novel, isPrivate) }
-                            )
-                            .onAppear {
-                                if novel.id == model.novels.last?.id && model.hasMore { onLoadMore() }
+        ScrollViewReader { proxy in
+            ScrollView {
+                Color.clear
+                    .frame(height: 0)
+                    .id("ranking-novel-top-anchor")
+                Group {
+                    if model.novels.isEmpty && model.isLoading {
+                        ProgressView().frame(maxWidth: .infinity).padding(.top, 48)
+                    } else if let err = model.errorMessage, model.novels.isEmpty {
+                        VStack(spacing: 12) {
+                            Text(err).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                            Button(PixAPL10n.text("retry", language: lang, fallback: "重试"), action: onRetry)
+                                .buttonStyle(.borderedProminent)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 48)
+                    } else {
+                        // 用户决策：iPad 小说排行榜采用双列大封面等高卡片铺展，消除外层 GeometryReader 杜绝 `.zoom` 转场卡顿。
+                        LazyVGrid(columns: gridCols, spacing: novelSpacing) {
+                            ForEach(model.novels, id: \.id) { novel in
+                                NovelCardRowView(
+                                    novel: novel, allowAI: true, isLargeCover: isWide, zoomSourceGroup: "ranking_novel",
+                                    onTap: { onTapNovel(novel) },
+                                    onTapAuthor: { onTapAuthor(novel) },
+                                    onTapSeries: onTapSeries,
+                                    onToggleBookmark: { isPrivate in onToggleBookmark(novel, isPrivate) }
+                                )
+                                .onAppear {
+                                    if novel.id == model.novels.last?.id && model.hasMore { onLoadMore() }
+                                }
                             }
                         }
-                    }
-                    .padding(.leading, model.horizontalLeadingInset)
-                    .padding(.trailing, model.horizontalTrailingInset)
+                        .padding(.leading, model.horizontalLeadingInset)
+                        .padding(.trailing, model.horizontalTrailingInset)
 
-                    if model.isLoading && !model.novels.isEmpty {
-                        ProgressView().frame(maxWidth: .infinity).padding(.vertical, 16)
+                        if model.isLoading && !model.novels.isEmpty {
+                            ProgressView().frame(maxWidth: .infinity).padding(.vertical, 16)
+                        }
                     }
                 }
+                .padding(.top, 6)
+                .padding(.bottom, 16)
             }
-            .padding(.top, 6)
-            .padding(.bottom, 16)
-        }
-        .onScrollGeometryChange(for: CGFloat.self) { geo in
-            geo.contentOffset.y + geo.contentInsets.top
-        } action: { _, newOffset in
-            onScrollOffsetChanged?(newOffset)
+            .refreshable {
+                onRetry()
+            }
+            .onChange(of: model.scrollToTopToken) { _, _ in
+                withAnimation(.easeOut(duration: 0.25)) {
+                    proxy.scrollTo("ranking-novel-top-anchor", anchor: .top)
+                }
+            }
+            .onScrollGeometryChange(for: CGFloat.self) { geo in
+                geo.contentOffset.y + geo.contentInsets.top
+            } action: { _, newOffset in
+                onScrollOffsetChanged?(newOffset)
+            }
         }
     }
 }

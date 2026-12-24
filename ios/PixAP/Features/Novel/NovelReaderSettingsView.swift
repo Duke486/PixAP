@@ -765,6 +765,7 @@ struct NovelReaderSettingsView: View {
                     showImmersiveStatusBar: $store.showImmersiveStatusBar,
                     isBilingualMode: store.isBilingualMode,
                     showBilingualToggle: showsTranslationPreviewControls,
+                    bilingualAutoSplitLong: store.bilingualAutoSplitLongParagraphs,
                     onAdjustFontSize: { delta in
                         store.adjustFontSize(delta: delta)
                     },
@@ -785,6 +786,9 @@ struct NovelReaderSettingsView: View {
                         } else {
                             previewMode = .original
                         }
+                    },
+                    onToggleBilingualAutoSplitLong: {
+                        store.toggleBilingualAutoSplitLongParagraphs()
                     },
                     onChanged: { _ in
                         store.persist()

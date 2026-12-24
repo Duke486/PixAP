@@ -7,7 +7,7 @@ import PixAPCore
 enum AppRoute: Sendable {
     case userProfile(id: Int, name: String? = nil, avatarPath: String? = nil, avatarUrl: String? = nil, isFollowed: Bool? = nil)
     case artwork(id: Int, title: String? = nil, authorName: String? = nil, authorId: Int? = nil)
-    case searchResult(word: String)
+    case searchResult(word: String, initialDomainIndex: Int? = nil)
     case spotlight(SpotlightItem)
     case jobs
     case login

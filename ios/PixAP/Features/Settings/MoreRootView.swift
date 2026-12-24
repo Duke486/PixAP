@@ -105,19 +105,44 @@ final class MoreSettingsModel: ObservableObject {
     @Published var followingCount: Int?
     var followingCountUserId: String?
     @Published var selected: String? = SettingsDestination.quality.rawValue
+    /// Tracks whether the user (or an explicit route) deliberately chose a settings destination;
+    /// prevents iPad cold-launch default preview `"quality"` from forcibly pushing onto `path` on rotation.
+    var hasExplicitSelection = false
     @Published var path: [String] = [] {
         didSet {
             guard path != oldValue else { return }
-            if let last = path.last, !last.isEmpty, selected != last { selected = last }
+            if let last = path.last, !last.isEmpty {
+                hasExplicitSelection = true
+                if selected != last { selected = last }
+            } else if !wide {
+                hasExplicitSelection = false
+            }
             onNavigationPathChanged?(path)
         }
     }
     var onNavigationPathChanged: (([String]) -> Void)?
 
+    func selectDestinationExplicitly(_ rawValue: String) {
+        hasExplicitSelection = true
+        selected = rawValue
+        if wide {
+            if !path.isEmpty { path = [] }
+        } else {
+            path = [rawValue]
+        }
+    }
+
     func syncWideMode(_ nextWide: Bool) {
         guard wide != nextWide else { return }
-        if nextWide, let last = path.last, !last.isEmpty { selected = last }
-        if !path.isEmpty { path = [] }
+        if nextWide {
+            if let last = path.last, !last.isEmpty {
+                hasExplicitSelection = true
+                selected = last
+            }
+            if !path.isEmpty { path = [] }
+        } else if hasExplicitSelection, path.isEmpty, let current = selected, !current.isEmpty {
+            path = [current]
+        }
         wide = nextWide
     }
 
@@ -1322,6 +1347,7 @@ struct MoreMenuListView: View {
                 VStack(spacing: 12) {
                     MeHeroCardAndTilesView(model: model, split: split) { dest in
                         if split {
+                            model.hasExplicitSelection = true
                             model.selected = dest.rawValue
                         } else {
                             model.path.append(dest.rawValue)
@@ -1430,6 +1456,7 @@ struct MoreMenuListView: View {
         Group {
             if split {
                 Button {
+                    model.hasExplicitSelection = true
                     model.selected = destination.rawValue
                 } label: {
                     HStack {

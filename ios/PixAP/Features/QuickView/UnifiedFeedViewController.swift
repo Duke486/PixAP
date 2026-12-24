@@ -1609,7 +1609,8 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                     self?.toggleWatchlistArtworkBookmark(id: art.id, forcePrivate: true, showPrivateTip: true)
                 }
                 cell.shelfView.onSelectArtwork = { [weak self] _, idx in
-                    guard let self, episodes.indices.contains(idx) else { return }
+                    guard let self, episodes.indices.contains(idx),
+                          self.presentedViewController == nil, !self.isBeingDismissed, self.transitionCoordinator == nil else { return }
                     let pager = ArtworkPagerViewController(
                         items: episodes, initialIndex: idx,
                         nsfwMode: self.config.effectiveNsfwMode, zoomSource: self
@@ -1690,7 +1691,8 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         guard collectionView === illustCollectionView,
               IllustSection(rawValue: indexPath.section) == .artworks,
-              artworks.indices.contains(indexPath.item) else { return }
+              artworks.indices.contains(indexPath.item),
+              presentedViewController == nil, !isBeingDismissed, transitionCoordinator == nil else { return }
         let pager = ArtworkPagerViewController(
             items: artworks, initialIndex: indexPath.item,
             nsfwMode: config.effectiveNsfwMode, zoomSource: self

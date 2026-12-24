@@ -294,7 +294,11 @@ final class NativeSeriesDetailViewController: UIViewController,
     }
 
     @objc private func handleClose() {
-        dismiss(animated: true)
+        if let nav = navigationController, nav.viewControllers.count > 1 {
+            nav.popViewController(animated: true)
+        } else {
+            dismiss(animated: true)
+        }
     }
 
     @objc private func handleRefresh() {

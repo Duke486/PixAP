@@ -474,8 +474,7 @@ final class NovelReaderViewController: UIViewController,
             NativeHUD.showInfo(novelReaderL10n("novel_debug_sample_preview_only", fallback: "调试示例仅用于本地阅读预览"))
             return
         }
-        SearchResultViewController.pendingInitialDomainIndex = 2
-        let vc = SearchResultViewController(word: tag)
+        let vc = SearchResultViewController(word: tag, initialDomainIndex: 2)
         navigationController?.pushViewController(vc, animated: true)
     }
 

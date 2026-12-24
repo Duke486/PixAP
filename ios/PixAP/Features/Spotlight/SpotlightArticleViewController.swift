@@ -234,7 +234,10 @@ final class SpotlightArticleViewController: UIViewController,
             if isLeftEdgeSwipeBack {
                 return true
             }
-            return self.collectionView.contentOffset.y <= -self.collectionView.adjustedContentInset.top + 2
+            let isDownwardPull = context.velocity.dy > 0
+                && abs(context.velocity.dy) > abs(context.velocity.dx)
+            return isDownwardPull
+                && self.collectionView.contentOffset.y <= -self.collectionView.adjustedContentInset.top + 2
         }
         return options
     }
@@ -250,8 +253,8 @@ final class SpotlightArticleViewController: UIViewController,
         buildCollectionView()
         buildFloatingTopBar()
         if let nav = navigationController {
-            nav.enableSystemEdgeSwipeBack()
-        } else {
+            nav.enableSystemEdgeSwipeBack(allowModalRootEdgeDismiss: nav.preferredTransition == nil)
+        } else if preferredTransition == nil {
             enableModalEdgeSwipeBack()
         }
         let nc = NotificationCenter.default
@@ -286,8 +289,8 @@ final class SpotlightArticleViewController: UIViewController,
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         if let nav = navigationController {
-            nav.enableSystemEdgeSwipeBack()
-        } else {
+            nav.enableSystemEdgeSwipeBack(allowModalRootEdgeDismiss: nav.preferredTransition == nil)
+        } else if preferredTransition == nil {
             enableModalEdgeSwipeBack()
         }
         let liveNsfw = PixAPRuntime.shared.settings.nsfwDisplayMode.rawValue
