@@ -5422,6 +5422,40 @@
         }
       }
     },
+    "comment_rule_duplicate": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An identical rule already exists"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同じルールが既に存在します"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "동일한 규칙이 이미 있습니다"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已有相同规则"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已有相同規則"
+          }
+        }
+      }
+    },
     "comment_rule_empty": {
       "localizations": {
         "en": {
@@ -5767,31 +5801,31 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Regex is case-insensitive, max 200 characters. Nested quantifiers and backreferences are rejected to prevent hangs."
+            "value": "Regex is case-insensitive, max 200 characters. Nested quantifiers, quantified alternation groups, backreferences, and excessive variable-length combinations are rejected to prevent hangs."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "正規表現は大文字・小文字を区別せず、最大200文字。フリーズ防止のため入れ子の量指定子と後方参照は拒否されます。"
+            "value": "正規表現は大文字・小文字を区別せず、最大200文字。フリーズ防止のため入れ子の量指定子・量化された選択グループ・後方参照・過剰な可変長パターンの組み合わせは拒否されます。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "정규식은 대소문자를 구분하지 않으며 최대 200자입니다. 멈춤 방지를 위해 중첩 수량자와 역참조는 거부됩니다."
+            "value": "정규식은 대소문자를 구분하지 않으며 최대 200자입니다. 멈춤 방지를 위해 중첩 수량자, 수량화된 선택 그룹, 역참조, 과도한 가변 길이 조합은 거부됩니다."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "正则大小写不敏感，最多 200 字；嵌套量词与反向引用会被拒绝以防卡死。"
+            "value": "正则大小写不敏感，最多 200 字；嵌套量词、被量化的分支组、反向引用与过多的可变长片段组合会被拒绝以防卡死。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "正規表示式不區分大小寫，最多 200 字；巢狀量詞與反向引用會被拒絕以防卡死。"
+            "value": "正規表示式不區分大小寫，最多 200 字；巢狀量詞、被量化的分支組、反向引用與過多的可變長片段組合會被拒絕以防卡死。"
           }
         }
       }
@@ -5835,31 +5869,31 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This regex could cause hangs (nested quantifiers or backreferences) and was rejected."
+            "value": "This regex could cause hangs (nested quantifiers, quantified alternation groups, backreferences, or excessive variable-length combinations) and was rejected."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "この正規表現はフリーズの原因になる可能性があるため拒否されました（入れ子の量指定子または後方参照）。"
+            "value": "この正規表現はフリーズの原因になる可能性があるため拒否されました（入れ子の量指定子、量化された選択グループ、後方参照、または過剰な可変長パターンの組み合わせ）。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "이 정규식은 멈춤을 유발할 수 있어 거부되었습니다(중첩 수량자 또는 역참조)."
+            "value": "이 정규식은 멈춤을 유발할 수 있어 거부되었습니다(중첩 수량자, 수량화된 선택 그룹, 역참조 또는 과도한 가변 길이 조합)."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "该正则可能导致卡死（嵌套量词或反向引用），已被拒绝"
+            "value": "该正则可能导致卡死（嵌套量词、被量化的分支组、反向引用或过多的可变长片段组合），已被拒绝"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "該正規表示式可能導致卡死（巢狀量詞或反向引用），已被拒絕"
+            "value": "該正規表示式可能導致卡死（巢狀量詞、被量化的分支組、反向引用或過多的可變長片段組合），已被拒絕"
           }
         }
       }
