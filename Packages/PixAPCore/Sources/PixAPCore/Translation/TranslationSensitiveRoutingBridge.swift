@@ -8,7 +8,7 @@ public extension TranslationSettingsStore {
         Task {
             await TranslationCacheStore.shared.clearNegativeEntries()
             await MainActor.run {
-                NotificationCenter.default.post(name: .pixapTranslationStateDidChange, object: nil)
+                NotificationCenter.default.post(name: .pixapTranslationStateDidChange, object: self)
             }
         }
     }

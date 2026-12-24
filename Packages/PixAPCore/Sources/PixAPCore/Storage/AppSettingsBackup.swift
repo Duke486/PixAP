@@ -150,6 +150,7 @@ extension AppSettingsStore {
         public var novelReaderFontFamily: String
         public var novelReadingMode: String
         public var novelBilingualMode: Bool
+        public var novelBilingualAutoSplitLongParagraphs: Bool?
         public var novelPageTurnStyle: String?
         public var novelReaderTheme: String?
         public var novelLastDayTheme: String?
@@ -223,6 +224,7 @@ extension AppSettingsStore {
             case novelReaderFontFamily
             case novelReadingMode
             case novelBilingualMode
+            case novelBilingualAutoSplitLongParagraphs
             case novelPageTurnStyle
             case novelReaderTheme
             case novelLastDayTheme
@@ -302,6 +304,7 @@ extension AppSettingsStore {
             novelReaderFontFamily: String,
             novelReadingMode: String,
             novelBilingualMode: Bool,
+            novelBilingualAutoSplitLongParagraphs: Bool? = nil,
             novelPageTurnStyle: String? = nil,
             novelReaderTheme: String? = nil,
             novelLastDayTheme: String? = nil,
@@ -378,6 +381,7 @@ extension AppSettingsStore {
             self.novelReaderFontFamily = novelReaderFontFamily
             self.novelReadingMode = novelReadingMode
             self.novelBilingualMode = novelBilingualMode
+            self.novelBilingualAutoSplitLongParagraphs = novelBilingualAutoSplitLongParagraphs
             self.novelPageTurnStyle = novelPageTurnStyle
             self.novelReaderTheme = novelReaderTheme
             self.novelLastDayTheme = novelLastDayTheme
@@ -477,6 +481,7 @@ extension AppSettingsStore {
             self.novelReaderFontFamily = try c.decodeIfPresent(String.self, forKey: .novelReaderFontFamily) ?? "system"
             self.novelReadingMode = try c.decodeIfPresent(String.self, forKey: .novelReadingMode) ?? "scroll"
             self.novelBilingualMode = try c.decodeIfPresent(Bool.self, forKey: .novelBilingualMode) ?? false
+            self.novelBilingualAutoSplitLongParagraphs = try c.decodeIfPresent(Bool.self, forKey: .novelBilingualAutoSplitLongParagraphs)
             self.novelPageTurnStyle = try c.decodeIfPresent(String.self, forKey: .novelPageTurnStyle)
             self.novelReaderTheme = try c.decodeIfPresent(String.self, forKey: .novelReaderTheme)
             self.novelLastDayTheme = try c.decodeIfPresent(String.self, forKey: .novelLastDayTheme)
@@ -578,6 +583,7 @@ extension AppSettingsStore {
             novelReaderFontFamily: novelReaderFontFamily,
             novelReadingMode: novelReadingMode,
             novelBilingualMode: novelBilingualMode,
+            novelBilingualAutoSplitLongParagraphs: novelBilingualAutoSplitLongParagraphs,
             novelPageTurnStyle: novelPageTurnStyle,
             novelReaderTheme: novelReaderTheme,
             novelLastDayTheme: novelLastDayTheme,
@@ -705,6 +711,7 @@ extension AppSettingsStore {
                 novelReaderFontFamily = full.novelReaderFontFamily
                 novelReadingMode = full.novelReadingMode
                 novelBilingualMode = full.novelBilingualMode
+                if let autoSplit = full.novelBilingualAutoSplitLongParagraphs { novelBilingualAutoSplitLongParagraphs = autoSplit }
                 if let turnStyle = full.novelPageTurnStyle { novelPageTurnStyle = turnStyle }
                 if let lastDay = full.novelLastDayTheme { novelLastDayTheme = lastDay }
                 if let theme = full.novelReaderTheme { novelReaderTheme = theme }

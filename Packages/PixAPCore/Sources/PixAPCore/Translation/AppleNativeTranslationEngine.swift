@@ -187,6 +187,34 @@ public enum DemoMockTranslator {
         return (translated, memJSON, usage)
     }
 
+    public static func mockNovelBatch(
+        items: [(id: Int, text: String)],
+        targetLanguage: AppLanguagePolicy,
+        advanced: Bool
+    ) async throws -> (formatted: String, memoryJSON: String?, usage: TranslationUsageMetrics) {
+        try await Task.sleep(nanoseconds: 110_000_000)
+        try Task.checkCancellation()
+        var lines: [String] = []
+        lines.reserveCapacity(items.count)
+        var totalIn = 0
+        var totalOut = 0
+        for (idx, item) in items.enumerated() {
+            let translated = mockTranslate(item.text, target: targetLanguage)
+            lines.append("⟦P\(idx + 1)⟧\(translated)")
+            totalIn += item.text.count
+            totalOut += translated.count
+        }
+        let memJSON: String? = advanced
+            ? #"{"summary":"A gentle seaside summer short story centered on a quiet cafe and a lighthouse hill.","voice":"Lyrical and warm slice-of-life prose","add":[{"s":"凪咲ハル","t":"Haru Nagisaki","k":"char","n":"Illustrator protagonist"},{"s":"海辺の喫茶店","t":"Seaside Cafe","k":"place","n":"Main setting"}]}"#
+            : nil
+        let usage = TranslationUsageMetrics(
+            promptTokens: max(80, totalIn),
+            promptCacheHitTokens: max(40, totalIn / 2),
+            completionTokens: max(40, totalOut)
+        )
+        return (lines.joined(separator: "\n"), memJSON, usage)
+    }
+
     private static func mockTranslate(_ text: String, target: AppLanguagePolicy) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let dict = target.isChinese ? dictionaryZH : dictionaryEN

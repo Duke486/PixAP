@@ -17674,6 +17674,40 @@
         }
       }
     },
+    "novel_bilingual_auto_split_long" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto-split long paragraphs"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "長段落を自動分割"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "긴 문단 자동 분할"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "双语自动拆解长段落"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "雙語自動拆解長段落"
+          }
+        }
+      }
+    },
     "novel_bilingual_hint" : {
       "localizations" : {
         "en" : {
@@ -20100,31 +20134,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Single Column"
+            "value" : "Single Scroll"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "1段組"
+            "value" : "単欄スクロール"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "단일 열"
+            "value" : "단일 열 스크롤"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "单栏"
+            "value" : "单栏滚动"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "單欄"
+            "value" : "單欄捲動"
           }
         }
       }
@@ -20134,31 +20168,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Two Columns"
+            "value" : "Two-Column Paged"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "2段組"
+            "value" : "見開きページ"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "2열"
+            "value" : "2열 페이지"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "双栏"
+            "value" : "双栏翻页"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "雙欄"
+            "value" : "雙欄翻頁"
           }
         }
       }

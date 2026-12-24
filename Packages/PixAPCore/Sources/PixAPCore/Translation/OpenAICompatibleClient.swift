@@ -433,22 +433,40 @@ public final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendab
         systemPrompt: String,
         userPrompt: String,
         config: TranslationConfigSnapshot,
-        temperature: Double = 0.3, isSensitive: Bool = false,
+        temperature: Double = 0.3,
+        isSensitive: Bool = false,
+        allowAppleFallback: Bool = true,
         onDelta: @Sendable (String) -> Void
     ) async throws -> (content: String, usage: TranslationUsageMetrics, usedAppleOffline: Bool) {
         let excerpt = Self.extractNovelExcerpt(from: userPrompt)
         // 用户决策：接入 Apple 原生端侧 Translation 框架作为无远程 AI 时的离线默认源，以及远程翻译受限或失败时的端侧离线回退。
         if config.usesAppleNativeOnly {
+            guard allowAppleFallback else {
+                throw TranslationClientError.invalidConfiguration("Apple 系统离线模式需走原生批量通道")
+            }
             if let local = await AppleNativeTranslationEngine.shared.translateText(excerpt, targetLanguage: config.targetLanguage) { onDelta(local); return (local, .zero, true) }
             throw TranslationClientError.invalidConfiguration("Apple 系统离线语言包未安装")
         }
         var config = config
-        switch try await resolveStreamRoute(excerpt: excerpt, isSensitive: isSensitive, config: config, onDelta: onDelta) {
-        case .proceed(let routed): config = routed
-        case .earlyReturn(let content, let usage, let usedApple): return (content, usage, usedApple)
+        if allowAppleFallback {
+            switch try await resolveStreamRoute(excerpt: excerpt, isSensitive: isSensitive, config: config, onDelta: onDelta) {
+            case .proceed(let routed): config = routed
+            case .earlyReturn(let content, let usage, let usedApple): return (content, usage, usedApple)
+            }
+        } else {
+            switch config.routeDecision(isSensitive: isSensitive) {
+            case .usePrimary:
+                break
+            case .useSecondary(let secondary):
+                config = config.applying(provider: secondary)
+            case .blockedByPolicy:
+                throw TranslationClientError.invalidConfiguration("当前设置不允许远程 AI 翻译特定内容")
+            case .secondaryNotConfigured:
+                throw TranslationClientError.invalidConfiguration("未完整配置独立 AI 服务商")
+            }
         }
         guard let endpoint = config.resolvedEndpointURL else {
-            if config.appleNativeFallbackEnabled,
+            if allowAppleFallback && config.appleNativeFallbackEnabled,
                let local = await AppleNativeTranslationEngine.shared.translateText(excerpt, targetLanguage: config.targetLanguage) {
                 onDelta(local)
                 return (local, .zero, true)
@@ -457,7 +475,7 @@ public final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendab
         }
         let apiKey = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !apiKey.isEmpty else {
-            if config.appleNativeFallbackEnabled,
+            if allowAppleFallback && config.appleNativeFallbackEnabled,
                let local = await AppleNativeTranslationEngine.shared.translateText(excerpt, targetLanguage: config.targetLanguage) {
                 onDelta(local)
                 return (local, .zero, true)
@@ -475,13 +493,13 @@ public final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendab
                 temperature: temperature,
                 onDelta: onDelta
             )
-            if config.appleNativeFallbackEnabled,
+            if allowAppleFallback && config.appleNativeFallbackEnabled,
                TranslationRefusalDetector.looksLikeRefusal(original: excerpt, output: res.content),
                let local = await AppleNativeTranslationEngine.shared.translateText(excerpt, targetLanguage: config.targetLanguage) {
                 return (local, res.usage, true)
             }
             return (res.content, res.usage, false)
-        } catch let clientError as TranslationClientError where config.appleNativeFallbackEnabled && Self.shouldFallbackToAppleNative(for: clientError) {
+        } catch let clientError as TranslationClientError where allowAppleFallback && config.appleNativeFallbackEnabled && Self.shouldFallbackToAppleNative(for: clientError) {
             if let local = await AppleNativeTranslationEngine.shared.translateText(excerpt, targetLanguage: config.targetLanguage) {
                 return (local, .zero, true)
             }

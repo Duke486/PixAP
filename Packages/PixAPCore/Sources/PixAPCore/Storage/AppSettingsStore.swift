@@ -1428,6 +1428,20 @@ public final class AppSettingsStore: @unchecked Sendable {
         }
     }
 
+    /// 移动端双语对照时是否自动按句拆解超长自然段（默认开启；关闭后严格保持作者完整原段）。
+    public var novelBilingualAutoSplitLongParagraphs: Bool {
+        get {
+            let key = k("novel_bilingual_auto_split_long_paragraphs")
+            if defaults.object(forKey: key) == nil { return true }
+            return defaults.bool(forKey: key)
+        }
+        set {
+            guard newValue != novelBilingualAutoSplitLongParagraphs else { return }
+            defaults.set(newValue, forKey: k("novel_bilingual_auto_split_long_paragraphs"))
+            notifyChange(.novelReader)
+        }
+    }
+
     public var ignoreUpdateVersion: String? {
         get { defaults.string(forKey: k("ignore_update_version")) }
         set { defaults.set(newValue, forKey: k("ignore_update_version")); notifyChange() }
