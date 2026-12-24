@@ -403,9 +403,10 @@ final class UserProfileViewController: UIViewController,
         let pad = UIDevice.current.isPadOrMac
         waterfallLayout.delegate = self
         waterfallLayout.defaultColumns = pad ? 3 : 2
-        waterfallLayout.columnSpacing = pad ? 14 : 10
-        waterfallLayout.rowSpacing = pad ? 14 : 10
-        waterfallLayout.sectionInsets = UIEdgeInsets(top: 0, left: pad ? 16 : 12, bottom: 14, right: pad ? 16 : 12)
+        waterfallLayout.columnSpacing = PixAPLayoutTokens.gridSpacing(containerWidth: view.bounds.width)
+        waterfallLayout.rowSpacing = PixAPLayoutTokens.gridSpacing(containerWidth: view.bounds.width)
+        let side = PixAPLayoutTokens.pageSideInset(isPadLayout: pad)
+        waterfallLayout.sectionInsets = UIEdgeInsets(top: 0, left: side, bottom: 14, right: side)
         applyWaterfallHorizontalInsets()
 
         collectionView.frame = view.bounds
@@ -445,7 +446,7 @@ final class UserProfileViewController: UIViewController,
         let side: CGFloat = isPadLandscape
             ? max(44, min(92, floor((view.bounds.width - 1080) / 2)))
             : PixAPLayoutTokens.pageSideInset(isPadLayout: pad)
-        let spacing = PixAPLayoutTokens.gridSpacing(isPadLayout: pad)
+        let spacing = PixAPLayoutTokens.gridSpacing(containerWidth: view.bounds.width)
         let safe = view.safeAreaInsets
         let targetInsets = UIEdgeInsets(
             top: 0,
@@ -661,19 +662,19 @@ final class UserProfileViewController: UIViewController,
 
             backButton.leadingAnchor.constraint(equalTo: topBar.leadingAnchor),
             backButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            backButton.widthAnchor.constraint(equalToConstant: 44),
-            backButton.heightAnchor.constraint(equalToConstant: 44),
+            backButton.widthAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeDetail),
+            backButton.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeDetail),
 
             moreButton.trailingAnchor.constraint(equalTo: topBar.trailingAnchor),
             moreButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            moreButton.widthAnchor.constraint(equalToConstant: 44),
-            moreButton.heightAnchor.constraint(equalToConstant: 44),
+            moreButton.widthAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeDetail),
+            moreButton.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeDetail),
 
             pinnedSegmented.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             pinnedSegmented.leadingAnchor.constraint(greaterThanOrEqualTo: backButton.trailingAnchor, constant: 6),
             pinnedSegmented.trailingAnchor.constraint(lessThanOrEqualTo: moreButton.leadingAnchor, constant: -6),
             pinnedCenterX,
-            pinnedSegmented.heightAnchor.constraint(equalToConstant: 38),
+            pinnedSegmented.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.segmentHeightStandalone),
         ])
     }
 
@@ -771,8 +772,8 @@ final class UserProfileViewController: UIViewController,
             bookmarkFloatingBar.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -14),
             bookmarkFloatingBar.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: 28),
             bookmarkFloatingBar.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -28),
-            bookmarkRestrictControl.heightAnchor.constraint(equalToConstant: 38),
-            bookmarkTagButton.heightAnchor.constraint(equalToConstant: 38),
+            bookmarkRestrictControl.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.segmentHeightStandalone),
+            bookmarkTagButton.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.segmentHeightStandalone),
             bookmarkTagButton.widthAnchor.constraint(lessThanOrEqualToConstant: 240),
         ])
 

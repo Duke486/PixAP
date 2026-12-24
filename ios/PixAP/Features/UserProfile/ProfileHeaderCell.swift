@@ -260,10 +260,10 @@ final class ProfileHeaderCell: UICollectionViewCell {
             followCfg.title = PixAPL10n.text("follow", language: lang, fallback: "关注")
         }
         followCfg.cornerStyle = .capsule
-        followCfg.contentInsets = NSDirectionalEdgeInsets(top: 7, leading: 16, bottom: 7, trailing: 16)
+        followCfg.contentInsets = PixAPLayoutTokens.followCapsuleContentInsets
         followCfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var out = incoming
-            out.font = .systemFont(ofSize: 14, weight: .semibold)
+            out.font = .systemFont(ofSize: PixAPLayoutTokens.followCapsuleFontSize, weight: .semibold)
             return out
         }
         followButton.configuration = followCfg
@@ -498,7 +498,7 @@ final class ProfileHeaderCell: UICollectionViewCell {
             primaryControl.topAnchor.constraint(equalTo: bioDetailButton.bottomAnchor, constant: 12),
             primaryControl.centerXAnchor.constraint(equalTo: centeredColumn.centerXAnchor),
             primaryControl.widthAnchor.constraint(lessThanOrEqualTo: centeredColumn.widthAnchor),
-            primaryControl.heightAnchor.constraint(equalToConstant: 38),
+            primaryControl.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.segmentHeightStandalone),
         ])
     }
 

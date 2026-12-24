@@ -155,7 +155,7 @@ struct MacBookmarkTagFilterPopover: View {
     private var searchBar: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 13, weight: .medium))
+                .font(.subheadline.weight(.medium))
                 .foregroundStyle(.secondary)
 
             TextField(
@@ -168,18 +168,18 @@ struct MacBookmarkTagFilterPopover: View {
             if !searchText.isEmpty {
                 Button { searchText = "" } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 13))
+                        .font(.subheadline)
                         .foregroundStyle(.tertiary)
                 }
                 .buttonStyle(.plain)
                 .focusEffectDisabled()
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.horizontal, MacLayoutTokens.searchFieldHorizontalPadding)
+        .padding(.vertical, MacLayoutTokens.searchFieldVerticalPadding)
         .background(
-            colorScheme == .dark ? Color.white.opacity(0.08) : Color.primary.opacity(0.055),
-            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            colorScheme == .dark ? Color.white.opacity(0.08) : Color.primary.opacity(0.05),
+            in: RoundedRectangle(cornerRadius: MacLayoutTokens.searchFieldCornerRadius, style: .continuous)
         )
     }
 

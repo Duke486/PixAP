@@ -149,7 +149,7 @@ struct MacDownloadsView: View {
             }
         }
         .padding(.horizontal, MacLayoutTokens.pageSideInset)
-        .padding(.vertical, 12)
+        .padding(.vertical, MacLayoutTokens.pageHeaderVerticalPadding)
     }
 
     // MARK: - Queue List
@@ -359,10 +359,10 @@ struct MacDownloadsView: View {
     }
 
     private var emptyStateView: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: MacLayoutTokens.statusEmptySpacing) {
             Spacer()
             Image(systemName: "arrow.down.circle")
-                .font(.system(size: 32, weight: .light))
+                .font(.system(size: MacLayoutTokens.statusEmptyIconSize, weight: .light))
                 .foregroundStyle(.secondary)
             Text(l10n("empty_state_meow", fallback: "这里什么也没有喵"))
                 .font(.subheadline)

@@ -184,7 +184,6 @@ struct MacHomeMangaTabView: View {
 
                         ProgressView(value: entry.progress)
                             .tint(Color.accentColor)
-                            .scaleEffect(x: 1, y: 0.75, anchor: .center)
                     }
                     .padding(8)
                 }

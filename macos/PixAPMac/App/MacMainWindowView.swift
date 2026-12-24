@@ -50,7 +50,7 @@ struct MacMainWindowView: View {
             #endif
 
             if let toast = appState.toast {
-                toastBanner(toast)
+                MacToastBannerView(item: toast)
                     .padding(20)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                     .zIndex(20)
@@ -716,18 +716,6 @@ struct MacMainWindowView: View {
         .background(canvasBackground)
     }
 
-    private func toastBanner(_ item: MacToastItem) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: item.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                .foregroundStyle(item.isError ? .red : Color.accentColor)
-            Text(item.message).font(.subheadline.weight(.medium)).lineLimit(2)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(.regularMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75))
-        .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
-    }
 
     // MARK: - Download Helpers
 

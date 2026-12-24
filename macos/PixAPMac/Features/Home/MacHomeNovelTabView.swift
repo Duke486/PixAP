@@ -65,6 +65,7 @@ struct MacHomeNovelTabView: View {
                             onAction: handleNovelAction
                         )
                         .padding(.horizontal, MacLayoutTokens.pageSideInset)
+                        .padding(.top, MacLayoutTokens.gridTopInset)
                         .padding(.bottom, 20)
                     }
                 }

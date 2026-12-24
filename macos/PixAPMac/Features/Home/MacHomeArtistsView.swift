@@ -52,13 +52,8 @@ struct MacHomeArtistsView: View {
     var body: some View {
         Group {
             if rows.isEmpty && isLoading {
-                VStack(spacing: 12) {
-                    ProgressView()
-                    Text(PixAPL10n.text("loading", language: lang, fallback: "加载中…"))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                VStack { Spacer(); ProgressView(); Spacer() }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let errorMessage, rows.isEmpty {
                 errorStateView(errorMessage)
             } else if rows.isEmpty {
@@ -153,7 +148,7 @@ struct MacHomeArtistsView: View {
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
                                 Image(systemName: "chevron.right")
-                                    .font(.system(size: 12, weight: .semibold))
+                                    .font(.caption.weight(.semibold))
                                     .foregroundStyle(.secondary)
                             }
                             .contentShape(Rectangle())
@@ -196,7 +191,7 @@ struct MacHomeArtistsView: View {
                         .controlSize(.mini)
                 } else {
                     Image(systemName: isFollowed ? "checkmark" : "plus")
-                        .font(.system(size: 10.5, weight: .bold))
+                        .font(.system(size: MacLayoutTokens.followIconSize, weight: .bold))
                 }
                 Text(
                     isFollowed
@@ -207,8 +202,8 @@ struct MacHomeArtistsView: View {
                 .lineLimit(1)
             }
             .foregroundStyle(isFollowed ? Color.primary : Color.white)
-            .padding(.horizontal, 11)
-            .padding(.vertical, 4.5)
+            .padding(.horizontal, MacLayoutTokens.followHorizontalPadding)
+            .padding(.vertical, MacLayoutTokens.followVerticalPadding)
         }
         .buttonStyle(.plain)
         .disabled(isBusy)
@@ -256,37 +251,41 @@ struct MacHomeArtistsView: View {
     // MARK: - Empty & Error States
 
     private var emptyStateView: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: MacLayoutTokens.statusEmptySpacing) {
+            Spacer()
             Image(systemName: "person.2")
-                .font(.system(size: 32, weight: .medium))
+                .font(.system(size: MacLayoutTokens.statusEmptyIconSize, weight: .light))
                 .foregroundStyle(.secondary)
             Text(PixAPL10n.text("empty_state_generic", language: lang, fallback: "这里什么也没有喵"))
-                .font(.callout)
+                .font(.subheadline)
                 .foregroundStyle(.secondary)
             Button(PixAPL10n.text("refresh", language: lang, fallback: "刷新")) {
                 loadArtists(reset: true)
             }
             .buttonStyle(.glass)
+            Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func errorStateView(_ message: String) -> some View {
-        VStack(spacing: 12) {
+        VStack(spacing: MacLayoutTokens.statusErrorSpacing) {
+            Spacer()
             Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 30, weight: .medium))
+                .font(.system(size: MacLayoutTokens.statusErrorIconSize))
                 .foregroundStyle(.secondary)
             Text(message)
-                .font(.callout)
+                .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-                .frame(maxWidth: 420)
+                .frame(maxWidth: MacLayoutTokens.statusErrorMessageMaxWidth)
             Button(PixAPL10n.text("retry", language: lang, fallback: "重试")) {
                 loadArtists(reset: true)
             }
-            .buttonStyle(.glassProminent)
+            .buttonStyle(.glass)
+            Spacer()
         }
-        .padding(24)
+        .padding(MacLayoutTokens.statusErrorPadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 

@@ -41,9 +41,9 @@ final class MacWaterfallLayout: NSCollectionViewLayout {
         }
     }
 
-    var columnSpacing: CGFloat = 12
-    var rowSpacing: CGFloat = 12
-    var sectionInsets = NSEdgeInsets(top: 12, left: 16, bottom: 20, right: 16)
+    var columnSpacing: CGFloat = MacLayoutTokens.gridSpacing
+    var rowSpacing: CGFloat = MacLayoutTokens.gridSpacing
+    var sectionInsets = NSEdgeInsets(top: MacLayoutTokens.gridTopInset, left: MacLayoutTokens.pageSideInset, bottom: 20, right: MacLayoutTokens.pageSideInset)
     var metadataBarHeight: CGFloat = MacWaterfallLayout.defaultMetadataBarHeight
 
     var adaptColumns: Bool = true

@@ -250,7 +250,7 @@ struct MacBookmarksView: View {
             }
         }
         .padding(.horizontal, MacLayoutTokens.pageSideInset)
-        .padding(.vertical, 10)
+        .padding(.vertical, MacLayoutTokens.pageHeaderVerticalPadding)
     }
 
     // MARK: - Novel Bookmarks & Markers
@@ -303,7 +303,7 @@ struct MacBookmarksView: View {
             }
         }
         .padding(.horizontal, MacLayoutTokens.pageSideInset)
-        .padding(.vertical, 10)
+        .padding(.vertical, MacLayoutTokens.pageHeaderVerticalPadding)
     }
 
     @ViewBuilder
@@ -337,7 +337,9 @@ struct MacBookmarksView: View {
                         }
                     }
                 )
-                .padding(.horizontal, MacLayoutTokens.pageSideInset).padding(.bottom, 24)
+                .padding(.horizontal, MacLayoutTokens.pageSideInset)
+                .padding(.top, MacLayoutTokens.gridTopInset)
+                .padding(.bottom, 24)
             }
         }
     }
@@ -352,7 +354,7 @@ struct MacBookmarksView: View {
             emptyView
         } else {
             ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 340, maximum: 480), spacing: 14)], spacing: 14) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 340, maximum: 480), spacing: MacLayoutTokens.gridSpacing)], spacing: MacLayoutTokens.gridSpacing) {
                     ForEach(markedNovels) { entry in
                         markedNovelCard(entry)
                             .onAppear {
@@ -360,8 +362,10 @@ struct MacBookmarksView: View {
                             }
                     }
                 }
-                .padding(.horizontal, MacLayoutTokens.pageSideInset).padding(.bottom, 24)
-                if isLoadingMoreMarkers { ProgressView().controlSize(.small).padding(.vertical, 12) }
+                .padding(.horizontal, MacLayoutTokens.pageSideInset)
+                .padding(.top, MacLayoutTokens.gridTopInset)
+                .padding(.bottom, 24)
+                if isLoadingMoreMarkers { ProgressView().controlSize(.small).padding(.vertical, MacLayoutTokens.loadMoreSpinnerVerticalPadding) }
             }
         }
     }
@@ -414,7 +418,7 @@ struct MacBookmarksView: View {
         selection: Binding<Option>,
         title: @escaping (Option) -> String
     ) -> some View {
-        HStack(spacing: 2) {
+        HStack(spacing: MacLayoutTokens.segmentItemSpacing) {
             ForEach(options) { option in
                 let selected = selection.wrappedValue == option
                 Button {
@@ -424,16 +428,16 @@ struct MacBookmarksView: View {
                     }
                 } label: {
                     Text(title(option))
-                        .font(.subheadline.weight(selected ? .semibold : .medium))
+                        .font(.system(size: MacLayoutTokens.segmentFontSize, weight: selected ? .semibold : .medium))
                         .foregroundStyle(selected ? Color.white : Color.primary)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 5)
+                        .padding(.horizontal, MacLayoutTokens.segmentItemHorizontalPadding)
+                        .padding(.vertical, MacLayoutTokens.segmentItemVerticalPadding)
                         .background(selected ? Color.accentColor : Color.clear, in: Capsule())
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(3)
+        .padding(MacLayoutTokens.segmentTrackPadding)
         .glassEffect(.regular, in: .capsule)
     }
 
@@ -533,22 +537,22 @@ struct MacBookmarksView: View {
     }
 
     private var emptyView: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: MacLayoutTokens.statusEmptySpacing) {
             Spacer()
-            Image(systemName: "tray").font(.system(size: 32, weight: .light)).foregroundStyle(.secondary)
+            Image(systemName: "tray").font(.system(size: MacLayoutTokens.statusEmptyIconSize, weight: .light)).foregroundStyle(.secondary)
             Text(l10n("empty_state_meow", fallback: "这里什么也没有喵")).font(.subheadline).foregroundStyle(.secondary)
             Spacer()
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func errorView(_ message: String, retry: @escaping () -> Void) -> some View {
-        VStack(spacing: 12) {
+        VStack(spacing: MacLayoutTokens.statusErrorSpacing) {
             Spacer()
-            Image(systemName: "exclamationmark.triangle").font(.system(size: 30)).foregroundStyle(.secondary)
-            Text(message).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 420)
+            Image(systemName: "exclamationmark.triangle").font(.system(size: MacLayoutTokens.statusErrorIconSize)).foregroundStyle(.secondary)
+            Text(message).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: MacLayoutTokens.statusErrorMessageMaxWidth)
             Button(l10n("retry", fallback: "重试"), action: retry).buttonStyle(.glass)
             Spacer()
-        }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
+        }.padding(MacLayoutTokens.statusErrorPadding).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     // MARK: - Data Fetching & Silent Local Tag Indexing

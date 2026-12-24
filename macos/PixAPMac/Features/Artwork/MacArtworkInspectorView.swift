@@ -145,16 +145,16 @@ struct MacArtworkInspectorView: View {
         HStack(spacing: 0) {
             Button { setFollow(followed: !isFollowed, restrict: "public") } label: {
                 HStack(spacing: 4) {
-                    Image(systemName: isFollowed ? "checkmark" : "plus").font(.system(size: 10, weight: .bold))
+                    Image(systemName: isFollowed ? "checkmark" : "plus").font(.system(size: MacLayoutTokens.followIconSize, weight: .bold))
                     Text(isFollowed ? appState.l10n("following", fallback: "已关注") : appState.l10n("follow", fallback: "关注"))
                         .font(.caption.weight(.semibold))
                 }
                 .foregroundStyle(isFollowed ? Color.primary : Color.white)
-                .padding(.leading, 10).padding(.trailing, 7).padding(.vertical, 6)
+                .padding(.leading, MacLayoutTokens.followHorizontalPadding).padding(.trailing, MacLayoutTokens.followSplitTrailingPadding).padding(.vertical, MacLayoutTokens.followVerticalPadding)
             }
             .buttonStyle(.plain).disabled(isUpdatingFollow)
 
-            Divider().frame(height: 14).overlay(isFollowed ? Color.primary.opacity(0.20) : Color.white.opacity(0.35))
+            Divider().frame(height: MacLayoutTokens.followSplitDividerHeight).overlay(isFollowed ? Color.primary.opacity(0.20) : Color.white.opacity(0.35))
 
             Menu {
                 Button { setFollow(followed: true, restrict: "public") } label: {
@@ -170,9 +170,9 @@ struct MacArtworkInspectorView: View {
                     }
                 }
             } label: {
-                Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
+                Image(systemName: "chevron.down").font(.system(size: MacLayoutTokens.followSplitChevronIconSize, weight: .bold))
                     .foregroundStyle(isFollowed ? Color.primary : Color.white)
-                    .padding(.horizontal, 7).padding(.vertical, 6)
+                    .padding(.horizontal, MacLayoutTokens.followSplitChevronHorizontalPadding).padding(.vertical, MacLayoutTokens.followVerticalPadding)
             }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().disabled(isUpdatingFollow)
         }

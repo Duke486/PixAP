@@ -62,7 +62,7 @@ struct MacBookmarksWatchlistView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                HStack(spacing: 2) {
+                HStack(spacing: MacLayoutTokens.segmentItemSpacing) {
                     ForEach(MacWatchlistFilter.allCases) { filter in
                         let selected = watchlistFilter == filter
                         Button {
@@ -70,41 +70,40 @@ struct MacBookmarksWatchlistView: View {
                             withAnimation(.easeInOut(duration: 0.18)) { watchlistFilter = filter }
                         } label: {
                             Text(filter.title(language: lang))
-                                .font(.subheadline.weight(selected ? .semibold : .medium))
+                                .font(.system(size: MacLayoutTokens.segmentFontSize, weight: selected ? .semibold : .medium))
                                 .foregroundStyle(selected ? Color.white : Color.primary)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 5)
+                                .padding(.horizontal, MacLayoutTokens.segmentItemHorizontalPadding)
+                                .padding(.vertical, MacLayoutTokens.segmentItemVerticalPadding)
                                 .background(selected ? Color.accentColor : Color.clear, in: Capsule())
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(3)
+                .padding(MacLayoutTokens.segmentTrackPadding)
                 .glassEffect(.regular, in: .capsule)
 
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, MacLayoutTokens.pageSideInset)
-            .padding(.top, 10)
-            .padding(.bottom, 12)
+            .padding(.vertical, MacLayoutTokens.pageHeaderVerticalPadding)
             .frame(maxWidth: 1240, alignment: .leading)
             .frame(maxWidth: .infinity)
 
             if isLoading && mangaSeries.isEmpty && novelSeries.isEmpty {
                 VStack { Spacer(); ProgressView(); Spacer() }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let errorMessage, mangaSeries.isEmpty && novelSeries.isEmpty {
-                VStack(spacing: 12) {
+                VStack(spacing: MacLayoutTokens.statusErrorSpacing) {
                     Spacer()
-                    Image(systemName: "exclamationmark.triangle").font(.system(size: 30)).foregroundStyle(.secondary)
-                    Text(errorMessage).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 420)
+                    Image(systemName: "exclamationmark.triangle").font(.system(size: MacLayoutTokens.statusErrorIconSize)).foregroundStyle(.secondary)
+                    Text(errorMessage).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: MacLayoutTokens.statusErrorMessageMaxWidth)
                     Button(l10n("retry", fallback: "重试")) { fetchWatchlist(reset: true) }.buttonStyle(.glass)
                     Spacer()
                 }
-                .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(MacLayoutTokens.statusErrorPadding).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if hasLoaded && visibleMangaSeries.isEmpty && visibleNovelSeries.isEmpty {
-                VStack(spacing: 10) {
+                VStack(spacing: MacLayoutTokens.statusEmptySpacing) {
                     Spacer()
-                    Image(systemName: "tray").font(.system(size: 32, weight: .light)).foregroundStyle(.secondary)
+                    Image(systemName: "tray").font(.system(size: MacLayoutTokens.statusEmptyIconSize, weight: .light)).foregroundStyle(.secondary)
                     Text(l10n("empty_state_meow", fallback: "这里什么也没有喵")).font(.subheadline).foregroundStyle(.secondary)
                     Spacer()
                 }
@@ -138,7 +137,7 @@ struct MacBookmarksWatchlistView: View {
                         .padding(.bottom, 24)
 
                         if isLoadingMore {
-                            ProgressView().controlSize(.small).padding(.vertical, 12)
+                            ProgressView().controlSize(.small).padding(.vertical, MacLayoutTokens.loadMoreSpinnerVerticalPadding)
                         }
                     }
                     .frame(maxWidth: 1240)

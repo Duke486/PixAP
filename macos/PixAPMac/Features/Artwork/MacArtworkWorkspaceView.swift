@@ -144,17 +144,17 @@ struct MacArtworkWorkspaceView: View {
             if let illust {
                 artworkStageContent(for: illust)
             } else if isLoading {
-                VStack(spacing: 12) {
+                VStack(spacing: MacLayoutTokens.detailStatusSpacing) {
                     ProgressView().controlSize(.large)
                     if let initialTitle, !initialTitle.isEmpty { Text(initialTitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
                 }
             } else if let errorMessage {
-                VStack(spacing: 12) {
-                    Image(systemName: "exclamationmark.triangle").font(.system(size: 32, weight: .medium)).foregroundStyle(.secondary)
-                    Text(errorMessage).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 360)
+                VStack(spacing: MacLayoutTokens.detailStatusSpacing) {
+                    Image(systemName: "exclamationmark.triangle").font(.system(size: MacLayoutTokens.detailStatusErrorIconSize, weight: .medium)).foregroundStyle(.secondary)
+                    Text(errorMessage).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: MacLayoutTokens.detailStatusMessageMaxWidth)
                     Button(appState.l10n("retry", fallback: "重试")) { Task { await loadIllustDetail() } }.buttonStyle(.glass)
                 }
-                .padding(24)
+                .padding(MacLayoutTokens.detailStatusErrorPadding)
             }
         }
     }

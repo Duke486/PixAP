@@ -228,6 +228,27 @@ struct MacToastItem: Identifiable, Equatable {
     }
 }
 
+/// Shared toast banner for every window (main / artwork / novel) so the
+/// capsule spec can never drift between windows.
+struct MacToastBannerView: View {
+    let item: MacToastItem
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: item.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                .foregroundStyle(item.isError ? .red : Color.accentColor)
+            Text(item.message)
+                .font(.subheadline.weight(.medium))
+                .lineLimit(2)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.regularMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75))
+        .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+    }
+}
+
 // MARK: - Account Switcher Popover & Login Helper Sheets
 
 struct MacAccountPopoverView: View {

@@ -482,10 +482,16 @@ struct MacNovelInspectorView: View {
 
             HStack(spacing: 0) {
                 Button { setFollow(followed: !isFollowed, restrict: "public") } label: {
-                    Text(isFollowed ? appState.l10n("following", fallback: "已关注") : appState.l10n("follow", fallback: "关注"))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(isFollowed ? theme.primaryTextColor : Color.white)
-                        .padding(.leading, 9).padding(.trailing, 6).padding(.vertical, 5)
+                    HStack(spacing: 4) {
+                        Image(systemName: isFollowed ? "checkmark" : "plus")
+                            .font(.system(size: MacLayoutTokens.followIconSize, weight: .bold))
+                        Text(isFollowed ? appState.l10n("following", fallback: "已关注") : appState.l10n("follow", fallback: "关注"))
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(isFollowed ? theme.primaryTextColor : Color.white)
+                    .padding(.leading, MacLayoutTokens.followHorizontalPadding)
+                    .padding(.trailing, MacLayoutTokens.followSplitTrailingPadding)
+                    .padding(.vertical, MacLayoutTokens.followVerticalPadding)
                 }
                 .buttonStyle(.plain).disabled(isUpdatingFollow)
 
@@ -504,9 +510,10 @@ struct MacNovelInspectorView: View {
                     }
                 } label: {
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 8.5, weight: .bold))
+                        .font(.system(size: MacLayoutTokens.followSplitChevronIconSize, weight: .bold))
                         .foregroundStyle(isFollowed ? theme.primaryTextColor : Color.white)
-                        .padding(.horizontal, 6).padding(.vertical, 5)
+                        .padding(.horizontal, MacLayoutTokens.followSplitChevronHorizontalPadding)
+                        .padding(.vertical, MacLayoutTokens.followVerticalPadding)
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)

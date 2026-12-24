@@ -44,6 +44,8 @@ struct MacArtworkCommentsSheet: View {
     @State private var showStampPopover: Bool = false
     @State private var fetchGeneration: UInt64 = 0
     @State private var showBlockKeywordPrompt = false
+    /// 整页被屏蔽自动续拉已用过的游标（防成环 + 连续续拉上限 50 页）。
+    @State private var autoContinueCursors: Set<String> = []
     @FocusState private var isComposerFocused: Bool
 
     init(illustId: Int, illustTitle: String) {
@@ -174,7 +176,7 @@ struct MacArtworkCommentsSheet: View {
                         HStack {
                             Spacer()
                             if isLoadingMore {
-                                ProgressView().controlSize(.small).padding(.vertical, 12)
+                                ProgressView().controlSize(.small).padding(.vertical, MacLayoutTokens.loadMoreSpinnerVerticalPadding)
                             } else {
                                 Button(appState.l10n("load_more", fallback: "加载更多评论")) {
                                     Task { await loadComments(reset: false) }
@@ -422,12 +424,51 @@ struct MacArtworkCommentsSheet: View {
             showingOriginalIDs.remove(parent.id)
         }
         comments.removeAll { snap.isBlocked($0) }
+        var removedReplyIds = Set<Int>()
         for key in Array(repliesByParent.keys) {
-            repliesByParent[key]?.removeAll { snap.isBlocked($0) }
+            let before = repliesByParent[key] ?? []
+            let kept = before.filter { !snap.isBlocked($0) }
+            if kept.count != before.count {
+                for reply in before where snap.isBlocked(reply) { removedReplyIds.insert(reply.id) }
+                repliesByParent[key] = kept
+            }
         }
-        if let replyingTo, !comments.contains(where: { $0.id == replyingTo.parentThreadId }) {
+        for id in removedReplyIds {
+            translationHandles.removeValue(forKey: id)?.cancel()
+            translatedTextById.removeValue(forKey: id)
+            showingOriginalIDs.remove(id)
+        }
+        if let replyingTo,
+           removedReplyIds.contains(replyingTo.commentId)
+            || !comments.contains(where: { $0.id == replyingTo.parentThreadId }) {
             self.replyingTo = nil
         }
+        // 屏蔽后列表被清空但还有下一页：自动续拉，别卡在空状态。
+        if comments.isEmpty {
+            autoContinuePagingIfNeeded()
+        }
+    }
+
+    /// 整页被屏蔽后的自动续拉：游标防环 + 连续上限 50 页。`force` 用于
+    /// loadComments 内部（此时 loading 标志还没清）；prune 路径走默认检查。
+    @discardableResult
+    private func autoContinuePagingIfNeeded(force: Bool = false) -> Bool {
+        guard force || (!isLoadingInitial && !isLoadingMore),
+              let next = nextURL, !next.isEmpty,
+              autoContinueCursors.count < 50,
+              !autoContinueCursors.contains(next) else { return false }
+        autoContinueCursors.insert(next)
+        // 列表为空时保持「加载中」而不是闪现「还没有评论」；续拉任务会清标志。
+        // isLoadingMore 同步置 true 占位，避免 Task 真正运行前的窗口期里
+        // 手动滚动/通知 prune 再发起一次同游标请求（第二轮复查发现竞态）。
+        isLoadingInitial = comments.isEmpty
+        isLoadingMore = true
+        let generation = fetchGeneration
+        Task {
+            guard generation == fetchGeneration else { return }
+            await loadComments(reset: false, force: true)
+        }
+        return true
     }
 
     @ViewBuilder
@@ -537,20 +578,22 @@ struct MacArtworkCommentsSheet: View {
 
     // MARK: - Networking & Pagination
 
-    private func loadComments(reset: Bool) async {
+    /// `force` 供自动续拉用：调用方已同步占位 isLoadingMore，跳过重复检查。
+    private func loadComments(reset: Bool, force: Bool = false) async {
         if reset {
             fetchGeneration &+= 1
+            autoContinueCursors.removeAll()
             isLoadingInitial = true
             isLoadingMore = false
             errorMessage = nil
             cancelAllTranslations()
         } else {
-            guard !isLoadingMore, let next = nextURL, !next.isEmpty else { return }
+            guard force || !isLoadingMore, let next = nextURL, !next.isEmpty else { return }
+            autoContinueCursors.insert(next)
             isLoadingMore = true
         }
 
         let expectedGen = fetchGeneration
-        let requestedCursor = reset ? nil : nextURL
         do {
             let resp = try await appState.runtime.api.getIllustComments(
                 illustId: illustId,
@@ -559,8 +602,11 @@ struct MacArtworkCommentsSheet: View {
             guard !Task.isCancelled, expectedGen == fetchGeneration else { return }
 
             let blockSnap = appState.runtime.muteStore.commentBlockSnapshot()
+            let visible = blockSnap.filtering(resp.comments)
+            var appendedCount = 0
             if reset {
-                comments = blockSnap.filtering(resp.comments)
+                comments = visible
+                appendedCount = visible.count
                 repliesByParent.removeAll()
                 repliesNextURLByParent.removeAll()
                 expandedParentIDs.removeAll()
@@ -569,16 +615,22 @@ struct MacArtworkCommentsSheet: View {
                 showingOriginalIDs.removeAll()
             } else {
                 let seen = Set(comments.map(\.id))
-                comments.append(contentsOf: blockSnap.filtering(resp.comments).filter { !seen.contains($0.id) })
+                let fresh = visible.filter { !seen.contains($0.id) }
+                appendedCount = fresh.count
+                comments.append(contentsOf: fresh)
             }
             nextURL = resp.nextUrl
             if let total = resp.totalComments { totalComments = total }
             errorMessage = nil
-            // 整页评论都被屏蔽时自动续拉下一页，避免卡在空状态。
-            if comments.isEmpty, let next = nextURL, !next.isEmpty, next != requestedCursor {
-                isLoadingInitial = false
-                isLoadingMore = false
-                Task { await loadComments(reset: false) }
+            // 整页评论都被屏蔽（本页零可见新增）时自动续拉下一页，不论前面
+            // 已有可见评论与否；游标防环/上限见 helper。
+            if appendedCount == 0 {
+                if autoContinuePagingIfNeeded(force: true) {
+                    // 续拉已接管 loading 标志，别在函数尾部清掉。
+                    return
+                }
+            } else {
+                autoContinueCursors.removeAll()
             }
         } catch is CancellationError {
             return
@@ -758,7 +810,9 @@ func macCommentRuleValidationMessage(
     case .invalidRegex:
         return l10n("comment_rule_invalid_regex", "正则表达式不合法")
     case .riskyRegex:
-        return l10n("comment_rule_risky_regex", "该正则可能导致卡死（嵌套量词或反向引用），已被拒绝")
+        return l10n("comment_rule_risky_regex", "该正则可能导致卡死（嵌套量词、被量化的分支组、反向引用或过多的可变长片段组合），已被拒绝")
+    case .duplicate:
+        return l10n("comment_rule_duplicate", "已有相同规则")
     }
 }
 

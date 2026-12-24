@@ -134,7 +134,7 @@ struct MacHistoryView: View {
 
     private var headerBar: some View {
         HStack(spacing: 12) {
-            HStack(spacing: 2) {
+            HStack(spacing: MacLayoutTokens.segmentItemSpacing) {
                 ForEach(MacHistoryTab.allCases) { tab in
                     let selected = selectedTab == tab
                     Button {
@@ -142,16 +142,16 @@ struct MacHistoryView: View {
                         withAnimation(.easeInOut(duration: 0.18)) { selectedTab = tab }
                     } label: {
                         Text(tab.title(language: lang))
-                            .font(.subheadline.weight(selected ? .semibold : .medium))
+                            .font(.system(size: MacLayoutTokens.segmentFontSize, weight: selected ? .semibold : .medium))
                             .foregroundStyle(selected ? Color.white : Color.primary)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 5)
+                            .padding(.horizontal, MacLayoutTokens.segmentItemHorizontalPadding)
+                            .padding(.vertical, MacLayoutTokens.segmentItemVerticalPadding)
                             .background(selected ? Color.accentColor : Color.clear, in: Capsule())
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .padding(3)
+            .padding(MacLayoutTokens.segmentTrackPadding)
             .glassEffect(.regular, in: .capsule)
 
             let activeCount = selectedTab == .illust ? illustRecords.count : novelRecords.count
@@ -182,11 +182,11 @@ struct MacHistoryView: View {
                     Image(systemName: isSearchVisible ? "magnifyingglass.circle.fill" : "magnifyingglass")
                         .font(.system(size: 13.5, weight: .medium))
                         .foregroundStyle(isSearchVisible ? Color.accentColor : Color.primary)
-                        .frame(width: 32, height: 32)
+                        .frame(width: MacLayoutTokens.circleGlassButtonSize, height: MacLayoutTokens.circleGlassButtonSize)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .frame(width: 32, height: 32)
+                .frame(width: MacLayoutTokens.circleGlassButtonSize, height: MacLayoutTokens.circleGlassButtonSize)
                 .glassEffect(.regular.interactive(), in: .circle)
                 .help(l10n("search", fallback: "搜索"))
 
@@ -220,12 +220,12 @@ struct MacHistoryView: View {
                                 .foregroundStyle(Color.primary)
                         }
                     }
-                    .frame(width: 32, height: 32)
+                    .frame(width: MacLayoutTokens.circleGlassButtonSize, height: MacLayoutTokens.circleGlassButtonSize)
                     .contentShape(Circle())
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
-                .frame(width: 32, height: 32)
+                .frame(width: MacLayoutTokens.circleGlassButtonSize, height: MacLayoutTokens.circleGlassButtonSize)
                 .contentShape(Circle())
                 .glassEffect(.regular.interactive(), in: .circle)
                 .disabled(isClearing)
@@ -233,13 +233,13 @@ struct MacHistoryView: View {
             }
         }
         .padding(.horizontal, MacLayoutTokens.pageSideInset)
-        .padding(.vertical, 12)
+        .padding(.vertical, MacLayoutTokens.pageHeaderVerticalPadding)
     }
 
     private var collapsibleSearchBar: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
-                .font(.caption)
+                .font(.subheadline.weight(.medium))
                 .foregroundStyle(.secondary)
 
             TextField(
@@ -247,6 +247,7 @@ struct MacHistoryView: View {
                 text: $searchQuery
             )
             .textFieldStyle(.plain)
+            .font(.subheadline)
             .focused($isSearchFieldFocused)
 
             if !searchQuery.isEmpty {
@@ -254,17 +255,17 @@ struct MacHistoryView: View {
                     searchQuery = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.subheadline)
+                        .foregroundStyle(.tertiary)
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
+        .padding(.horizontal, MacLayoutTokens.searchFieldHorizontalPadding)
+        .padding(.vertical, MacLayoutTokens.searchFieldVerticalPadding)
         .background(
             colorScheme == .dark ? Color.white.opacity(0.08) : Color.primary.opacity(0.05),
-            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            in: RoundedRectangle(cornerRadius: MacLayoutTokens.searchFieldCornerRadius, style: .continuous)
         )
         .padding(.horizontal, MacLayoutTokens.pageSideInset)
         .padding(.bottom, 10)
@@ -327,16 +328,17 @@ struct MacHistoryView: View {
                     }
                 )
                 .padding(.horizontal, MacLayoutTokens.pageSideInset)
+                .padding(.top, MacLayoutTokens.gridTopInset)
                 .padding(.bottom, 24)
             }
         }
     }
 
     private var emptyStateView: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: MacLayoutTokens.statusEmptySpacing) {
             Spacer()
             Image(systemName: "clock")
-                .font(.system(size: 32, weight: .light))
+                .font(.system(size: MacLayoutTokens.statusEmptyIconSize, weight: .light))
                 .foregroundStyle(.secondary)
             Text(l10n("empty_state_meow", fallback: "这里什么也没有喵"))
                 .font(.subheadline)

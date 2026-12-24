@@ -131,8 +131,10 @@ final class UserFollowingListViewController: UIViewController,
 
     private func buildCollectionView() {
         flowLayout.scrollDirection = .vertical
-        flowLayout.minimumLineSpacing = 12
-        flowLayout.minimumInteritemSpacing = 12
+        // Same artist-card grid spacing as search results (10 phone / 14 wide);
+        // refreshed in `applyLayoutMetrics`.
+        flowLayout.minimumLineSpacing = PixAPLayoutTokens.gridSpacingPhone
+        flowLayout.minimumInteritemSpacing = PixAPLayoutTokens.gridSpacingPhone
 
         collectionView.backgroundColor = .clear
         collectionView.alwaysBounceVertical = true
@@ -238,8 +240,8 @@ final class UserFollowingListViewController: UIViewController,
 
             backButton.leadingAnchor.constraint(equalTo: topBar.leadingAnchor),
             backButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            backButton.widthAnchor.constraint(equalToConstant: 40),
-            backButton.heightAnchor.constraint(equalToConstant: 40),
+            backButton.widthAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeList),
+            backButton.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeList),
 
             titleCenterX,
             titleLabel.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
@@ -264,7 +266,7 @@ final class UserFollowingListViewController: UIViewController,
             NSLayoutConstraint.activate([
                 restrictControl.topAnchor.constraint(equalTo: topBar.bottomAnchor, constant: 8),
                 restrictControl.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
-                restrictControl.heightAnchor.constraint(equalToConstant: 36),
+                restrictControl.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.segmentHeightPage),
             ])
         }
     }
@@ -322,8 +324,8 @@ final class UserFollowingListViewController: UIViewController,
         let usableWidth = max(0, view.bounds.width - adjusted.left - adjusted.right - safeLeftExtra - safeRightExtra)
         // 用户决策：iPad 关注画师列表采用居中双栏卡片网格（最大内容宽 920pt），避免横屏过度铺展。
         let side: CGFloat = isPad
-            ? max(16, floor((usableWidth - min(usableWidth - 32, 920)) / 2))
-            : 12
+            ? max(PixAPLayoutTokens.pageSideInsetPad, floor((usableWidth - min(usableWidth - 32, 920)) / 2))
+            : PixAPLayoutTokens.pageSideInsetPhone
         let targetInset = UIEdgeInsets(
             top: 10,
             left: side + safeLeftExtra,
@@ -331,8 +333,12 @@ final class UserFollowingListViewController: UIViewController,
             right: side + safeRightExtra
         )
         let geometryChanged = lastSafeAreaInsets != safe || abs(lastBoundsWidth - view.bounds.width) > 0.5
-        if flowLayout.sectionInset != targetInset || geometryChanged {
+        let spacing = PixAPLayoutTokens.gridSpacing(containerWidth: view.bounds.width)
+        if flowLayout.sectionInset != targetInset || geometryChanged
+            || flowLayout.minimumLineSpacing != spacing {
             flowLayout.sectionInset = targetInset
+            flowLayout.minimumLineSpacing = spacing
+            flowLayout.minimumInteritemSpacing = spacing
             flowLayout.invalidateLayout()
         }
         lastSafeAreaInsets = safe
@@ -523,8 +529,7 @@ final class UserFollowingListViewController: UIViewController,
         layout collectionViewLayout: UICollectionViewLayout,
         sizeForItemAt indexPath: IndexPath
     ) -> CGSize {
-        let side: CGFloat = isPad ? 16 : 12
-        let spacing: CGFloat = 12
+        let spacing = PixAPLayoutTokens.gridSpacing(containerWidth: view.bounds.width)
         let adjusted = collectionView.adjustedContentInset
         let secInset = flowLayout.sectionInset
         let rawWidth = max(

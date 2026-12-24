@@ -75,17 +75,17 @@ struct MacNovelDetailView: View {
         ZStack {
             canvasBackground.ignoresSafeArea()
             if isLoading && novel == nil {
-                VStack(spacing: 12) {
+                VStack(spacing: MacLayoutTokens.detailStatusSpacing) {
                     ProgressView().controlSize(.large)
                     Text(resolvedTitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
             } else if let errorMessage, novel == nil {
-                VStack(spacing: 12) {
-                    Image(systemName: "exclamationmark.triangle").font(.system(size: 32, weight: .medium)).foregroundStyle(.secondary)
-                    Text(errorMessage).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 400)
+                VStack(spacing: MacLayoutTokens.detailStatusSpacing) {
+                    Image(systemName: "exclamationmark.triangle").font(.system(size: MacLayoutTokens.detailStatusErrorIconSize, weight: .medium)).foregroundStyle(.secondary)
+                    Text(errorMessage).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: MacLayoutTokens.detailStatusMessageMaxWidth)
                     Button(l10n("retry", fallback: "重试")) { Task { await loadDetail() } }.buttonStyle(.glass)
                 }
-                .padding(24)
+                .padding(MacLayoutTokens.detailStatusErrorPadding)
             } else if let novel {
                 editorialSplitLayout(novel)
             }
@@ -290,16 +290,16 @@ struct MacNovelDetailView: View {
             HStack(spacing: 0) {
                 Button { setFollow(followed: !isFollowed, restrict: "public") } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: isFollowed ? "checkmark" : "plus").font(.system(size: 10, weight: .bold))
+                        Image(systemName: isFollowed ? "checkmark" : "plus").font(.system(size: MacLayoutTokens.followIconSize, weight: .bold))
                         Text(isFollowed ? l10n("following", fallback: "已关注") : l10n("follow", fallback: "关注"))
                             .font(.caption.weight(.semibold))
                     }
                     .foregroundStyle(isFollowed ? Color.primary : Color.white)
-                    .padding(.leading, 12).padding(.trailing, 8).padding(.vertical, 6)
+                    .padding(.leading, MacLayoutTokens.followHorizontalPadding).padding(.trailing, MacLayoutTokens.followSplitTrailingPadding).padding(.vertical, MacLayoutTokens.followVerticalPadding)
                 }
                 .buttonStyle(.plain).disabled(isUpdatingFollow)
 
-                Divider().frame(height: 14).overlay(isFollowed ? Color.primary.opacity(0.18) : Color.white.opacity(0.32))
+                Divider().frame(height: MacLayoutTokens.followSplitDividerHeight).overlay(isFollowed ? Color.primary.opacity(0.18) : Color.white.opacity(0.32))
 
                 Menu {
                     Button { setFollow(followed: true, restrict: "public") } label: {
@@ -315,9 +315,9 @@ struct MacNovelDetailView: View {
                         }
                     }
                 } label: {
-                    Image(systemName: "chevron.down").font(.system(size: 9.5, weight: .bold))
+                    Image(systemName: "chevron.down").font(.system(size: MacLayoutTokens.followSplitChevronIconSize, weight: .bold))
                         .foregroundStyle(isFollowed ? Color.primary : Color.white)
-                        .padding(.horizontal, 8).padding(.vertical, 6)
+                        .padding(.horizontal, MacLayoutTokens.followSplitChevronHorizontalPadding).padding(.vertical, MacLayoutTokens.followVerticalPadding)
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().disabled(isUpdatingFollow)
             }

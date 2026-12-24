@@ -125,7 +125,7 @@ struct MacFollowingView: View {
     private var headerBar: some View {
         HStack(spacing: 12) {
             if !isViewingOtherUser {
-                HStack(spacing: 2) {
+                HStack(spacing: MacLayoutTokens.segmentItemSpacing) {
                     ForEach(MacFollowingRestrict.allCases) { mode in
                         let selected = restrict == mode
                         Button {
@@ -134,16 +134,16 @@ struct MacFollowingView: View {
                             fetchFollowing(reset: true)
                         } label: {
                             Text(mode.title(language: lang))
-                                .font(.subheadline.weight(selected ? .semibold : .medium))
+                                .font(.system(size: MacLayoutTokens.segmentFontSize, weight: selected ? .semibold : .medium))
                                 .foregroundStyle(selected ? Color.white : Color.primary)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 5)
+                                .padding(.horizontal, MacLayoutTokens.segmentItemHorizontalPadding)
+                                .padding(.vertical, MacLayoutTokens.segmentItemVerticalPadding)
                                 .background(selected ? Color.accentColor : Color.clear, in: Capsule())
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(3)
+                .padding(MacLayoutTokens.segmentTrackPadding)
                 .glassEffect(.regular, in: .capsule)
             } else if let name = targetUserName, !name.isEmpty {
                 Text("\(name) · \(l10n("quick_view_following", fallback: "关注"))")
@@ -164,7 +164,7 @@ struct MacFollowingView: View {
             Spacer()
         }
         .padding(.horizontal, MacLayoutTokens.pageSideInset)
-        .padding(.vertical, 12)
+        .padding(.vertical, MacLayoutTokens.pageHeaderVerticalPadding)
         .frame(maxWidth: 1180)
     }
 
@@ -343,7 +343,7 @@ struct MacFollowingView: View {
                     ProgressView().controlSize(.mini)
                 } else {
                     Image(systemName: entry.isFollowed ? "checkmark" : "plus")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.system(size: MacLayoutTokens.followIconSize, weight: .bold))
                 }
                 Text(
                     entry.isFollowed
@@ -353,8 +353,8 @@ struct MacFollowingView: View {
                 .font(.caption.weight(.semibold))
             }
             .foregroundStyle(entry.isFollowed ? Color.primary : Color.white)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 5.5)
+            .padding(.horizontal, MacLayoutTokens.followHorizontalPadding)
+            .padding(.vertical, MacLayoutTokens.followVerticalPadding)
         }
         .buttonStyle(.plain)
         .disabled(isBusy)
@@ -409,9 +409,9 @@ struct MacFollowingView: View {
     }
 
     private var emptyPlaceholder: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: MacLayoutTokens.statusEmptySpacing) {
             Spacer()
-            Image(systemName: "person.2").font(.system(size: 32, weight: .light)).foregroundStyle(.secondary)
+            Image(systemName: "person.2").font(.system(size: MacLayoutTokens.statusEmptyIconSize, weight: .light)).foregroundStyle(.secondary)
             Text(l10n("empty_state_meow", fallback: "这里什么也没有喵")).font(.subheadline).foregroundStyle(.secondary)
             Spacer()
         }
@@ -419,14 +419,14 @@ struct MacFollowingView: View {
     }
 
     private func errorPlaceholder(_ message: String) -> some View {
-        VStack(spacing: 12) {
+        VStack(spacing: MacLayoutTokens.statusErrorSpacing) {
             Spacer()
-            Image(systemName: "exclamationmark.triangle").font(.system(size: 30)).foregroundStyle(.secondary)
-            Text(message).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 420)
+            Image(systemName: "exclamationmark.triangle").font(.system(size: MacLayoutTokens.statusErrorIconSize)).foregroundStyle(.secondary)
+            Text(message).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: MacLayoutTokens.statusErrorMessageMaxWidth)
             Button(l10n("retry", fallback: "重试")) { fetchFollowing(reset: true) }.buttonStyle(.glass)
             Spacer()
         }
-        .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(MacLayoutTokens.statusErrorPadding).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     // MARK: - Data Loading & Actions

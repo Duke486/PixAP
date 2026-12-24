@@ -176,19 +176,21 @@ private struct MacInfuseArtworkCard: View {
             .frame(width: cardWidth, height: footerHeight, alignment: .center)
         }
         .background(cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: MacLayoutTokens.cardCornerRadius, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
+            RoundedRectangle(cornerRadius: MacLayoutTokens.cardCornerRadius, style: .continuous)
                 .strokeBorder(borderColor, lineWidth: 1)
         )
         .shadow(
-            color: Color.black.opacity(colorScheme == .dark ? (isHovered ? 0.34 : 0.22) : (isHovered ? 0.14 : 0.06)),
-            radius: isHovered ? 10 : 5,
-            y: isHovered ? 4 : 2
+            color: Color.black.opacity(colorScheme == .dark
+                ? (isHovered ? MacLayoutTokens.cardHoverShadowOpacityDark : MacLayoutTokens.cardShadowOpacityDark)
+                : (isHovered ? MacLayoutTokens.cardHoverShadowOpacityLight : MacLayoutTokens.cardShadowOpacityLight)),
+            radius: isHovered ? MacLayoutTokens.cardHoverShadowRadius : MacLayoutTokens.cardShadowRadius,
+            y: isHovered ? MacLayoutTokens.cardHoverShadowYOffset : MacLayoutTokens.cardShadowYOffset
         )
         .scaleEffect(isHovered ? 1.012 : 1.0)
         .animation(.easeOut(duration: 0.16), value: isHovered)
-        .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: MacLayoutTokens.cardCornerRadius, style: .continuous))
         .onHover { hovering in
             isHovered = hovering
         }
@@ -222,7 +224,7 @@ private struct MacInfuseArtworkCard: View {
                     }
             }
 
-            HStack(spacing: 4) {
+            HStack(spacing: MacLayoutTokens.badgeSpacing) {
                 if illust.isUgoira {
                     shelfBadge("GIF")
                 }
@@ -231,24 +233,24 @@ private struct MacInfuseArtworkCard: View {
                     shelfBadge("\(pages)P")
                 }
                 if illust.isAI && appState.runtime.settings.feedAIBadge {
-                    shelfBadge("AI", tint: Color.purple.opacity(0.6))
+                    shelfBadge("AI", tint: Color.purple.opacity(0.55))
                 }
             }
-            .padding(7)
+            .padding(MacLayoutTokens.badgeInset)
         }
     }
 
     private func shelfBadge(_ text: String, tint: Color? = nil) -> some View {
         Text(text)
-            .font(.system(size: 10, weight: .bold))
+            .font(.system(size: MacLayoutTokens.badgeFontSize, weight: .bold))
             .foregroundStyle(.white)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2.5)
+            .padding(.horizontal, MacLayoutTokens.badgeHorizontalPadding)
+            .padding(.vertical, MacLayoutTokens.badgeVerticalPadding)
             .background {
                 if let tint {
-                    RoundedRectangle(cornerRadius: 5, style: .continuous).fill(tint)
+                    RoundedRectangle(cornerRadius: MacLayoutTokens.badgeCornerRadius, style: .continuous).fill(tint)
                 } else {
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    RoundedRectangle(cornerRadius: MacLayoutTokens.badgeCornerRadius, style: .continuous)
                         .fill(.ultraThinMaterial)
                         .environment(\.colorScheme, .dark)
                 }

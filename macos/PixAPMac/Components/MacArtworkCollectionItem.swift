@@ -97,16 +97,16 @@ private final class MacFrostedBadgeView: NSVisualEffectView {
         blendingMode = .withinWindow
         state = .active
         appearance = NSAppearance(named: .darkAqua)
-        layer?.cornerRadius = 6
+        layer?.cornerRadius = MacLayoutTokens.badgeCornerRadius
         layer?.masksToBounds = true
         if let tintColor { layer?.backgroundColor = tintColor.cgColor }
 
         let label = NSTextField(labelWithString: text)
-        label.font = NSFont.systemFont(ofSize: 10.5, weight: .bold)
+        label.font = NSFont.systemFont(ofSize: MacLayoutTokens.badgeFontSize, weight: .bold)
         label.textColor = .white
         label.lineBreakMode = .byClipping
         addSubview(label)
-        label.pinEdges(to: self, insets: NSEdgeInsets(top: 2.5, left: 6, bottom: 2.5, right: 6))
+        label.pinEdges(to: self, insets: NSEdgeInsets(top: MacLayoutTokens.badgeVerticalPadding, left: MacLayoutTokens.badgeHorizontalPadding, bottom: MacLayoutTokens.badgeVerticalPadding, right: MacLayoutTokens.badgeHorizontalPadding))
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -327,7 +327,7 @@ final class MacArtworkCollectionItem: NSCollectionViewItem {
         rootView.layer?.masksToBounds = false
 
         cardContainer.wantsLayer = true
-        cardContainer.layer?.cornerRadius = 12
+        cardContainer.layer?.cornerRadius = MacLayoutTokens.cardCornerRadius
         cardContainer.layer?.masksToBounds = true
         cardContainer.layer?.borderWidth = 1
         rootView.addSubview(cardContainer)
@@ -345,7 +345,7 @@ final class MacArtworkCollectionItem: NSCollectionViewItem {
 
         topRightBadgeStack.translatesAutoresizingMaskIntoConstraints = false
         topRightBadgeStack.orientation = .horizontal
-        topRightBadgeStack.spacing = 4
+        topRightBadgeStack.spacing = MacLayoutTokens.badgeSpacing
         topRightBadgeStack.alignment = .centerY
         imageContainer.addSubview(topRightBadgeStack)
 
@@ -396,10 +396,10 @@ final class MacArtworkCollectionItem: NSCollectionViewItem {
             imageContainer.topAnchor.constraint(equalTo: cardContainer.topAnchor),
             imageContainer.bottomAnchor.constraint(equalTo: metadataBar.topAnchor),
 
-            topRightBadgeStack.topAnchor.constraint(equalTo: imageContainer.topAnchor, constant: 8),
-            topRightBadgeStack.trailingAnchor.constraint(equalTo: imageContainer.trailingAnchor, constant: -8),
-            rankBadgeHost.topAnchor.constraint(equalTo: imageContainer.topAnchor, constant: 8),
-            rankBadgeHost.leadingAnchor.constraint(equalTo: imageContainer.leadingAnchor, constant: 8),
+            topRightBadgeStack.topAnchor.constraint(equalTo: imageContainer.topAnchor, constant: MacLayoutTokens.badgeInset),
+            topRightBadgeStack.trailingAnchor.constraint(equalTo: imageContainer.trailingAnchor, constant: -MacLayoutTokens.badgeInset),
+            rankBadgeHost.topAnchor.constraint(equalTo: imageContainer.topAnchor, constant: MacLayoutTokens.badgeInset),
+            rankBadgeHost.leadingAnchor.constraint(equalTo: imageContainer.leadingAnchor, constant: MacLayoutTokens.badgeInset),
             hoverActionsView.trailingAnchor.constraint(equalTo: imageContainer.trailingAnchor, constant: -8),
             hoverActionsView.bottomAnchor.constraint(equalTo: imageContainer.bottomAnchor, constant: -8),
 
@@ -552,9 +552,9 @@ final class MacArtworkCollectionItem: NSCollectionViewItem {
         cardContainer.layer?.borderColor = borderColor.cgColor
 
         rootView.layer?.shadowColor = NSColor.black.cgColor
-        rootView.layer?.shadowRadius = isHovered ? 12 : 6
-        rootView.layer?.shadowOffset = NSSize(width: 0, height: isHovered ? -4 : -2)
-        rootView.layer?.shadowOpacity = isHovered ? (isDark ? 0.36 : 0.18) : (isDark ? 0.22 : 0.08)
+        rootView.layer?.shadowRadius = isHovered ? MacLayoutTokens.cardHoverShadowRadius : MacLayoutTokens.cardShadowRadius
+        rootView.layer?.shadowOffset = NSSize(width: 0, height: isHovered ? -MacLayoutTokens.cardHoverShadowYOffset : -MacLayoutTokens.cardShadowYOffset)
+        rootView.layer?.shadowOpacity = Float(isHovered ? (isDark ? MacLayoutTokens.cardHoverShadowOpacityDark : MacLayoutTokens.cardHoverShadowOpacityLight) : (isDark ? MacLayoutTokens.cardShadowOpacityDark : MacLayoutTokens.cardShadowOpacityLight))
 
         titleLabel.textColor = .labelColor
     }

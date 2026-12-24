@@ -66,11 +66,11 @@ struct MacHomeModeToggleBar: View {
     let onSelect: (MacHomeFeedMode) -> Void
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: MacLayoutTokens.segmentItemSpacing) {
             modeButton(.recommended, title: recommendedTitle)
             modeButton(.newest, title: newestTitle)
         }
-        .padding(3)
+        .padding(MacLayoutTokens.segmentTrackPadding)
         .glassEffect(.regular, in: .capsule)
     }
 
@@ -84,10 +84,10 @@ struct MacHomeModeToggleBar: View {
             onSelect(target)
         } label: {
             Text(title)
-                .font(.system(size: 13, weight: active ? .semibold : .medium))
+                .font(.system(size: MacLayoutTokens.segmentFontSize, weight: active ? .semibold : .medium))
                 .foregroundStyle(active ? Color.white : Color.primary)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 5.5)
+                .padding(.horizontal, MacLayoutTokens.segmentItemHorizontalPadding)
+                .padding(.vertical, MacLayoutTokens.segmentItemVerticalPadding)
                 .background(
                     active ? Color.accentColor : Color.clear,
                     in: Capsule()
@@ -104,33 +104,45 @@ struct MacHomeStatusCanvas: View {
     let onRetry: () -> Void
 
     var body: some View {
-        VStack(spacing: 12) {
-            if isLoading {
-                ProgressView()
-                Text(PixAPL10n.text("loading", language: language, fallback: "加载中…"))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            } else if let errorMessage {
+        // Same status-placeholder spec as every other Mac page (spinner-only
+        // loading, light 32pt empty icon, 30pt error triangle, subheadline
+        // text, glass buttons) so switching home tabs / sidebar sections
+        // never restyles the state.
+        if isLoading {
+            VStack { Spacer(); ProgressView(); Spacer() }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if let errorMessage {
+            VStack(spacing: MacLayoutTokens.statusErrorSpacing) {
+                Spacer()
                 Image(systemName: "exclamationmark.triangle")
-                    .font(.system(size: 28, weight: .medium))
+                    .font(.system(size: MacLayoutTokens.statusErrorIconSize))
                     .foregroundStyle(.secondary)
                 Text(errorMessage)
-                    .font(.callout)
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
-                    .frame(maxWidth: 420)
+                    .frame(maxWidth: MacLayoutTokens.statusErrorMessageMaxWidth)
                 Button(PixAPL10n.text("retry", language: language, fallback: "重试"), action: onRetry)
-                    .buttonStyle(.glassProminent)
-            } else {
+                    .buttonStyle(.glass)
+                Spacer()
+            }
+            .padding(MacLayoutTokens.statusErrorPadding)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            VStack(spacing: MacLayoutTokens.statusEmptySpacing) {
+                Spacer()
+                Image(systemName: "tray")
+                    .font(.system(size: MacLayoutTokens.statusEmptyIconSize, weight: .light))
+                    .foregroundStyle(.secondary)
                 Text(PixAPL10n.text("empty_state_generic", language: language, fallback: "这里什么也没有喵"))
-                    .font(.callout)
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
                 Button(PixAPL10n.text("refresh", language: language, fallback: "刷新"), action: onRetry)
                     .buttonStyle(.glass)
+                Spacer()
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -312,7 +324,7 @@ private struct MacHomeIllustTabView: View {
             .padding(.horizontal, MacLayoutTokens.pageSideInset)
 
             MacHorizontalScrollView(stepWidth: 420, showsIndicators: false) {
-                LazyHStack(spacing: 12) {
+                LazyHStack(spacing: MacLayoutTokens.shelfTileSpacing) {
                     ForEach(spotlights) { article in
                         spotlightCard(article)
                     }
