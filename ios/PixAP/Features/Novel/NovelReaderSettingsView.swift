@@ -426,7 +426,8 @@ struct NovelReaderAppearanceControls: View {
                         height: PixAPLayoutTokens.segmentHeightPage,
                         apportionsByContent: false,
                         horizontalItemPadding: 8,
-                        fillsProposedWidth: true
+                        fillsProposedWidth: true,
+                        fontSize: 13
                     )
                     .frame(maxWidth: .infinity)
                     .frame(height: PixAPLayoutTokens.segmentHeightPage)

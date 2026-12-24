@@ -373,10 +373,10 @@ final class NativeArtistPreviewCell: UICollectionViewCell {
         cfg.title = isFollowed
             ? PixAPL10n.text("followed", language: lang, fallback: "已关注")
             : PixAPL10n.text("follow", language: lang, fallback: "关注")
-        cfg.contentInsets = NSDirectionalEdgeInsets(top: 7, leading: 16, bottom: 7, trailing: 16)
+        cfg.contentInsets = PixAPLayoutTokens.followCapsuleContentInsets
         cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var out = incoming
-            out.font = .systemFont(ofSize: 13.5, weight: .semibold)
+            out.font = .systemFont(ofSize: PixAPLayoutTokens.followCapsuleFontSize, weight: .semibold)
             return out
         }
         followButton.configuration = cfg

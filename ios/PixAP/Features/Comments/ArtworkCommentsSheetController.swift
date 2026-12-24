@@ -89,6 +89,9 @@ final class ArtworkCommentsSheetController: UIViewController,
     private var replyTasksByParentID: [Int: Task<Void, Never>] = [:]
     private var keyboardObservers: [NSObjectProtocol] = []
     private var muteObserver: NSObjectProtocol?
+    /// 整页被屏蔽自动续拉已用过的游标：防服务端游标成环（A→B→A）死循环，
+    /// 同时给连续续拉设上限（50 页），避免屏蔽规则命中海量评论时无限刷接口。
+    private var autoContinueCursors: Set<String> = []
 
     // Translation & reply composition state
     private var translatedComments: [Int: String] = [:]
@@ -683,6 +686,7 @@ final class ArtworkCommentsSheetController: UIViewController,
     private func fetchComments(reset: Bool) {
         if reset {
             fetchGeneration += 1
+            autoContinueCursors.removeAll()
             let gen = fetchGeneration
             fetchCommentsTask?.cancel()
             loadMoreCommentsTask?.cancel()
@@ -725,7 +729,7 @@ final class ArtworkCommentsSheetController: UIViewController,
                 }
 
                 self.errorStateView.hide()
-                self.parentComments = snapshot.items
+                self.parentComments = self.filteringBlocked(snapshot.items)
                 self.nextUrl = snapshot.nextUrl
                 if let total = snapshot.totalComments {
                     let changed = self.totalCommentsCount != total
@@ -739,8 +743,8 @@ final class ArtworkCommentsSheetController: UIViewController,
                 self.emptyLabel.isHidden = !self.parentComments.isEmpty
                 self.tableView.reloadData()
                 // 整页评论都被屏蔽时自动续拉下一页，避免卡在「暂无评论」空状态。
-                if self.parentComments.isEmpty, let next = self.nextUrl, !next.isEmpty {
-                    self.loadMoreCommentsIfNeeded()
+                if self.parentComments.isEmpty {
+                    self.autoContinuePagingIfNeeded()
                 }
             }
         } else {
@@ -752,6 +756,7 @@ final class ArtworkCommentsSheetController: UIViewController,
         guard !isLoadingInitial, !isLoadingMore,
               let cursor = nextUrl, !cursor.isEmpty else { return }
         let gen = fetchGeneration
+        autoContinueCursors.insert(cursor)
         isLoadingMore = true
         updatePaginationFooter(loading: true)
 
@@ -769,6 +774,9 @@ final class ArtworkCommentsSheetController: UIViewController,
             self.isLoadingMore = false
             self.updatePaginationFooter(loading: false)
             if let error = snapshot.error {
+                if self.parentComments.isEmpty {
+                    self.emptyLabel.isHidden = false
+                }
                 NativeHUD.showError(error)
                 return
             }
@@ -782,16 +790,20 @@ final class ArtworkCommentsSheetController: UIViewController,
                 }
             }
             let existingIDs = Set(self.parentComments.map(\.id))
-            let deduped = snapshot.items.filter { !existingIDs.contains($0.id) }
+            let deduped = self.filteringBlocked(snapshot.items.filter { !existingIDs.contains($0.id) })
             if !deduped.isEmpty {
+                self.autoContinueCursors.removeAll()
                 self.parentComments.append(contentsOf: deduped)
                 self.rebuildDisplayRows()
                 self.emptyLabel.isHidden = true
                 self.tableView.reloadData()
-            } else if self.parentComments.isEmpty,
-                      let next = self.nextUrl, !next.isEmpty, next != cursor {
-                // 续拉的整页也都被屏蔽（或全是重复项）：游标有推进就继续下一页。
-                self.loadMoreCommentsIfNeeded()
+            } else {
+                // 整页都被屏蔽（或全是重复项）：不论前面已有多少可见评论都继续续拉，
+                // 否则用户滑到底部只看到 footer 转圈后无事发生。游标防环/上限见 helper。
+                if !self.autoContinuePagingIfNeeded(), self.parentComments.isEmpty {
+                    // 已到最后一页（或续拉上限）：恢复空状态提示。
+                    self.emptyLabel.isHidden = false
+                }
             }
         }
     }
@@ -848,11 +860,11 @@ final class ArtworkCommentsSheetController: UIViewController,
             }
 
             if cursor == nil {
-                self.repliesByParentID[parentId] = snapshot.items
+                self.repliesByParentID[parentId] = self.filteringBlocked(snapshot.items)
             } else {
                 var existing = self.repliesByParentID[parentId] ?? []
                 let seen = Set(existing.map(\.id))
-                existing.append(contentsOf: snapshot.items.filter { !seen.contains($0.id) })
+                existing.append(contentsOf: self.filteringBlocked(snapshot.items.filter { !seen.contains($0.id) }))
                 self.repliesByParentID[parentId] = existing
             }
             if let next = snapshot.nextUrl, !next.isEmpty {
@@ -1077,7 +1089,19 @@ final class ArtworkCommentsSheetController: UIViewController,
         case .invalidRegex:
             return l10n("comment_rule_invalid_regex", "正则表达式不合法")
         case .riskyRegex:
-            return l10n("comment_rule_risky_regex", "该正则可能导致卡死（嵌套量词或反向引用），已被拒绝")
+            return l10n("comment_rule_risky_regex", "该正则可能导致卡死（嵌套量词、被量化的分支组、反向引用或过多的可变长片段组合），已被拒绝")
+        case .duplicate:
+            return l10n("comment_rule_duplicate", "已有相同规则")
+        }
+    }
+
+    /// 到达时按最新规则再过滤一次：mapComments 用的是请求返回时的快照，
+    /// 屏蔽动作若发生在映射与落到主线程之间，prune 已经跑过、新页会漏进来。
+    private func filteringBlocked(_ items: [CommentDisplayItem]) -> [CommentDisplayItem] {
+        let snap = PixAPRuntime.shared.muteStore.commentBlockSnapshot()
+        guard !snap.isEmpty else { return items }
+        return items.filter {
+            !snap.isBlocked(commentId: $0.id, userId: $0.userId, commentText: $0.comment)
         }
     }
 
@@ -1101,7 +1125,8 @@ final class ArtworkCommentsSheetController: UIViewController,
             repliesNextUrlByParentID.removeValue(forKey: parent.id)
             expandedParentIDs.remove(parent.id)
             loadingReplyParentIDs.remove(parent.id)
-            replyGenerationByParentID.removeValue(forKey: parent.id)
+            // 代次递增而非删除：防已取消的旧回复任务与日后新任务代次撞号。
+            replyGenerationByParentID[parent.id] = (replyGenerationByParentID[parent.id] ?? 0) + 1
             replyTasksByParentID.removeValue(forKey: parent.id)?.cancel()
         }
         parentComments.removeAll(where: isBlocked)
@@ -1134,9 +1159,23 @@ final class ArtworkCommentsSheetController: UIViewController,
         rebuildDisplayRows()
         emptyLabel.isHidden = !parentComments.isEmpty || isLoadingInitial
         tableView.reloadData()
-        if parentComments.isEmpty, let next = nextUrl, !next.isEmpty {
-            loadMoreCommentsIfNeeded()
+        if parentComments.isEmpty {
+            autoContinuePagingIfNeeded()
         }
+    }
+
+    /// 整页被屏蔽后的自动续拉：游标必须没用过且连续续拉不超过 50 页，
+    /// 防游标成环死循环与无限刷接口。手动滚动加载不受此限制。
+    @discardableResult
+    private func autoContinuePagingIfNeeded() -> Bool {
+        guard !isLoadingInitial, !isLoadingMore,
+              let next = nextUrl, !next.isEmpty,
+              autoContinueCursors.count < 50,
+              !autoContinueCursors.contains(next) else { return false }
+        autoContinueCursors.insert(next)
+        emptyLabel.isHidden = true
+        loadMoreCommentsIfNeeded()
+        return true
     }
 
     // MARK: - UITextViewDelegate

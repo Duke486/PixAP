@@ -562,11 +562,11 @@ private struct HomeNovelScrollRootView: View {
 
                     // Fixed 40pt resting slot for floating `推荐 | 最新` switcher (zero GeometryReader / onGeometryChange feedback during .zoom)
                     Color.clear
-                        .frame(height: 40)
+                        .frame(height: PixAPLayoutTokens.homeModeSwitcherSlotHeight)
 
                     Group {
                         if model.novels.isEmpty && model.isLoading {
-                            ProgressView().frame(maxWidth: .infinity).padding(.top, 48)
+                            ProgressView().frame(maxWidth: .infinity).padding(.top, PixAPLayoutTokens.homeLoadingIndicatorBelowSwitcherGap - PixAPLayoutTokens.homeContentGapBelowSwitcher)
                         } else if let err = model.errorMessage, model.novels.isEmpty {
                             VStack(spacing: 12) {
                                 Text(err)
@@ -614,7 +614,7 @@ private struct HomeNovelScrollRootView: View {
                             }
                         }
                     }
-                    .padding(.top, model.gridSpacing)
+                    .padding(.top, PixAPLayoutTokens.homeContentGapBelowSwitcher)
                     .padding(.bottom, max(20, model.bottomSafeInset + 16))
                 }
                 .coordinateSpace(name: "home_novel_scroll_content")
@@ -637,6 +637,7 @@ private struct HomeNovelScrollRootView: View {
 // 用户决策：iPhone「继续阅读」小说卡采用全出血封面 + 右上角暗色磨砂进度角标 + 底部进度条，并接入标题翻译（零 GeometryReader 杜绝转场掉帧）。
 private struct HomeContinueNovelCardView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let card: InfuseNovelShelfCard
     let onTap: () -> Void
 
@@ -658,9 +659,21 @@ private struct HomeContinueNovelCardView: View {
         // Outer frame and chrome match the manga continue-reading tile
         // (`ArtworkGridCell` in the Infuse shelf) exactly: 152x224, same
         // corner, border, shadow, badge pill, progress bar, and footer type.
+        // Footer follows the same compact single/two-line rule as the manga
+        // card (54 / 72 by measured title width), so the cover/footer
+        // boundary lands identically on both tabs.
         let tile = PixAPLayoutTokens.continueReadingTileSize
-        let coverHeight = tile.height - PixAPLayoutTokens.cardFooterHeightTwoLineWithAuthor
-        let corner = PixAPLayoutTokens.cardCornerRadius(isPadLayout: false)
+        // Same measurement as the manga card, incl. Dynamic Type scaling:
+        // `footerHeight` measures against `cardWidth - 45` (title column
+        // beside the bookmark heart); this card's title column is
+        // `tile.width - 18` (9pt insets, no heart), hence the +27.
+        let _ = dynamicTypeSize
+        let footerHeight = ArtworkGridCell.footerHeight(
+            for: displayTitle, cardWidth: tile.width + 27,
+            pureImageMode: false, hideAuthorName: false
+        )
+        let coverHeight = tile.height - footerHeight
+        let corner = PixAPLayoutTokens.cardCornerRadius(isPadLayout: UIDevice.current.isPadOrMac)
         let isDark = colorScheme == .dark
         Button(action: onTap) {
             VStack(alignment: .leading, spacing: 0) {
@@ -699,22 +712,18 @@ private struct HomeContinueNovelCardView: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(displayTitle)
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.system(size: ArtworkGridCell.titleFont.pointSize, weight: .semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(2)
                     if !card.authorName.isEmpty {
                         Text(card.authorName)
-                            .font(.system(size: 12))
+                            .font(.system(size: ArtworkGridCell.authorFont.pointSize))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
                 }
                 .padding(.horizontal, PixAPLayoutTokens.cardFooterTextLeadingInset)
-                .frame(
-                    width: tile.width,
-                    height: PixAPLayoutTokens.cardFooterHeightTwoLineWithAuthor,
-                    alignment: .leading
-                )
+                .frame(width: tile.width, height: footerHeight, alignment: .leading)
                 .background(Color.pixapCardBackground)
             }
             .frame(width: tile.width, height: tile.height)
@@ -778,6 +787,7 @@ private struct HomeContinueNovelCardView: View {
 // 用户决策：iPad 小说「继续阅读」采用横版信息卡（左全高封面、右标题/作者/进度条与百分比/直达阅读按钮），接入标题翻译并消除 GeometryReader。
 private struct HomeContinueNovelPadCardView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let card: InfuseNovelShelfCard
     let language: AppLanguage
     let onTapCard: () -> Void
@@ -798,6 +808,7 @@ private struct HomeContinueNovelPadCardView: View {
     }
 
     var body: some View {
+        let _ = dynamicTypeSize
         // Height matches the manga continue-reading tile (224) so the shelf
         // block and mode switcher never jump between home tabs on iPad.
         HStack(spacing: 14) {
@@ -808,14 +819,14 @@ private struct HomeContinueNovelPadCardView: View {
 
             VStack(alignment: .leading, spacing: 5) {
                 Text(displayTitle)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: ArtworkGridCell.titleFont.pointSize, weight: .semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
 
                 if !card.authorName.isEmpty {
                     Text(card.authorName)
-                        .font(.system(size: 12))
+                        .font(.system(size: ArtworkGridCell.authorFont.pointSize))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -863,13 +874,13 @@ private struct HomeContinueNovelPadCardView: View {
         .background(
             Color.pixapCardBackground,
             in: RoundedRectangle(
-                cornerRadius: PixAPLayoutTokens.cardCornerRadius(isPadLayout: true),
+                cornerRadius: PixAPLayoutTokens.cardCornerRadius(isPadLayout: UIDevice.current.isPadOrMac),
                 style: .continuous
             )
         )
         .overlay(
             RoundedRectangle(
-                cornerRadius: PixAPLayoutTokens.cardCornerRadius(isPadLayout: true),
+                cornerRadius: PixAPLayoutTokens.cardCornerRadius(isPadLayout: UIDevice.current.isPadOrMac),
                 style: .continuous
             )
             .strokeBorder(
@@ -886,7 +897,7 @@ private struct HomeContinueNovelPadCardView: View {
         )
         .contentShape(
             RoundedRectangle(
-                cornerRadius: PixAPLayoutTokens.cardCornerRadius(isPadLayout: true),
+                cornerRadius: PixAPLayoutTokens.cardCornerRadius(isPadLayout: UIDevice.current.isPadOrMac),
                 style: .continuous
             )
         )

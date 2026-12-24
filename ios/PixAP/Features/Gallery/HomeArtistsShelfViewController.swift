@@ -240,7 +240,7 @@ final class HomeArtistsShelfViewController: UIViewController,
     private func applyInsets() {
         guard isViewLoaded else { return }
         let safe = view.safeAreaInsets
-        let insets = UIEdgeInsets(top: safe.top + 6, left: 0, bottom: safe.bottom + 12, right: 0)
+        let insets = UIEdgeInsets(top: safe.top + 8, left: 0, bottom: safe.bottom + 12, right: 0)
         if collectionView.contentInset != insets {
             collectionView.contentInset = insets
             collectionView.verticalScrollIndicatorInsets = insets
@@ -257,6 +257,12 @@ final class HomeArtistsShelfViewController: UIViewController,
         let systemLeft = max(0, view.safeAreaInsets.left - additionalLeft)
         let side = PixAPLayoutTokens.pageSideInset(isPadLayout: UIDevice.current.isPadOrMac(for: view.bounds.size))
         return side + max(systemLeft, additionalLeft)
+    }
+
+    private func horizontalTrailingMargin() -> CGFloat {
+        let systemRight = max(0, view.safeAreaInsets.right - additionalSafeAreaInsets.right)
+        let side = PixAPLayoutTokens.pageSideInset(isPadLayout: UIDevice.current.isPadOrMac(for: view.bounds.size))
+        return side + systemRight
     }
 
     // MARK: - Data Fetching
@@ -470,7 +476,7 @@ final class HomeArtistsShelfViewController: UIViewController,
             ? PixAPL10n.text("followed", language: lang, fallback: "已关注")
             : PixAPL10n.text("follow", language: lang, fallback: "关注")
         let settings = PixAPRuntime.shared.settings
-        cell.shelfView.updateHorizontalInset(horizontalMargin())
+        cell.shelfView.updateHorizontalInset(horizontalMargin(), trailing: horizontalTrailingMargin())
         let hasBio = !(row.bio?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         cell.shelfView.configure(
             header: InfuseShelfHeaderConfig(

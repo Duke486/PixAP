@@ -111,6 +111,9 @@ final class HistoryViewController: UIViewController,
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .pixapGroupedBackground
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in
+            self.collectionView?.collectionViewLayout.invalidateLayout()
+        }
         buildCollectionView()
         buildNovelHistoryList()
         buildSearchHeader()
@@ -418,10 +421,10 @@ final class HistoryViewController: UIViewController,
             capsuleLeading,
             capsuleTrailing,
             capsuleHeight,
-            icon.leadingAnchor.constraint(equalTo: searchCapsule.contentView.leadingAnchor, constant: 14),
+            icon.leadingAnchor.constraint(equalTo: searchCapsule.contentView.leadingAnchor, constant: 15),
             icon.centerYAnchor.constraint(equalTo: searchCapsule.contentView.centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: 17), icon.heightAnchor.constraint(equalToConstant: 17),
-            searchField.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
+            icon.widthAnchor.constraint(equalToConstant: 18), icon.heightAnchor.constraint(equalToConstant: 18),
+            searchField.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 9),
             searchField.trailingAnchor.constraint(equalTo: searchCapsule.contentView.trailingAnchor, constant: -12),
             searchField.topAnchor.constraint(equalTo: searchCapsule.contentView.topAnchor),
             searchField.bottomAnchor.constraint(equalTo: searchCapsule.contentView.bottomAnchor),
@@ -447,10 +450,13 @@ final class HistoryViewController: UIViewController,
             } else {
                 cols = 2
             }
-            let spacing: CGFloat = PixAPLayoutTokens.gridSpacing(isPadLayout: isPad)
+            let spacing: CGFloat = PixAPLayoutTokens.gridSpacing(containerWidth: width)
             let available = max(120, usableWidth - CGFloat(cols - 1) * spacing)
             let cardW = floor(available / CGFloat(cols))
-            let cardH = floor(cardW * 1.06 + 54)
+            // Footer reserve follows the card's Dynamic-Type-scaled single-line
+            // footer (54 at default size) so the cover ratio survives large text.
+            let footerReserve = ArtworkGridCell.footerHeight(for: "", cardWidth: 100_000, pureImageMode: false)
+            let cardH = floor(cardW * 1.06 + footerReserve)
 
             let itemSize = NSCollectionLayoutSize(
                 widthDimension: .fractionalWidth(1.0 / CGFloat(cols)),

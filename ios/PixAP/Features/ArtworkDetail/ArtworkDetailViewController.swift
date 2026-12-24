@@ -1023,34 +1023,23 @@ final class ArtworkDetailViewController: UIViewController,
 
             backButton.leadingAnchor.constraint(equalTo: topBar.leadingAnchor),
             backButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            backButton.widthAnchor.constraint(equalToConstant: 44),
-            backButton.heightAnchor.constraint(equalToConstant: 44),
+            backButton.widthAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeDetail),
+            backButton.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeDetail),
 
             moreButton.trailingAnchor.constraint(equalTo: topBar.trailingAnchor),
             moreButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            moreButton.widthAnchor.constraint(equalToConstant: 44),
-            moreButton.heightAnchor.constraint(equalToConstant: 44),
+            moreButton.widthAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeDetail),
+            moreButton.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeDetail),
 
             jumpButton.trailingAnchor.constraint(equalTo: moreButton.leadingAnchor, constant: -8),
             jumpButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            jumpButton.widthAnchor.constraint(equalToConstant: 44),
-            jumpButton.heightAnchor.constraint(equalToConstant: 44),
+            jumpButton.widthAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeDetail),
+            jumpButton.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeDetail),
         ])
     }
 
     private func configureTopCircleButton(_ button: UIButton, symbol: String, label: String) {
-        var config = UIButton.Configuration.glass()
-        config.cornerStyle = .capsule
-        config.image = UIImage(
-            systemName: symbol,
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)
-        )
-        config.baseForegroundColor = .label
-        config.contentInsets = .zero
-        button.configuration = config
-        button.applyLiquidGlassButtonStyle()
-        button.translatesAutoresizingMaskIntoConstraints = false
-        button.accessibilityLabel = label
+        button.configurePixAPCircleGlass(symbol: symbol, label: label)
     }
 
     /// iPhone top-bar quick jump button logic:
@@ -1900,10 +1889,10 @@ final class ArtworkDetailViewController: UIViewController,
             cfg.title = l10n("follow", fallback: "关注")
         }
         cfg.cornerStyle = .capsule
-        cfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 15, bottom: 6, trailing: 15)
+        cfg.contentInsets = PixAPLayoutTokens.followCapsuleContentInsets
         cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var out = incoming
-            out.font = .systemFont(ofSize: 14, weight: .semibold)
+            out.font = .systemFont(ofSize: PixAPLayoutTokens.followCapsuleFontSize, weight: .semibold)
             return out
         }
         followButton.configuration = cfg

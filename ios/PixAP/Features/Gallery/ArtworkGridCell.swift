@@ -173,6 +173,19 @@ final class ArtworkGridCell: UICollectionViewCell {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        // `configure` may run before the cell gets its final frame (or with a
+        // reused cell's stale width), so re-measure the footer against the
+        // real width once laid out — otherwise adaptive shelf cards and
+        // resized grids keep a footer sized for the wrong column width.
+        if !infoContainer.isHidden, bounds.width > 20, let displayedTitle = titleLabel.text, !displayedTitle.isEmpty {
+            let measured = Self.footerHeight(
+                for: displayedTitle, cardWidth: bounds.width,
+                pureImageMode: false, hideAuthorName: hideAuthorName
+            )
+            if abs(infoHeightConstraint.constant - measured) > 0.5 {
+                infoHeightConstraint.constant = measured
+            }
+        }
         let targetCornerRadius: CGFloat = PixAPLayoutTokens.cardCornerRadius(isPadLayout: UIDevice.current.isPadOrMac)
         if contentView.layer.cornerRadius != targetCornerRadius {
             contentView.layer.cornerRadius = targetCornerRadius
@@ -437,8 +450,8 @@ final class ArtworkGridCell: UICollectionViewCell {
         if hideAuthorName {
             // 用户决策：画师推荐与追更作品卡隐藏作者名时，页脚按实际标题行数紧凑留白（约 6pt 上下边距），避免两行标题时上下白边过厚。
             let verticalPadding: CGFloat = 12
-            let singleLine = max(40, ceil(titleLine + verticalPadding))
-            let twoLine = max(48, ceil(titleLine * 2 + verticalPadding))
+            let singleLine = max(PixAPLayoutTokens.cardFooterHeightSingleLineWithoutAuthor, ceil(titleLine + verticalPadding))
+            let twoLine = max(PixAPLayoutTokens.cardFooterHeightTwoLineWithoutAuthor, ceil(titleLine * 2 + verticalPadding))
             return (singleLine, twoLine)
         }
         let authorLine = ceil(authorFont.lineHeight)
@@ -446,8 +459,8 @@ final class ArtworkGridCell: UICollectionViewCell {
         // 9.5pt top & bottom padding preserves exact 54pt / 72pt height at default Dynamic Type
         // while expanding cleanly for larger Accessibility text sizes.
         let verticalPadding: CGFloat = 19
-        let singleLine = max(54, ceil(titleLine + stackSpacing + authorLine + verticalPadding))
-        let twoLine = max(72, ceil(titleLine * 2 + stackSpacing + authorLine + verticalPadding))
+        let singleLine = max(PixAPLayoutTokens.cardFooterHeightSingleLineWithAuthor, ceil(titleLine + stackSpacing + authorLine + verticalPadding))
+        let twoLine = max(PixAPLayoutTokens.cardFooterHeightTwoLineWithAuthor, ceil(titleLine * 2 + stackSpacing + authorLine + verticalPadding))
         return (singleLine, twoLine)
     }
 
@@ -783,12 +796,13 @@ final class ArtworkGridCell: UICollectionViewCell {
         cachedFontCategory = category
     }
 
-    private static var titleFont: UIFont {
+    /// Shared with the novel shelf tile so both card types scale type identically.
+    static var titleFont: UIFont {
         refreshCachedFontsIfNeeded()
         return cachedTitleFontValue ?? UIFont.systemFont(ofSize: 15, weight: .semibold)
     }
 
-    private static var authorFont: UIFont {
+    static var authorFont: UIFont {
         refreshCachedFontsIfNeeded()
         return cachedAuthorFontValue ?? UIFont.systemFont(ofSize: 12, weight: .regular)
     }

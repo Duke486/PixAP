@@ -1351,6 +1351,10 @@ private final class SpotlightCarouselCell: UICollectionViewCell,
         let targetSpacing: CGFloat = PixAPLayoutTokens.gridSpacing(isPadLayout: isWide)
         if carouselLayout.minimumLineSpacing != targetSpacing {
             carouselLayout.minimumLineSpacing = targetSpacing
+            // Spacing alone does not relayout the carousel; without this a
+            // split-view resize crossing 600 kept the stale gutter whenever
+            // the card size happened not to change.
+            carouselLayout.invalidateLayout()
         }
         let headerHeight = Self.topInset + Self.dynamicTitleHeight() + Self.gap + Self.bottomInset
         let cardHeight = carousel.bounds.height > 1
@@ -1422,9 +1426,9 @@ private final class SpotlightCarouselCell: UICollectionViewCell,
         moreButton.addTarget(self, action: #selector(handleMore), for: .touchUpInside)
 
         carouselLayout.scrollDirection = .horizontal
-        carouselLayout.minimumLineSpacing = 10
+        carouselLayout.minimumLineSpacing = PixAPLayoutTokens.gridSpacingPhone
         carouselLayout.minimumInteritemSpacing = 0
-        carouselLayout.sectionInset = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 4)
+        carouselLayout.sectionInset = UIEdgeInsets(top: 0, left: PixAPLayoutTokens.pageSideInsetPad, bottom: 0, right: PixAPLayoutTokens.pageSideInsetPad)
 
         carousel.translatesAutoresizingMaskIntoConstraints = false
         carousel.backgroundColor = .clear
@@ -1442,8 +1446,8 @@ private final class SpotlightCarouselCell: UICollectionViewCell,
         contentView.addSubview(moreButton)
         contentView.addSubview(carousel)
 
-        let titleLead = titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12)
-        let moreTrail = moreButton.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -12)
+        let titleLead = titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: PixAPLayoutTokens.pageSideInsetPad)
+        let moreTrail = moreButton.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -PixAPLayoutTokens.pageSideInsetPad)
         titleLeadingConstraint = titleLead
         moreTrailingConstraint = moreTrail
 
@@ -1698,7 +1702,7 @@ private final class SpotlightCardCell: UICollectionViewCell {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let targetCornerRadius: CGFloat = UIDevice.current.isPadOrMac ? 18 : 16
+        let targetCornerRadius: CGFloat = PixAPLayoutTokens.spotlightCardCornerRadius(isPadLayout: UIDevice.current.isPadOrMac)
         if contentView.layer.cornerRadius != targetCornerRadius {
             contentView.layer.cornerRadius = targetCornerRadius
         }
@@ -1707,7 +1711,7 @@ private final class SpotlightCardCell: UICollectionViewCell {
     private func buildView() {
         contentView.backgroundColor = .pixapCardBackground
         contentView.clipsToBounds = true
-        contentView.layer.cornerRadius = UIDevice.current.isPadOrMac ? 18 : 16
+        contentView.layer.cornerRadius = PixAPLayoutTokens.spotlightCardCornerRadius(isPadLayout: UIDevice.current.isPadOrMac)
         contentView.layer.cornerCurve = .continuous
 
         isAccessibilityElement = true
@@ -1759,8 +1763,8 @@ private final class SpotlightCardCell: UICollectionViewCell {
             imageView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             imageView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
 
-            categoryBadge.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 10),
-            categoryBadge.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 10),
+            categoryBadge.topAnchor.constraint(equalTo: contentView.topAnchor, constant: PixAPLayoutTokens.spotlightCardBadgeInset),
+            categoryBadge.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: PixAPLayoutTokens.spotlightCardBadgeInset),
             categoryBadge.heightAnchor.constraint(equalToConstant: 20),
 
             captionGradientView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
@@ -1768,8 +1772,8 @@ private final class SpotlightCardCell: UICollectionViewCell {
             captionGradientView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
             captionGradientView.heightAnchor.constraint(equalTo: contentView.heightAnchor, multiplier: 0.68),
 
-            textStack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12),
-            textStack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -12),
+            textStack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: PixAPLayoutTokens.spotlightCardTextInset),
+            textStack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -PixAPLayoutTokens.spotlightCardTextInset),
             textStack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -10),
             textStack.topAnchor.constraint(greaterThanOrEqualTo: contentView.topAnchor, constant: 12)
         ])
