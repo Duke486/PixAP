@@ -92,11 +92,6 @@ struct MacArtworkInspectorView: View {
         .onReceive(NotificationCenter.default.publisher(for: .pixapTranslationStateDidChange)) { _ in
             resetAndTriggerTranslations()
         }
-        #if DEBUG
-        .onChange(of: appState.debugDemoOpenComments) { _, shouldOpen in
-            if shouldOpen { showCommentsSheet = true } else { showCommentsSheet = false }
-        }
-        #endif
         .onDisappear { cancelTranslations() }
     }
 
@@ -131,56 +126,18 @@ struct MacArtworkInspectorView: View {
             .buttonStyle(.plain)
 
             Spacer(minLength: 6)
-            followControl
+            MacFollowSplitControl(
+                isFollowed: isFollowed,
+                isUpdating: isUpdatingFollow,
+                language: lang,
+                onSelect: setFollow
+            )
         }
         .padding(10)
         .background(cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06), lineWidth: 0.75)
-        )
-    }
-
-    private var followControl: some View {
-        HStack(spacing: 0) {
-            Button { setFollow(followed: !isFollowed, restrict: "public") } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: isFollowed ? "checkmark" : "plus").font(.system(size: 10, weight: .bold))
-                    Text(isFollowed ? appState.l10n("following", fallback: "已关注") : appState.l10n("follow", fallback: "关注"))
-                        .font(.caption.weight(.semibold))
-                }
-                .foregroundStyle(isFollowed ? Color.primary : Color.white)
-                .padding(.leading, 10).padding(.trailing, 7).padding(.vertical, 6)
-            }
-            .buttonStyle(.plain).disabled(isUpdatingFollow)
-
-            Divider().frame(height: 14).overlay(isFollowed ? Color.primary.opacity(0.20) : Color.white.opacity(0.35))
-
-            Menu {
-                Button { setFollow(followed: true, restrict: "public") } label: {
-                    Label(appState.l10n("public_follow", fallback: "公开关注"), systemImage: "person.badge.plus")
-                }
-                Button { setFollow(followed: true, restrict: "private") } label: {
-                    Label(appState.l10n("private_follow", fallback: "悄悄关注"), systemImage: "eye.slash")
-                }
-                if isFollowed {
-                    Divider()
-                    Button(role: .destructive) { setFollow(followed: false, restrict: "public") } label: {
-                        Label(appState.l10n("unfollow", fallback: "取消关注"), systemImage: "person.badge.minus")
-                    }
-                }
-            } label: {
-                Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(isFollowed ? Color.primary : Color.white)
-                    .padding(.horizontal, 7).padding(.vertical, 6)
-            }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().disabled(isUpdatingFollow)
-        }
-        .background(
-            isFollowed
-                ? (colorScheme == .dark ? Color.white.opacity(0.14) : Color.primary.opacity(0.08))
-                : Color.accentColor,
-            in: Capsule()
         )
     }
 
@@ -513,27 +470,11 @@ struct MacArtworkInspectorView: View {
         guard !isUpdatingFollow, illust.user.id > 0 else { return }
         isUpdatingFollow = true
         let userId = illust.user.id
-        let api = appState.runtime.api
-
         Task { @MainActor in
             defer { isUpdatingFollow = false }
-            do {
-                if followed {
-                    try await api.postFollowUser(userId: userId, restrict: restrict)
-                    isFollowed = true
-                    onFollowChanged?(true)
-                    let msg = restrict == "private"
-                        ? appState.l10n("private_followed", fallback: "已悄悄关注")
-                        : appState.l10n("followed", fallback: "已关注")
-                    appState.showToast(msg)
-                } else {
-                    try await api.postUnfollowUser(userId: userId)
-                    isFollowed = false
-                    onFollowChanged?(false)
-                    appState.showToast(appState.l10n("unfollowed", fallback: "已取消关注"))
-                }
-            } catch {
-                appState.showToast(error.localizedDescription, isError: true)
+            if await appState.setUserFollow(userId: userId, followed: followed, restrict: restrict) {
+                isFollowed = followed
+                onFollowChanged?(followed)
             }
         }
     }
@@ -657,19 +598,27 @@ struct MacArtworkInspectorView: View {
     }
 
     private func handleCaptionURL(_ url: URL) -> OpenURLAction.Result {
-        let scheme = url.scheme?.lowercased() ?? "", host = url.host?.lowercased() ?? "", parts = url.pathComponents.filter { $0 != "/" }
-        if scheme == "pixiv" {
-            if (host == "illusts" || host == "illust"), let id = parts.first.flatMap(Int.init), id > 0 { routeDestination(.illust(id: id, title: nil, initialPageIndex: 0)); return .handled }
-            if (host == "users" || host == "user"), let id = parts.first.flatMap(Int.init), id > 0 { routeDestination(.artist(userId: id, name: nil)); return .handled }
-            if (host == "novels" || host == "novel"), let id = parts.first.flatMap(Int.init), id > 0 { routeDestination(.novel(id: id, title: nil)); return .handled }
-            return .discarded
-        }
-        if (scheme == "http" || scheme == "https"), host.contains("pixiv.net") {
-            if let idx = parts.firstIndex(of: "artworks"), parts.indices.contains(idx + 1), let id = Int(parts[idx + 1]), id > 0 { routeDestination(.illust(id: id, title: nil, initialPageIndex: 0)); return .handled }
-            if let idx = parts.firstIndex(of: "users"), parts.indices.contains(idx + 1), let id = Int(parts[idx + 1]), id > 0 { routeDestination(.artist(userId: id, name: nil)); return .handled }
-            if url.path.contains("/novel/show.php"), let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "id" })?.value.flatMap(Int.init), id > 0 {
-                routeDestination(.novel(id: id, title: nil)); return .handled
+        if let target = PixivLinkParser.parse(url: url) {
+            switch target {
+            case let .artwork(id): routeDestination(.illust(id: id, title: nil, initialPageIndex: 0))
+            case let .user(id): routeDestination(.artist(userId: id, name: nil))
+            case let .novel(id, _): routeDestination(.novel(id: id, title: nil))
+            case let .illustSeries(_, seriesId): routeDestination(.mangaSeries(id: seriesId, title: nil))
+            case let .novelSeries(id, _): routeDestination(.novelSeries(id: id, title: nil))
+            case let .spotlight(articleId, _): routeDestination(.spotlight(articleId: String(articleId), title: nil))
+            case let .tag(name):
+                appState.searchQuery = name
+                appState.selectedSection = .search
+                appState.submitSearch()
             }
+            return .handled
+        }
+        if url.scheme?.lowercased() == "pixiv" {
+            let host = url.host?.lowercased() ?? ""
+            let id = url.pathComponents.first { $0 != "/" }.flatMap(Int.init) ?? 0
+            if host == "illust", id > 0 { routeDestination(.illust(id: id, title: nil, initialPageIndex: 0)); return .handled }
+            if host == "user", id > 0 { routeDestination(.artist(userId: id, name: nil)); return .handled }
+            return .discarded
         }
         return .systemAction
     }

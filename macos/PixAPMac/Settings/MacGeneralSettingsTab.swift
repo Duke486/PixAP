@@ -19,7 +19,7 @@ struct MacGeneralSettingsTab: View {
     private var language: AppLanguage { settings.language }
 
     private func t(_ key: String, _ fallback: String) -> String {
-        macSettingsL10n(key, language: language, fallback: fallback)
+        macL10n(key, language: language, fallback: fallback)
     }
 
     private func bump() {
@@ -58,10 +58,9 @@ struct MacGeneralSettingsTab: View {
         var id: Int { argb }
         var swatch: Color {
             if argb == AppSettingsStore.defaultSeedColorARGB { return Color(nsColor: .systemBlue) }
-            let rgb = UInt32(truncatingIfNeeded: argb)
-            return Color(red: Double((rgb >> 16) & 255) / 255.0, green: Double((rgb >> 8) & 255) / 255.0, blue: Double(rgb & 255) / 255.0)
+            return Color(pixapARGB: argb)
         }
-        func label(_ lang: AppLanguage) -> String { macSettingsPick(lang, en: en, zhCN: zhCN, zhTW: zhTW, ja: ja, ko: ko) }
+        func label(_ lang: AppLanguage) -> String { lang.pick(en: en, zhCN: zhCN, zhTW: zhTW, ja: ja, ko: ko) }
     }
 
     private static let accentPresets: [AccentPreset] = [
@@ -564,10 +563,8 @@ struct MacGeneralSettingsTab: View {
 
     private func handleAppLockToggle(_ enabled: Bool) {
         guard enabled != settings.appLockEnabled, !isAuthenticatingLock else { return }
-        let context = LAContext()
-        var authError: NSError?
         if enabled {
-            guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError) else {
+            guard MacAppLockManager.canEvaluateDeviceOwnerAuth() else {
                 settings.appLockEnabled = false
                 bump()
                 showAppLockUnavailableAlert = true
@@ -577,21 +574,8 @@ struct MacGeneralSettingsTab: View {
             bump()
             return
         }
-        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError) else {
+        authenticateToDisableLock(reason: t("app_lock_disable_reason", "验证身份以关闭应用锁")) {
             settings.appLockEnabled = false
-            bump()
-            return
-        }
-        isAuthenticatingLock = true
-        let reason = t("app_lock_disable_reason", "验证身份以关闭应用锁")
-        Task { @MainActor in
-            defer {
-                isAuthenticatingLock = false
-                bump()
-            }
-            if let ok = try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason), ok {
-                settings.appLockEnabled = false
-            }
         }
     }
 
@@ -602,22 +586,27 @@ struct MacGeneralSettingsTab: View {
             bump()
             return
         }
+        authenticateToDisableLock(reason: t("history_stats_lock_disable_reason", "验证身份以关闭历史与统计锁")) {
+            settings.historyStatsLockEnabled = false
+        }
+    }
+
+    private func authenticateToDisableLock(reason: String, onVerified: @escaping @MainActor () -> Void) {
         let context = LAContext()
         var authError: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError) else {
-            settings.historyStatsLockEnabled = false
+            onVerified()
             bump()
             return
         }
         isAuthenticatingLock = true
-        let reason = t("history_stats_lock_disable_reason", "验证身份以关闭历史与统计锁")
         Task { @MainActor in
             defer {
                 isAuthenticatingLock = false
                 bump()
             }
             if let ok = try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason), ok {
-                settings.historyStatsLockEnabled = false
+                onVerified()
             }
         }
     }

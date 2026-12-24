@@ -2,11 +2,399 @@ import AppKit
 import PixAPCore
 import SwiftUI
 
+// MARK: - Shared Comments Store & Stamp Popover
+
+enum MacCommentTarget: Equatable {
+    case illust(id: Int, title: String)
+    case novel(id: Int, title: String)
+
+    var title: String {
+        switch self {
+        case let .illust(_, title), let .novel(_, title): return title
+        }
+    }
+}
+
+struct MacCommentReplyTarget: Equatable {
+    let commentId: Int
+    let parentThreadId: Int
+    let userName: String
+}
+
+/// Shared `@MainActor` comment pagination, threaded replies, inline AI translation,
+/// comment blocking (commenter blacklist + keyword/regex), and text/stamp posting state machine
+/// reused by both Artwork and Novel comments views.
+@MainActor
+final class MacCommentsStore: ObservableObject {
+    var target: MacCommentTarget
+
+    @Published var comments: [PixivComment] = []
+    @Published var nextURL: String?
+    @Published var totalComments: Int?
+    @Published var isLoadingInitial = true
+    @Published var isLoadingMore = false
+    @Published var errorMessage: String?
+
+    @Published var repliesByParent: [Int: [PixivComment]] = [:]
+    @Published var repliesNextURLByParent: [Int: String] = [:]
+    @Published var expandedParentIDs: Set<Int> = []
+    @Published var loadingReplyParentIDs: Set<Int> = []
+
+    @Published var translatedTextById: [Int: String] = [:]
+    @Published var showingOriginalIDs: Set<Int> = []
+
+    @Published var draftText = ""
+    @Published var replyingTo: MacCommentReplyTarget?
+    @Published var isSending = false
+
+    private var translationHandles: [Int: TranslationHandle] = [:]
+    private var fetchGeneration: UInt64 = 0
+    /// Guards against server cursor cycles and runaway auto-paging when entire pages are filtered out.
+    private var autoContinueCursors: Set<String> = []
+
+    init(target: MacCommentTarget) {
+        self.target = target
+    }
+
+    func loadComments(reset: Bool, force: Bool = false, appState: MacAppState) async {
+        if reset {
+            fetchGeneration &+= 1
+            autoContinueCursors.removeAll()
+            isLoadingInitial = true
+            isLoadingMore = false
+            errorMessage = nil
+            cancelAllTranslations()
+        } else {
+            guard force || !isLoadingMore, let next = nextURL, !next.isEmpty else { return }
+            autoContinueCursors.insert(next)
+            isLoadingMore = true
+        }
+
+        let expectedGen = fetchGeneration
+        let cursor = reset ? nil : nextURL
+        do {
+            let resp: PixivCommentsResponse
+            switch target {
+            case let .illust(id, _):
+                resp = try await appState.runtime.api.getIllustComments(illustId: id, nextURL: cursor)
+            case let .novel(id, _):
+                resp = try await appState.runtime.api.getNovelComments(novelId: id, nextURL: cursor)
+            }
+            guard !Task.isCancelled, expectedGen == fetchGeneration else { return }
+
+            let blockSnap = appState.runtime.muteStore.commentBlockSnapshot()
+            let visible = blockSnap.filtering(resp.comments)
+            let appendedCount: Int
+            if reset {
+                comments = visible
+                appendedCount = visible.count
+                repliesByParent.removeAll()
+                repliesNextURLByParent.removeAll()
+                expandedParentIDs.removeAll()
+                loadingReplyParentIDs.removeAll()
+                translatedTextById.removeAll()
+                showingOriginalIDs.removeAll()
+            } else {
+                let seen = Set(comments.map(\.id))
+                let fresh = visible.filter { !seen.contains($0.id) }
+                appendedCount = fresh.count
+                comments.append(contentsOf: fresh)
+            }
+            nextURL = resp.nextUrl
+            if let total = resp.totalComments { totalComments = total }
+            errorMessage = nil
+            if appendedCount == 0 {
+                if autoContinuePagingIfNeeded(force: true, appState: appState) {
+                    return
+                }
+            } else {
+                autoContinueCursors.removeAll()
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            guard expectedGen == fetchGeneration else { return }
+            if reset { errorMessage = error.localizedDescription }
+            else { appState.showToast(error.localizedDescription, isError: true) }
+        }
+        if expectedGen == fetchGeneration {
+            isLoadingInitial = false
+            isLoadingMore = false
+        }
+    }
+
+    func toggleReplies(for parentId: Int, appState: MacAppState) {
+        if expandedParentIDs.contains(parentId) {
+            expandedParentIDs.remove(parentId)
+            return
+        }
+        expandedParentIDs.insert(parentId)
+        if repliesByParent[parentId] == nil {
+            Task { await loadReplies(for: parentId, nextURL: nil, appState: appState) }
+        }
+    }
+
+    func loadReplies(for parentId: Int, nextURL cursor: String?, appState: MacAppState) async {
+        guard !loadingReplyParentIDs.contains(parentId) else { return }
+        loadingReplyParentIDs.insert(parentId)
+        let expectedGen = fetchGeneration
+        defer { if expectedGen == fetchGeneration { loadingReplyParentIDs.remove(parentId) } }
+        do {
+            let resp: PixivCommentsResponse
+            switch target {
+            case .illust:
+                resp = try await appState.runtime.api.getIllustCommentReplies(commentId: parentId, nextURL: cursor)
+            case .novel:
+                resp = try await appState.runtime.api.getNovelCommentReplies(commentId: parentId, nextURL: cursor)
+            }
+            guard !Task.isCancelled, expectedGen == fetchGeneration else { return }
+            let visibleReplies = appState.runtime.muteStore.commentBlockSnapshot().filtering(resp.comments)
+            if cursor == nil {
+                repliesByParent[parentId] = visibleReplies
+            } else {
+                var existing = repliesByParent[parentId] ?? []
+                let seen = Set(existing.map(\.id))
+                existing.append(contentsOf: visibleReplies.filter { !seen.contains($0.id) })
+                repliesByParent[parentId] = existing
+            }
+            if let next = resp.nextUrl, !next.isEmpty { repliesNextURLByParent[parentId] = next }
+            else { repliesNextURLByParent.removeValue(forKey: parentId) }
+        } catch is CancellationError {
+            return
+        } catch {
+            appState.showToast(error.localizedDescription, isError: true)
+        }
+    }
+
+    func submitTextComment(appState: MacAppState) {
+        let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !isSending else { return }
+        let replyTarget = replyingTo
+        Task { await postComment(text: trimmed, stampId: nil, replyTarget: replyTarget, appState: appState) }
+    }
+
+    func submitStampComment(stampId: Int, appState: MacAppState) {
+        guard !isSending else { return }
+        let replyTarget = replyingTo
+        Task { await postComment(text: "", stampId: stampId, replyTarget: replyTarget, appState: appState) }
+    }
+
+    func postComment(text: String, stampId: Int?, replyTarget: MacCommentReplyTarget?, appState: MacAppState) async {
+        if !appState.isDemoMode && appState.activeAccount == nil {
+            appState.showToast(appState.l10n("please_login_first", fallback: "请先登录 Pixiv 账号"), isError: true)
+            return
+        }
+        isSending = true
+        defer { isSending = false }
+        do {
+            switch target {
+            case let .illust(id, _):
+                try await appState.runtime.api.postIllustComment(
+                    illustId: id,
+                    comment: text,
+                    parentCommentId: replyTarget?.parentThreadId,
+                    stampId: stampId
+                )
+            case let .novel(id, _):
+                try await appState.runtime.api.addNovelComment(
+                    novelId: id,
+                    comment: text,
+                    parentCommentId: replyTarget?.parentThreadId,
+                    stampId: stampId
+                )
+            }
+            draftText = ""
+            replyingTo = nil
+            appState.showToast(appState.l10n("comment_posted", fallback: "评论已发送"))
+            if let parentId = replyTarget?.parentThreadId {
+                expandedParentIDs.insert(parentId)
+                await loadReplies(for: parentId, nextURL: nil, appState: appState)
+            } else {
+                await loadComments(reset: true, appState: appState)
+            }
+        } catch {
+            appState.showToast(error.localizedDescription, isError: true)
+        }
+    }
+
+    func toggleShowingOriginal(for commentId: Int) {
+        if showingOriginalIDs.contains(commentId) {
+            showingOriginalIDs.remove(commentId)
+        } else {
+            showingOriginalIDs.insert(commentId)
+        }
+    }
+
+    func requestTranslationIfNeeded(for comment: PixivComment, canTranslate: Bool) {
+        guard canTranslate else { return }
+        let trimmed = comment.comment.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, translatedTextById[comment.id] == nil, translationHandles[comment.id] == nil else {
+            return
+        }
+        let commentId = comment.id
+        let expectedGen = fetchGeneration
+        let handle = TranslationService.shared.translate(
+            text: trimmed,
+            priority: .high,
+            context: TranslationContext(artworkTitle: target.title),
+            debounceMs: 30
+        ) { [weak self] result in
+            guard let self, expectedGen == self.fetchGeneration else { return }
+            self.translationHandles.removeValue(forKey: commentId)
+            if case let .translated(text, _) = result {
+                let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !cleaned.isEmpty && cleaned != trimmed {
+                    self.translatedTextById[commentId] = cleaned
+                }
+            }
+        }
+        if !handle.isCancelled { translationHandles[commentId] = handle }
+    }
+
+    func requestMissingTranslationsForAllLoaded(canTranslate: Bool) {
+        comments.forEach { requestTranslationIfNeeded(for: $0, canTranslate: canTranslate) }
+        repliesByParent.values.forEach { $0.forEach { requestTranslationIfNeeded(for: $0, canTranslate: canTranslate) } }
+    }
+
+    func cancelAllTranslations() {
+        translationHandles.values.forEach { $0.cancel() }
+        translationHandles.removeAll()
+    }
+
+    // MARK: - Comment Blocking
+
+    func isOwnComment(_ comment: PixivComment, appState: MacAppState) -> Bool {
+        guard let selfId = appState.activeAccount?.userIdInt else { return false }
+        return comment.user.id == selfId
+    }
+
+    func blockCommentUser(_ comment: PixivComment, appState: MacAppState) {
+        do {
+            _ = try appState.runtime.muteStore.addCommentBlockedUser(
+                userId: comment.user.id,
+                name: comment.user.name
+            )
+            pruneBlockedComments(appState: appState)
+            appState.showToast(appState.l10n("comment_user_blocked", fallback: "已屏蔽此用户，其评论将不再显示"))
+        } catch {
+            appState.showToast(appState.l10n("comment_block_failed", fallback: "屏蔽失败，请重试"), isError: true)
+        }
+    }
+
+    func addKeywordRule(pattern: String, isRegex: Bool, appState: MacAppState) -> CommentKeywordRuleValidation? {
+        do {
+            _ = try appState.runtime.muteStore.addCommentKeywordRule(pattern: pattern, isRegex: isRegex)
+            pruneBlockedComments(appState: appState)
+            appState.showToast(appState.l10n("comment_keyword_blocked", fallback: "已添加屏蔽规则，命中的评论将不再显示"))
+            return nil
+        } catch let error as CommentKeywordRuleError {
+            return error.validation
+        } catch {
+            return .invalidRegex(message: error.localizedDescription)
+        }
+    }
+
+    func pruneBlockedComments(appState: MacAppState) {
+        let snap = appState.runtime.muteStore.commentBlockSnapshot()
+        guard !snap.isEmpty else { return }
+        let removedParents = comments.filter { snap.isBlocked($0) }
+        for parent in removedParents {
+            repliesByParent.removeValue(forKey: parent.id)
+            repliesNextURLByParent.removeValue(forKey: parent.id)
+            expandedParentIDs.remove(parent.id)
+            loadingReplyParentIDs.remove(parent.id)
+            translationHandles.removeValue(forKey: parent.id)?.cancel()
+            translatedTextById.removeValue(forKey: parent.id)
+            showingOriginalIDs.remove(parent.id)
+        }
+        comments.removeAll { snap.isBlocked($0) }
+        var removedReplyIds = Set<Int>()
+        for key in Array(repliesByParent.keys) {
+            let before = repliesByParent[key] ?? []
+            let kept = before.filter { !snap.isBlocked($0) }
+            if kept.count != before.count {
+                for reply in before where snap.isBlocked(reply) { removedReplyIds.insert(reply.id) }
+                repliesByParent[key] = kept
+            }
+        }
+        for id in removedReplyIds {
+            translationHandles.removeValue(forKey: id)?.cancel()
+            translatedTextById.removeValue(forKey: id)
+            showingOriginalIDs.remove(id)
+        }
+        if let replyingTo,
+           removedReplyIds.contains(replyingTo.commentId)
+            || !comments.contains(where: { $0.id == replyingTo.parentThreadId }) {
+            self.replyingTo = nil
+        }
+        if comments.isEmpty {
+            autoContinuePagingIfNeeded(force: false, appState: appState)
+        }
+    }
+
+    @discardableResult
+    private func autoContinuePagingIfNeeded(force: Bool, appState: MacAppState) -> Bool {
+        guard force || (!isLoadingInitial && !isLoadingMore),
+              let next = nextURL, !next.isEmpty,
+              autoContinueCursors.count < 50,
+              !autoContinueCursors.contains(next) else { return false }
+        autoContinueCursors.insert(next)
+        isLoadingInitial = comments.isEmpty
+        isLoadingMore = true
+        let generation = fetchGeneration
+        Task { [weak self] in
+            guard let self, generation == self.fetchGeneration else { return }
+            await self.loadComments(reset: false, force: true, appState: appState)
+        }
+        return true
+    }
+}
+
+struct MacCommentStampPopover: View {
+    var title: String? = nil
+    var cellSize: CGFloat = 44
+    var minColumnWidth: CGFloat = 48
+    var spacing: CGFloat = 8
+    var emojiFont: Font = .system(size: 24)
+    var contentPadding: CGFloat = 12
+    var popoverSize: CGSize = CGSize(width: 268, height: 220)
+    let onSelect: (Int) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let title {
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: minColumnWidth), spacing: spacing)], spacing: spacing) {
+                    ForEach(PixivOfficialStamp.catalog) { stamp in
+                        Button {
+                            onSelect(stamp.id)
+                        } label: {
+                            Text(stamp.label)
+                                .font(emojiFont)
+                                .frame(width: cellSize, height: cellSize)
+                                .background(
+                                    Color.primary.opacity(0.05),
+                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .padding(contentPadding)
+        .frame(width: popoverSize.width, height: popoverSize.height)
+    }
+}
+
 // MARK: - Native macOS Artwork Comments Sheet
 
 /// Native macOS sheet for viewing paginated artwork comments, threaded replies,
 /// inline AI comment translation, and posting text/stamp comments.
-// 用户决策：屏蔽评论功能已暂删，评论区不提供屏蔽评论操作。
 struct MacArtworkCommentsSheet: View {
     @EnvironmentObject private var appState: MacAppState
     @Environment(\.dismiss) private var dismiss
@@ -15,48 +403,21 @@ struct MacArtworkCommentsSheet: View {
     let illustId: Int
     let illustTitle: String
 
-    private struct ReplyTarget: Equatable {
-        let commentId: Int
-        let parentThreadId: Int
-        let userName: String
-    }
-
-    @State private var comments: [PixivComment] = []
-    @State private var nextURL: String?
-    @State private var totalComments: Int?
-    @State private var isLoadingInitial: Bool = true
-    @State private var isLoadingMore: Bool = false
-    @State private var errorMessage: String?
-
-    @State private var repliesByParent: [Int: [PixivComment]] = [:]
-    @State private var repliesNextURLByParent: [Int: String] = [:]
-    @State private var expandedParentIDs: Set<Int> = []
-    @State private var loadingReplyParentIDs: Set<Int> = []
-
-    @State private var translatedTextById: [Int: String] = [:]
-    @State private var showingOriginalIDs: Set<Int> = []
-    @State private var translationHandles: [Int: TranslationHandle] = [:]
-
-    @State private var draftText: String = ""
-    @State private var replyingTo: ReplyTarget?
-    @State private var isSending: Bool = false
-    @State private var showStampPopover: Bool = false
-    @State private var fetchGeneration: UInt64 = 0
+    @StateObject private var store: MacCommentsStore
+    @State private var showStampPopover = false
+    @State private var showBlockKeywordPrompt = false
     @FocusState private var isComposerFocused: Bool
 
     init(illustId: Int, illustTitle: String) {
         self.illustId = illustId
         self.illustTitle = illustTitle
+        _store = StateObject(wrappedValue: MacCommentsStore(target: .illust(id: illustId, title: illustTitle)))
     }
 
     private var canTranslateComments: Bool {
         translationSettings.isEnabled
             && translationSettings.translateComments
             && TranslationService.shared.canTranslateComments
-    }
-
-    private var translationContext: TranslationContext {
-        TranslationContext(artworkTitle: illustTitle)
     }
 
     var body: some View {
@@ -69,16 +430,25 @@ struct MacArtworkCommentsSheet: View {
         }
         .frame(minWidth: 520, idealWidth: 580, minHeight: 500, idealHeight: 620)
         .task(id: "\(appState.runtime.runtimeInstanceID)-\(illustId)") {
-            await loadComments(reset: true)
+            store.target = .illust(id: illustId, title: illustTitle)
+            await store.loadComments(reset: true, appState: appState)
         }
         .onChange(of: canTranslateComments) { _, enabled in
             if enabled {
-                requestMissingTranslationsForAllLoaded()
+                store.requestMissingTranslationsForAllLoaded(canTranslate: true)
             } else {
-                cancelAllTranslations()
+                store.cancelAllTranslations()
             }
         }
-        .onDisappear { cancelAllTranslations() }
+        .onDisappear { store.cancelAllTranslations() }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapMuteDidChange)) { _ in
+            store.pruneBlockedComments(appState: appState)
+        }
+        .sheet(isPresented: $showBlockKeywordPrompt) {
+            MacCommentBlockKeywordPrompt { pattern, isRegex in
+                store.addKeywordRule(pattern: pattern, isRegex: isRegex, appState: appState)
+            }
+        }
     }
 
     // MARK: - Header
@@ -89,7 +459,7 @@ struct MacArtworkCommentsSheet: View {
                 HStack(spacing: 6) {
                     Text(appState.l10n("comments", fallback: "评论"))
                         .font(.headline)
-                    if let total = totalComments, total > 0 {
+                    if let total = store.totalComments, total > 0 {
                         Text("\(total)")
                             .font(.caption.weight(.semibold).monospacedDigit())
                             .foregroundStyle(.secondary)
@@ -107,12 +477,12 @@ struct MacArtworkCommentsSheet: View {
             }
             Spacer()
             Button {
-                Task { await loadComments(reset: true) }
+                Task { await store.loadComments(reset: true, appState: appState) }
             } label: {
                 Image(systemName: "arrow.clockwise")
             }
             .buttonStyle(.borderless)
-            .disabled(isLoadingInitial)
+            .disabled(store.isLoadingInitial)
             .help(appState.l10n("refresh", fallback: "刷新"))
 
             Button(appState.l10n("done", fallback: "完成")) { dismiss() }
@@ -126,7 +496,7 @@ struct MacArtworkCommentsSheet: View {
 
     @ViewBuilder
     private var contentArea: some View {
-        if isLoadingInitial && comments.isEmpty {
+        if store.isLoadingInitial && store.comments.isEmpty {
             VStack(spacing: 10) {
                 ProgressView()
                 Text(appState.l10n("loading", fallback: "正在加载评论…"))
@@ -134,19 +504,19 @@ struct MacArtworkCommentsSheet: View {
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if let errorMessage, comments.isEmpty {
+        } else if let errorMessage = store.errorMessage, store.comments.isEmpty {
             ContentUnavailableView {
                 Label(appState.l10n("load_failed", fallback: "加载失败"), systemImage: "exclamationmark.triangle")
             } description: {
                 Text(errorMessage)
             } actions: {
                 Button(appState.l10n("retry", fallback: "重试")) {
-                    Task { await loadComments(reset: true) }
+                    Task { await store.loadComments(reset: true, appState: appState) }
                 }
                 .buttonStyle(.borderedProminent)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if comments.isEmpty {
+        } else if store.comments.isEmpty {
             ContentUnavailableView(
                 appState.l10n("no_comments", fallback: "还没有评论"),
                 systemImage: "bubble.left.and.bubble.right",
@@ -156,18 +526,18 @@ struct MacArtworkCommentsSheet: View {
         } else {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(comments) { comment in
+                    ForEach(store.comments) { comment in
                         commentThreadBlock(comment)
                         Divider().padding(.leading, 62)
                     }
-                    if let next = nextURL, !next.isEmpty {
+                    if let next = store.nextURL, !next.isEmpty {
                         HStack {
                             Spacer()
-                            if isLoadingMore {
+                            if store.isLoadingMore {
                                 ProgressView().controlSize(.small).padding(.vertical, 12)
                             } else {
                                 Button(appState.l10n("load_more", fallback: "加载更多评论")) {
-                                    Task { await loadComments(reset: false) }
+                                    Task { await store.loadComments(reset: false, appState: appState) }
                                 }
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)
@@ -176,7 +546,9 @@ struct MacArtworkCommentsSheet: View {
                             Spacer()
                         }
                         .onAppear {
-                            if !isLoadingMore { Task { await loadComments(reset: false) } }
+                            if !store.isLoadingMore {
+                                Task { await store.loadComments(reset: false, appState: appState) }
+                            }
                         }
                     }
                 }
@@ -187,15 +559,15 @@ struct MacArtworkCommentsSheet: View {
 
     @ViewBuilder
     private func commentThreadBlock(_ comment: PixivComment) -> some View {
-        let isExpanded = expandedParentIDs.contains(comment.id)
-        let isLoadingReplies = loadingReplyParentIDs.contains(comment.id)
-        let replies = repliesByParent[comment.id] ?? []
+        let isExpanded = store.expandedParentIDs.contains(comment.id)
+        let isLoadingReplies = store.loadingReplyParentIDs.contains(comment.id)
+        let replies = store.repliesByParent[comment.id] ?? []
 
         VStack(alignment: .leading, spacing: 0) {
             commentRow(comment: comment, isReply: false, parentThreadId: comment.id)
 
             if comment.hasReplies || !replies.isEmpty {
-                Button { toggleReplies(for: comment.id) } label: {
+                Button { store.toggleReplies(for: comment.id, appState: appState) } label: {
                     HStack(spacing: 5) {
                         if isLoadingReplies && replies.isEmpty {
                             ProgressView().controlSize(.mini)
@@ -227,9 +599,9 @@ struct MacArtworkCommentsSheet: View {
                 ForEach(replies) { reply in
                     commentRow(comment: reply, isReply: true, parentThreadId: comment.id)
                 }
-                if let replyNext = repliesNextURLByParent[comment.id], !replyNext.isEmpty {
+                if let replyNext = store.repliesNextURLByParent[comment.id], !replyNext.isEmpty {
                     Button {
-                        Task { await loadReplies(for: comment.id, nextURL: replyNext) }
+                        Task { await store.loadReplies(for: comment.id, nextURL: replyNext, appState: appState) }
                     } label: {
                         if isLoadingReplies {
                             ProgressView().controlSize(.mini)
@@ -248,9 +620,9 @@ struct MacArtworkCommentsSheet: View {
 
     private func commentRow(comment: PixivComment, isReply: Bool, parentThreadId: Int) -> some View {
         let avatarSize: CGFloat = isReply ? 26 : 34
-        let translated = translatedTextById[comment.id]
+        let translated = store.translatedTextById[comment.id]
         let hasTranslation = translated != nil && TranslationService.shared.isFeatureAvailable
-        let showingOriginal = showingOriginalIDs.contains(comment.id)
+        let showingOriginal = store.showingOriginalIDs.contains(comment.id)
         let displayedText = (hasTranslation && !showingOriginal) ? (translated ?? comment.comment) : comment.comment
 
         return HStack(alignment: .top, spacing: 10) {
@@ -291,10 +663,7 @@ struct MacArtworkCommentsSheet: View {
                     Spacer()
 
                     if hasTranslation {
-                        Button {
-                            if showingOriginal { showingOriginalIDs.remove(comment.id) }
-                            else { showingOriginalIDs.insert(comment.id) }
-                        } label: {
+                        Button { store.toggleShowingOriginal(for: comment.id) } label: {
                             Label(
                                 showingOriginal
                                     ? appState.l10n("show_translation", fallback: "译文")
@@ -308,7 +677,7 @@ struct MacArtworkCommentsSheet: View {
                     }
 
                     Button(appState.l10n("reply_comment", fallback: "回复")) {
-                        replyingTo = ReplyTarget(
+                        store.replyingTo = MacCommentReplyTarget(
                             commentId: comment.id,
                             parentThreadId: parentThreadId,
                             userName: comment.user.name
@@ -335,7 +704,33 @@ struct MacArtworkCommentsSheet: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, isReply ? 7 : 10)
-        .onAppear { requestTranslationIfNeeded(for: comment) }
+        .onAppear { store.requestTranslationIfNeeded(for: comment, canTranslate: canTranslateComments) }
+        .contextMenu {
+            Button(appState.l10n("reply_comment", fallback: "回复")) {
+                store.replyingTo = MacCommentReplyTarget(
+                    commentId: comment.id,
+                    parentThreadId: parentThreadId,
+                    userName: comment.user.name
+                )
+                isComposerFocused = true
+            }
+            if !comment.comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Button(appState.l10n("copy_comment", fallback: "复制评论")) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(comment.comment, forType: .string)
+                    appState.showToast(appState.l10n("comment_copied", fallback: "已复制评论"))
+                }
+            }
+            Divider()
+            if comment.user.id > 0, !store.isOwnComment(comment, appState: appState) {
+                Button(appState.l10n("block_comment_user", fallback: "屏蔽此用户"), role: .destructive) {
+                    store.blockCommentUser(comment, appState: appState)
+                }
+            }
+            Button(appState.l10n("block_comment_keyword", fallback: "屏蔽关键词")) {
+                showBlockKeywordPrompt = true
+            }
+        }
     }
 
     @ViewBuilder
@@ -357,7 +752,7 @@ struct MacArtworkCommentsSheet: View {
 
     private var composerArea: some View {
         VStack(spacing: 8) {
-            if let replyingTo {
+            if let replyingTo = store.replyingTo {
                 HStack(spacing: 6) {
                     Image(systemName: "arrowshape.turn.up.left.fill")
                         .font(.caption2)
@@ -367,7 +762,7 @@ struct MacArtworkCommentsSheet: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     Spacer()
-                    Button { self.replyingTo = nil } label: {
+                    Button { store.replyingTo = nil } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -384,228 +779,41 @@ struct MacArtworkCommentsSheet: View {
                     Image(systemName: "face.smiling").font(.system(size: 16))
                 }
                 .buttonStyle(.bordered)
-                .disabled(isSending)
-                .popover(isPresented: $showStampPopover, arrowEdge: .top) { stampPickerPopover }
+                .disabled(store.isSending)
+                .popover(isPresented: $showStampPopover, arrowEdge: .top) {
+                    MacCommentStampPopover(
+                        title: appState.l10n("comment_stamps", fallback: "表情贴纸")
+                    ) { stampId in
+                        showStampPopover = false
+                        store.submitStampComment(stampId: stampId, appState: appState)
+                    }
+                }
 
                 TextField(
-                    replyingTo != nil
+                    store.replyingTo != nil
                         ? appState.l10n("write_reply_placeholder", fallback: "写下回复…")
                         : appState.l10n("write_comment_placeholder", fallback: "发表评论…"),
-                    text: $draftText,
+                    text: $store.draftText,
                     axis: .vertical
                 )
                 .textFieldStyle(.roundedBorder)
                 .lineLimit(1...4)
                 .focused($isComposerFocused)
-                .onSubmit { submitTextComment() }
+                .onSubmit { store.submitTextComment(appState: appState) }
 
-                Button { submitTextComment() } label: {
-                    if isSending {
+                Button { store.submitTextComment(appState: appState) } label: {
+                    if store.isSending {
                         ProgressView().controlSize(.small).frame(width: 18, height: 18)
                     } else {
                         Text(appState.l10n("send", fallback: "发送"))
                     }
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(isSending || draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(store.isSending || store.draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-    }
-
-    private var stampPickerPopover: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(appState.l10n("comment_stamps", fallback: "表情贴纸"))
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-            ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 48), spacing: 8)], spacing: 8) {
-                    ForEach(PixivOfficialStamp.catalog) { stamp in
-                        Button {
-                            showStampPopover = false
-                            submitStampComment(stampId: stamp.id)
-                        } label: {
-                            Text(stamp.label)
-                                .font(.system(size: 24))
-                                .frame(width: 44, height: 44)
-                                .background(
-                                    Color.primary.opacity(0.05),
-                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-        }
-        .padding(12)
-        .frame(width: 268, height: 220)
-    }
-
-    // MARK: - Networking & Pagination
-
-    private func loadComments(reset: Bool) async {
-        if reset {
-            fetchGeneration &+= 1
-            isLoadingInitial = true
-            isLoadingMore = false
-            errorMessage = nil
-            cancelAllTranslations()
-        } else {
-            guard !isLoadingMore, let next = nextURL, !next.isEmpty else { return }
-            isLoadingMore = true
-        }
-
-        let expectedGen = fetchGeneration
-        do {
-            let resp = try await appState.runtime.api.getIllustComments(
-                illustId: illustId,
-                nextURL: reset ? nil : nextURL
-            )
-            guard !Task.isCancelled, expectedGen == fetchGeneration else { return }
-
-            if reset {
-                comments = resp.comments
-                repliesByParent.removeAll()
-                repliesNextURLByParent.removeAll()
-                expandedParentIDs.removeAll()
-                loadingReplyParentIDs.removeAll()
-                translatedTextById.removeAll()
-                showingOriginalIDs.removeAll()
-            } else {
-                let seen = Set(comments.map(\.id))
-                comments.append(contentsOf: resp.comments.filter { !seen.contains($0.id) })
-            }
-            nextURL = resp.nextUrl
-            if let total = resp.totalComments { totalComments = total }
-            errorMessage = nil
-        } catch is CancellationError {
-            return
-        } catch {
-            guard expectedGen == fetchGeneration else { return }
-            if reset { errorMessage = error.localizedDescription }
-            else { appState.showToast(error.localizedDescription, isError: true) }
-        }
-        if expectedGen == fetchGeneration {
-            isLoadingInitial = false
-            isLoadingMore = false
-        }
-    }
-
-    private func toggleReplies(for parentId: Int) {
-        if expandedParentIDs.contains(parentId) {
-            expandedParentIDs.remove(parentId)
-            return
-        }
-        expandedParentIDs.insert(parentId)
-        if repliesByParent[parentId] == nil {
-            Task { await loadReplies(for: parentId, nextURL: nil) }
-        }
-    }
-
-    private func loadReplies(for parentId: Int, nextURL cursor: String?) async {
-        guard !loadingReplyParentIDs.contains(parentId) else { return }
-        loadingReplyParentIDs.insert(parentId)
-        let expectedGen = fetchGeneration
-        defer { if expectedGen == fetchGeneration { loadingReplyParentIDs.remove(parentId) } }
-        do {
-            let resp = try await appState.runtime.api.getIllustCommentReplies(commentId: parentId, nextURL: cursor)
-            guard !Task.isCancelled, expectedGen == fetchGeneration else { return }
-            if cursor == nil {
-                repliesByParent[parentId] = resp.comments
-            } else {
-                var existing = repliesByParent[parentId] ?? []
-                let seen = Set(existing.map(\.id))
-                existing.append(contentsOf: resp.comments.filter { !seen.contains($0.id) })
-                repliesByParent[parentId] = existing
-            }
-            if let next = resp.nextUrl, !next.isEmpty { repliesNextURLByParent[parentId] = next }
-            else { repliesNextURLByParent.removeValue(forKey: parentId) }
-        } catch is CancellationError {
-            return
-        } catch {
-            appState.showToast(error.localizedDescription, isError: true)
-        }
-    }
-
-    // MARK: - Posting & Inline Translation
-
-    private func submitTextComment() {
-        let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !isSending else { return }
-        let target = replyingTo
-        Task { await postComment(text: trimmed, stampId: nil, target: target) }
-    }
-
-    private func submitStampComment(stampId: Int) {
-        guard !isSending else { return }
-        let target = replyingTo
-        Task { await postComment(text: "", stampId: stampId, target: target) }
-    }
-
-    private func postComment(text: String, stampId: Int?, target: ReplyTarget?) async {
-        if !appState.isDemoMode && appState.activeAccount == nil {
-            appState.showToast(appState.l10n("please_login_first", fallback: "请先登录 Pixiv 账号"), isError: true)
-            return
-        }
-        isSending = true
-        defer { isSending = false }
-        do {
-            try await appState.runtime.api.postIllustComment(
-                illustId: illustId,
-                comment: text,
-                parentCommentId: target?.parentThreadId,
-                stampId: stampId
-            )
-            draftText = ""
-            replyingTo = nil
-            appState.showToast(appState.l10n("comment_posted", fallback: "评论已发送"))
-            if let parentId = target?.parentThreadId {
-                expandedParentIDs.insert(parentId)
-                await loadReplies(for: parentId, nextURL: nil)
-            } else {
-                await loadComments(reset: true)
-            }
-        } catch {
-            appState.showToast(error.localizedDescription, isError: true)
-        }
-    }
-
-    private func requestTranslationIfNeeded(for comment: PixivComment) {
-        guard canTranslateComments else { return }
-        let trimmed = comment.comment.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, translatedTextById[comment.id] == nil, translationHandles[comment.id] == nil else {
-            return
-        }
-        let commentId = comment.id
-        let expectedGen = fetchGeneration
-        let handle = TranslationService.shared.translate(
-            text: trimmed,
-            priority: .high,
-            context: translationContext,
-            debounceMs: 30
-        ) { result in
-            guard expectedGen == fetchGeneration else { return }
-            translationHandles.removeValue(forKey: commentId)
-            if case .translated(let text, _) = result {
-                let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !cleaned.isEmpty && cleaned != trimmed {
-                    translatedTextById[commentId] = cleaned
-                }
-            }
-        }
-        if !handle.isCancelled { translationHandles[commentId] = handle }
-    }
-
-    private func requestMissingTranslationsForAllLoaded() {
-        comments.forEach { requestTranslationIfNeeded(for: $0) }
-        repliesByParent.values.forEach { $0.forEach { requestTranslationIfNeeded(for: $0) } }
-    }
-
-    private func cancelAllTranslations() {
-        translationHandles.values.forEach { $0.cancel() }
-        translationHandles.removeAll()
     }
 
     private func openAuthor(_ user: PixivUser) {
@@ -637,5 +845,109 @@ struct MacArtworkCommentsSheet: View {
             return Self.displayDateFormatter.string(from: date)
         }
         return fallback.isEmpty ? raw : fallback
+    }
+}
+
+// MARK: - Shared Comment-Block Keyword Prompt
+
+func macCommentRuleValidationMessage(
+    _ validation: CommentKeywordRuleValidation,
+    l10n: (String, String) -> String
+) -> String {
+    switch validation {
+    case .valid:
+        return ""
+    case .empty:
+        return l10n("comment_rule_empty", "规则不能为空")
+    case .tooLong(let limit):
+        return String(format: l10n("comment_rule_too_long_format", "规则过长，最多 %d 字"), limit)
+    case .invalidRegex:
+        return l10n("comment_rule_invalid_regex", "正则表达式不合法")
+    case .riskyRegex:
+        return l10n("comment_rule_risky_regex", "该正则可能导致卡死（嵌套量词、被量化的分支组、反向引用或过多的可变长片段组合），已被拒绝")
+    case .duplicate:
+        return l10n("comment_rule_duplicate", "已有相同规则")
+    }
+}
+
+struct MacCommentBlockKeywordPrompt: View {
+    @EnvironmentObject private var appState: MacAppState
+    @Environment(\.dismiss) private var dismiss
+
+    let onSave: (String, Bool) -> CommentKeywordRuleValidation?
+
+    @State private var pattern = ""
+    @State private var isRegex = false
+    @State private var errorMessage: String?
+
+    private var validation: CommentKeywordRuleValidation {
+        CommentKeywordRuleRecord.validate(pattern: pattern, isRegex: isRegex)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(appState.l10n("block_comment_keyword", fallback: "屏蔽关键词"))
+                .font(.headline)
+            Text(appState.l10n(
+                "block_comment_keyword_hint",
+                fallback: "命中关键词或正则的评论将整条隐藏。可在「设置 → 内容过滤与屏蔽 → 评论屏蔽」中管理。"
+            ))
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+
+            Picker("", selection: $isRegex) {
+                Text(appState.l10n("comment_rule_kind_keyword", fallback: "关键词")).tag(false)
+                Text(appState.l10n("comment_rule_kind_regex", fallback: "正则")).tag(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+
+            TextField(
+                "",
+                text: $pattern,
+                prompt: Text(isRegex
+                    ? appState.l10n("comment_rule_regex_placeholder", fallback: "输入正则表达式")
+                    : appState.l10n("comment_rule_keyword_placeholder", fallback: "输入关键词"))
+            )
+            .labelsHidden()
+            .textFieldStyle(.roundedBorder)
+            .onSubmit { save() }
+
+            if let errorMessage {
+                Text(errorMessage)
+                    .font(.callout)
+                    .foregroundStyle(.red)
+            } else if !pattern.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      !validation.isValid {
+                Text(macCommentRuleValidationMessage(validation) { key, fallback in
+                    appState.l10n(key, fallback: fallback)
+                })
+                .font(.callout)
+                .foregroundStyle(.red)
+            }
+
+            HStack {
+                Spacer()
+                Button(appState.l10n("cancel", fallback: "取消")) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button(appState.l10n("ok", fallback: "确定")) { save() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!validation.isValid)
+            }
+        }
+        .padding(20)
+        .frame(width: 400)
+    }
+
+    private func save() {
+        guard validation.isValid else { return }
+        if let failure = onSave(pattern, isRegex) {
+            errorMessage = macCommentRuleValidationMessage(failure) { key, fallback in
+                appState.l10n(key, fallback: fallback)
+            }
+        } else {
+            dismiss()
+        }
     }
 }

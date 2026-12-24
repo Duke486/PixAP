@@ -228,6 +228,119 @@ struct MacToastItem: Identifiable, Equatable {
     }
 }
 
+// MARK: - Window-Local Navigation, Shared Destinations & Secondary Window Host
+
+private struct MacWindowNavigatorKey: EnvironmentKey {
+    static let defaultValue: ((MacNavigationDestination) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    /// When set by a secondary window (`MacSecondaryWindowHost`), pushing destinations navigates
+    /// inside that window's independent `NavigationStack` instead of mutating the main window.
+    var macWindowNavigator: ((MacNavigationDestination) -> Void)? {
+        get { self[MacWindowNavigatorKey.self] }
+        set { self[MacWindowNavigatorKey.self] = newValue }
+    }
+}
+
+struct MacToastBannerView: View {
+    let item: MacToastItem
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: item.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                .foregroundStyle(item.isError ? .red : Color.accentColor)
+            Text(item.message)
+                .font(.subheadline.weight(.medium))
+                .lineLimit(2)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.regularMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75))
+        .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+    }
+}
+
+struct MacNavigationDestinationView: View {
+    let destination: MacNavigationDestination
+    let isStandaloneWindow: Bool
+
+    var body: some View {
+        switch destination {
+        case let .artist(userId, name):
+            MacUserProfileView(userId: userId, initialName: name)
+        case let .illust(id, title, initialPageIndex):
+            MacArtworkWorkspaceView(
+                illustId: id,
+                initialTitle: title,
+                initialPageIndex: initialPageIndex,
+                isStandaloneWindow: isStandaloneWindow
+            )
+        case let .novel(id, title):
+            MacNovelDetailView(novelId: id, initialTitle: title, isStandaloneWindow: isStandaloneWindow)
+        case let .novelReader(id, title):
+            MacNovelReaderView(novelId: id, initialTitle: title, isStandaloneWindow: isStandaloneWindow)
+        case .following:
+            MacFollowingView()
+        case let .userFollowing(userId, name):
+            MacFollowingView(targetUserId: userId, targetUserName: name)
+        case let .mangaSeries(id, title):
+            MacSeriesDetailView(kind: .manga, seriesId: id, initialTitle: title)
+        case let .novelSeries(id, title):
+            MacSeriesDetailView(kind: .novel, seriesId: id, initialTitle: title)
+        case let .spotlight(articleId, title):
+            MacSpotlightArticleView(articleId: articleId, initialTitle: title)
+        case .spotlightList:
+            MacSpotlightListView()
+        }
+    }
+}
+
+/// Independent secondary macOS 26 window wrapper hosting a root view inside its own
+/// `NavigationStack` so navigating to artists, series, artworks, or novels stays scoped to this window.
+struct MacSecondaryWindowHost<RootContent: View>: View {
+    @EnvironmentObject private var appState: MacAppState
+    @Environment(\.colorScheme) private var colorScheme
+
+    @State private var navigationPath = NavigationPath()
+    @ViewBuilder let rootContent: () -> RootContent
+
+    private var lang: AppLanguage {
+        _ = appState.settingsRevision
+        return appState.language
+    }
+
+    // 用户决策：深色模式默认 OLED 纯黑（#000000）。
+    private var canvasBackground: Color {
+        colorScheme == .dark ? Color.black : Color(nsColor: .windowBackgroundColor)
+    }
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            NavigationStack(path: $navigationPath) {
+                rootContent()
+                    .navigationDestination(for: MacNavigationDestination.self) { destination in
+                        MacNavigationDestinationView(destination: destination, isStandaloneWindow: true)
+                    }
+            }
+            .environment(\.macWindowNavigator) { destination in
+                navigationPath.append(destination)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(canvasBackground)
+
+            if let toast = appState.toast {
+                MacToastBannerView(item: toast)
+                    .padding(20)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .zIndex(20)
+            }
+        }
+        .environment(\.locale, Locale(identifier: lang.localeIdentifier))
+    }
+}
+
 // MARK: - Account Switcher Popover & Login Helper Sheets
 
 struct MacAccountPopoverView: View {

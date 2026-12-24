@@ -134,25 +134,11 @@ struct MacHistoryView: View {
 
     private var headerBar: some View {
         HStack(spacing: 12) {
-            HStack(spacing: 2) {
-                ForEach(MacHistoryTab.allCases) { tab in
-                    let selected = selectedTab == tab
-                    Button {
-                        guard selectedTab != tab else { return }
-                        withAnimation(.easeInOut(duration: 0.18)) { selectedTab = tab }
-                    } label: {
-                        Text(tab.title(language: lang))
-                            .font(.subheadline.weight(selected ? .semibold : .medium))
-                            .foregroundStyle(selected ? Color.white : Color.primary)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 5)
-                            .background(selected ? Color.accentColor : Color.clear, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(3)
-            .glassEffect(.regular, in: .capsule)
+            MacGlassSegmentedCapsule(
+                options: MacHistoryTab.allCases,
+                selection: $selectedTab,
+                title: { $0.title(language: lang) }
+            )
 
             let activeCount = selectedTab == .illust ? illustRecords.count : novelRecords.count
             if activeCount > 0 {
@@ -333,17 +319,7 @@ struct MacHistoryView: View {
     }
 
     private var emptyStateView: some View {
-        VStack(spacing: 10) {
-            Spacer()
-            Image(systemName: "clock")
-                .font(.system(size: 32, weight: .light))
-                .foregroundStyle(.secondary)
-            Text(l10n("empty_state_meow", fallback: "这里什么也没有喵"))
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Spacer()
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        MacStatusPlaceholderView(state: .empty(symbol: "clock"), language: lang)
     }
 
     // MARK: - Model Mapping (Respecting `filterHistoryEnabled`)

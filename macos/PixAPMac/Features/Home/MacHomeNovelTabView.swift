@@ -46,11 +46,12 @@ struct MacHomeNovelTabView: View {
             if novels.isEmpty {
                 VStack(spacing: 0) {
                     novelHeaderView
-                    MacHomeStatusCanvas(
-                        isLoading: isLoading,
-                        errorMessage: errorMessage,
-                        language: lang,
-                        onRetry: { loadNovels(reset: true) }
+                    MacStatusPlaceholderView(
+                        state: isLoading
+                            ? .loading(message: macL10n("loading", language: lang, fallback: "加载中…"))
+                            : (errorMessage.map { .error(message: $0, onRetry: { loadNovels(reset: true) }, prominent: true) }
+                                ?? .empty(symbol: nil, message: macL10n("empty_state_generic", language: lang, fallback: "这里什么也没有喵"), onRefresh: { loadNovels(reset: true) })),
+                        language: lang
                     )
                 }
             } else {
@@ -64,7 +65,8 @@ struct MacHomeNovelTabView: View {
                             onReachEnd: { loadNovels(reset: false) },
                             onAction: handleNovelAction
                         )
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, MacLayoutTokens.pageSideInset)
+                        .padding(.top, MacLayoutTokens.gridTopInset)
                         .padding(.bottom, 20)
                     }
                 }
@@ -113,45 +115,53 @@ struct MacHomeNovelTabView: View {
     }
 
     private var novelHeaderView: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: MacLayoutTokens.homeHeaderBlockSpacing) {
             if !continueCards.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: MacLayoutTokens.shelfTitleToCardsSpacing) {
                     Text(PixAPL10n.text("continue_reading", language: lang, fallback: "继续阅读"))
                         .font(.headline)
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, MacLayoutTokens.pageSideInset)
 
                     MacHorizontalScrollView(stepWidth: 360, showsIndicators: false) {
-                        LazyHStack(spacing: 12) {
+                        LazyHStack(spacing: MacLayoutTokens.shelfTileSpacing) {
                             ForEach(continueCards) { card in
                                 continueNovelCardView(card)
                             }
                         }
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, MacLayoutTokens.pageSideInset)
                     }
                 }
             }
 
             HStack {
-                MacHomeModeToggleBar(
-                    mode: $mode,
-                    recommendedTitle: PixAPL10n.text("recommend", language: lang, fallback: "推荐"),
-                    newestTitle: PixAPL10n.text("home_novel_tab_newest", language: lang, fallback: "最新")
-                ) { next in
-                    switchMode(to: next)
-                }
+                MacGlassSegmentedCapsule(
+                    options: MacHomeFeedMode.allCases,
+                    selection: $mode,
+                    spacing: MacLayoutTokens.segmentItemSpacing,
+                    font: .system(size: MacLayoutTokens.segmentFontSize),
+                    horizontalPadding: MacLayoutTokens.segmentItemHorizontalPadding,
+                    verticalPadding: MacLayoutTokens.segmentItemVerticalPadding,
+                    animation: .spring(duration: 0.24, bounce: 0.12),
+                    title: {
+                        $0 == .recommended
+                            ? macL10n("recommend", language: lang, fallback: "推荐")
+                            : macL10n("home_novel_tab_newest", language: lang, fallback: "最新")
+                    },
+                    onSelect: { switchMode(to: $0) }
+                )
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, MacLayoutTokens.pageSideInset)
         }
-        .padding(.top, 12)
-        .padding(.bottom, 12)
+        .padding(.top, MacLayoutTokens.homeHeaderTopPadding)
+        .padding(.bottom, MacLayoutTokens.homeHeaderBottomPadding)
     }
 
     private func continueNovelCardView(_ card: ContinueNovelCard) -> some View {
         HStack(spacing: 12) {
-            MacAsyncImageView(urlString: card.coverURL, maxPixelSize: 320, contentMode: .fill)
-                .frame(width: 72, height: 96)
-                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            MacAsyncImageView(urlString: card.coverURL, maxPixelSize: 480, contentMode: .fill)
+                .frame(width: 148, height: 198)
+                .clipShape(RoundedRectangle(cornerRadius: MacLayoutTokens.cardCornerRadius, style: .continuous))
 
             VStack(alignment: .leading, spacing: 5) {
                 MacTranslatedText(card.title, priority: .normal, debounceMs: 30)
@@ -197,7 +207,7 @@ struct MacHomeNovelTabView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(10)
-        .frame(width: 316, height: 116)
+        .frame(width: MacLayoutTokens.continueReadingNovelCardWidth, height: MacLayoutTokens.continueReadingCardHeight)
         .background(
             colorScheme == .dark ? Color.white.opacity(0.06) : Color.primary.opacity(0.04),
             in: RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -225,13 +235,8 @@ struct MacHomeNovelTabView: View {
 
     private func removeNovelFromContinueReading(_ novelId: Int) {
         let rt = appState.runtime
-        let scope = rt.auth.activeScopeSnapshot
         try? rt.novelHistoryStore.delete(novelId: novelId)
-        let progressKey = "pixap.novel_progress_ratio.\(scope.isDemoMode ? "demo" : "live").\(scope.userId ?? "guest")"
-        if var map = UserDefaults.standard.dictionary(forKey: progressKey) as? [String: Double] {
-            map.removeValue(forKey: "\(novelId)")
-            UserDefaults.standard.set(map, forKey: progressKey)
-        }
+        MacNovelProgressHelper.removeProgress(novelId: novelId, runtime: rt)
         withAnimation(.easeInOut(duration: 0.22)) {
             continueCards.removeAll { $0.id == novelId }
         }
@@ -239,21 +244,11 @@ struct MacHomeNovelTabView: View {
 
     private func reloadContinueReading(preserveOrder: Bool, animated: Bool) {
         let rt = appState.runtime
-        let scope = rt.auth.activeScopeSnapshot
-        let progressKey = "pixap.novel_progress_ratio.\(scope.isDemoMode ? "demo" : "live").\(scope.userId ?? "guest")"
-        let ratioMap = UserDefaults.standard.dictionary(forKey: progressKey) as? [String: Double]
         let recent = Array(((try? rt.novelHistoryStore.all()) ?? []).prefix(10))
 
         let fresh: [ContinueNovelCard] = recent.map { item in
-            let savedRatio: Double? = {
-                if let val = ratioMap?["\(item.novelId)"], val.isFinite, val > 0 {
-                    return min(max(val, 0.01), 1.0)
-                }
-                if let off = try? rt.novelViewerStore.offset(forNovelId: item.novelId), off.offset > 0 {
-                    return 0.05
-                }
-                return nil
-            }()
+            let savedRatio = MacNovelProgressHelper.loadProgressRatio(novelId: item.novelId, runtime: rt)
+                ?? (MacNovelProgressHelper.loadSavedBlockOffset(novelId: item.novelId, runtime: rt) != nil ? 0.05 : nil)
             return ContinueNovelCard(
                 id: item.novelId,
                 title: item.title,

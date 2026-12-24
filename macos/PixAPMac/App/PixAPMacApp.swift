@@ -34,7 +34,7 @@ struct PixAPMacApp: App {
                     .preferredColorScheme(appState.preferredColorScheme)
                     .tint(appState.accentTintColor)
             } else {
-                MacArtworkWindowShellView(request: nil)
+                MacEmptyWindowPlaceholder(systemImage: "photo.artframe", titleKey: "home_tab_illust", fallback: "插画")
                     .environmentObject(appState)
                     .preferredColorScheme(appState.preferredColorScheme)
                     .tint(appState.accentTintColor)
@@ -49,7 +49,7 @@ struct PixAPMacApp: App {
                     .preferredColorScheme(appState.preferredColorScheme)
                     .tint(appState.accentTintColor)
             } else {
-                MacNovelWindowShellView(request: nil)
+                MacEmptyWindowPlaceholder(systemImage: "book.pages", titleKey: "home_tab_novel", fallback: "小说")
                     .environmentObject(appState)
                     .preferredColorScheme(appState.preferredColorScheme)
                     .tint(appState.accentTintColor)
@@ -171,58 +171,25 @@ private struct PixAPMacCommands: Commands {
     }
 }
 
-// MARK: - Secondary Window Shells (Ready for Phase M3 / M4)
+// MARK: - Empty Secondary Window Placeholder
 
-private struct MacArtworkWindowShellView: View {
+private struct MacEmptyWindowPlaceholder: View {
     @EnvironmentObject private var appState: MacAppState
     @Environment(\.colorScheme) private var colorScheme
-    let request: MacArtworkWindowRequest?
+    let systemImage: String
+    let titleKey: String
+    let fallback: String
 
     var body: some View {
         VStack(spacing: 14) {
-            Image(systemName: "photo.artframe")
+            Image(systemName: systemImage)
                 .font(.system(size: 36, weight: .semibold))
                 .foregroundStyle(Color.accentColor)
-            if let request {
-                Text(request.title ?? "#\(request.illustId)")
-                    .font(.title3.weight(.semibold))
-                Text("Illust ID: \(request.illustId) · Page \(request.initialPageIndex + 1)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else {
-                Text(appState.l10n("home_tab_illust", fallback: "插画"))
-                    .font(.title3.weight(.semibold))
-            }
+            Text(appState.l10n(titleKey, fallback: fallback))
+                .font(.title3.weight(.semibold))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(colorScheme == .dark ? Color.black : Color(nsColor: .windowBackgroundColor))
-        .navigationTitle(request?.title ?? "PixAP")
-    }
-}
-
-private struct MacNovelWindowShellView: View {
-    @EnvironmentObject private var appState: MacAppState
-    @Environment(\.colorScheme) private var colorScheme
-    let request: MacNovelWindowRequest?
-
-    var body: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "book.pages")
-                .font(.system(size: 36, weight: .semibold))
-                .foregroundStyle(Color.accentColor)
-            if let request {
-                Text(request.title ?? "#\(request.novelId)")
-                    .font(.title3.weight(.semibold))
-                Text("Novel ID: \(request.novelId)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else {
-                Text(appState.l10n("home_tab_novel", fallback: "小说"))
-                    .font(.title3.weight(.semibold))
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(colorScheme == .dark ? Color.black : Color(nsColor: .windowBackgroundColor))
-        .navigationTitle(request?.title ?? "PixAP")
+        .navigationTitle("PixAP")
     }
 }

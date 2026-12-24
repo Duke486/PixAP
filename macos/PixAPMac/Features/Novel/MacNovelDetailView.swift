@@ -55,7 +55,7 @@ struct MacNovelDetailView: View {
 
     private var cleanSynopsis: String {
         guard let raw = novel?.caption, !raw.isEmpty else { return "" }
-        return SimpleHTMLParser.parse(raw).multilineText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return NovelTextMetadataHelper.cleanSynopsis(from: raw)
     }
 
     private var coverURL: String {
@@ -287,41 +287,17 @@ struct MacNovelDetailView: View {
 
             Spacer(minLength: 8)
 
-            HStack(spacing: 0) {
-                Button { setFollow(followed: !isFollowed, restrict: "public") } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: isFollowed ? "checkmark" : "plus").font(.system(size: 10, weight: .bold))
-                        Text(isFollowed ? l10n("following", fallback: "已关注") : l10n("follow", fallback: "关注"))
-                            .font(.caption.weight(.semibold))
-                    }
-                    .foregroundStyle(isFollowed ? Color.primary : Color.white)
-                    .padding(.leading, 12).padding(.trailing, 8).padding(.vertical, 6)
-                }
-                .buttonStyle(.plain).disabled(isUpdatingFollow)
-
-                Divider().frame(height: 14).overlay(isFollowed ? Color.primary.opacity(0.18) : Color.white.opacity(0.32))
-
-                Menu {
-                    Button { setFollow(followed: true, restrict: "public") } label: {
-                        Label(l10n("public_follow", fallback: "公开关注"), systemImage: "person.badge.plus")
-                    }
-                    Button { setFollow(followed: true, restrict: "private") } label: {
-                        Label(l10n("private_follow", fallback: "悄悄关注"), systemImage: "eye.slash")
-                    }
-                    if isFollowed {
-                        Divider()
-                        Button(role: .destructive) { setFollow(followed: false, restrict: "public") } label: {
-                            Label(l10n("unfollow", fallback: "取消关注"), systemImage: "person.badge.minus")
-                        }
-                    }
-                } label: {
-                    Image(systemName: "chevron.down").font(.system(size: 9.5, weight: .bold))
-                        .foregroundStyle(isFollowed ? Color.primary : Color.white)
-                        .padding(.horizontal, 8).padding(.vertical, 6)
-                }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().disabled(isUpdatingFollow)
-            }
-            .background(isFollowed ? Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08) : Color.accentColor, in: Capsule())
+            MacFollowSplitControl(
+                isFollowed: isFollowed,
+                isUpdating: isUpdatingFollow,
+                language: lang,
+                followedBackground: Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08),
+                leadingPadding: 12,
+                trailingPadding: 8,
+                menuHorizontalPadding: 8,
+                chevronSize: 9.5,
+                onSelect: setFollow
+            )
         }
         .padding(12)
         .background(cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -627,24 +603,16 @@ struct MacNovelDetailView: View {
     private func setFollow(followed: Bool, restrict: String) {
         guard let uid = novel?.user.id, uid > 0, !isUpdatingFollow else { return }
         isUpdatingFollow = true
-        let api = appState.runtime.api
         Task { @MainActor in
             defer { isUpdatingFollow = false }
-            do {
-                if followed {
-                    try await api.postFollowUser(userId: uid, restrict: restrict)
-                    isFollowed = true; novel?.user.isFollowed = true
-                    appState.showToast(restrict == "private" ? l10n("private_followed", fallback: "已悄悄关注") : l10n("followed", fallback: "已关注"))
-                } else {
-                    try await api.postUnfollowUser(userId: uid)
-                    isFollowed = false; novel?.user.isFollowed = false
-                    appState.showToast(l10n("unfollowed", fallback: "已取消关注"))
-                }
-            } catch { appState.showToast(error.localizedDescription, isError: true) }
+            if await appState.setUserFollow(userId: uid, followed: followed, restrict: restrict) {
+                isFollowed = followed
+                novel?.user.isFollowed = followed
+            }
         }
     }
 
     private func l10n(_ key: String, fallback: String) -> String {
-        PixAPL10n.text(key, language: lang, fallback: fallback)
+        macL10n(key, language: lang, fallback: fallback)
     }
 }

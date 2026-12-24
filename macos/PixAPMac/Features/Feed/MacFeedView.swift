@@ -313,8 +313,8 @@ struct MacFeedView: View {
                 }
                 Spacer()
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 10)
+            .padding(.horizontal, MacLayoutTokens.pageSideInset)
+            .padding(.vertical, MacLayoutTokens.pageHeaderVerticalPadding)
 
             if isLoadingWatchlist && mangaWatchlist.isEmpty && novelWatchlist.isEmpty {
                 loadingPlaceholder
@@ -345,7 +345,7 @@ struct MacFeedView: View {
                             HStack { Spacer(); ProgressView().controlSize(.small); Spacer() }.padding(.vertical, 10)
                         }
                     }
-                    .padding(.horizontal, 18)
+                    .padding(.horizontal, MacLayoutTokens.pageSideInset)
                     .padding(.bottom, 24)
                 }
             }
@@ -365,7 +365,7 @@ struct MacFeedView: View {
             )
 
             if !episodes.isEmpty {
-                MacInfuseArtworkShelf(illusts: episodes, rowHeight: 264, showAuthor: false) { action in
+                MacInfuseArtworkShelf(illusts: episodes, showAuthor: false, horizontalInset: 0) { action in
                     appState.handleArtworkAction(action) { id, state in
                         if var list = mangaEpisodes[series.id], let idx = list.firstIndex(where: { $0.id == id }) {
                             list[idx].isBookmarked = state
@@ -374,7 +374,7 @@ struct MacFeedView: View {
                     }
                 }
             } else if loadingSeriesKeys.contains("m_\(series.id)") {
-                MacFeedWatchlistSkeletonShelf(height: 196)
+                MacFeedWatchlistSkeletonShelf(height: MacLayoutTokens.artworkShelfRowHeight, verticalInset: 4)
             } else {
                 MacFeedWatchlistFallbackRow(url: series.url ?? "", language: lang) {
                     appState.openMangaSeries(id: series.id, title: series.title)
@@ -400,14 +400,14 @@ struct MacFeedView: View {
 
             if !episodes.isEmpty {
                 MacHorizontalScrollView(stepWidth: 360, showsIndicators: false) {
-                    LazyHStack(spacing: 12) {
+                    LazyHStack(spacing: MacLayoutTokens.shelfTileSpacing) {
                         ForEach(episodes) { novel in
                             MacFeedWatchlistNovelCard(novel: novel) { appState.openNovel(novel) }
                         }
                     }
                 }
             } else if loadingSeriesKeys.contains("n_\(series.id)") {
-                MacFeedWatchlistSkeletonShelf(height: 112)
+                MacFeedWatchlistSkeletonShelf(height: MacLayoutTokens.watchlistNovelCardHeight, cardWidth: 320)
             } else {
                 MacFeedWatchlistFallbackRow(url: series.url ?? "", language: lang) {
                     appState.openNovelSeries(id: series.id, title: series.title)
@@ -422,28 +422,15 @@ struct MacFeedView: View {
     // MARK: - Placeholders
 
     private var loadingPlaceholder: some View {
-        VStack { Spacer(); ProgressView(); Spacer() }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        MacStatusPlaceholderView(state: .loading(), language: lang)
     }
 
     private var emptyPlaceholder: some View {
-        VStack(spacing: 10) {
-            Spacer()
-            Image(systemName: "tray").font(.system(size: 32, weight: .light)).foregroundStyle(.secondary)
-            Text(PixAPL10n.text("empty_state_meow", language: lang, fallback: "这里什么也没有喵")).font(.subheadline).foregroundStyle(.secondary)
-            Spacer()
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        MacStatusPlaceholderView(state: .empty(), language: lang)
     }
 
     private func errorPlaceholder(_ message: String, retry: @escaping () -> Void) -> some View {
-        VStack(spacing: 12) {
-            Spacer()
-            Image(systemName: "exclamationmark.triangle").font(.system(size: 30)).foregroundStyle(.secondary)
-            Text(message).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 420)
-            Button(PixAPL10n.text("retry", language: lang, fallback: "重试"), action: retry).buttonStyle(.glass)
-            Spacer()
-        }
-        .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
+        MacStatusPlaceholderView(state: .error(message: message, onRetry: retry), language: lang)
     }
 
     private func artistKey(_ list: [CachedFeedArtist]) -> String {

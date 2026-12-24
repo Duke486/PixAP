@@ -10,7 +10,6 @@ struct MacHomeMangaTabView: View {
     @EnvironmentObject private var appState: MacAppState
     @Environment(\.colorScheme) private var colorScheme
 
-    @State private var mode: MacHomeFeedMode = .recommended
     @State private var continueEntries: [MangaContinueReadingStore.Entry] = []
     @State private var hasLoadedContinue = false
     @State private var hasPendingContinueReorder = false
@@ -18,42 +17,22 @@ struct MacHomeMangaTabView: View {
     @State private var coverRepairTask: Task<Void, Never>?
     @State private var repairedIds: Set<Int> = []
 
-    @State private var illusts: [PixivIllust] = []
-    @State private var nextURLByMode: [MacHomeFeedMode: String?] = [:]
-    @State private var cachedByMode: [MacHomeFeedMode: [PixivIllust]] = [:]
-    @State private var isLoading = false
-    @State private var isLoadingMore = false
-    @State private var errorMessage: String?
-    @State private var fetchGeneration = 0
-    @State private var fetchTask: Task<Void, Never>?
-
     private var lang: AppLanguage {
         _ = appState.settingsRevision
         return appState.language
     }
 
     var body: some View {
-        Group {
-            if illusts.isEmpty {
-                VStack(spacing: 0) {
-                    mangaHeaderView
-                    MacHomeStatusCanvas(
-                        isLoading: isLoading,
-                        errorMessage: errorMessage,
-                        language: lang,
-                        onRetry: { loadFeed(reset: true) }
-                    )
-                }
-            } else {
-                MacWaterfallCollectionView(
-                    illusts: illusts,
-                    rankOffset: nil,
-                    isLoadingMore: isLoadingMore,
-                    allowAI: false,
-                    headerView: AnyView(mangaHeaderView),
-                    onReachEnd: { loadFeed(reset: false) },
-                    onAction: handleArtworkAction
-                )
+        MacHomeArtworkFeedTabView(
+            newestTitleKey: "manga_tab_newest",
+            fetchPage: { runtime, mode, cursor in
+                mode == .recommended
+                    ? try await runtime.api.getMangaRecommend(nextURL: cursor)
+                    : try await runtime.api.getNewIllusts(contentType: "manga", nextURL: cursor)
+            }
+        ) {
+            if appState.runtime.settings.mangaContinueReadingEnabled && !continueEntries.isEmpty {
+                continueReadingShelf
             }
         }
         .onAppear {
@@ -62,10 +41,8 @@ struct MacHomeMangaTabView: View {
             } else if hasPendingContinueReorder {
                 scheduleDelayedContinueReorder()
             }
-            if illusts.isEmpty && !isLoading { loadFeed(reset: true) }
         }
         .onDisappear {
-            fetchTask?.cancel()
             reorderTask?.cancel()
             coverRepairTask?.cancel()
         }
@@ -75,25 +52,18 @@ struct MacHomeMangaTabView: View {
             }
         }
         .onChange(of: appState.refreshRevision) { _, _ in
-            cachedByMode.removeAll()
             reloadContinueReading(preserveOrder: false, animated: false)
-            loadFeed(reset: true)
         }
         .onChange(of: appState.settingsRevision) { _, _ in
             reloadContinueReading(preserveOrder: true, animated: false)
-            refilterCachedIllusts()
         }
         .onReceive(NotificationCenter.default.publisher(for: .pixapAccountDidChange)) { _ in
-            cachedByMode.removeAll()
-            nextURLByMode.removeAll()
             hasLoadedContinue = false
             repairedIds.removeAll()
             reloadContinueReading(preserveOrder: false, animated: false)
-            loadFeed(reset: true)
         }
         .onReceive(NotificationCenter.default.publisher(for: .pixapMuteDidChange)) { _ in
             reloadContinueReading(preserveOrder: true, animated: false)
-            refilterCachedIllusts()
         }
         .onReceive(NotificationCenter.default.publisher(for: .pixapHistoryDidClear)) { _ in
             hasLoadedContinue = false
@@ -102,31 +72,9 @@ struct MacHomeMangaTabView: View {
         }
     }
 
-    private var mangaHeaderView: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            if appState.runtime.settings.mangaContinueReadingEnabled && !continueEntries.isEmpty {
-                continueReadingShelf
-            }
-
-            HStack {
-                MacHomeModeToggleBar(
-                    mode: $mode,
-                    recommendedTitle: PixAPL10n.text("recommend", language: lang, fallback: "推荐"),
-                    newestTitle: PixAPL10n.text("manga_tab_newest", language: lang, fallback: "最新")
-                ) { next in
-                    switchMode(to: next)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 16)
-        }
-        .padding(.top, 12)
-        .padding(.bottom, 8)
-    }
-
     private var continueReadingShelf: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(PixAPL10n.text("continue_reading", language: lang, fallback: "继续阅读"))
+            Text(macL10n("continue_reading", language: lang, fallback: "继续阅读"))
                 .font(.headline)
                 .padding(.horizontal, 16)
 
@@ -164,7 +112,7 @@ struct MacHomeMangaTabView: View {
                             MacAsyncImageView(urlString: entry.coverURL ?? "", maxPixelSize: 480, contentMode: .fill)
                         }
                     }
-                    .frame(width: 144, height: 196)
+                    .frame(width: MacLayoutTokens.continueReadingMangaCardWidth, height: 196)
                     .clipped()
                     .macContentFilterOverlay(decision: coverDecision, seed: entry.illustId)
 
@@ -184,14 +132,13 @@ struct MacHomeMangaTabView: View {
 
                         ProgressView(value: entry.progress)
                             .tint(Color.accentColor)
-                            .scaleEffect(x: 1, y: 0.75, anchor: .center)
                     }
                     .padding(8)
                 }
-                .frame(width: 144, height: 196)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .frame(width: MacLayoutTokens.continueReadingMangaCardWidth, height: 196)
+                .clipShape(RoundedRectangle(cornerRadius: MacLayoutTokens.cardCornerRadius, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: MacLayoutTokens.cardCornerRadius, style: .continuous)
                         .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08), lineWidth: 0.75)
                 )
 
@@ -199,7 +146,7 @@ struct MacHomeMangaTabView: View {
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
-                    .frame(width: 144, alignment: .leading)
+                    .frame(width: MacLayoutTokens.continueReadingMangaCardWidth, height: 16, alignment: .leading)
             }
         }
         .buttonStyle(.plain)
@@ -211,7 +158,7 @@ struct MacHomeMangaTabView: View {
                     continueEntries.removeAll { $0.illustId == entry.illustId }
                 }
             } label: {
-                Label(PixAPL10n.text("remove_from_continue_reading", language: lang, fallback: "移出继续阅读"), systemImage: "trash")
+                Label(macL10n("remove_from_continue_reading", language: lang, fallback: "移出继续阅读"), systemImage: "trash")
             }
         }
     }
@@ -321,96 +268,5 @@ struct MacHomeMangaTabView: View {
                 reloadContinueReading(preserveOrder: true, animated: false)
             }
         }
-    }
-
-    private func switchMode(to next: MacHomeFeedMode) {
-        fetchTask?.cancel()
-        if let cached = cachedByMode[next], !cached.isEmpty {
-            illusts = cached
-            isLoading = false
-            isLoadingMore = false
-            errorMessage = nil
-            return
-        }
-        illusts = []
-        loadFeed(reset: true)
-    }
-
-    private func loadFeed(reset: Bool) {
-        let activeMode = mode
-        if reset {
-            fetchTask?.cancel()
-            fetchGeneration &+= 1
-            isLoading = true
-            isLoadingMore = false
-            errorMessage = nil
-        } else {
-            guard !isLoading, !isLoadingMore, let cursor = nextURLByMode[activeMode] ?? nil, !cursor.isEmpty else {
-                return
-            }
-            isLoadingMore = true
-        }
-
-        let gen = fetchGeneration
-        let cursor = reset ? nil : (nextURLByMode[activeMode] ?? nil)
-        let runtime = appState.runtime
-
-        fetchTask = Task { @MainActor in
-            do {
-                let resp: PixivIllustsResponse = activeMode == .recommended
-                    ? try await runtime.api.getMangaRecommend(nextURL: cursor)
-                    : try await runtime.api.getNewIllusts(contentType: "manga", nextURL: cursor)
-                guard !Task.isCancelled, gen == fetchGeneration else { return }
-                let visible = await runtime.filterMuted(resp.illusts, allowAI: false)
-                guard !Task.isCancelled, gen == fetchGeneration else { return }
-
-                isLoading = false
-                isLoadingMore = false
-                nextURLByMode[activeMode] = resp.nextUrl
-                if reset {
-                    illusts = visible
-                } else {
-                    let seen = Set(illusts.map(\.id))
-                    illusts.append(contentsOf: visible.filter { !seen.contains($0.id) })
-                }
-                cachedByMode[activeMode] = illusts
-            } catch {
-                guard !Task.isCancelled, gen == fetchGeneration else { return }
-                isLoading = false
-                isLoadingMore = false
-                if illusts.isEmpty {
-                    errorMessage = error.localizedDescription
-                } else {
-                    appState.showToast(error.localizedDescription, isError: true)
-                }
-            }
-        }
-    }
-
-    private func refilterCachedIllusts() {
-        let runtime = appState.runtime
-        Task { @MainActor in
-            let filtered = await runtime.filterMuted(illusts, allowAI: false)
-            if filtered != illusts {
-                illusts = filtered
-                cachedByMode[mode] = filtered
-            }
-        }
-    }
-
-    private func handleArtworkAction(_ action: MacArtworkCardAction) {
-        appState.handleArtworkAction(
-            action,
-            onBookmarkChanged: { illustId, bookmarked in
-                for idx in illusts.indices where illusts[idx].id == illustId {
-                    illusts[idx].isBookmarked = bookmarked
-                }
-                cachedByMode[mode] = illusts
-            },
-            onMuted: { mutedId in
-                illusts.removeAll { $0.id == mutedId || $0.user.id == mutedId }
-                cachedByMode[mode] = illusts
-            }
-        )
     }
 }

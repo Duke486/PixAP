@@ -10,36 +10,19 @@ enum MacStatsPalette {
     static let manga = Color(red: 0.97, green: 0.56, blue: 0.18)
     static let ugoira = Color(red: 0.66, green: 0.40, blue: 0.96)
     static let novel = Color(red: 0.16, green: 0.74, blue: 0.68)
-    static let handDrawn = Color(red: 0.18, green: 0.74, blue: 0.58)
-    static let aiGenerated = Color(red: 0.64, green: 0.44, blue: 0.96)
 
     static func accentColor(settings: AppSettingsStore) -> Color {
-        let rgb = UInt32(truncatingIfNeeded: settings.seedColorARGB)
-        return Color(
-            red: Double((rgb >> 16) & 255) / 255.0,
-            green: Double((rgb >> 8) & 255) / 255.0,
-            blue: Double(rgb & 255) / 255.0
-        )
+        Color(pixapARGB: settings.seedColorARGB)
     }
 }
 
 enum MacStatsFormatters {
     static func l10n(_ key: String, language: AppLanguage, fallback: String) -> String {
-        PixAPL10n.text(key, language: language, fallback: fallback)
-    }
-
-    static func pick(_ language: AppLanguage, en: String, zhCN: String, zhTW: String, ja: String, ko: String) -> String {
-        switch language {
-        case .enUS: return en
-        case .zhCN: return zhCN
-        case .zhTW: return zhTW
-        case .ja: return ja
-        case .ko: return ko
-        }
+        macL10n(key, language: language, fallback: fallback)
     }
 
     static func localized(_ key: String, language: AppLanguage, en: String, zhCN: String, zhTW: String, ja: String, ko: String) -> String {
-        PixAPL10n.text(key, language: language, fallback: pick(language, en: en, zhCN: zhCN, zhTW: zhTW, ja: ja, ko: ko))
+        macL10n(key, language: language, fallback: language.pick(en: en, zhCN: zhCN, zhTW: zhTW, ja: ja, ko: ko))
     }
 
     static func durationShort(seconds: Int, language: AppLanguage) -> String {
@@ -75,24 +58,39 @@ enum MacStatsFormatters {
         }
     }
 
+    @MainActor
+    private static let weekFormatters: [AppLanguage: DateFormatter] = Dictionary(
+        uniqueKeysWithValues: AppLanguage.allCases.map { language in
+            let fmt = DateFormatter()
+            fmt.locale = language == .enUS ? Locale(identifier: "en_US_POSIX") : Locale(identifier: language.localeIdentifier)
+            fmt.dateFormat = language == .enUS ? "MMM d" : (language == .ko ? "M월 d일" : "M月d日")
+            return (language, fmt)
+        }
+    )
+
+    @MainActor
+    private static let monthFormatters: [AppLanguage: DateFormatter] = Dictionary(
+        uniqueKeysWithValues: AppLanguage.allCases.map { language in
+            let fmt = DateFormatter()
+            fmt.locale = language == .enUS ? Locale(identifier: "en_US_POSIX") : Locale(identifier: language.localeIdentifier)
+            fmt.dateFormat = language == .enUS ? "MMMM yyyy" : (language == .ko ? "yyyy년 M월" : "yyyy年M月")
+            return (language, fmt)
+        }
+    )
+
+    @MainActor
     static func periodTitle(scope: StatsTimeScope, anchorDate: Date, language: AppLanguage, calendar: Calendar = .current) -> String {
-        let locale = language == .enUS ? Locale(identifier: "en_US_POSIX") : Locale(identifier: language.localeIdentifier)
         switch scope {
         case .week:
             var cal = calendar; cal.firstWeekday = 2
             guard let interval = cal.dateInterval(of: .weekOfYear, for: anchorDate),
-                  let end = cal.date(byAdding: .day, value: 6, to: interval.start) else {
+                  let end = cal.date(byAdding: .day, value: 6, to: interval.start),
+                  let fmt = weekFormatters[language] else {
                 return scopeSegmentTitle(.week, language: language)
             }
-            let fmt = DateFormatter()
-            fmt.locale = locale
-            fmt.dateFormat = language == .enUS ? "MMM d" : (language == .ko ? "M월 d일" : "M月d日")
             return "\(fmt.string(from: interval.start)) – \(fmt.string(from: end))"
         case .month:
-            let fmt = DateFormatter()
-            fmt.locale = locale
-            fmt.dateFormat = language == .enUS ? "MMMM yyyy" : (language == .ko ? "yyyy년 M월" : "yyyy年M月")
-            return fmt.string(from: anchorDate)
+            return monthFormatters[language]?.string(from: anchorDate) ?? scopeSegmentTitle(.month, language: language)
         case .year:
             let y = calendar.component(.year, from: anchorDate)
             return language == .enUS ? "\(y)" : (language == .ko ? "\(y)년" : "\(y)年")
@@ -101,6 +99,7 @@ enum MacStatsFormatters {
         }
     }
 
+    @MainActor
     static func replayTitle(scope: StatsTimeScope, anchorDate: Date, language: AppLanguage, calendar: Calendar = .current) -> String {
         switch scope {
         case .year:

@@ -175,11 +175,11 @@ struct MacBookmarkTagFilterPopover: View {
                 .focusEffectDisabled()
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.horizontal, MacLayoutTokens.searchFieldHorizontalPadding)
+        .padding(.vertical, MacLayoutTokens.searchFieldVerticalPadding)
         .background(
-            colorScheme == .dark ? Color.white.opacity(0.08) : Color.primary.opacity(0.055),
-            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            colorScheme == .dark ? Color.white.opacity(0.08) : Color.primary.opacity(0.05),
+            in: RoundedRectangle(cornerRadius: MacLayoutTokens.searchFieldCornerRadius, style: .continuous)
         )
     }
 

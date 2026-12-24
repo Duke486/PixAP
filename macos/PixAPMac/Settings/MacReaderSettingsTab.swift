@@ -11,46 +11,13 @@ struct MacReaderSettingsTab: View {
     private var language: AppLanguage { settings.language }
 
     private func t(_ key: String, _ fallback: String) -> String {
-        macSettingsL10n(key, language: language, fallback: fallback)
+        macL10n(key, language: language, fallback: fallback)
     }
 
     private func bump() {
         localRevision &+= 1
         appState.settingsRevision &+= 1
     }
-
-    private struct ReaderThemeChoice: Identifiable {
-        let id: String
-        let titleKey: String
-        let fallbackTitle: String
-        let swatchBackground: Color
-        let swatchForeground: Color
-    }
-
-    // 用户决策：阅读器主题与小说阅读器完全双向同步，深色阅读采用纯黑（#000000）。
-    private static let themeChoices: [ReaderThemeChoice] = [
-        .init(
-            id: "paper",
-            titleKey: "novel_theme_paper",
-            fallbackTitle: "浅色纸张",
-            swatchBackground: Color(red: 0.98, green: 0.98, blue: 0.97),
-            swatchForeground: .black
-        ),
-        .init(
-            id: "sepia",
-            titleKey: "novel_theme_sepia",
-            fallbackTitle: "暖黄护眼",
-            swatchBackground: Color(red: 0.96, green: 0.92, blue: 0.83),
-            swatchForeground: Color(red: 0.28, green: 0.21, blue: 0.13)
-        ),
-        .init(
-            id: "night",
-            titleKey: "novel_theme_night",
-            fallbackTitle: "纯黑夜间",
-            swatchBackground: Color.black,
-            swatchForeground: Color(white: 0.86)
-        ),
-    ]
 
     var body: some View {
         let _ = appState.settingsRevision
@@ -170,18 +137,19 @@ struct MacReaderSettingsTab: View {
     private var novelThemeSection: some View {
         let activeTheme = settings.novelReaderTheme == "auto" ? "paper" : settings.novelReaderTheme
 
+        // 用户决策：阅读器主题与小说阅读器完全双向同步，深色阅读采用纯黑（#000000）。
         return Section(t("novel_reader_theme_section", "阅读主题")) {
             HStack(spacing: 12) {
-                ForEach(Self.themeChoices) { choice in
-                    let isSelected = activeTheme == choice.id
+                ForEach(MacNovelTheme.allCases) { choice in
+                    let isSelected = activeTheme == choice.rawValue
                     Button {
-                        settings.novelReaderTheme = choice.id
+                        settings.novelReaderTheme = choice.rawValue
                         bump()
                     } label: {
                         VStack(spacing: 6) {
                             ZStack {
                                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(choice.swatchBackground)
+                                    .fill(choice.backgroundColor)
                                     .frame(height: 44)
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -193,10 +161,10 @@ struct MacReaderSettingsTab: View {
 
                                 Text("Aa")
                                     .font(.system(size: 16, weight: .semibold))
-                                    .foregroundStyle(choice.swatchForeground)
+                                    .foregroundStyle(choice.primaryTextColor)
                             }
 
-                            Text(t(choice.titleKey, choice.fallbackTitle))
+                            Text(choice.title(language: language))
                                 .font(.caption)
                                 .foregroundStyle(isSelected ? Color.accentColor : .secondary)
                         }

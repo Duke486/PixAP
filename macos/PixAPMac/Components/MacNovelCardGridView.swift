@@ -19,7 +19,7 @@ struct MacNovelCardGridView: View {
     @State private var lastTriggeredEndCount: Int = -1
 
     private static let gridColumns: [GridItem] = [
-        GridItem(.adaptive(minimum: 320, maximum: 460), spacing: 14),
+        GridItem(.adaptive(minimum: 320, maximum: 460), spacing: MacLayoutTokens.gridSpacing),
     ]
 
     init(
@@ -38,7 +38,7 @@ struct MacNovelCardGridView: View {
 
     var body: some View {
         LazyVStack(spacing: 16) {
-            LazyVGrid(columns: Self.gridColumns, spacing: 14) {
+            LazyVGrid(columns: Self.gridColumns, spacing: MacLayoutTokens.gridSpacing) {
                 ForEach(Array(novels.enumerated()), id: \.element.id) { index, novel in
                     MacNovelGridCard(
                         novel: novel,
@@ -243,18 +243,20 @@ private struct MacNovelGridCard: View {
         .padding(14)
         .frame(height: 168)
         .background(cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: MacLayoutTokens.cardCornerRadius, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: MacLayoutTokens.cardCornerRadius, style: .continuous)
                 .strokeBorder(borderColor, lineWidth: 1)
         )
         .shadow(
-            color: Color.black.opacity(colorScheme == .dark ? (isHovered ? 0.34 : 0.22) : (isHovered ? 0.12 : 0.05)),
-            radius: isHovered ? 10 : 5,
-            y: isHovered ? 3 : 2
+            color: Color.black.opacity(colorScheme == .dark
+                ? (isHovered ? MacLayoutTokens.cardHoverShadowOpacityDark : MacLayoutTokens.cardShadowOpacityDark)
+                : (isHovered ? MacLayoutTokens.cardHoverShadowOpacityLight : MacLayoutTokens.cardShadowOpacityLight)),
+            radius: isHovered ? MacLayoutTokens.cardHoverShadowRadius : MacLayoutTokens.cardShadowRadius,
+            y: isHovered ? MacLayoutTokens.cardHoverShadowYOffset : MacLayoutTokens.cardShadowYOffset
         )
         .animation(.easeOut(duration: 0.16), value: isHovered)
-        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: MacLayoutTokens.cardCornerRadius, style: .continuous))
         .onHover { hovering in
             isHovered = hovering
         }

@@ -2,23 +2,6 @@ import AppKit
 import PixAPCore
 import SwiftUI
 
-private enum MacFollowingRestrict: String, CaseIterable, Identifiable {
-    case publicOnly = "public"
-    case privateOnly = "private"
-
-    var id: String { rawValue }
-
-    // 用户决策：全站私密关注统一称「私密」。
-    func title(language: AppLanguage) -> String {
-        switch self {
-        case .publicOnly:
-            return PixAPL10n.text("public", language: language, fallback: "公开")
-        case .privateOnly:
-            return PixAPL10n.text("private_label", language: language, fallback: "私密")
-        }
-    }
-}
-
 /// Native macOS 26 Following Artists grid:
 /// - `公开 / 私密` pill toggle
 /// - Centered 2-column responsive grid of authentic artist cards:
@@ -43,7 +26,7 @@ struct MacFollowingView: View {
         var isFollowed: Bool
     }
 
-    @State private var restrict: MacFollowingRestrict = .publicOnly
+    @State private var restrict: MacPublicPrivateScope = .publicOnly
     @State private var entries: [FollowedArtistEntry] = []
     @State private var nextURL: String?
     @State private var isLoading = false
@@ -125,26 +108,12 @@ struct MacFollowingView: View {
     private var headerBar: some View {
         HStack(spacing: 12) {
             if !isViewingOtherUser {
-                HStack(spacing: 2) {
-                    ForEach(MacFollowingRestrict.allCases) { mode in
-                        let selected = restrict == mode
-                        Button {
-                            guard restrict != mode else { return }
-                            withAnimation(.easeInOut(duration: 0.18)) { restrict = mode }
-                            fetchFollowing(reset: true)
-                        } label: {
-                            Text(mode.title(language: lang))
-                                .font(.subheadline.weight(selected ? .semibold : .medium))
-                                .foregroundStyle(selected ? Color.white : Color.primary)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 5)
-                                .background(selected ? Color.accentColor : Color.clear, in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(3)
-                .glassEffect(.regular, in: .capsule)
+                MacGlassSegmentedCapsule(
+                    options: MacPublicPrivateScope.allCases,
+                    selection: $restrict,
+                    title: { $0.title(language: lang) },
+                    onSelect: { _ in fetchFollowing(reset: true) }
+                )
             } else if let name = targetUserName, !name.isEmpty {
                 Text("\(name) · \(l10n("quick_view_following", fallback: "关注"))")
                     .font(.headline)
@@ -171,11 +140,11 @@ struct MacFollowingView: View {
     @ViewBuilder
     private var contentBody: some View {
         if isLoading && entries.isEmpty {
-            VStack { Spacer(); ProgressView(); Spacer() }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            MacStatusPlaceholderView(state: .loading(), language: lang)
         } else if let errorMessage, entries.isEmpty {
-            errorPlaceholder(errorMessage)
+            MacStatusPlaceholderView(state: .error(message: errorMessage, onRetry: { fetchFollowing(reset: true) }), language: lang)
         } else if hasLoaded && entries.isEmpty {
-            emptyPlaceholder
+            MacStatusPlaceholderView(state: .empty(symbol: "person.2"), language: lang)
         } else {
             ScrollView {
                 LazyVGrid(columns: gridColumns, spacing: 18) {
@@ -208,129 +177,16 @@ struct MacFollowingView: View {
     // MARK: - Authentic 3-Up Artist Card
 
     private func artistCard(_ entry: FollowedArtistEntry) -> some View {
-        let cardSurface = colorScheme == .dark ? Color(white: 0.085) : Color(nsColor: .controlBackgroundColor)
-        let previewIllusts = Array(entry.illusts.prefix(3))
-
-        return VStack(spacing: 0) {
-            // Top: 3 seamless 1:1 square thumbnails
-            HStack(spacing: 0) {
-                ForEach(0..<3, id: \.self) { index in
-                    if previewIllusts.indices.contains(index) {
-                        artworkSquareTile(previewIllusts[index], artistId: entry.user.id)
-                    } else {
-                        Color.clear
-                            .aspectRatio(1, contentMode: .fit)
-                            .overlay(
-                                Rectangle()
-                                    .fill(colorScheme == .dark ? Color(white: 0.11) : Color.primary.opacity(0.04))
-                            )
-                    }
-                }
-            }
-
-            // Bottom: exact 60pt avatar / name / follow-unfollow bar
-            HStack(spacing: 11) {
-                Button {
-                    appState.openArtist(userId: entry.user.id, name: entry.user.name)
-                } label: {
-                    HStack(spacing: 10) {
-                        MacAsyncImageView(
-                            urlString: entry.user.profileImageUrls.medium,
-                            maxPixelSize: 160,
-                            contentMode: .fill
-                        )
-                        .frame(width: 38, height: 38)
-                        .clipShape(Circle())
-                        .overlay(
-                            Circle()
-                                .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.10), lineWidth: 0.75)
-                        )
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(entry.user.name.isEmpty ? "#\(entry.user.id)" : entry.user.name)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-
-                            Text(entry.user.account.isEmpty ? "ID \(entry.user.id)" : "@\(entry.user.account)")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-
-                Spacer(minLength: 8)
-
-                followToggleButton(entry)
-            }
-            .padding(.horizontal, 14)
-            .frame(height: 60)
-            .background(cardSurface)
+        MacArtistPreviewCard(
+            user: entry.user,
+            illusts: entry.illusts,
+            language: lang,
+            includeArtworkContextMenu: true,
+            onOpenArtist: { appState.openArtist(userId: entry.user.id, name: entry.user.name) },
+            onOpenIllust: { illust, forceNew in appState.openIllust(illust, forceNewWindow: forceNew) }
+        ) {
+            followToggleButton(entry)
         }
-        .background(cardSurface)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06), lineWidth: 0.75)
-        )
-        // 用户决策：深色画师卡阴影 0.22。
-        .shadow(
-            color: Color.black.opacity(colorScheme == .dark ? 0.22 : 0.08),
-            radius: 10,
-            y: 4
-        )
-    }
-
-    private func artworkSquareTile(_ illust: PixivIllust, artistId: Int) -> some View {
-        let rawDecision = appState.runtime.evaluateContentFilter(for: illust, allowAI: true)
-        let coverDecision: ContentFilterDecision = rawDecision == .hide ? .replace : rawDecision
-        let previewURL = illust.imageUrls.squareMedium.isEmpty ? illust.imageUrls.medium : illust.imageUrls.squareMedium
-
-        return Color.clear
-            .aspectRatio(1, contentMode: .fit)
-            .overlay {
-                if coverDecision != .replace {
-                    MacAsyncImageView(urlString: previewURL, maxPixelSize: 420, contentMode: .fill)
-                }
-            }
-            .clipped()
-            .macContentFilterOverlay(decision: coverDecision, seed: illust.id)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                appState.openIllust(illust, forceNewWindow: NSEvent.modifierFlags.contains(.command))
-            }
-            .contextMenu {
-                Button {
-                    appState.openIllust(illust, forceNewWindow: false)
-                } label: {
-                    Label(l10n("mac_open", fallback: "打开作品"), systemImage: "photo")
-                }
-                Button {
-                    appState.openIllust(illust, forceNewWindow: true)
-                } label: {
-                    Label(l10n("mac_open_in_new_window", fallback: "在新窗口打开"), systemImage: "macwindow.badge.plus")
-                }
-                Divider()
-                Button {
-                    appState.enqueueDownload(for: illust)
-                } label: {
-                    Label(l10n("download", fallback: "下载原图"), systemImage: "arrow.down.circle")
-                }
-                Button {
-                    appState.copyIllustLink(illust)
-                } label: {
-                    Label(l10n("copy_link", fallback: "复制链接"), systemImage: "link")
-                }
-                Divider()
-                Button {
-                    appState.openArtist(userId: artistId, name: illust.user.name)
-                } label: {
-                    Label(l10n("artist_profile", fallback: "查看画师主页"), systemImage: "person.crop.circle")
-                }
-            }
     }
 
     private func followToggleButton(_ entry: FollowedArtistEntry) -> some View {
@@ -396,37 +252,13 @@ struct MacFollowingView: View {
     // MARK: - Placeholders
 
     private var loginRequiredPlaceholder: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "person.2.circle").font(.system(size: 38)).foregroundStyle(.secondary)
-            Text(l10n("login_required_following", fallback: "登录 Pixiv 账号以查看关注画师"))
-                .font(.subheadline).foregroundStyle(.secondary)
-            Button { appState.startOAuthLogin() } label: {
-                Label(l10n("quick_view_login_button", fallback: "登录 Pixiv"), systemImage: "person.crop.circle.badge.plus")
-            }
-            .buttonStyle(.glassProminent)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private var emptyPlaceholder: some View {
-        VStack(spacing: 10) {
-            Spacer()
-            Image(systemName: "person.2").font(.system(size: 32, weight: .light)).foregroundStyle(.secondary)
-            Text(l10n("empty_state_meow", fallback: "这里什么也没有喵")).font(.subheadline).foregroundStyle(.secondary)
-            Spacer()
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func errorPlaceholder(_ message: String) -> some View {
-        VStack(spacing: 12) {
-            Spacer()
-            Image(systemName: "exclamationmark.triangle").font(.system(size: 30)).foregroundStyle(.secondary)
-            Text(message).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 420)
-            Button(l10n("retry", fallback: "重试")) { fetchFollowing(reset: true) }.buttonStyle(.glass)
-            Spacer()
-        }
-        .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
+        MacLoginRequiredView(
+            symbol: "person.2.circle",
+            messageKey: "login_required_following",
+            fallbackMessage: "登录 Pixiv 账号以查看关注画师",
+            language: lang,
+            onLogin: { appState.startOAuthLogin() }
+        )
     }
 
     // MARK: - Data Loading & Actions
@@ -542,35 +374,17 @@ struct MacFollowingView: View {
         }
 
         pendingUserIds.insert(userId)
-        let rt = appState.runtime
-        let language = lang
         Task { @MainActor in
             defer { pendingUserIds.remove(userId) }
-            do {
-                if targetFollow {
-                    try await rt.api.postFollowUser(userId: userId, restrict: targetRestrict)
-                } else {
-                    try await rt.api.postUnfollowUser(userId: userId)
-                }
+            if await appState.setUserFollow(userId: userId, followed: targetFollow, restrict: targetRestrict) {
                 if let idx = entries.firstIndex(where: { $0.id == userId }) {
                     entries[idx].isFollowed = targetFollow
                 }
-                let toast: String
-                if !targetFollow {
-                    toast = PixAPL10n.text("unfollowed", language: language, fallback: "已取消关注")
-                } else if targetRestrict == "private" {
-                    toast = PixAPL10n.text("followed_private", language: language, fallback: "已悄悄关注")
-                } else {
-                    toast = PixAPL10n.text("followed", language: language, fallback: "已关注")
-                }
-                appState.showToast(toast)
-            } catch {
-                appState.showToast(error.localizedDescription, isError: true)
             }
         }
     }
 
     private func l10n(_ key: String, fallback: String) -> String {
-        PixAPL10n.text(key, language: lang, fallback: fallback)
+        macL10n(key, language: lang, fallback: fallback)
     }
 }

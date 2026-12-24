@@ -53,10 +53,10 @@ struct MacFeedPillButton: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.subheadline.weight(isSelected ? .semibold : .medium))
+                .font(.system(size: MacLayoutTokens.segmentFontSize, weight: isSelected ? .semibold : .medium))
                 .foregroundStyle(isSelected ? Color.white : Color.primary)
-                .padding(.horizontal, 13)
-                .padding(.vertical, 5)
+                .padding(.horizontal, MacLayoutTokens.segmentItemHorizontalPadding)
+                .padding(.vertical, MacLayoutTokens.segmentItemVerticalPadding)
                 .background(
                     isSelected
                         ? AnyShapeStyle(Color.accentColor)
@@ -139,7 +139,7 @@ struct MacFeedArtistStripView: View {
                     }
                     allFollowingButton
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, MacLayoutTokens.pageSideInset)
                 .padding(.vertical, 4)
             }
             .frame(height: Self.stripHeight)
@@ -377,6 +377,7 @@ struct MacFeedWatchlistNovelCard: View {
                 .frame(width: 204, alignment: .leading)
             }
             .padding(10)
+            .frame(height: MacLayoutTokens.watchlistNovelCardHeight)
             .background(colorScheme == .dark ? Color.white.opacity(0.05) : Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -386,16 +387,22 @@ struct MacFeedWatchlistNovelCard: View {
 struct MacFeedWatchlistSkeletonShelf: View {
     @Environment(\.colorScheme) private var colorScheme
     let height: CGFloat
+    var cardWidth: CGFloat = 176
+    var cardCornerRadius: CGFloat = MacLayoutTokens.cardCornerRadius
+    var verticalInset: CGFloat = 0
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: MacLayoutTokens.shelfTileSpacing) {
             ForEach(0..<4, id: \.self) { _ in
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: cardCornerRadius, style: .continuous)
                     .fill(Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.05))
-                    .frame(width: 150, height: height)
+                    .frame(width: cardWidth, height: height)
             }
             Spacer(minLength: 0)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .clipped()
+        .padding(.vertical, verticalInset)
     }
 }
 

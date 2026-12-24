@@ -245,22 +245,11 @@ struct MacSearchView: View {
         if !hasActiveSearch {
             trendingTagsView
         } else if isSearching && currentResultsEmpty {
-            VStack { Spacer(); ProgressView(); Spacer() }
+            MacStatusPlaceholderView(state: .loading(), language: lang)
         } else if let error = searchError, currentResultsEmpty {
-            VStack(spacing: 12) {
-                Spacer()
-                Image(systemName: "exclamationmark.triangle").font(.system(size: 30)).foregroundStyle(.secondary)
-                Text(error).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 420)
-                Button(PixAPL10n.text("retry", language: lang, fallback: "重试")) { executeSearch(query: submittedQuery, reset: true) }.buttonStyle(.glass)
-                Spacer()
-            }
+            MacStatusPlaceholderView(state: .error(message: error, onRetry: { executeSearch(query: submittedQuery, reset: true) }), language: lang)
         } else if currentResultsEmpty {
-            VStack(spacing: 10) {
-                Spacer()
-                Image(systemName: "magnifyingglass").font(.system(size: 30, weight: .light)).foregroundStyle(.secondary)
-                Text(PixAPL10n.text("empty_state_meow", language: lang, fallback: "这里什么也没有喵")).font(.subheadline).foregroundStyle(.secondary)
-                Spacer()
-            }
+            MacStatusPlaceholderView(state: .empty(symbol: "magnifyingglass"), language: lang)
         } else {
             switch scope {
             case .illust, .manga:
@@ -300,15 +289,46 @@ struct MacSearchView: View {
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 300, maximum: 420), spacing: 14)], spacing: 14) {
                         ForEach(artistResults, id: \.user.id) { preview in
-                            MacSearchArtistPreviewCard(
-                                preview: preview,
+                            let isFollowed = preview.user.isFollowed ?? false
+                            MacArtistPreviewCard(
+                                user: preview.user,
+                                illusts: preview.illusts,
                                 language: lang,
-                                isBusy: followingBusyIds.contains(preview.user.id),
+                                cornerRadius: 16,
+                                avatarSize: 36,
+                                thumbnailMaxPixelSize: 360,
                                 onOpenArtist: { appState.openArtist(userId: preview.user.id, name: preview.user.name) },
-                                onOpenIllust: { appState.openIllust($0) },
-                                onToggleFollow: { toggleFollowArtist(user: preview.user, forcePrivate: false) },
-                                onPrivateFollow: { toggleFollowArtist(user: preview.user, forcePrivate: true) }
-                            )
+                                onOpenIllust: { illust, forceNew in appState.openIllust(illust, forceNewWindow: forceNew) }
+                            ) {
+                                Button { toggleFollowArtist(user: preview.user, forcePrivate: false) } label: {
+                                    Text(
+                                        isFollowed
+                                            ? macL10n("following", language: lang, fallback: "已关注")
+                                            : macL10n("follow", language: lang, fallback: "关注")
+                                    )
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(isFollowed ? Color.secondary : Color.white)
+                                    .padding(.horizontal, 12).padding(.vertical, 5)
+                                    .background(
+                                        isFollowed
+                                            ? AnyShapeStyle(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08))
+                                            : AnyShapeStyle(Color.accentColor),
+                                        in: Capsule()
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(followingBusyIds.contains(preview.user.id))
+                                .contextMenu {
+                                    Button { toggleFollowArtist(user: preview.user, forcePrivate: true) } label: {
+                                        Label(macL10n("profile_private_follow", language: lang, fallback: "悄悄关注"), systemImage: "lock")
+                                    }
+                                    if isFollowed {
+                                        Button(role: .destructive) { toggleFollowArtist(user: preview.user, forcePrivate: false) } label: {
+                                            Label(macL10n("unfollow", language: lang, fallback: "取消关注"), systemImage: "person.badge.minus")
+                                        }
+                                    }
+                                }
+                            }
                             .onAppear {
                                 if preview.user.id == artistResults.last?.user.id { executeSearch(query: submittedQuery, reset: false) }
                             }
@@ -643,26 +663,12 @@ struct MacSearchView: View {
         let targetFollow = forcePrivate ? true : !wasFollowed
         let restrict = forcePrivate ? "private" : "public"
         followingBusyIds.insert(user.id)
-        let rt = appState.runtime
-        let language = lang
-        Task {
-            defer { Task { @MainActor in followingBusyIds.remove(user.id) } }
-            do {
-                if targetFollow {
-                    try await rt.api.postFollowUser(userId: user.id, restrict: restrict)
-                } else {
-                    try await rt.api.postUnfollowUser(userId: user.id)
+        Task { @MainActor in
+            defer { followingBusyIds.remove(user.id) }
+            if await appState.setUserFollow(userId: user.id, followed: targetFollow, restrict: restrict) {
+                if let idx = artistResults.firstIndex(where: { $0.user.id == user.id }) {
+                    artistResults[idx].user.isFollowed = targetFollow
                 }
-                await MainActor.run {
-                    if let idx = artistResults.firstIndex(where: { $0.user.id == user.id }) {
-                        artistResults[idx].user.isFollowed = targetFollow
-                    }
-                    if forcePrivate {
-                        appState.showToast(PixAPL10n.text("private_followed_toast", language: language, fallback: "已悄悄关注"))
-                    }
-                }
-            } catch {
-                await MainActor.run { appState.showToast(error.localizedDescription, isError: true) }
             }
         }
     }

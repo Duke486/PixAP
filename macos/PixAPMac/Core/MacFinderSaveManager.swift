@@ -11,7 +11,6 @@ final class MacFinderSaveManager: ObservableObject {
     private static let bookmarkKey = "pixap.macos_download_folder_bookmark"
 
     @Published private(set) var selectedFolderDisplayName: String = ""
-    @Published private(set) var hasCustomBookmark: Bool = false
 
     private let defaults: UserDefaults
 
@@ -60,11 +59,6 @@ final class MacFinderSaveManager: ObservableObject {
         return chosenURL
     }
 
-    func resetToDefaultFolder() {
-        defaults.removeObject(forKey: Self.bookmarkKey)
-        refreshDisplayName()
-    }
-
     func revealDownloadFolder() {
         do {
             try withDownloadDirectoryAccess { dirURL in
@@ -97,25 +91,27 @@ final class MacFinderSaveManager: ObservableObject {
         return try body(fallback)
     }
 
+    nonisolated static func sanitizedRelativeSegments(from relativeFileName: String) -> [String] {
+        relativeFileName
+            .split(separator: "/")
+            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && $0 != "." && $0 != ".." }
+    }
+
+    nonisolated static func resolvedFileURL(in rootURL: URL, relativeFileName: String) -> URL? {
+        let segments = sanitizedRelativeSegments(from: relativeFileName)
+        guard !segments.isEmpty else { return nil }
+        return segments.reduce(rootURL) { $0.appendingPathComponent($1, isDirectory: false) }
+    }
+
     /// Safely writes downloaded artwork bytes into the active Finder download directory,
     /// preserving sanitized nested subfolder segments (e.g. `sanity/` or `artist_id/`).
     @discardableResult
     func saveImageData(_ data: Data, relativeFileName: String, sanityLevel: Int) throws -> URL {
         try withDownloadDirectoryAccess { rootURL in
             let fm = FileManager.default
-            let rawSegments = relativeFileName
-                .split(separator: "/")
-                .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty && $0 != "." && $0 != ".." }
-
-            let sanitizedSegments = rawSegments.isEmpty
-                ? ["pixap_\(Int(Date().timeIntervalSince1970)).jpg"]
-                : rawSegments
-
-            var destination = rootURL
-            for segment in sanitizedSegments {
-                destination.appendPathComponent(segment, isDirectory: false)
-            }
+            let destination = Self.resolvedFileURL(in: rootURL, relativeFileName: relativeFileName)
+                ?? rootURL.appendingPathComponent("pixap_\(Int(Date().timeIntervalSince1970)).jpg", isDirectory: false)
 
             let parentDir = destination.deletingLastPathComponent()
             try fm.createDirectory(at: parentDir, withIntermediateDirectories: true)
@@ -136,7 +132,6 @@ final class MacFinderSaveManager: ObservableObject {
                 relativeTo: nil
             )
             defaults.set(data, forKey: Self.bookmarkKey)
-            hasCustomBookmark = true
         } catch {
             // Non-sandboxed local development builds may reject `.withSecurityScope`; fall back cleanly.
             if let fallbackData = try? url.bookmarkData(
@@ -145,7 +140,6 @@ final class MacFinderSaveManager: ObservableObject {
                 relativeTo: nil
             ) {
                 defaults.set(fallbackData, forKey: Self.bookmarkKey)
-                hasCustomBookmark = true
             }
         }
     }
@@ -183,18 +177,8 @@ final class MacFinderSaveManager: ObservableObject {
     }
 
     private func refreshDisplayName() {
-        if let resolved = resolveDownloadDirectoryURL(refreshStaleBookmark: false) {
-            hasCustomBookmark = true
-            selectedFolderDisplayName = resolved.url.lastPathComponent.isEmpty
-                ? resolved.url.path
-                : resolved.url.lastPathComponent
-        } else {
-            hasCustomBookmark = false
-            let fallback = defaultDownloadDirectoryURL
-            selectedFolderDisplayName = fallback.lastPathComponent.isEmpty
-                ? fallback.path
-                : fallback.lastPathComponent
-        }
+        let dirURL = resolveDownloadDirectoryURL(refreshStaleBookmark: false)?.url ?? defaultDownloadDirectoryURL
+        selectedFolderDisplayName = dirURL.lastPathComponent.isEmpty ? dirURL.path : dirURL.lastPathComponent
     }
 
     private func uniqueDestinationURL(for proposed: URL) -> URL {

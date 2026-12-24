@@ -82,18 +82,6 @@ final class MacAppLockManager: ObservableObject {
         return !isHistoryStatsUnlocked
     }
 
-    func lockNow() {
-        let settings = settingsProvider()
-        guard !settings.isDemoMode else {
-            isAppLocked = false
-            return
-        }
-        if settings.appLockEnabled && Self.canEvaluateDeviceOwnerAuth() {
-            isAppLocked = true
-        }
-        isHistoryStatsUnlocked = false
-    }
-
     func unlockApp(language: AppLanguage) {
         guard !isAuthenticating else { return }
         let reason = PixAPL10n.text(

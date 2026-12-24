@@ -480,40 +480,21 @@ struct MacNovelInspectorView: View {
 
             Spacer(minLength: 4)
 
-            HStack(spacing: 0) {
-                Button { setFollow(followed: !isFollowed, restrict: "public") } label: {
-                    Text(isFollowed ? appState.l10n("following", fallback: "已关注") : appState.l10n("follow", fallback: "关注"))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(isFollowed ? theme.primaryTextColor : Color.white)
-                        .padding(.leading, 9).padding(.trailing, 6).padding(.vertical, 5)
-                }
-                .buttonStyle(.plain).disabled(isUpdatingFollow)
-
-                Menu {
-                    Button { setFollow(followed: true, restrict: "public") } label: {
-                        Label(appState.l10n("public_follow", fallback: "公开关注"), systemImage: "person.badge.plus")
-                    }
-                    Button { setFollow(followed: true, restrict: "private") } label: {
-                        Label(appState.l10n("private_follow", fallback: "悄悄关注"), systemImage: "eye.slash")
-                    }
-                    if isFollowed {
-                        Divider()
-                        Button(role: .destructive) { setFollow(followed: false, restrict: "public") } label: {
-                            Label(appState.l10n("unfollow", fallback: "取消关注"), systemImage: "person.badge.minus")
-                        }
-                    }
-                } label: {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 8.5, weight: .bold))
-                        .foregroundStyle(isFollowed ? theme.primaryTextColor : Color.white)
-                        .padding(.horizontal, 6).padding(.vertical, 5)
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .disabled(isUpdatingFollow)
-            }
-            .background(isFollowed ? theme.cardSurfaceColor : Color.accentColor, in: Capsule())
+            MacFollowSplitControl(
+                isFollowed: isFollowed,
+                isUpdating: isUpdatingFollow,
+                language: appState.language,
+                showLeadingIcon: false,
+                showDivider: false,
+                followedForeground: theme.primaryTextColor,
+                followedBackground: theme.cardSurfaceColor,
+                leadingPadding: 9,
+                trailingPadding: 6,
+                verticalPadding: 5,
+                menuHorizontalPadding: 6,
+                chevronSize: 8.5,
+                onSelect: setFollow
+            )
         }
         .padding(9)
         .background(theme.cardSurfaceColor, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -614,23 +595,11 @@ struct MacNovelInspectorView: View {
         guard !isUpdatingFollow, novel.user.id > 0 else { return }
         isUpdatingFollow = true
         let uid = novel.user.id
-        let api = appState.runtime.api
         Task { @MainActor in
             defer { isUpdatingFollow = false }
-            do {
-                if followed {
-                    try await api.postFollowUser(userId: uid, restrict: restrict)
-                    isFollowed = true
-                    onFollowChanged?(true)
-                    appState.showToast(restrict == "private" ? appState.l10n("private_followed", fallback: "已悄悄关注") : appState.l10n("followed", fallback: "已关注"))
-                } else {
-                    try await api.postUnfollowUser(userId: uid)
-                    isFollowed = false
-                    onFollowChanged?(false)
-                    appState.showToast(appState.l10n("unfollowed", fallback: "已取消关注"))
-                }
-            } catch {
-                appState.showToast(error.localizedDescription, isError: true)
+            if await appState.setUserFollow(userId: uid, followed: followed, restrict: restrict) {
+                isFollowed = followed
+                onFollowChanged?(followed)
             }
         }
     }

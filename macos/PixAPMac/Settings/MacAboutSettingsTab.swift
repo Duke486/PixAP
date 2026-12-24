@@ -34,7 +34,7 @@ struct MacAboutSettingsTab: View {
     }
 
     private func t(_ key: String, _ fallback: String) -> String {
-        macSettingsL10n(key, language: language, fallback: fallback)
+        macL10n(key, language: language, fallback: fallback)
     }
 
     var body: some View {
@@ -277,32 +277,15 @@ struct MacAboutSettingsTab: View {
         updateStatusText = t("checking_for_updates", "正在检查更新…")
 
         let current = shortVersion
-        let allowAnon = settings.anonymousUsageCountingEnabled
-        let (pendingPeriods, bucket) = UpdateClient.pendingAnonymousPeriods(
-            lastDay: settings.lastAnonymousCountDay,
-            lastWeek: settings.lastAnonymousCountWeek,
-            lastMonth: settings.lastAnonymousCountMonth
-        )
-
         Task {
             defer { isCheckingUpdate = false }
             do {
-                let outcome = try await UpdateClient.checkWithOutcome(
-                    currentVersion: current,
-                    allowAnonymousCounting: allowAnon,
-                    pendingPeriod: allowAnon ? pendingPeriods : [],
-                    platform: .macos
-                )
-                if outcome.countedViaAnonymousEndpoint && allowAnon {
-                    settings.recordAnonymousCountBucket(bucket)
-                }
-                settings.lastUpdateCheckAt = Date()
-                latestUpdateInfo = outcome.info
-                MacUpdateManager.shared.updateCachedRelease(outcome.info)
-                if outcome.info.hasUpdate {
-                    updateStatusText = String(format: t("update_available_format", "发现新版本 %@"), outcome.info.tagName)
+                let info = try await MacUpdateManager.shared.checkForUpdates(currentVersion: current)
+                latestUpdateInfo = info
+                if info.hasUpdate {
+                    updateStatusText = String(format: t("update_available_format", "发现新版本 %@"), info.tagName)
                 } else {
-                    updateStatusText = "\(t("version_up_to_date", "已是最新版本"))（\(outcome.info.tagName)）"
+                    updateStatusText = "\(t("version_up_to_date", "已是最新版本"))（\(info.tagName)）"
                 }
             } catch {
                 updateCheckFailed = true

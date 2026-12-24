@@ -2,28 +2,7 @@ import AppKit
 import PixAPCore
 import SwiftUI
 
-// MARK: - Shared Settings Localization & Small UI Primitives
-
-internal func macSettingsL10n(_ key: String, language: AppLanguage, fallback: String) -> String {
-    PixAPL10n.text(key, language: language, fallback: fallback)
-}
-
-internal func macSettingsPick(
-    _ language: AppLanguage,
-    en: String,
-    zhCN: String,
-    zhTW: String,
-    ja: String,
-    ko: String
-) -> String {
-    switch language {
-    case .enUS: return en
-    case .zhCN: return zhCN
-    case .zhTW: return zhTW
-    case .ja: return ja
-    case .ko: return ko
-    }
-}
+// MARK: - Shared Settings Small UI Primitives
 
 internal struct MacExternalLinkGlyph: View {
     var size: CGFloat = 11
@@ -68,19 +47,14 @@ struct MacSettingsView: View {
     }
 
     private func t(_ key: String, _ fallback: String) -> String {
-        macSettingsL10n(key, language: language, fallback: fallback)
+        macL10n(key, language: language, fallback: fallback)
     }
 
     private var shieldTabTitle: String {
-        let fallback: String
-        switch language {
-        case .zhCN: fallback = "过滤屏蔽"
-        case .zhTW: fallback = "過濾封鎖"
-        case .ja: fallback = "フィルター"
-        case .ko: fallback = "필터 차단"
-        case .enUS: fallback = "Filters"
-        }
-        return t("mac_settings_tab_shield", fallback)
+        t(
+            "mac_settings_tab_shield",
+            language.pick(en: "Filters", zhCN: "过滤屏蔽", zhTW: "過濾封鎖", ja: "フィルター", ko: "필터 차단")
+        )
     }
 
     public var body: some View {

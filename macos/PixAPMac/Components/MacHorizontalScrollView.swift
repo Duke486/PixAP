@@ -112,7 +112,7 @@ struct MacHorizontalScrollView<Content: View>: View {
                 Image(systemName: isLeading ? "chevron.left" : "chevron.right")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.primary)
-                    .frame(width: 32, height: 32)
+                    .frame(width: MacLayoutTokens.circleGlassButtonSize, height: MacLayoutTokens.circleGlassButtonSize)
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)

@@ -455,4 +455,16 @@ enum MacNovelProgressHelper {
         let offsetToPersist = blockId > 0 ? Double(blockId) : (clamped * 1000.0)
         try? runtime.novelViewerStore.saveOffset(offsetToPersist, forNovelId: novelId)
     }
+
+    static func removeProgress(novelId: Int, runtime: PixAPRuntime) {
+        guard novelId > 0 else { return }
+        let key = scopedProgressKey(runtime: runtime)
+        if var dict = UserDefaults.standard.dictionary(forKey: key) as? [String: Double] {
+            dict.removeValue(forKey: "\(novelId)")
+            UserDefaults.standard.set(dict, forKey: key)
+        }
+        if !runtime.settings.isDemoMode {
+            UserDefaults.standard.removeObject(forKey: "pixap.novel_progress_ratio.\(novelId)")
+        }
+    }
 }

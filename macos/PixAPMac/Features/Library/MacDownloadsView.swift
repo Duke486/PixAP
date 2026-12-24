@@ -158,9 +158,9 @@ struct MacDownloadsView: View {
     private var contentBody: some View {
         let visible = filteredJobs
         if isLoading && !hasLoaded {
-            VStack { Spacer(); ProgressView(); Spacer() }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            MacStatusPlaceholderView(state: .loading(), language: lang)
         } else if visible.isEmpty {
-            emptyStateView
+            MacStatusPlaceholderView(state: .empty(symbol: "arrow.down.circle"), language: lang)
         } else {
             ScrollView {
                 LazyVStack(spacing: 10) {
@@ -358,20 +358,6 @@ struct MacDownloadsView: View {
         }
     }
 
-    private var emptyStateView: some View {
-        VStack(spacing: 10) {
-            Spacer()
-            Image(systemName: "arrow.down.circle")
-                .font(.system(size: 32, weight: .light))
-                .foregroundStyle(.secondary)
-            Text(l10n("empty_state_meow", fallback: "这里什么也没有喵"))
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Spacer()
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
     // MARK: - Queue Polling & Finder Reveal
 
     private func pollDownloadQueueLoop() async {
@@ -399,19 +385,11 @@ struct MacDownloadsView: View {
 
     private func revealDownloadedJob(_ job: DownloadJobSnapshot) {
         let manager = MacFinderSaveManager.shared
-        let sanitizedSegments = job.fileName
-            .split(separator: "/")
-            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty && $0 != "." && $0 != ".." }
-
         var revealed = false
         do {
             try manager.withDownloadDirectoryAccess { rootURL in
-                var target = rootURL
-                for seg in sanitizedSegments {
-                    target.appendPathComponent(seg, isDirectory: false)
-                }
-                if FileManager.default.fileExists(atPath: target.path) {
+                if let target = MacFinderSaveManager.resolvedFileURL(in: rootURL, relativeFileName: job.fileName),
+                   FileManager.default.fileExists(atPath: target.path) {
                     manager.revealFile(at: target)
                     revealed = true
                 }

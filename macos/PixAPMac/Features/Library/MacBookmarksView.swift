@@ -2,20 +2,6 @@ import AppKit
 import PixAPCore
 import SwiftUI
 
-private enum MacBookmarkVisibility: String, CaseIterable, Identifiable {
-    case publicOnly = "public"
-    case privateOnly = "private"
-    var id: String { rawValue }
-
-    // 用户决策：全站私密收藏统一称「私密」。
-    func title(language: AppLanguage) -> String {
-        switch self {
-        case .publicOnly: return PixAPL10n.text("public", language: language, fallback: "公开")
-        case .privateOnly: return PixAPL10n.text("private_label", language: language, fallback: "私密")
-        }
-    }
-}
-
 private enum MacNovelBookmarkSubTab: String, CaseIterable, Identifiable {
     case favorites, markers
     var id: String { rawValue }
@@ -48,9 +34,9 @@ struct MacBookmarksView: View {
     }
 
     // Illust / Manga Bookmarks
-    @State private var illustVisibility: MacBookmarkVisibility = .publicOnly
+    @State private var illustVisibility: MacPublicPrivateScope = .publicOnly
     @State private var illusts: [PixivIllust] = []; @State private var illustNextURL: String?
-    @State private var illustCache: [MacBookmarkVisibility: IllustBookmarkCacheEntry] = [:]
+    @State private var illustCache: [MacPublicPrivateScope: IllustBookmarkCacheEntry] = [:]
     @State private var isLoadingIllust = false; @State private var isLoadingMoreIllust = false
     @State private var illustError: String?; @State private var illustLoaded = false
     @State private var illustGen: UInt64 = 0; @State private var illustTask: Task<Void, Never>?
@@ -60,9 +46,9 @@ struct MacBookmarksView: View {
 
     // Novel Bookmarks & Markers
     @State private var novelSubTab: MacNovelBookmarkSubTab = .favorites
-    @State private var novelVisibility: MacBookmarkVisibility = .publicOnly
+    @State private var novelVisibility: MacPublicPrivateScope = .publicOnly
     @State private var novels: [PixivNovel] = []; @State private var novelNextURL: String?
-    @State private var novelCache: [MacBookmarkVisibility: NovelBookmarkCacheEntry] = [:]
+    @State private var novelCache: [MacPublicPrivateScope: NovelBookmarkCacheEntry] = [:]
     @State private var isLoadingNovel = false; @State private var isLoadingMoreNovel = false
     @State private var novelError: String?; @State private var novelLoaded = false
     @State private var novelGen: UInt64 = 0; @State private var novelTask: Task<Void, Never>?
@@ -220,8 +206,8 @@ struct MacBookmarksView: View {
     private var illustHeaderBar: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
-                glassSegmentedCapsule(
-                    options: MacBookmarkVisibility.allCases,
+                MacGlassSegmentedCapsule(
+                    options: MacPublicPrivateScope.allCases,
                     selection: $illustVisibility,
                     title: { $0.title(language: lang) }
                 )
@@ -265,15 +251,15 @@ struct MacBookmarksView: View {
     private var novelHeaderBar: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
-                glassSegmentedCapsule(
+                MacGlassSegmentedCapsule(
                     options: MacNovelBookmarkSubTab.allCases,
                     selection: $novelSubTab,
                     title: { $0.title(language: lang) }
                 )
 
                 if novelSubTab == .favorites {
-                    glassSegmentedCapsule(
-                        options: MacBookmarkVisibility.allCases,
+                    MacGlassSegmentedCapsule(
+                        options: MacPublicPrivateScope.allCases,
                         selection: $novelVisibility,
                         title: { $0.title(language: lang) }
                     )
@@ -409,34 +395,6 @@ struct MacBookmarksView: View {
 
     // MARK: - Shared Controls & Placeholders
 
-    private func glassSegmentedCapsule<Option: Identifiable & Hashable>(
-        options: [Option],
-        selection: Binding<Option>,
-        title: @escaping (Option) -> String
-    ) -> some View {
-        HStack(spacing: 2) {
-            ForEach(options) { option in
-                let selected = selection.wrappedValue == option
-                Button {
-                    guard selection.wrappedValue != option else { return }
-                    withAnimation(.easeInOut(duration: 0.18)) {
-                        selection.wrappedValue = option
-                    }
-                } label: {
-                    Text(title(option))
-                        .font(.subheadline.weight(selected ? .semibold : .medium))
-                        .foregroundStyle(selected ? Color.white : Color.primary)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 5)
-                        .background(selected ? Color.accentColor : Color.clear, in: Capsule())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(3)
-        .glassEffect(.regular, in: .capsule)
-    }
-
     private func tagFilterButton<PopoverContent: View>(
         activeCount: Int,
         isPresented: Binding<Bool>,
@@ -518,37 +476,25 @@ struct MacBookmarksView: View {
     }
 
     private var loginRequiredPlaceholder: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "heart.circle").font(.system(size: 38)).foregroundStyle(.secondary)
-            Text(l10n("login_required_bookmarks", fallback: "登录 Pixiv 账号以查看收藏")).font(.subheadline).foregroundStyle(.secondary)
-            Button { appState.startOAuthLogin() } label: {
-                Label(l10n("quick_view_login_button", fallback: "登录 Pixiv"), systemImage: "person.crop.circle.badge.plus")
-            }.buttonStyle(.glassProminent)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        MacLoginRequiredView(
+            symbol: "heart.circle",
+            messageKey: "login_required_bookmarks",
+            fallbackMessage: "登录 Pixiv 账号以查看收藏",
+            language: lang,
+            onLogin: { appState.startOAuthLogin() }
+        )
     }
 
     private var loadingView: some View {
-        VStack { Spacer(); ProgressView(); Spacer() }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        MacStatusPlaceholderView(state: .loading(), language: lang)
     }
 
     private var emptyView: some View {
-        VStack(spacing: 10) {
-            Spacer()
-            Image(systemName: "tray").font(.system(size: 32, weight: .light)).foregroundStyle(.secondary)
-            Text(l10n("empty_state_meow", fallback: "这里什么也没有喵")).font(.subheadline).foregroundStyle(.secondary)
-            Spacer()
-        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        MacStatusPlaceholderView(state: .empty(), language: lang)
     }
 
     private func errorView(_ message: String, retry: @escaping () -> Void) -> some View {
-        VStack(spacing: 12) {
-            Spacer()
-            Image(systemName: "exclamationmark.triangle").font(.system(size: 30)).foregroundStyle(.secondary)
-            Text(message).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 420)
-            Button(l10n("retry", fallback: "重试"), action: retry).buttonStyle(.glass)
-            Spacer()
-        }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
+        MacStatusPlaceholderView(state: .error(message: message, onRetry: retry), language: lang)
     }
 
     // MARK: - Data Fetching & Silent Local Tag Indexing
@@ -586,7 +532,7 @@ struct MacBookmarksView: View {
         }
     }
 
-    private func switchIllustVisibility(to visibility: MacBookmarkVisibility) {
+    private func switchIllustVisibility(to visibility: MacPublicPrivateScope) {
         illustTask?.cancel(); illustTask = nil; illustGen &+= 1
         isLoadingIllust = false; isLoadingMoreIllust = false; illustError = nil
         if let cached = illustCache[visibility] {
@@ -597,7 +543,7 @@ struct MacBookmarksView: View {
         }
     }
 
-    private func restoreOrFetchIllustVisibility(_ visibility: MacBookmarkVisibility) {
+    private func restoreOrFetchIllustVisibility(_ visibility: MacPublicPrivateScope) {
         if let cached = illustCache[visibility] {
             illusts = cached.items; illustNextURL = cached.nextURL; illustLoaded = true; illustError = nil
         } else if !illustLoaded && !isLoadingIllust {
@@ -605,7 +551,7 @@ struct MacBookmarksView: View {
         }
     }
 
-    private func switchNovelVisibility(to visibility: MacBookmarkVisibility) {
+    private func switchNovelVisibility(to visibility: MacPublicPrivateScope) {
         novelTask?.cancel(); novelTask = nil; novelGen &+= 1
         isLoadingNovel = false; isLoadingMoreNovel = false; novelError = nil
         if let cached = novelCache[visibility] {
@@ -616,7 +562,7 @@ struct MacBookmarksView: View {
         }
     }
 
-    private func restoreOrFetchNovelVisibility(_ visibility: MacBookmarkVisibility) {
+    private func restoreOrFetchNovelVisibility(_ visibility: MacPublicPrivateScope) {
         if let cached = novelCache[visibility] {
             novels = cached.items; novelNextURL = cached.nextURL; novelLoaded = true; novelError = nil
         } else if !novelLoaded && !isLoadingNovel {

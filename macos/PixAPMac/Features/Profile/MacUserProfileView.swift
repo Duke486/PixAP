@@ -18,19 +18,6 @@ enum MacUserProfileTab: String, CaseIterable, Identifiable, Hashable {
     }
 }
 
-enum MacProfileBookmarkRestrict: String, CaseIterable, Identifiable, Hashable {
-    case publicOnly = "public"
-    case privateOnly = "private"
-    var id: String { rawValue }
-
-    func title(language: AppLanguage) -> String {
-        switch self {
-        case .publicOnly: return PixAPL10n.text("public", language: language, fallback: "公开")
-        case .privateOnly: return PixAPL10n.text("private_label", language: language, fallback: "私密")
-        }
-    }
-}
-
 /// Pure native macOS 26 Artist Profile view 1:1 faithful to iOS `ProfileHeaderCell`:
 /// centered `720pt` column, crisp unblurred `172pt` rounded banner, `78pt` cutout avatar,
 /// clickable `关注 N ›` stat, 1-line bio + `详情 ›` sheet with AI bio translation,
@@ -47,7 +34,7 @@ struct MacUserProfileView: View {
     @State private var isFollowed = false; @State private var isUpdatingFollow = false
     @State private var showDetailSheet = false
     @State private var selectedTab: MacUserProfileTab = .illust
-    @State private var bookmarkRestrict: MacProfileBookmarkRestrict = .publicOnly
+    @State private var bookmarkRestrict: MacPublicPrivateScope = .publicOnly
 
     @State private var illusts: [PixivIllust] = []; @State private var illustNextURL: String?; @State private var illustLoaded = false
     @State private var mangas: [PixivIllust] = []; @State private var mangaNextURL: String?; @State private var mangaLoaded = false
@@ -232,32 +219,19 @@ struct MacUserProfileView: View {
         #else
         let isSnapshotRun = false
         #endif
-        let bar = HStack(spacing: 4) {
-            ForEach(MacUserProfileTab.allCases) { tab in
-                let active = selectedTab == tab
-                Button {
-                    guard selectedTab != tab else { return }
-                    withAnimation(.spring(duration: 0.24, bounce: 0.12)) { selectedTab = tab }
-                } label: {
-                    Text(tab.title(language: lang))
-                        .font(.system(size: 13.5, weight: active ? .semibold : .medium))
-                        .foregroundStyle(active ? Color.white : Color.primary)
-                        .padding(.horizontal, 16).padding(.vertical, 6)
-                        .background(active ? Color.accentColor : Color.clear, in: Capsule())
-                }.buttonStyle(.plain)
-            }
-        }
-        .padding(3)
-
         return HStack {
             Spacer(minLength: 0)
-            if isSnapshotRun {
-                bar
-                    .background(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.055), in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75))
-            } else {
-                bar.glassEffect(.regular, in: .capsule)
-            }
+            MacGlassSegmentedCapsule(
+                options: MacUserProfileTab.allCases,
+                selection: $selectedTab,
+                spacing: 4,
+                font: .system(size: 13.5),
+                horizontalPadding: 16,
+                verticalPadding: 6,
+                animation: .spring(duration: 0.24, bounce: 0.12),
+                useSolidFallback: isSnapshotRun,
+                title: { $0.title(language: lang) }
+            )
             Spacer(minLength: 0)
         }
     }
@@ -265,23 +239,16 @@ struct MacUserProfileView: View {
     private var bookmarkVisibilityBar: some View {
         HStack {
             Spacer(minLength: 0)
-            HStack(spacing: 3) {
-                ForEach(MacProfileBookmarkRestrict.allCases) { mode in
-                    let selected = bookmarkRestrict == mode
-                    Button {
-                        guard bookmarkRestrict != mode else { return }
-                        withAnimation(.easeInOut(duration: 0.18)) { bookmarkRestrict = mode }
-                        fetchTab(.bookmarks, reset: true)
-                    } label: {
-                        Text(mode.title(language: lang))
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(selected ? Color.white : Color.primary)
-                            .padding(.horizontal, 12).padding(.vertical, 4.5)
-                            .background(selected ? Color.accentColor : Color.clear, in: Capsule())
-                    }.buttonStyle(.plain)
-                }
-            }
-            .padding(3).glassEffect(.regular, in: .capsule)
+            MacGlassSegmentedCapsule(
+                options: MacPublicPrivateScope.allCases,
+                selection: $bookmarkRestrict,
+                spacing: 3,
+                font: .caption,
+                horizontalPadding: 12,
+                verticalPadding: 4.5,
+                title: { $0.title(language: lang) },
+                onSelect: { _ in fetchTab(.bookmarks, reset: true) }
+            )
             Spacer(minLength: 0)
         }
     }
@@ -406,22 +373,15 @@ struct MacUserProfileView: View {
     }
 
     private var loadingPlaceholder: some View {
-        VStack { Spacer(); ProgressView(); Spacer() }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        MacStatusPlaceholderView(state: .loading(), language: lang)
     }
 
     private var emptyPlaceholder: some View {
-        VStack(spacing: 10) {
-            Spacer(); Image(systemName: "tray").font(.system(size: 32, weight: .light)).foregroundStyle(.secondary)
-            Text(PixAPL10n.text("empty_state_meow", language: lang, fallback: "这里什么也没有喵")).font(.subheadline).foregroundStyle(.secondary); Spacer()
-        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        MacStatusPlaceholderView(state: .empty(), language: lang)
     }
 
     private func errorPlaceholder(_ message: String, retry: @escaping () -> Void) -> some View {
-        VStack(spacing: 12) {
-            Spacer(); Image(systemName: "exclamationmark.triangle").font(.system(size: 30)).foregroundStyle(.secondary)
-            Text(message).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 420)
-            Button(PixAPL10n.text("retry", language: lang, fallback: "重试"), action: retry).buttonStyle(.glass); Spacer()
-        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        MacStatusPlaceholderView(state: .error(message: message, onRetry: retry), language: lang)
     }
 
     // MARK: - Networking & Navigation
@@ -522,27 +482,18 @@ struct MacUserProfileView: View {
 
     private func updateFollow(follow: Bool, restrict: String) {
         guard !isUpdatingFollow else { return }
-        isUpdatingFollow = true; let rt = appState.runtime; let uid = userId
-        let scopeKey = rt.auth.activeScopeSnapshot.scopeKey
-        Task {
-            defer { Task { @MainActor in isUpdatingFollow = false } }
-            do {
-                if follow { try await rt.api.postFollowUser(userId: uid, restrict: restrict) }
-                else {
-                    try await rt.api.postUnfollowUser(userId: uid)
-                    rt.feedArtistCacheStore.removeArtist(userId: uid, scopeKey: scopeKey)
-                }
-                await MainActor.run {
-                    isFollowed = follow; detail?.user.isFollowed = follow
-                    let msg = !follow
-                        ? PixAPL10n.text("unfollowed_toast", language: lang, fallback: "已取消关注")
-                        : (restrict == "private"
-                            ? PixAPL10n.text("private_followed_toast", language: lang, fallback: "已悄悄关注")
-                            : PixAPL10n.text("followed_toast", language: lang, fallback: "已关注"))
-                    appState.showToast(msg)
-                }
-            } catch {
-                await MainActor.run { appState.showToast(error.localizedDescription, isError: true) }
+        isUpdatingFollow = true
+        let uid = userId
+        Task { @MainActor in
+            defer { isUpdatingFollow = false }
+            if await appState.setUserFollow(
+                userId: uid,
+                followed: follow,
+                restrict: restrict,
+                clearFeedCacheOnUnfollow: true
+            ) {
+                isFollowed = follow
+                detail?.user.isFollowed = follow
             }
         }
     }

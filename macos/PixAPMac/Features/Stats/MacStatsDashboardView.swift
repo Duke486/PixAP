@@ -36,7 +36,6 @@ struct MacStatsDashboardView: View {
     private var cardSurface: Color { colorScheme == .dark ? Color(white: 0.085) : Color(nsColor: .controlBackgroundColor) }
     private var cardBorder: Color { colorScheme == .dark ? Color.white.opacity(0.09) : Color.primary.opacity(0.07) }
     private var isTrackingEnabled: Bool { settings.browsingStatsEnabled }
-    private var hideSpecificContent: Bool { settings.browsingStatsHideR18 }
     private var hasAnyRawData: Bool { snapshot?.hasAnyRawDataInAccount ?? false }
     private var hasActivePeriodData: Bool { snapshot.map { !$0.isEmptyInScope } ?? false }
     private var resolvedDisplayName: String {

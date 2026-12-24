@@ -122,16 +122,6 @@ struct MacRankingView: View {
             syncAllModeCatalogs()
             restoreOrFetchCurrentSelection(forceReset: true)
         }
-        #if DEBUG
-        .onChange(of: appState.debugDemoRankingMode) { _, modeKey in
-            guard let modeKey, !modeKey.isEmpty else { return }
-            syncAllModeCatalogs()
-            if currentModes.contains(modeKey) {
-                selectedModeByCategory[category] = modeKey
-                restoreOrFetchCurrentSelection(forceReset: true)
-            }
-        }
-        #endif
         .onReceive(NotificationCenter.default.publisher(for: .pixapMuteDidChange)) { _ in
             illustCache.removeAll()
             novelCache.removeAll()
@@ -391,45 +381,28 @@ struct MacRankingView: View {
     }
 
     private var loadingPlaceholder: some View {
-        VStack(spacing: 12) {
-            ProgressView()
-            Text(PixAPL10n.text("loading", language: lang, fallback: "加载中…"))
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        MacStatusPlaceholderView(
+            state: .loading(message: macL10n("loading", language: lang, fallback: "加载中…")),
+            language: lang
+        )
     }
 
     private var emptyPlaceholder: some View {
-        VStack(spacing: 12) {
-            Text(PixAPL10n.text("empty_state_generic", language: lang, fallback: "这里什么也没有喵"))
-                .font(.callout)
-                .foregroundStyle(.secondary)
-            Button(PixAPL10n.text("refresh", language: lang, fallback: "刷新")) {
-                fetchRanking(reset: true)
-            }
-            .buttonStyle(.glass)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        MacStatusPlaceholderView(
+            state: .empty(
+                symbol: nil,
+                message: macL10n("empty_state_generic", language: lang, fallback: "这里什么也没有喵"),
+                onRefresh: { fetchRanking(reset: true) }
+            ),
+            language: lang
+        )
     }
 
     private func errorPlaceholder(_ message: String) -> some View {
-        VStack(spacing: 12) {
-            Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 28, weight: .medium))
-                .foregroundStyle(.secondary)
-            Text(message)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 420)
-            Button(PixAPL10n.text("retry", language: lang, fallback: "重试")) {
-                fetchRanking(reset: true)
-            }
-            .buttonStyle(.glassProminent)
-        }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        MacStatusPlaceholderView(
+            state: .error(message: message, onRetry: { fetchRanking(reset: true) }, prominent: true),
+            language: lang
+        )
     }
 
     // MARK: - Catalog & Data Loading
@@ -447,13 +420,16 @@ struct MacRankingView: View {
         }
     }
 
-    private func formattedDate(_ date: Date?) -> String? {
-        guard let date else { return nil }
+    private static let rankingDateFormatter: DateFormatter = {
         let df = DateFormatter()
         df.calendar = Calendar(identifier: .gregorian)
         df.locale = Locale(identifier: "en_US_POSIX")
         df.dateFormat = "yyyy-MM-dd"
-        return df.string(from: date)
+        return df
+    }()
+
+    private func formattedDate(_ date: Date?) -> String? {
+        date.map { Self.rankingDateFormatter.string(from: $0) }
     }
 
     private func currentCacheKey() -> String? {

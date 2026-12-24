@@ -47,10 +47,7 @@ final class MacAppState: ObservableObject {
     @Published var pendingArtworkRequest: MacArtworkWindowRequest?
     @Published var pendingNovelRequest: MacNovelWindowRequest?
     #if DEBUG
-    @Published var debugDemoRankingMode: String?
     @Published var debugDemoSettingsTab: String?
-    @Published var debugDemoOpenComments: Bool = false
-    @Published var debugDemoTranslationScopeOnly: Bool = false
     #endif
 
     let appLockManager: MacAppLockManager
@@ -108,12 +105,7 @@ final class MacAppState: ObservableObject {
         _ = settingsRevision
         let argb = runtime.settings.seedColorARGB
         guard argb != AppSettingsStore.defaultSeedColorARGB else { return nil }
-        let rgb = UInt32(truncatingIfNeeded: argb)
-        return Color(
-            red: Double((rgb >> 16) & 255) / 255.0,
-            green: Double((rgb >> 8) & 255) / 255.0,
-            blue: Double(rgb & 255) / 255.0
-        )
+        return Color(pixapARGB: argb)
     }
 
     var isDemoMode: Bool {
@@ -387,58 +379,56 @@ final class MacAppState: ObservableObject {
     }
 
     func handleOpenURL(_ url: URL) {
-        let scheme = url.scheme?.lowercased() ?? ""
-        let host = url.host?.lowercased() ?? ""
-        let pathComponents = url.pathComponents.filter { $0 != "/" }
-
-        // Handle custom `pixap://` deep links
-        if scheme == "pixap" {
-            switch host {
-            case "illust", "artwork", "artworks":
-                if let rawId = pathComponents.first, let illustId = Int(rawId), illustId > 0 {
-                    pendingArtworkRequest = MacArtworkWindowRequest(illustId: illustId)
-                }
-            case "novel", "novels":
-                if let rawId = pathComponents.first, let novelId = Int(rawId), novelId > 0 {
-                    pendingNovelRequest = MacNovelWindowRequest(novelId: novelId)
-                }
-            case "search":
-                let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
-                if let query = components?.queryItems?.first(where: { $0.name == "q" || $0.name == "word" })?.value {
-                    searchQuery = query
-                    selectedSection = .search
-                    searchTriggerRevision &+= 1
-                } else {
-                    selectedSection = .search
-                }
-            case "home": selectedSection = .home
-            case "ranking", "rank": selectedSection = .ranking
-            case "feed": selectedSection = .feed
-            case "bookmarks", "bookmark": selectedSection = .bookmarks
-            case "following": selectedSection = .following
-            case "history": selectedSection = .history
-            case "downloads", "download": selectedSection = .downloads
-            case "stats": selectedSection = .stats
-            default:
-                break
+        if let target = PixivLinkParser.parse(url: url) {
+            switch target {
+            case let .artwork(id):
+                pendingArtworkRequest = MacArtworkWindowRequest(illustId: id)
+            case let .novel(id, _):
+                pendingNovelRequest = MacNovelWindowRequest(novelId: id)
+            case let .user(id):
+                openArtist(userId: id)
+            case let .illustSeries(_, seriesId):
+                openMangaSeries(id: seriesId)
+            case let .novelSeries(id, _):
+                openNovelSeries(id: id)
+            case let .spotlight(articleId, _):
+                openSpotlight(articleId: String(articleId))
+            case let .tag(name):
+                searchQuery = name
+                selectedSection = .search
+                searchTriggerRevision &+= 1
             }
             return
         }
 
-        // Handle standard `https://www.pixiv.net/...` links
-        if (scheme == "https" || scheme == "http"), host.contains("pixiv.net") {
-            if let idx = pathComponents.firstIndex(of: "artworks"),
-               pathComponents.indices.contains(idx + 1),
-               let illustId = Int(pathComponents[idx + 1]), illustId > 0 {
+        // Handle custom `pixap://` app-section & singular aliases not covered by PixivLinkParser
+        guard url.scheme?.lowercased() == "pixap" else { return }
+        let host = url.host?.lowercased() ?? ""
+        let pathComponents = url.pathComponents.filter { $0 != "/" }
+        switch host {
+        case "illust", "artwork":
+            if let rawId = pathComponents.first, let illustId = Int(rawId), illustId > 0 {
                 pendingArtworkRequest = MacArtworkWindowRequest(illustId: illustId)
-                return
             }
-            if url.path.contains("/novel/show.php"),
-               let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-               let rawId = components.queryItems?.first(where: { $0.name == "id" })?.value,
-               let novelId = Int(rawId), novelId > 0 {
-                pendingNovelRequest = MacNovelWindowRequest(novelId: novelId)
+        case "search":
+            let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            if let query = components?.queryItems?.first(where: { $0.name == "q" || $0.name == "word" })?.value {
+                searchQuery = query
+                selectedSection = .search
+                searchTriggerRevision &+= 1
+            } else {
+                selectedSection = .search
             }
+        case "home": selectedSection = .home
+        case "ranking", "rank": selectedSection = .ranking
+        case "feed": selectedSection = .feed
+        case "bookmarks", "bookmark": selectedSection = .bookmarks
+        case "following": selectedSection = .following
+        case "history": selectedSection = .history
+        case "downloads", "download": selectedSection = .downloads
+        case "stats": selectedSection = .stats
+        default:
+            break
         }
     }
 

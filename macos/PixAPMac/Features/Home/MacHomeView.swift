@@ -58,79 +58,214 @@ enum MacHomeFeedMode: Int, CaseIterable, Identifiable {
     var id: Int { rawValue }
 }
 
-/// Single-layer Liquid Glass segmented capsule toggle (`推荐 | 最新`).
-struct MacHomeModeToggleBar: View {
-    @Binding var mode: MacHomeFeedMode
-    let recommendedTitle: String
-    let newestTitle: String
-    let onSelect: (MacHomeFeedMode) -> Void
+/// Shared artwork feed tab (`推荐 / 最新` + paginated waterfall + cache + mute filtering)
+/// reused by both `MacHomeIllustTabView` and `MacHomeMangaTabView`.
+struct MacHomeArtworkFeedTabView<TopStrip: View>: View {
+    @EnvironmentObject private var appState: MacAppState
 
-    var body: some View {
-        HStack(spacing: 4) {
-            modeButton(.recommended, title: recommendedTitle)
-            modeButton(.newest, title: newestTitle)
-        }
-        .padding(3)
-        .glassEffect(.regular, in: .capsule)
+    let newestTitleKey: String
+    var resetModeOnSectionReset: Bool = false
+    let fetchPage: (_ runtime: PixAPRuntime, _ mode: MacHomeFeedMode, _ cursor: String?) async throws -> PixivIllustsResponse
+    @ViewBuilder let topStrip: () -> TopStrip
+
+    @State private var mode: MacHomeFeedMode = .recommended
+    @State private var illusts: [PixivIllust] = []
+    @State private var nextURLByMode: [MacHomeFeedMode: String?] = [:]
+    @State private var cachedByMode: [MacHomeFeedMode: [PixivIllust]] = [:]
+    @State private var isLoading = false
+    @State private var isLoadingMore = false
+    @State private var errorMessage: String?
+    @State private var fetchGeneration = 0
+    @State private var fetchTask: Task<Void, Never>?
+
+    private var lang: AppLanguage {
+        _ = appState.settingsRevision
+        return appState.language
     }
 
-    private func modeButton(_ target: MacHomeFeedMode, title: String) -> some View {
-        let active = mode == target
-        return Button {
-            guard mode != target else { return }
-            withAnimation(.spring(duration: 0.24, bounce: 0.12)) {
-                mode = target
-            }
-            onSelect(target)
-        } label: {
-            Text(title)
-                .font(.system(size: 13, weight: active ? .semibold : .medium))
-                .foregroundStyle(active ? Color.white : Color.primary)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 5.5)
-                .background(
-                    active ? Color.accentColor : Color.clear,
-                    in: Capsule()
-                )
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-struct MacHomeStatusCanvas: View {
-    let isLoading: Bool
-    let errorMessage: String?
-    let language: AppLanguage
-    let onRetry: () -> Void
-
     var body: some View {
-        VStack(spacing: 12) {
-            if isLoading {
-                ProgressView()
-                Text(PixAPL10n.text("loading", language: language, fallback: "加载中…"))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            } else if let errorMessage {
-                Image(systemName: "exclamationmark.triangle")
-                    .font(.system(size: 28, weight: .medium))
-                    .foregroundStyle(.secondary)
-                Text(errorMessage)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 420)
-                Button(PixAPL10n.text("retry", language: language, fallback: "重试"), action: onRetry)
-                    .buttonStyle(.glassProminent)
+        Group {
+            if illusts.isEmpty {
+                VStack(spacing: 0) {
+                    feedHeaderView
+                    statusCanvas
+                }
             } else {
-                Text(PixAPL10n.text("empty_state_generic", language: language, fallback: "这里什么也没有喵"))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                Button(PixAPL10n.text("refresh", language: language, fallback: "刷新"), action: onRetry)
-                    .buttonStyle(.glass)
+                MacWaterfallCollectionView(
+                    illusts: illusts,
+                    rankOffset: nil,
+                    isLoadingMore: isLoadingMore,
+                    allowAI: false,
+                    headerView: AnyView(feedHeaderView),
+                    onReachEnd: { loadFeed(reset: false) },
+                    onAction: handleArtworkAction
+                )
             }
         }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear {
+            if illusts.isEmpty && !isLoading { loadFeed(reset: true) }
+        }
+        .onDisappear {
+            fetchTask?.cancel()
+        }
+        .onChange(of: appState.refreshRevision) { _, _ in
+            cachedByMode.removeAll()
+            loadFeed(reset: true)
+        }
+        .onChange(of: appState.sectionResetRevision) { _, _ in
+            guard resetModeOnSectionReset, appState.selectedSection == .home else { return }
+            if mode != .recommended {
+                mode = .recommended
+                if let cached = cachedByMode[.recommended], !cached.isEmpty {
+                    illusts = cached
+                } else {
+                    loadFeed(reset: true)
+                }
+            }
+        }
+        .onChange(of: appState.settingsRevision) { _, _ in
+            refilterCachedIllusts()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapAccountDidChange)) { _ in
+            cachedByMode.removeAll()
+            nextURLByMode.removeAll()
+            loadFeed(reset: true)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapMuteDidChange)) { _ in
+            refilterCachedIllusts()
+        }
+    }
+
+    private var statusCanvas: some View {
+        let state: MacPlaceholderState = if isLoading {
+            .loading(message: macL10n("loading", language: lang, fallback: "加载中…"))
+        } else if let errorMessage {
+            .error(message: errorMessage, onRetry: { loadFeed(reset: true) }, prominent: true)
+        } else {
+            .empty(
+                symbol: nil,
+                message: macL10n("empty_state_generic", language: lang, fallback: "这里什么也没有喵"),
+                onRefresh: { loadFeed(reset: true) }
+            )
+        }
+        return MacStatusPlaceholderView(state: state, language: lang)
+    }
+
+    private var feedHeaderView: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            topStrip()
+
+            HStack {
+                MacGlassSegmentedCapsule(
+                    options: MacHomeFeedMode.allCases,
+                    selection: $mode,
+                    spacing: 4,
+                    font: .system(size: 13),
+                    horizontalPadding: 14,
+                    verticalPadding: 5.5,
+                    animation: .spring(duration: 0.24, bounce: 0.12),
+                    title: {
+                        $0 == .recommended
+                            ? macL10n("recommend", language: lang, fallback: "推荐")
+                            : macL10n(newestTitleKey, language: lang, fallback: "最新")
+                    },
+                    onSelect: { switchMode(to: $0) }
+                )
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+        }
+        .padding(.top, 12)
+        .padding(.bottom, 8)
+    }
+
+    private func switchMode(to next: MacHomeFeedMode) {
+        fetchTask?.cancel()
+        if let cached = cachedByMode[next], !cached.isEmpty {
+            illusts = cached
+            isLoading = false
+            isLoadingMore = false
+            errorMessage = nil
+            return
+        }
+        illusts = []
+        loadFeed(reset: true)
+    }
+
+    private func loadFeed(reset: Bool) {
+        let activeMode = mode
+        if reset {
+            fetchTask?.cancel()
+            fetchGeneration &+= 1
+            isLoading = true
+            isLoadingMore = false
+            errorMessage = nil
+        } else {
+            guard !isLoading, !isLoadingMore, let cursor = nextURLByMode[activeMode] ?? nil, !cursor.isEmpty else {
+                return
+            }
+            isLoadingMore = true
+        }
+
+        let gen = fetchGeneration
+        let cursor = reset ? nil : (nextURLByMode[activeMode] ?? nil)
+        let runtime = appState.runtime
+
+        fetchTask = Task { @MainActor in
+            do {
+                let resp = try await fetchPage(runtime, activeMode, cursor)
+                guard !Task.isCancelled, gen == fetchGeneration else { return }
+                let visible = await runtime.filterMuted(resp.illusts, allowAI: false)
+                guard !Task.isCancelled, gen == fetchGeneration else { return }
+
+                isLoading = false
+                isLoadingMore = false
+                nextURLByMode[activeMode] = resp.nextUrl
+                if reset {
+                    illusts = visible
+                } else {
+                    let seen = Set(illusts.map(\.id))
+                    illusts.append(contentsOf: visible.filter { !seen.contains($0.id) })
+                }
+                cachedByMode[activeMode] = illusts
+            } catch {
+                guard !Task.isCancelled, gen == fetchGeneration else { return }
+                isLoading = false
+                isLoadingMore = false
+                if illusts.isEmpty {
+                    errorMessage = error.localizedDescription
+                } else {
+                    appState.showToast(error.localizedDescription, isError: true)
+                }
+            }
+        }
+    }
+
+    private func refilterCachedIllusts() {
+        let runtime = appState.runtime
+        Task { @MainActor in
+            let filtered = await runtime.filterMuted(illusts, allowAI: false)
+            if filtered != illusts {
+                illusts = filtered
+                cachedByMode[mode] = filtered
+            }
+        }
+    }
+
+    private func handleArtworkAction(_ action: MacArtworkCardAction) {
+        appState.handleArtworkAction(
+            action,
+            onBookmarkChanged: { illustId, bookmarked in
+                for idx in illusts.indices where illusts[idx].id == illustId {
+                    illusts[idx].isBookmarked = bookmarked
+                }
+                cachedByMode[mode] = illusts
+            },
+            onMuted: { mutedId in
+                illusts.removeAll { $0.id == mutedId || $0.user.id == mutedId }
+                cachedByMode[mode] = illusts
+            }
+        )
     }
 }
 
@@ -184,16 +319,7 @@ private struct MacHomeIllustTabView: View {
     @EnvironmentObject private var appState: MacAppState
     @Environment(\.colorScheme) private var colorScheme
 
-    @State private var mode: MacHomeFeedMode = .recommended
     @State private var spotlights: [PixivSpotlightArticle] = []
-    @State private var illusts: [PixivIllust] = []
-    @State private var nextURLByMode: [MacHomeFeedMode: String?] = [:]
-    @State private var cachedByMode: [MacHomeFeedMode: [PixivIllust]] = [:]
-    @State private var isLoading = false
-    @State private var isLoadingMore = false
-    @State private var errorMessage: String?
-    @State private var fetchGeneration = 0
-    @State private var fetchTask: Task<Void, Never>?
     @State private var spotlightTask: Task<Void, Never>?
 
     private var lang: AppLanguage {
@@ -202,102 +328,48 @@ private struct MacHomeIllustTabView: View {
     }
 
     var body: some View {
-        Group {
-            if illusts.isEmpty {
-                VStack(spacing: 0) {
-                    illustHeaderView
-                    MacHomeStatusCanvas(
-                        isLoading: isLoading,
-                        errorMessage: errorMessage,
-                        language: lang,
-                        onRetry: { loadFeed(reset: true) }
-                    )
-                }
-            } else {
-                MacWaterfallCollectionView(
-                    illusts: illusts,
-                    rankOffset: nil,
-                    isLoadingMore: isLoadingMore,
-                    allowAI: false,
-                    headerView: AnyView(illustHeaderView),
-                    onReachEnd: { loadFeed(reset: false) },
-                    onAction: handleArtworkAction
-                )
+        MacHomeArtworkFeedTabView(
+            newestTitleKey: "home_tab_newest",
+            resetModeOnSectionReset: true,
+            fetchPage: { runtime, mode, cursor in
+                mode == .recommended
+                    ? try await runtime.api.getRecommend(nextURL: cursor)
+                    : try await runtime.api.getNewIllusts(contentType: "illust", nextURL: cursor)
+            }
+        ) {
+            if !spotlights.isEmpty {
+                spotlightStrip
             }
         }
         .onAppear {
             if spotlights.isEmpty { loadSpotlights() }
-            if illusts.isEmpty && !isLoading { loadFeed(reset: true) }
         }
         .onDisappear {
-            fetchTask?.cancel()
             spotlightTask?.cancel()
         }
         .onChange(of: appState.refreshRevision) { _, _ in
-            cachedByMode.removeAll()
             loadSpotlights()
-            loadFeed(reset: true)
-        }
-        .onChange(of: appState.sectionResetRevision) { _, _ in
-            guard appState.selectedSection == .home else { return }
-            if mode != .recommended {
-                mode = .recommended
-                if let cached = cachedByMode[.recommended], !cached.isEmpty {
-                    illusts = cached
-                } else {
-                    loadFeed(reset: true)
-                }
-            }
         }
         .onChange(of: appState.settingsRevision) { _, _ in
-            refilterCachedIllusts()
             loadSpotlights()
         }
         .onReceive(NotificationCenter.default.publisher(for: .pixapAccountDidChange)) { _ in
-            cachedByMode.removeAll()
-            nextURLByMode.removeAll()
             loadSpotlights()
-            loadFeed(reset: true)
         }
-        .onReceive(NotificationCenter.default.publisher(for: .pixapMuteDidChange)) { _ in
-            refilterCachedIllusts()
-        }
-    }
-
-    private var illustHeaderView: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            if !spotlights.isEmpty {
-                spotlightStrip
-            }
-
-            HStack {
-                MacHomeModeToggleBar(
-                    mode: $mode,
-                    recommendedTitle: PixAPL10n.text("recommend", language: lang, fallback: "推荐"),
-                    newestTitle: PixAPL10n.text("home_tab_newest", language: lang, fallback: "最新")
-                ) { next in
-                    switchMode(to: next)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 16)
-        }
-        .padding(.top, 12)
-        .padding(.bottom, 8)
     }
 
     // 用户决策：切换推荐/最新时保留顶部 Pixivision 亮点特辑条常驻显示，避免页面跳动丢失入口。
     private var spotlightStrip: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center) {
-                Text(PixAPL10n.text("spotlight", language: lang, fallback: "亮点"))
+                Text(macL10n("spotlight", language: lang, fallback: "亮点"))
                     .font(.system(size: 20, weight: .bold))
                 Spacer()
                 Button {
                     appState.openSpotlightList()
                 } label: {
                     HStack(spacing: 3) {
-                        Text(PixAPL10n.text("more", language: lang, fallback: "更多"))
+                        Text(macL10n("more", language: lang, fallback: "更多"))
                             .font(.system(size: 13, weight: .medium))
                         Image(systemName: "chevron.forward")
                             .font(.system(size: 10.5, weight: .semibold))
@@ -389,19 +461,6 @@ private struct MacHomeIllustTabView: View {
         .buttonStyle(.plain)
     }
 
-    private func switchMode(to next: MacHomeFeedMode) {
-        fetchTask?.cancel()
-        if let cached = cachedByMode[next], !cached.isEmpty {
-            illusts = cached
-            isLoading = false
-            isLoadingMore = false
-            errorMessage = nil
-            return
-        }
-        illusts = []
-        loadFeed(reset: true)
-    }
-
     private func loadSpotlights() {
         spotlightTask?.cancel()
         let runtime = appState.runtime
@@ -410,84 +469,6 @@ private struct MacHomeIllustTabView: View {
                 spotlights = resp.spotlightArticles
             }
         }
-    }
-
-    private func loadFeed(reset: Bool) {
-        let activeMode = mode
-        if reset {
-            fetchTask?.cancel()
-            fetchGeneration &+= 1
-            isLoading = true
-            isLoadingMore = false
-            errorMessage = nil
-        } else {
-            guard !isLoading, !isLoadingMore, let cursor = nextURLByMode[activeMode] ?? nil, !cursor.isEmpty else {
-                return
-            }
-            isLoadingMore = true
-        }
-
-        let gen = fetchGeneration
-        let cursor = reset ? nil : (nextURLByMode[activeMode] ?? nil)
-        let runtime = appState.runtime
-
-        fetchTask = Task { @MainActor in
-            do {
-                let resp: PixivIllustsResponse = activeMode == .recommended
-                    ? try await runtime.api.getRecommend(nextURL: cursor)
-                    : try await runtime.api.getNewIllusts(contentType: "illust", nextURL: cursor)
-                guard !Task.isCancelled, gen == fetchGeneration else { return }
-                let visible = await runtime.filterMuted(resp.illusts, allowAI: false)
-                guard !Task.isCancelled, gen == fetchGeneration else { return }
-
-                isLoading = false
-                isLoadingMore = false
-                nextURLByMode[activeMode] = resp.nextUrl
-                if reset {
-                    illusts = visible
-                } else {
-                    let seen = Set(illusts.map(\.id))
-                    illusts.append(contentsOf: visible.filter { !seen.contains($0.id) })
-                }
-                cachedByMode[activeMode] = illusts
-            } catch {
-                guard !Task.isCancelled, gen == fetchGeneration else { return }
-                isLoading = false
-                isLoadingMore = false
-                if illusts.isEmpty {
-                    errorMessage = error.localizedDescription
-                } else {
-                    appState.showToast(error.localizedDescription, isError: true)
-                }
-            }
-        }
-    }
-
-    private func refilterCachedIllusts() {
-        let runtime = appState.runtime
-        Task { @MainActor in
-            let filtered = await runtime.filterMuted(illusts, allowAI: false)
-            if filtered != illusts {
-                illusts = filtered
-                cachedByMode[mode] = filtered
-            }
-        }
-    }
-
-    private func handleArtworkAction(_ action: MacArtworkCardAction) {
-        appState.handleArtworkAction(
-            action,
-            onBookmarkChanged: { illustId, bookmarked in
-                for idx in illusts.indices where illusts[idx].id == illustId {
-                    illusts[idx].isBookmarked = bookmarked
-                }
-                cachedByMode[mode] = illusts
-            },
-            onMuted: { mutedId in
-                illusts.removeAll { $0.id == mutedId || $0.user.id == mutedId }
-                cachedByMode[mode] = illusts
-            }
-        )
     }
 }
 

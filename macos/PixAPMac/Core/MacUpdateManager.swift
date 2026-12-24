@@ -107,31 +107,28 @@ final class MacUpdateManager: ObservableObject {
 
     func performSilentCheck() async {
         guard !runtime.isDemoMode else { return }
-        let current = currentVersion
+        _ = try? await checkForUpdates(currentVersion: currentVersion)
+    }
+
+    func checkForUpdates(currentVersion: String? = nil) async throws -> ReleaseUpdateInfo {
+        let current = currentVersion ?? self.currentVersion
         let allowAnon = settings.anonymousUsageCountingEnabled
         let (pendingPeriods, bucket) = UpdateClient.pendingAnonymousPeriods(
             lastDay: settings.lastAnonymousCountDay,
             lastWeek: settings.lastAnonymousCountWeek,
             lastMonth: settings.lastAnonymousCountMonth
         )
-        do {
-            let outcome = try await UpdateClient.checkWithOutcome(
-                currentVersion: current,
-                allowAnonymousCounting: allowAnon,
-                pendingPeriod: allowAnon ? pendingPeriods : [],
-                platform: .macos
-            )
-            settings.lastUpdateCheckAt = Date()
-            if outcome.countedViaAnonymousEndpoint && allowAnon {
-                settings.recordAnonymousCountBucket(bucket)
-            }
-            latestRelease = outcome.info
-            if outcome.info.hasUpdate {
-                isBannerDismissedForSession = false
-            }
-        } catch {
-            // Silent background failure — About tab surfaces explicit errors on manual check.
+        let outcome = try await UpdateClient.checkWithOutcome(
+            currentVersion: current,
+            allowAnonymousCounting: allowAnon,
+            pendingPeriod: allowAnon ? pendingPeriods : [],
+            platform: .macos
+        )
+        if outcome.countedViaAnonymousEndpoint && allowAnon {
+            settings.recordAnonymousCountBucket(bucket)
         }
+        updateCachedRelease(outcome.info)
+        return outcome.info
     }
 
     func updateCachedRelease(_ info: ReleaseUpdateInfo) {

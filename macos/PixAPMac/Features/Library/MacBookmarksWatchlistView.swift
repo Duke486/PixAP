@@ -62,53 +62,25 @@ struct MacBookmarksWatchlistView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                HStack(spacing: 2) {
-                    ForEach(MacWatchlistFilter.allCases) { filter in
-                        let selected = watchlistFilter == filter
-                        Button {
-                            guard watchlistFilter != filter else { return }
-                            withAnimation(.easeInOut(duration: 0.18)) { watchlistFilter = filter }
-                        } label: {
-                            Text(filter.title(language: lang))
-                                .font(.subheadline.weight(selected ? .semibold : .medium))
-                                .foregroundStyle(selected ? Color.white : Color.primary)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 5)
-                                .background(selected ? Color.accentColor : Color.clear, in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(3)
-                .glassEffect(.regular, in: .capsule)
+                MacGlassSegmentedCapsule(
+                    options: MacWatchlistFilter.allCases,
+                    selection: $watchlistFilter,
+                    title: { $0.title(language: lang) }
+                )
 
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 22)
-            .padding(.top, 10)
-            .padding(.bottom, 12)
+            .padding(.horizontal, MacLayoutTokens.pageSideInset)
+            .padding(.vertical, MacLayoutTokens.pageHeaderVerticalPadding)
             .frame(maxWidth: 1240, alignment: .leading)
             .frame(maxWidth: .infinity)
 
             if isLoading && mangaSeries.isEmpty && novelSeries.isEmpty {
-                VStack { Spacer(); ProgressView(); Spacer() }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                MacStatusPlaceholderView(state: .loading(), language: lang)
             } else if let errorMessage, mangaSeries.isEmpty && novelSeries.isEmpty {
-                VStack(spacing: 12) {
-                    Spacer()
-                    Image(systemName: "exclamationmark.triangle").font(.system(size: 30)).foregroundStyle(.secondary)
-                    Text(errorMessage).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 420)
-                    Button(l10n("retry", fallback: "重试")) { fetchWatchlist(reset: true) }.buttonStyle(.glass)
-                    Spacer()
-                }
-                .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
+                MacStatusPlaceholderView(state: .error(message: errorMessage, onRetry: { fetchWatchlist(reset: true) }), language: lang)
             } else if hasLoaded && visibleMangaSeries.isEmpty && visibleNovelSeries.isEmpty {
-                VStack(spacing: 10) {
-                    Spacer()
-                    Image(systemName: "tray").font(.system(size: 32, weight: .light)).foregroundStyle(.secondary)
-                    Text(l10n("empty_state_meow", fallback: "这里什么也没有喵")).font(.subheadline).foregroundStyle(.secondary)
-                    Spacer()
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                MacStatusPlaceholderView(state: .empty(), language: lang)
             } else {
                 ScrollView {
                     VStack(spacing: 0) {
@@ -134,7 +106,7 @@ struct MacBookmarksWatchlistView: View {
                                     }
                             }
                         }
-                        .padding(.horizontal, 22)
+                        .padding(.horizontal, MacLayoutTokens.pageSideInset)
                         .padding(.bottom, 24)
 
                         if isLoadingMore {

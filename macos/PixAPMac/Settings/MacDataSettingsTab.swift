@@ -27,7 +27,7 @@ struct MacDataSettingsTab: View {
     private var language: AppLanguage { settings.language }
 
     private func t(_ key: String, _ fallback: String) -> String {
-        macSettingsL10n(key, language: language, fallback: fallback)
+        macL10n(key, language: language, fallback: fallback)
     }
 
     private func bump() {
@@ -172,7 +172,7 @@ struct MacDataSettingsTab: View {
                         try await Task.detached(priority: .userInitiated) {
                             try importAction(data)
                         }.value
-                        appState.showToast(t("import_success", macSettingsPick(language, en: "Import Succeeded", zhCN: "导入成功", zhTW: "匯入成功", ja: "インポート完了", ko: "가져오기 완료")))
+                        appState.showToast(t("import_success", language.pick(en: "Import Succeeded", zhCN: "导入成功", zhTW: "匯入成功", ja: "インポート完了", ko: "가져오기 완료")))
                         bump()
                     }
                 }
@@ -274,7 +274,7 @@ struct MacDataSettingsTab: View {
                         defer { isClearingCache = false }
                         await action()
                         await refreshAllCacheSizes()
-                        appState.showToast("\(t("cache_cleared", macSettingsPick(language, en: "Cleared", zhCN: "已清理", zhTW: "已清理", ja: "削除済み", ko: "정리됨"))) \(title)")
+                        appState.showToast("\(t("cache_cleared", language.pick(en: "Cleared", zhCN: "已清理", zhTW: "已清理", ja: "削除済み", ko: "정리됨"))) \(title)")
                     }
                 }
                 .controlSize(.small)

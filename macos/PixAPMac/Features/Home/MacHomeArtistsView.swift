@@ -52,17 +52,24 @@ struct MacHomeArtistsView: View {
     var body: some View {
         Group {
             if rows.isEmpty && isLoading {
-                VStack(spacing: 12) {
-                    ProgressView()
-                    Text(PixAPL10n.text("loading", language: lang, fallback: "加载中…"))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                MacStatusPlaceholderView(
+                    state: .loading(message: macL10n("loading", language: lang, fallback: "加载中…")),
+                    language: lang
+                )
             } else if let errorMessage, rows.isEmpty {
-                errorStateView(errorMessage)
+                MacStatusPlaceholderView(
+                    state: .error(message: errorMessage, onRetry: { loadArtists(reset: true) }, prominent: true),
+                    language: lang
+                )
             } else if rows.isEmpty {
-                emptyStateView
+                MacStatusPlaceholderView(
+                    state: .empty(
+                        symbol: "person.2",
+                        message: macL10n("empty_state_generic", language: lang, fallback: "这里什么也没有喵"),
+                        onRefresh: { loadArtists(reset: true) }
+                    ),
+                    language: lang
+                )
             } else {
                 ScrollView(.vertical) {
                     LazyVStack(alignment: .leading, spacing: 26) {
@@ -171,11 +178,10 @@ struct MacHomeArtistsView: View {
                         .lineLimit(1)
                 }
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, MacLayoutTokens.pageSideInset)
 
             MacInfuseArtworkShelf(
                 illusts: expandedIllustsByUser[row.user.id] ?? row.illusts,
-                rowHeight: 268,
                 showAuthor: false,
                 onAction: { action in
                     handleArtworkAction(action, rowUserId: row.user.id)
@@ -208,8 +214,8 @@ struct MacHomeArtistsView: View {
                 .lineLimit(1)
             }
             .foregroundStyle(isFollowed ? Color.primary : Color.white)
-            .padding(.horizontal, 11)
-            .padding(.vertical, 4.5)
+            .padding(.horizontal, MacLayoutTokens.followHorizontalPadding)
+            .padding(.vertical, MacLayoutTokens.followVerticalPadding)
         }
         .buttonStyle(.plain)
         .disabled(isBusy)
@@ -252,43 +258,6 @@ struct MacHomeArtistsView: View {
                 Label(PixAPL10n.text("mute_user", language: lang, fallback: "屏蔽该画师"), systemImage: "nosign")
             }
         }
-    }
-
-    // MARK: - Empty & Error States
-
-    private var emptyStateView: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "person.2")
-                .font(.system(size: 32, weight: .medium))
-                .foregroundStyle(.secondary)
-            Text(PixAPL10n.text("empty_state_generic", language: lang, fallback: "这里什么也没有喵"))
-                .font(.callout)
-                .foregroundStyle(.secondary)
-            Button(PixAPL10n.text("refresh", language: lang, fallback: "刷新")) {
-                loadArtists(reset: true)
-            }
-            .buttonStyle(.glass)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func errorStateView(_ message: String) -> some View {
-        VStack(spacing: 12) {
-            Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 30, weight: .medium))
-                .foregroundStyle(.secondary)
-            Text(message)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 420)
-            Button(PixAPL10n.text("retry", language: lang, fallback: "重试")) {
-                loadArtists(reset: true)
-            }
-            .buttonStyle(.glassProminent)
-        }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     // MARK: - Data Loading & Actions
@@ -430,30 +399,12 @@ struct MacHomeArtistsView: View {
         }
 
         followPendingUserIds.insert(user.id)
-        let runtime = appState.runtime
-        let language = lang
         Task { @MainActor in
             defer { followPendingUserIds.remove(user.id) }
-            do {
-                if targetFollow {
-                    try await runtime.api.postFollowUser(userId: user.id, restrict: restrict)
-                } else {
-                    try await runtime.api.postUnfollowUser(userId: user.id)
-                }
+            if await appState.setUserFollow(userId: user.id, followed: targetFollow, restrict: restrict) {
                 for idx in rows.indices where rows[idx].user.id == user.id {
                     rows[idx].user.isFollowed = targetFollow
                 }
-                let msg: String
-                if !targetFollow {
-                    msg = PixAPL10n.text("unfollowed", language: language, fallback: "已取消关注")
-                } else if restrict == "private" {
-                    msg = PixAPL10n.text("followed_private", language: language, fallback: "已悄悄关注")
-                } else {
-                    msg = PixAPL10n.text("followed", language: language, fallback: "已关注")
-                }
-                appState.showToast(msg)
-            } catch {
-                appState.showToast(error.localizedDescription, isError: true)
             }
         }
     }

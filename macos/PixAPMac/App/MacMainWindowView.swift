@@ -50,7 +50,7 @@ struct MacMainWindowView: View {
             #endif
 
             if let toast = appState.toast {
-                toastBanner(toast)
+                MacToastBannerView(item: toast)
                     .padding(20)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                     .zIndex(20)
@@ -566,15 +566,16 @@ struct MacMainWindowView: View {
     }
 
     private var viewAllDownloadsLabel: String {
-        let fallback: String
-        switch lang {
-        case .enUS: fallback = "View All Downloads"
-        case .zhCN: fallback = "查看全部下载"
-        case .zhTW: fallback = "檢視全部下載"
-        case .ja: fallback = "すべてのダウンロードを表示"
-        case .ko: fallback = "모든 다운로드 보기"
-        }
-        return appState.l10n("mac_view_all_downloads", fallback: fallback)
+        appState.l10n(
+            "mac_view_all_downloads",
+            fallback: lang.pick(
+                en: "View All Downloads",
+                zhCN: "查看全部下载",
+                zhTW: "檢視全部下載",
+                ja: "すべてのダウンロードを表示",
+                ko: "모든 다운로드 보기"
+            )
+        )
     }
 
     // MARK: - Detail Workspace
@@ -590,33 +591,7 @@ struct MacMainWindowView: View {
             NavigationStack(path: $appState.navigationPath) {
                 activeSectionRootView
                     .navigationDestination(for: MacNavigationDestination.self) { destination in
-                        switch destination {
-                        case let .artist(userId, name):
-                            MacUserProfileView(userId: userId, initialName: name)
-                        case let .illust(id, title, initialPageIndex):
-                            MacArtworkWorkspaceView(
-                                illustId: id,
-                                initialTitle: title,
-                                initialPageIndex: initialPageIndex,
-                                isStandaloneWindow: false
-                            )
-                        case let .novel(id, title):
-                            MacNovelDetailView(novelId: id, initialTitle: title, isStandaloneWindow: false)
-                        case let .novelReader(id, title):
-                            MacNovelReaderView(novelId: id, initialTitle: title, isStandaloneWindow: false)
-                        case .following:
-                            MacFollowingView()
-                        case let .userFollowing(userId, name):
-                            MacFollowingView(targetUserId: userId, targetUserName: name)
-                        case let .mangaSeries(id, title):
-                            MacSeriesDetailView(kind: .manga, seriesId: id, initialTitle: title)
-                        case let .novelSeries(id, title):
-                            MacSeriesDetailView(kind: .novel, seriesId: id, initialTitle: title)
-                        case let .spotlight(articleId, title):
-                            MacSpotlightArticleView(articleId: articleId, initialTitle: title)
-                        case .spotlightList:
-                            MacSpotlightListView()
-                        }
+                        MacNavigationDestinationView(destination: destination, isStandaloneWindow: false)
                     }
             }
         }
@@ -714,19 +689,6 @@ struct MacMainWindowView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(canvasBackground)
-    }
-
-    private func toastBanner(_ item: MacToastItem) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: item.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                .foregroundStyle(item.isError ? .red : Color.accentColor)
-            Text(item.message).font(.subheadline.weight(.medium)).lineLimit(2)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(.regularMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75))
-        .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
     }
 
     // MARK: - Download Helpers
@@ -906,7 +868,6 @@ struct MacMainWindowView: View {
             settingsWin.appearance = NSAppearance(named: .aqua)
             settingsWin.setContentSize(NSSize(width: 820, height: 610))
             settingsWin.center()
-            appState.debugDemoTranslationScopeOnly = false
             appState.debugDemoSettingsTab = MacSettingsTab.general.rawValue
             settingsWin.makeKeyAndOrderFront(nil)
             try? await Task.sleep(nanoseconds: 1_200_000_000)

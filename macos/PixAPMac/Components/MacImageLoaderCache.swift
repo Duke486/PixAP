@@ -231,16 +231,6 @@ final class MacImageLoaderCache {
         ]
         return CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions as CFDictionary)
     }
-
-    nonisolated static func downsampleToNSImage(data: Data, maxPixelSize: Int) -> NSImage? {
-        guard let cgImage = downsampleToCGImage(data: data, maxPixelSize: maxPixelSize) else {
-            return nil
-        }
-        return NSImage(
-            cgImage: cgImage,
-            size: NSSize(width: cgImage.width, height: cgImage.height)
-        )
-    }
 }
 
 /// SwiftUI async image view backed by `MacImageLoaderCache`.

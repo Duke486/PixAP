@@ -17,7 +17,7 @@ struct MacReleaseChangelogSheet: View {
     @State private var errorMessage: String?
 
     private func t(_ key: String, _ fallback: String) -> String {
-        macSettingsL10n(key, language: language, fallback: fallback)
+        macL10n(key, language: language, fallback: fallback)
     }
 
     var body: some View {
@@ -51,7 +51,7 @@ struct MacReleaseChangelogSheet: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 14) {
                         ForEach(entries) { entry in
-                            releaseCard(entry)
+                            MacReleaseHistoryCard(entry: entry, currentVersion: currentVersion, language: language)
                         }
                     }
                     .padding(16)
@@ -62,43 +62,6 @@ struct MacReleaseChangelogSheet: View {
         .task {
             await loadEntries()
         }
-    }
-
-    private func releaseCard(_ entry: ReleaseHistoryEntry) -> some View {
-        let isCurrent = entry.version == currentVersion
-        let notes = entry.resolvedReleaseNotes(for: language, platform: .macos)
-
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text(entry.tagName)
-                    .font(.headline.monospacedDigit())
-
-                if isCurrent {
-                    Text(t("current_version_badge", "当前版本"))
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(Color.accentColor)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(Color.accentColor.opacity(0.14), in: Capsule())
-                }
-
-                Spacer()
-
-                if let date = entry.publishedAt {
-                    Text(date.formatted(date: .abbreviated, time: .omitted))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            Text(notes.isEmpty ? t("release_notes_empty", "暂无更新说明") : notes)
-                .font(.callout)
-                .foregroundStyle(.primary)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(14)
-        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private func loadEntries() async {
@@ -158,7 +121,7 @@ struct MacOpenSourceLicensesSheet: View {
     }
 
     private func t(_ key: String, _ fallback: String) -> String {
-        macSettingsL10n(key, language: language, fallback: fallback)
+        macL10n(key, language: language, fallback: fallback)
     }
 
     var body: some View {
@@ -234,7 +197,7 @@ struct MacAboutDebugMenuSheet: View {
     private var settings: AppSettingsStore { appState.runtime.settings }
 
     private func t(_ key: String, _ fallback: String) -> String {
-        macSettingsL10n(key, language: language, fallback: fallback)
+        macL10n(key, language: language, fallback: fallback)
     }
 
     var body: some View {
@@ -284,7 +247,7 @@ struct MacAboutDebugMenuSheet: View {
                     )
 
                     Button(t("debug_simulate_update", "模拟新版本更新弹窗")) {
-                        onSimulateUpdate(buildSimulatedUpdateInfo())
+                        onSimulateUpdate(latestInfo?.asSimulatedUpdate() ?? MacUpdateManager.shared.simulatedReleaseInfo)
                     }
 
                     Button {
@@ -314,25 +277,6 @@ struct MacAboutDebugMenuSheet: View {
         }
     }
 
-    private func buildSimulatedUpdateInfo() -> ReleaseUpdateInfo {
-        if let latestInfo {
-            return latestInfo.asSimulatedUpdate()
-        }
-        let entries = ReleaseNotesLocalizer.simulatedRecentReleases(latestVersion: currentVersion, count: 5)
-        let first = entries[0]
-        return ReleaseUpdateInfo(
-            tagName: first.tagName,
-            version: first.version,
-            htmlURL: UpdateClient.latestReleaseWebURL,
-            releaseNotes: first.releaseNotes,
-            localizedReleaseNotes: first.localizedReleaseNotes,
-            recentReleases: entries,
-            publishedAt: first.publishedAt,
-            hasUpdate: true,
-            resolvedPlatform: .macos
-        )
-    }
-
     private func runAnonymousDebugPing() {
         guard !isTestingAnonymousPing else { return }
         isTestingAnonymousPing = true
@@ -358,7 +302,7 @@ struct MacUpdateDetailsSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     private func t(_ key: String, _ fallback: String) -> String {
-        macSettingsL10n(key, language: language, fallback: fallback)
+        macL10n(key, language: language, fallback: fallback)
     }
 
     private var displayedReleases: [ReleaseHistoryEntry] {
@@ -399,7 +343,7 @@ struct MacUpdateDetailsSheet: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     ForEach(displayedReleases) { entry in
-                        updateReleaseCard(entry)
+                        MacReleaseHistoryCard(entry: entry, currentVersion: currentVersion, language: language)
                     }
                 }
                 .padding(16)
@@ -429,18 +373,24 @@ struct MacUpdateDetailsSheet: View {
         }
         .frame(width: 560, height: 520)
     }
+}
 
-    private func updateReleaseCard(_ entry: ReleaseHistoryEntry) -> some View {
+private struct MacReleaseHistoryCard: View {
+    let entry: ReleaseHistoryEntry
+    let currentVersion: String
+    let language: AppLanguage
+
+    var body: some View {
         let isCurrent = entry.version == currentVersion
         let notes = entry.resolvedReleaseNotes(for: language, platform: .macos)
 
-        return VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text(entry.tagName)
                     .font(.headline.monospacedDigit())
 
                 if isCurrent {
-                    Text(t("current_version_badge", "当前版本"))
+                    Text(macL10n("current_version_badge", language: language, fallback: "当前版本"))
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(Color.accentColor)
                         .padding(.horizontal, 7)
@@ -457,7 +407,7 @@ struct MacUpdateDetailsSheet: View {
                 }
             }
 
-            Text(notes.isEmpty ? t("release_notes_empty", "暂无更新说明") : notes)
+            Text(notes.isEmpty ? macL10n("release_notes_empty", language: language, fallback: "暂无更新说明") : notes)
                 .font(.callout)
                 .foregroundStyle(.primary)
                 .textSelection(.enabled)
