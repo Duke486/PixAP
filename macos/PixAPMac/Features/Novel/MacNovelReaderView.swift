@@ -338,27 +338,27 @@ struct MacNovelReaderView: View {
     @ViewBuilder
     private var readingCanvasHost: some View {
         if isLoading && document.blocks.isEmpty {
-            VStack(spacing: 12) {
+            VStack(spacing: MacLayoutTokens.detailStatusSpacing) {
                 ProgressView().controlSize(.large)
                 Text(resolvedTitle).font(.subheadline).foregroundStyle(theme.secondaryTextColor).lineLimit(1)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let errorMessage, document.blocks.isEmpty {
-            VStack(spacing: 12) {
+            VStack(spacing: MacLayoutTokens.detailStatusSpacing) {
                 Image(systemName: "exclamationmark.triangle")
-                    .font(.system(size: 32, weight: .medium))
+                    .font(.system(size: MacLayoutTokens.detailStatusErrorIconSize, weight: .medium))
                     .foregroundStyle(theme.secondaryTextColor)
                 Text(errorMessage)
                     .font(.subheadline)
                     .foregroundStyle(theme.secondaryTextColor)
                     .multilineTextAlignment(.center)
-                    .frame(maxWidth: 380)
+                    .frame(maxWidth: MacLayoutTokens.detailStatusMessageMaxWidth)
                 Button(appState.l10n("retry", fallback: "重试")) {
                     Task { await loadActiveNovel() }
                 }
                 .buttonStyle(.glass)
             }
-            .padding(24)
+            .padding(MacLayoutTokens.detailStatusErrorPadding)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             MacNovelReadingCanvasView(

@@ -301,12 +301,16 @@ struct MacSearchArtistPreviewCard: View {
             }
             .frame(maxWidth: .infinity).clipped()
 
-            HStack(spacing: 10) {
+            HStack(spacing: 11) {
                 Button(action: onOpenArtist) {
                     HStack(spacing: 10) {
                         MacAsyncImageView(urlString: user.profileImageUrls.medium, maxPixelSize: 160, contentMode: .fill)
-                            .frame(width: 36, height: 36).clipShape(Circle())
-                        VStack(alignment: .leading, spacing: 1) {
+                            .frame(width: 38, height: 38).clipShape(Circle())
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.10), lineWidth: 0.75)
+                            )
+                        VStack(alignment: .leading, spacing: 2) {
                             Text(user.name).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
                             if !user.account.isEmpty {
                                 Text("@\(user.account)").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
@@ -317,23 +321,29 @@ struct MacSearchArtistPreviewCard: View {
                 }
                 .buttonStyle(.plain)
 
-                Spacer(minLength: 6)
+                Spacer(minLength: 8)
 
                 Button(action: onToggleFollow) {
-                    Text(isFollowed
-                        ? PixAPL10n.text("following", language: language, fallback: "已关注")
-                        : PixAPL10n.text("follow", language: language, fallback: "关注"))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(isFollowed ? Color.secondary : Color.white)
-                        .padding(.horizontal, 12).padding(.vertical, 5)
-                        .background(
-                            isFollowed
-                                ? AnyShapeStyle(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08))
-                                : AnyShapeStyle(Color.accentColor),
-                            in: Capsule()
-                        )
+                    HStack(spacing: 4) {
+                        if isBusy {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Image(systemName: isFollowed ? "checkmark" : "plus")
+                                .font(.system(size: MacLayoutTokens.followIconSize, weight: .bold))
+                        }
+                        Text(isFollowed
+                            ? PixAPL10n.text("following", language: language, fallback: "已关注")
+                            : PixAPL10n.text("follow", language: language, fallback: "关注"))
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(isFollowed ? Color.primary : Color.white)
+                    .padding(.horizontal, MacLayoutTokens.followHorizontalPadding).padding(.vertical, MacLayoutTokens.followVerticalPadding)
                 }
                 .buttonStyle(.plain).disabled(isBusy)
+                .glassEffect(
+                    isFollowed ? .regular.interactive() : .regular.tint(Color.accentColor).interactive(),
+                    in: .capsule
+                )
                 .contextMenu {
                     Button(action: onPrivateFollow) {
                         Label(PixAPL10n.text("profile_private_follow", language: language, fallback: "悄悄关注"), systemImage: "lock")
@@ -345,12 +355,13 @@ struct MacSearchArtistPreviewCard: View {
                     }
                 }
             }
-            .padding(.horizontal, 12).frame(height: 60)
+            .padding(.horizontal, 14).frame(height: 60)
+            .background(colorScheme == .dark ? Color(white: 0.085) : Color(nsColor: .controlBackgroundColor))
         }
-        .background(colorScheme == .dark ? Color.white.opacity(0.06) : Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06), lineWidth: 0.75))
-        .shadow(color: .black.opacity(colorScheme == .dark ? 0.22 : 0.06), radius: 10, y: 4)
+        .background(colorScheme == .dark ? Color(white: 0.085) : Color(nsColor: .controlBackgroundColor))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06), lineWidth: 0.75))
+        .shadow(color: .black.opacity(colorScheme == .dark ? 0.22 : 0.08), radius: 10, y: 4)
     }
 }
 

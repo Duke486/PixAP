@@ -549,13 +549,11 @@ struct MacShieldSettingsTab: View {
                     isEnabled: draft.isEnabled
                 )
             } else {
-                let record = try muteStore.addCommentKeywordRule(
+                _ = try muteStore.addCommentKeywordRule(
                     pattern: draft.pattern,
-                    isRegex: draft.isRegex
+                    isRegex: draft.isRegex,
+                    isEnabled: draft.isEnabled
                 )
-                if !draft.isEnabled, let ruleId = record.id {
-                    try muteStore.setCommentKeywordRuleEnabled(id: ruleId, isEnabled: false)
-                }
             }
             bump()
             return nil
@@ -774,7 +772,7 @@ private struct MacCommentKeywordRuleEditor: View {
                     .foregroundStyle(.red)
             } else {
                 Text(isRegex
-                    ? t("comment_rule_regex_hint", "正则大小写不敏感，最多 200 字；嵌套量词与反向引用会被拒绝以防卡死。")
+                    ? t("comment_rule_regex_hint", "正则大小写不敏感，最多 200 字；嵌套量词、被量化的分支组、反向引用与过多的可变长片段组合会被拒绝以防卡死。")
                     : t("comment_rule_keyword_hint", "关键词大小写不敏感，评论正文包含即整条隐藏，最多 100 字。"))
                     .font(.callout)
                     .foregroundStyle(.secondary)

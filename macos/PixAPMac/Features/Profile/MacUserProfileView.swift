@@ -342,7 +342,7 @@ struct MacUserProfileView: View {
                 }
             }
         } label: {
-            Image(systemName: "ellipsis").font(.system(size: 14, weight: .semibold)).foregroundStyle(.primary).frame(width: 32, height: 32)
+            Image(systemName: "ellipsis").font(.system(size: 14, weight: .semibold)).foregroundStyle(.primary).frame(width: MacLayoutTokens.circleGlassButtonSize, height: MacLayoutTokens.circleGlassButtonSize)
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         .glassEffect(.regular.interactive(), in: .circle)
@@ -376,7 +376,9 @@ struct MacUserProfileView: View {
                                 }
                             }
                         )
-                        .padding(.horizontal, MacLayoutTokens.pageSideInset).padding(.bottom, 24)
+                        .padding(.horizontal, MacLayoutTokens.pageSideInset)
+                        .padding(.top, MacLayoutTokens.gridTopInset)
+                        .padding(.bottom, 24)
                     }
                 }
             }
@@ -410,18 +412,18 @@ struct MacUserProfileView: View {
     }
 
     private var emptyPlaceholder: some View {
-        VStack(spacing: 10) {
-            Spacer(); Image(systemName: "tray").font(.system(size: 32, weight: .light)).foregroundStyle(.secondary)
+        VStack(spacing: MacLayoutTokens.statusEmptySpacing) {
+            Spacer(); Image(systemName: "tray").font(.system(size: MacLayoutTokens.statusEmptyIconSize, weight: .light)).foregroundStyle(.secondary)
             Text(PixAPL10n.text("empty_state_meow", language: lang, fallback: "这里什么也没有喵")).font(.subheadline).foregroundStyle(.secondary); Spacer()
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func errorPlaceholder(_ message: String, retry: @escaping () -> Void) -> some View {
-        VStack(spacing: 12) {
-            Spacer(); Image(systemName: "exclamationmark.triangle").font(.system(size: 30)).foregroundStyle(.secondary)
-            Text(message).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 420)
+        VStack(spacing: MacLayoutTokens.statusErrorSpacing) {
+            Spacer(); Image(systemName: "exclamationmark.triangle").font(.system(size: MacLayoutTokens.statusErrorIconSize)).foregroundStyle(.secondary)
+            Text(message).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: MacLayoutTokens.statusErrorMessageMaxWidth)
             Button(PixAPL10n.text("retry", language: lang, fallback: "重试"), action: retry).buttonStyle(.glass); Spacer()
-        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }.padding(MacLayoutTokens.statusErrorPadding).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     // MARK: - Networking & Navigation

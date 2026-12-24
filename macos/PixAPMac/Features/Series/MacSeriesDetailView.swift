@@ -100,7 +100,7 @@ struct MacSeriesDetailView: View {
     var body: some View {
         Group {
             if isLoadingInitial && mangaIllusts.isEmpty && novels.isEmpty {
-                VStack(spacing: 12) {
+                VStack(spacing: MacLayoutTokens.detailStatusSpacing) {
                     ProgressView().controlSize(.large)
                     Text(resolvedTitle)
                         .font(.subheadline)
@@ -110,16 +110,22 @@ struct MacSeriesDetailView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(canvasBackground)
             } else if let errorMessage, mangaIllusts.isEmpty && novels.isEmpty {
-                ContentUnavailableView {
-                    Label(appState.l10n("load_failed", fallback: "加载失败"), systemImage: "exclamationmark.triangle")
-                } description: {
+                VStack(spacing: MacLayoutTokens.detailStatusSpacing) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .font(.system(size: MacLayoutTokens.detailStatusErrorIconSize, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Text(appState.l10n("load_failed", fallback: "加载失败"))
+                        .font(.headline)
                     Text(errorMessage)
-                } actions: {
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: MacLayoutTokens.detailStatusMessageMaxWidth)
                     Button(appState.l10n("retry", fallback: "重试")) {
                         Task { await loadSeries(reset: true) }
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.glass)
                 }
+                .padding(MacLayoutTokens.detailStatusErrorPadding)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(canvasBackground)
             } else {

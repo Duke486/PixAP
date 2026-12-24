@@ -138,7 +138,7 @@ struct MacSearchView: View {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.primary)
-                        .frame(width: 34, height: 34)
+                        .frame(width: MacLayoutTokens.circleGlassButtonSize, height: MacLayoutTokens.circleGlassButtonSize)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -247,17 +247,18 @@ struct MacSearchView: View {
         } else if isSearching && currentResultsEmpty {
             VStack { Spacer(); ProgressView(); Spacer() }
         } else if let error = searchError, currentResultsEmpty {
-            VStack(spacing: 12) {
+            VStack(spacing: MacLayoutTokens.statusErrorSpacing) {
                 Spacer()
-                Image(systemName: "exclamationmark.triangle").font(.system(size: 30)).foregroundStyle(.secondary)
-                Text(error).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 420)
+                Image(systemName: "exclamationmark.triangle").font(.system(size: MacLayoutTokens.statusErrorIconSize)).foregroundStyle(.secondary)
+                Text(error).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: MacLayoutTokens.statusErrorMessageMaxWidth)
                 Button(PixAPL10n.text("retry", language: lang, fallback: "重试")) { executeSearch(query: submittedQuery, reset: true) }.buttonStyle(.glass)
                 Spacer()
             }
+            .padding(MacLayoutTokens.statusErrorPadding)
         } else if currentResultsEmpty {
-            VStack(spacing: 10) {
+            VStack(spacing: MacLayoutTokens.statusEmptySpacing) {
                 Spacer()
-                Image(systemName: "magnifyingglass").font(.system(size: 30, weight: .light)).foregroundStyle(.secondary)
+                Image(systemName: "magnifyingglass").font(.system(size: MacLayoutTokens.statusEmptyIconSize, weight: .light)).foregroundStyle(.secondary)
                 Text(PixAPL10n.text("empty_state_meow", language: lang, fallback: "这里什么也没有喵")).font(.subheadline).foregroundStyle(.secondary)
                 Spacer()
             }
@@ -294,11 +295,12 @@ struct MacSearchView: View {
                         }
                     )
                     .padding(.horizontal, MacLayoutTokens.pageSideInset)
-                    .padding(.vertical, 12)
+                    .padding(.top, MacLayoutTokens.gridTopInset)
+                    .padding(.bottom, 12)
                 }
             case .artist:
                 ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 300, maximum: 420), spacing: 14)], spacing: 14) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 300, maximum: 420), spacing: MacLayoutTokens.gridSpacing)], spacing: MacLayoutTokens.gridSpacing) {
                         ForEach(artistResults, id: \.user.id) { preview in
                             MacSearchArtistPreviewCard(
                                 preview: preview,
@@ -314,8 +316,8 @@ struct MacSearchView: View {
                             }
                         }
                     }
-                    .padding(.horizontal, MacLayoutTokens.pageSideInset).padding(.vertical, 12)
-                    if isLoadingMore { ProgressView().controlSize(.small).padding(.bottom, 18) }
+                    .padding(.horizontal, MacLayoutTokens.pageSideInset).padding(.top, MacLayoutTokens.gridTopInset).padding(.bottom, 12)
+                    if isLoadingMore { ProgressView().controlSize(.small).padding(.vertical, MacLayoutTokens.loadMoreSpinnerVerticalPadding) }
                 }
             }
         }
@@ -331,7 +333,7 @@ struct MacSearchView: View {
         let isEmpty = isNovel ? novelTrendTags.isEmpty : illustTrendTags.isEmpty
 
         return ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: MacLayoutTokens.gridTopInset) {
                 HStack(spacing: 8) {
                     Image(systemName: "flame.fill").foregroundStyle(.orange)
                     Text(title).font(.title3.weight(.bold))
@@ -346,7 +348,7 @@ struct MacSearchView: View {
                         Button(PixAPL10n.text("retry", language: lang, fallback: "重试")) { loadTrendingTags(force: true) }.buttonStyle(.glass)
                     }.frame(maxWidth: .infinity).padding(.vertical, 40)
                 } else {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 220, maximum: 300), spacing: 14)], spacing: 14) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 220, maximum: 300), spacing: MacLayoutTokens.gridSpacing)], spacing: MacLayoutTokens.gridSpacing) {
                         if isNovel {
                             ForEach(novelTrendTags, id: \.tag) { item in
                                 MacSearchTrendTagCard(tag: item.tag, translated: item.translatedName, coverURL: item.coverURL ?? "") {

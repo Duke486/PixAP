@@ -52,22 +52,28 @@ struct MacSpotlightArticleView: View {
     var body: some View {
         Group {
             if isLoading && detail == nil {
-                VStack(spacing: 12) {
+                VStack(spacing: MacLayoutTokens.detailStatusSpacing) {
                     ProgressView().controlSize(.large)
                     Text(initialTitle ?? "Pixivision #\(articleId)").font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity).background(canvasBackground)
             } else if let detail, detail.loadFailed {
-                ContentUnavailableView {
-                    Label(appState.l10n("load_failed", fallback: "加载失败"), systemImage: "exclamationmark.triangle")
-                } description: {
+                VStack(spacing: MacLayoutTokens.detailStatusSpacing) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .font(.system(size: MacLayoutTokens.detailStatusErrorIconSize, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Text(appState.l10n("load_failed", fallback: "加载失败"))
+                        .font(.headline)
                     Text(appState.l10n("spotlight_load_failed_desc", fallback: "无法解析该 Pixivision 特辑，请在浏览器中查看或重试。"))
-                } actions: {
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: MacLayoutTokens.detailStatusMessageMaxWidth)
                     HStack(spacing: 10) {
-                        Button(appState.l10n("retry", fallback: "重试")) { Task { await loadArticle() } }.buttonStyle(.glassProminent)
+                        Button(appState.l10n("retry", fallback: "重试")) { Task { await loadArticle() } }.buttonStyle(.glass)
                         Button(appState.l10n("open_in_browser", fallback: "在浏览器打开"), action: openInBrowser).buttonStyle(.glass)
                     }
                 }
+                .padding(MacLayoutTokens.detailStatusErrorPadding)
                 .frame(maxWidth: .infinity, maxHeight: .infinity).background(canvasBackground)
             } else if let detail {
                 articleScrollBody(detail)

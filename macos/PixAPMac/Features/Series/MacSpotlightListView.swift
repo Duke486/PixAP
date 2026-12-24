@@ -65,34 +65,32 @@ struct MacSpotlightListView: View {
     @ViewBuilder
     private var contentBody: some View {
         if isLoading && articles.isEmpty {
-            VStack(spacing: 12) {
-                ProgressView()
-                Text(PixAPL10n.text("loading", language: lang, fallback: "加载中…"))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            VStack { Spacer(); ProgressView(); Spacer() }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let errorMessage, articles.isEmpty {
-            VStack(spacing: 12) {
+            VStack(spacing: MacLayoutTokens.statusErrorSpacing) {
+                Spacer()
                 Image(systemName: "exclamationmark.triangle")
-                    .font(.system(size: 30, weight: .medium))
+                    .font(.system(size: MacLayoutTokens.statusErrorIconSize))
                     .foregroundStyle(.secondary)
                 Text(errorMessage)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
-                    .frame(maxWidth: 420)
+                    .frame(maxWidth: MacLayoutTokens.statusErrorMessageMaxWidth)
                 Button(PixAPL10n.text("retry", language: lang, fallback: "重试")) {
                     loadArticles(reset: true)
                 }
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.glass)
+                Spacer()
             }
-            .padding(24)
+            .padding(MacLayoutTokens.statusErrorPadding)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if hasLoaded && articles.isEmpty {
-            VStack(spacing: 10) {
+            VStack(spacing: MacLayoutTokens.statusEmptySpacing) {
+                Spacer()
                 Image(systemName: "sparkles.rectangle.stack")
-                    .font(.system(size: 32, weight: .light))
+                    .font(.system(size: MacLayoutTokens.statusEmptyIconSize, weight: .light))
                     .foregroundStyle(.secondary)
                 Text(PixAPL10n.text("profile_empty_section_meow", language: lang, fallback: "这里什么也没有喵"))
                     .font(.subheadline)
@@ -101,6 +99,7 @@ struct MacSpotlightListView: View {
                     loadArticles(reset: true)
                 }
                 .buttonStyle(.glass)
+                Spacer()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {

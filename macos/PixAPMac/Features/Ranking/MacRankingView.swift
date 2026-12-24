@@ -167,7 +167,7 @@ struct MacRankingView: View {
             .fixedSize()
         }
         .padding(.horizontal, MacLayoutTokens.pageSideInset)
-        .padding(.vertical, 10)
+        .padding(.vertical, MacLayoutTokens.pageHeaderVerticalPadding)
     }
 
     private var modeChipRow: some View {
@@ -188,11 +188,11 @@ struct MacRankingView: View {
                     restoreOrFetchCurrentSelection(forceReset: false)
                 } label: {
                     Text(title)
-                        .font(.system(size: 13, weight: active ? .semibold : .medium))
+                        .font(.system(size: MacLayoutTokens.segmentFontSize, weight: active ? .semibold : .medium))
                         .foregroundStyle(active ? Color.white : Color.primary)
                         .lineLimit(1)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 5.5)
+                        .padding(.horizontal, MacLayoutTokens.segmentItemHorizontalPadding)
+                        .padding(.vertical, MacLayoutTokens.segmentItemVerticalPadding)
                 }
                 .buttonStyle(.plain)
 
@@ -385,50 +385,53 @@ struct MacRankingView: View {
                     onAction: handleNovelAction
                 )
                 .padding(.horizontal, MacLayoutTokens.pageSideInset)
-                .padding(.vertical, 14)
+                .padding(.top, MacLayoutTokens.gridTopInset)
+                .padding(.bottom, 14)
             }
         }
     }
 
     private var loadingPlaceholder: some View {
-        VStack(spacing: 12) {
-            ProgressView()
-            Text(PixAPL10n.text("loading", language: lang, fallback: "加载中…"))
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        VStack { Spacer(); ProgressView(); Spacer() }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var emptyPlaceholder: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: MacLayoutTokens.statusEmptySpacing) {
+            Spacer()
+            Image(systemName: "tray")
+                .font(.system(size: MacLayoutTokens.statusEmptyIconSize, weight: .light))
+                .foregroundStyle(.secondary)
             Text(PixAPL10n.text("empty_state_generic", language: lang, fallback: "这里什么也没有喵"))
-                .font(.callout)
+                .font(.subheadline)
                 .foregroundStyle(.secondary)
             Button(PixAPL10n.text("refresh", language: lang, fallback: "刷新")) {
                 fetchRanking(reset: true)
             }
             .buttonStyle(.glass)
+            Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func errorPlaceholder(_ message: String) -> some View {
-        VStack(spacing: 12) {
+        VStack(spacing: MacLayoutTokens.statusErrorSpacing) {
+            Spacer()
             Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 28, weight: .medium))
+                .font(.system(size: MacLayoutTokens.statusErrorIconSize))
                 .foregroundStyle(.secondary)
             Text(message)
-                .font(.callout)
+                .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-                .frame(maxWidth: 420)
+                .frame(maxWidth: MacLayoutTokens.statusErrorMessageMaxWidth)
             Button(PixAPL10n.text("retry", language: lang, fallback: "重试")) {
                 fetchRanking(reset: true)
             }
-            .buttonStyle(.glassProminent)
+            .buttonStyle(.glass)
+            Spacer()
         }
-        .padding(24)
+        .padding(MacLayoutTokens.statusErrorPadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
