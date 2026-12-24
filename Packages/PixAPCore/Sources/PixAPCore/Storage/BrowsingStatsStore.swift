@@ -289,29 +289,22 @@ public final class BrowsingStatsStore: @unchecked Sendable {
                 }
             }
 
-            let eventId = try c.execute(
-                """
-                INSERT INTO stats_view_events (
-                    account_key, content_type, work_id, author_id, author_name, author_avatar_url,
-                    is_r18, is_ai, page_count, text_length, viewed_at_ms, local_day, local_month, local_hour
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
-                """,
-                params: [
-                    .text(accountKey),
-                    .int(contentType.rawValue),
-                    .int(workId),
-                    .int(authorId),
-                    .text(authorName),
-                    .text(authorAvatarUrl),
-                    .bool(isR18),
-                    .bool(isAI),
-                    .int(max(1, pageCount)),
-                    .int(max(0, textLength)),
-                    .int(tsMs),
-                    .text(dayKey),
-                    .text(monthKey),
-                    .int(hour),
-                ]
+            let eventId = try Self.insertViewEvent(
+                on: c,
+                accountKey: accountKey,
+                contentType: contentType,
+                workId: workId,
+                authorId: authorId,
+                authorName: authorName,
+                authorAvatarUrl: authorAvatarUrl,
+                isR18: isR18,
+                isAI: isAI,
+                pageCount: pageCount,
+                textLength: textLength,
+                viewedAtMs: tsMs,
+                localDay: dayKey,
+                localMonth: monthKey,
+                localHour: hour
             )
 
             var seenTagKeys = Set<String>()
@@ -322,21 +315,15 @@ public final class BrowsingStatsStore: @unchecked Sendable {
                 guard seenTagKeys.insert(dedupKey).inserted else { continue }
                 let trimmedTrans = tag.translatedName?.trimmingCharacters(in: .whitespacesAndNewlines)
                 let finalTrans: String? = (trimmedTrans?.isEmpty == false) ? trimmedTrans : nil
-                try c.execute(
-                    """
-                    INSERT INTO stats_view_tags (
-                        event_id, account_key, tag_name, translated_name, is_r18, local_day, local_month
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?);
-                    """,
-                    params: [
-                        .int(eventId),
-                        .text(accountKey),
-                        .text(trimmed),
-                        .optionalText(finalTrans),
-                        .bool(isR18),
-                        .text(dayKey),
-                        .text(monthKey),
-                    ]
+                try Self.insertViewTag(
+                    on: c,
+                    eventId: eventId,
+                    accountKey: accountKey,
+                    tagName: trimmed,
+                    translatedName: finalTrans,
+                    isR18: isR18,
+                    localDay: dayKey,
+                    localMonth: monthKey
                 )
             }
             return true
@@ -380,24 +367,103 @@ public final class BrowsingStatsStore: @unchecked Sendable {
                 expectedClearSnapshot: expectedClearSnapshot
             ) else { return }
             for seg in segments {
-                try c.execute(
-                    """
-                    INSERT INTO stats_usage_sessions (
-                        account_key, started_at_ms, ended_at_ms, duration_sec, local_day, local_month, local_hour
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?);
-                    """,
-                    params: [
-                        .text(seg.accountKey),
-                        .int(seg.startedAtMs),
-                        .int(seg.endedAtMs),
-                        .int(seg.durationSec),
-                        .text(seg.localDay),
-                        .text(seg.localMonth),
-                        .int(seg.localHour),
-                    ]
-                )
+                try Self.insertUsageSession(on: c, seg)
             }
         }
+    }
+
+    @discardableResult
+    static func insertViewEvent(
+        on c: SQLiteConnection,
+        accountKey: String,
+        contentType: StatsContentType,
+        workId: Int,
+        authorId: Int,
+        authorName: String,
+        authorAvatarUrl: String,
+        isR18: Bool,
+        isAI: Bool,
+        pageCount: Int,
+        textLength: Int,
+        viewedAtMs: Int64,
+        localDay: String,
+        localMonth: String,
+        localHour: Int
+    ) throws -> Int64 {
+        try c.execute(
+            """
+            INSERT INTO stats_view_events (
+                account_key, content_type, work_id, author_id, author_name, author_avatar_url,
+                is_r18, is_ai, page_count, text_length, viewed_at_ms, local_day, local_month, local_hour
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+            """,
+            params: [
+                .text(accountKey),
+                .int(contentType.rawValue),
+                .int(workId),
+                .int(authorId),
+                .text(authorName),
+                .text(authorAvatarUrl),
+                .bool(isR18),
+                .bool(isAI),
+                .int(max(1, pageCount)),
+                .int(max(0, textLength)),
+                .int(viewedAtMs),
+                .text(localDay),
+                .text(localMonth),
+                .int(min(max(0, localHour), 23)),
+            ]
+        )
+    }
+
+    static func insertViewTag(
+        on c: SQLiteConnection,
+        eventId: Int64,
+        accountKey: String,
+        tagName: String,
+        translatedName: String?,
+        isR18: Bool,
+        localDay: String,
+        localMonth: String
+    ) throws {
+        try c.execute(
+            """
+            INSERT INTO stats_view_tags (
+                event_id, account_key, tag_name, translated_name, is_r18, local_day, local_month
+            ) VALUES (?, ?, ?, ?, ?, ?, ?);
+            """,
+            params: [
+                .int(eventId),
+                .text(accountKey),
+                .text(tagName),
+                .optionalText(translatedName),
+                .bool(isR18),
+                .text(localDay),
+                .text(localMonth),
+            ]
+        )
+    }
+
+    static func insertUsageSession(
+        on c: SQLiteConnection,
+        _ session: StatsUsageSessionRecord
+    ) throws {
+        try c.execute(
+            """
+            INSERT INTO stats_usage_sessions (
+                account_key, started_at_ms, ended_at_ms, duration_sec, local_day, local_month, local_hour
+            ) VALUES (?, ?, ?, ?, ?, ?, ?);
+            """,
+            params: [
+                .text(session.accountKey),
+                .int(session.startedAtMs),
+                .int(session.endedAtMs),
+                .int(max(0, session.durationSec)),
+                .text(session.localDay),
+                .text(session.localMonth),
+                .int(min(max(0, session.localHour), 23)),
+            ]
+        )
     }
 
     // MARK: - Hidden Tag Management
@@ -1080,48 +1146,35 @@ public final class BrowsingStatsStore: @unchecked Sendable {
                 )
                 guard exists.isEmpty else { continue }
 
-                let eventId = try c.execute(
-                    """
-                    INSERT INTO stats_view_events (
-                        account_key, content_type, work_id, author_id, author_name, author_avatar_url,
-                        is_r18, is_ai, page_count, text_length, viewed_at_ms, local_day, local_month, local_hour
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
-                    """,
-                    params: [
-                        .text(event.accountKey),
-                        .int(event.contentType.rawValue),
-                        .int(event.workId),
-                        .int(event.authorId),
-                        .text(event.authorName),
-                        .text(event.authorAvatarUrl),
-                        .bool(event.isR18),
-                        .bool(event.isAI),
-                        .int(max(1, event.pageCount)),
-                        .int(max(0, event.textLength)),
-                        .int(event.viewedAtMs),
-                        .text(event.localDay),
-                        .text(event.localMonth),
-                        .int(min(max(0, event.localHour), 23)),
-                    ]
+                let eventId = try Self.insertViewEvent(
+                    on: c,
+                    accountKey: event.accountKey,
+                    contentType: event.contentType,
+                    workId: event.workId,
+                    authorId: event.authorId,
+                    authorName: event.authorName,
+                    authorAvatarUrl: event.authorAvatarUrl,
+                    isR18: event.isR18,
+                    isAI: event.isAI,
+                    pageCount: event.pageCount,
+                    textLength: event.textLength,
+                    viewedAtMs: event.viewedAtMs,
+                    localDay: event.localDay,
+                    localMonth: event.localMonth,
+                    localHour: event.localHour
                 )
                 for tag in event.tags {
                     let trimmed = tag.name.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !trimmed.isEmpty else { continue }
-                    try c.execute(
-                        """
-                        INSERT INTO stats_view_tags (
-                            event_id, account_key, tag_name, translated_name, is_r18, local_day, local_month
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?);
-                        """,
-                        params: [
-                            .int(eventId),
-                            .text(event.accountKey),
-                            .text(trimmed),
-                            .optionalText(tag.translatedName),
-                            .bool(event.isR18),
-                            .text(event.localDay),
-                            .text(event.localMonth),
-                        ]
+                    try Self.insertViewTag(
+                        on: c,
+                        eventId: eventId,
+                        accountKey: event.accountKey,
+                        tagName: trimmed,
+                        translatedName: tag.translatedName,
+                        isR18: event.isR18,
+                        localDay: event.localDay,
+                        localMonth: event.localMonth
                     )
                 }
             }
@@ -1140,22 +1193,7 @@ public final class BrowsingStatsStore: @unchecked Sendable {
                     ]
                 )
                 guard exists.isEmpty else { continue }
-                try c.execute(
-                    """
-                    INSERT INTO stats_usage_sessions (
-                        account_key, started_at_ms, ended_at_ms, duration_sec, local_day, local_month, local_hour
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?);
-                    """,
-                    params: [
-                        .text(session.accountKey),
-                        .int(session.startedAtMs),
-                        .int(session.endedAtMs),
-                        .int(max(0, session.durationSec)),
-                        .text(session.localDay),
-                        .text(session.localMonth),
-                        .int(min(max(0, session.localHour), 23)),
-                    ]
-                )
+                try Self.insertUsageSession(on: c, session)
             }
 
             for hidden in payload.hiddenTags {

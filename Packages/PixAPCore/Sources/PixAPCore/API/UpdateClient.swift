@@ -539,27 +539,12 @@ public enum UpdateClient {
     public static func sanitizeReleaseURL(_ raw: String?) -> String {
         guard let raw else { return latestReleaseWebURL }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              !trimmed.contains("\\"),
-              let url = URL(string: trimmed),
-              let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              url.scheme?.lowercased() == "https",
-              components.scheme?.lowercased() == "https",
-              url.host?.lowercased() == "github.com",
-              components.host?.lowercased() == "github.com",
-              url.user == nil,
-              components.user == nil,
-              url.password == nil,
-              components.password == nil,
-              (url.port == nil || url.port == 443),
-              (components.port == nil || components.port == 443) else {
-            return latestReleaseWebURL
-        }
-        let segments = components.path.split(separator: "/")
-        if segments.contains("..") || segments.contains(".") {
-            return latestReleaseWebURL
-        }
-        guard components.path.lowercased().hasPrefix("/duke486/pixap/") else {
+        guard StrictHTTPSURLValidator.validate(
+            trimmed,
+            requiredHost: "github.com",
+            requiredPathPrefixLowercased: "/duke486/pixap/",
+            rejectDotPathSegments: true
+        ) != nil else {
             return latestReleaseWebURL
         }
         return trimmed
@@ -894,29 +879,6 @@ public enum UpdateClient {
         replaceRegex(in: input, pattern: #"<[^>]+>"#, options: [.dotMatchesLineSeparators]) { _ in "" }
     }
 
-    private static func decodeHTMLEntities(_ input: String) -> String {
-        var result = replaceRegex(in: input, pattern: #"&#x([0-9a-fA-F]+);"#, options: []) { groups in
-            if let code = UInt32(groups[1], radix: 16), let scalar = UnicodeScalar(code) {
-                return String(scalar)
-            }
-            return groups[0]
-        }
-        result = replaceRegex(in: result, pattern: #"&#(\d+);"#, options: []) { groups in
-            if let code = UInt32(groups[1]), let scalar = UnicodeScalar(code) {
-                return String(scalar)
-            }
-            return groups[0]
-        }
-        // Decode &amp; last so double-encoded entities like &amp;lt; become &lt; instead of <.
-        return result
-            .replacingOccurrences(of: "&nbsp;", with: " ")
-            .replacingOccurrences(of: "&quot;", with: "\"")
-            .replacingOccurrences(of: "&apos;", with: "'")
-            .replacingOccurrences(of: "&lt;", with: "<")
-            .replacingOccurrences(of: "&gt;", with: ">")
-            .replacingOccurrences(of: "&amp;", with: "&")
-    }
-
     private static func replaceRegex(
         in input: String,
         pattern: String,
@@ -1191,5 +1153,42 @@ public enum UpdateClient {
             return lTrim.count > rTrim.count
         }
         return lTrim > rTrim
+    }
+}
+
+internal enum StrictHTTPSURLValidator {
+    static func validate(
+        _ raw: String,
+        requiredHost: String,
+        requiredPathPrefixLowercased: String? = nil,
+        rejectDotPathSegments: Bool = false
+    ) -> URL? {
+        guard !raw.isEmpty,
+              !raw.contains("\\"),
+              let url = URL(string: raw),
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              url.scheme?.lowercased() == "https",
+              components.scheme?.lowercased() == "https",
+              url.host?.lowercased() == requiredHost,
+              components.host?.lowercased() == requiredHost,
+              url.user == nil,
+              components.user == nil,
+              url.password == nil,
+              components.password == nil,
+              (url.port == nil || url.port == 443),
+              (components.port == nil || components.port == 443) else {
+            return nil
+        }
+        if rejectDotPathSegments {
+            let segments = components.path.split(separator: "/")
+            if segments.contains("..") || segments.contains(".") {
+                return nil
+            }
+        }
+        if let prefix = requiredPathPrefixLowercased,
+           !components.path.lowercased().hasPrefix(prefix) {
+            return nil
+        }
+        return url
     }
 }

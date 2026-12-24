@@ -104,46 +104,22 @@ public enum LocalTextFilter {
         }
 
         // Script inspection
-        var hasKana = false
-        var hasHangul = false
-        var hasHan = false
-        var hasJapaneseSpecificKanji = false
-        var latinLetters = 0
-        var hanCount = 0
-
-        for ch in cleaned {
-            if japaneseSpecificKanji.contains(ch) {
-                hasJapaneseSpecificKanji = true
-            }
-            for scalar in ch.unicodeScalars {
-                let v = scalar.value
-                if (0x3040...0x309F).contains(v) || (0x30A0...0x30FF).contains(v) || (0xFF65...0xFF9F).contains(v) {
-                    hasKana = true
-                } else if (0xAC00...0xD7AF).contains(v) || (0x1100...0x11FF).contains(v) || (0x3130...0x318F).contains(v) {
-                    hasHangul = true
-                } else if (0x4E00...0x9FFF).contains(v) || (0x3400...0x4DBF).contains(v) {
-                    hasHan = true
-                    hanCount += 1
-                } else if (0x0041...0x005A).contains(v) || (0x0061...0x007A).contains(v) {
-                    latinLetters += 1
-                }
-            }
-        }
+        let script = TranslationScriptScan.scan(cleaned)
 
         // 1) Hiragana / Katakana: always translate (since targetLanguage is never .ja here).
-        if hasKana {
+        if script.hasKana {
             return true
         }
 
         // 2) Hangul: translate unless target is Korean.
-        if hasHangul {
+        if script.hasHangul {
             return targetLanguage != .ko
         }
 
         // 3) Target is Chinese (zh-CN or zh-TW):
         if targetLanguage.isChinese {
             // Contains unambiguous Japanese Shinjitai / Kokuji -> definitely Japanese!
-            if hasJapaneseSpecificKanji {
+            if script.hasJapaneseSpecificKanji {
                 return true
             }
             // Contains meaningful English / foreign Latin words (e.g. "Morning Walk", "rkgk", "WIP")
@@ -152,17 +128,17 @@ public enum LocalTextFilter {
             }
             // Pure CJK Han text without kana, Latin words, or Japanese-specific kanji:
             // Treat as Chinese to avoid wasting tokens on Chinese artist titles/captions.
-            if hasHan && latinLetters == 0 {
+            if script.hasHan && script.latinLetters == 0 {
                 // Only double-check long paragraphs via NLLanguageRecognizer in case of Cyrillic/etc.
                 let totalLetters = letterScalars.count
-                if hanCount == totalLetters {
+                if script.hanCount == totalLetters {
                     return false
                 }
             }
         }
 
         // 4) Target is English or Korean: any CJK Han characters should be translated.
-        if !targetLanguage.isChinese && hasHan {
+        if !targetLanguage.isChinese && script.hasHan {
             return true
         }
 
@@ -185,7 +161,7 @@ public enum LocalTextFilter {
         }
 
         // If target is English and text is short ASCII/Latin where recognizer returned nil, assume English.
-        if targetLanguage == .enUS && latinLetters == letterScalars.count {
+        if targetLanguage == .enUS && script.latinLetters == letterScalars.count {
             return false
         }
 
@@ -208,5 +184,39 @@ public enum LocalTextFilter {
             }
         }
         return false
+    }
+}
+
+internal struct TranslationScriptScan {
+    var hasKana = false
+    var hasHangul = false
+    var hasHan = false
+    var hasJapaneseSpecificKanji = false
+    var latinLetters = 0
+    var hanCount = 0
+
+    var hasLatin: Bool { latinLetters > 0 }
+
+    static func scan(_ text: String) -> TranslationScriptScan {
+        var result = TranslationScriptScan()
+        for ch in text {
+            if LocalTextFilter.japaneseSpecificKanji.contains(ch) {
+                result.hasJapaneseSpecificKanji = true
+            }
+            for scalar in ch.unicodeScalars {
+                let v = scalar.value
+                if (0x3040...0x309F).contains(v) || (0x30A0...0x30FF).contains(v) || (0xFF65...0xFF9F).contains(v) {
+                    result.hasKana = true
+                } else if (0xAC00...0xD7AF).contains(v) || (0x1100...0x11FF).contains(v) || (0x3130...0x318F).contains(v) {
+                    result.hasHangul = true
+                } else if (0x4E00...0x9FFF).contains(v) || (0x3400...0x4DBF).contains(v) {
+                    result.hasHan = true
+                    result.hanCount += 1
+                } else if (0x0041...0x005A).contains(v) || (0x0061...0x007A).contains(v) {
+                    result.latinLetters += 1
+                }
+            }
+        }
+        return result
     }
 }

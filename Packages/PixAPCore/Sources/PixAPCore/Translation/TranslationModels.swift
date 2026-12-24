@@ -11,8 +11,6 @@ public enum AppLanguagePolicy: Int, CaseIterable, Sendable {
     case ja = 3
     case ko = 4
 
-    public static let defaultLanguageIndex = AppLanguage.zhCN.rawValue
-
     public init(language: AppLanguage) {
         self = AppLanguagePolicy(rawValue: language.rawValue) ?? .zhCN
     }
@@ -379,8 +377,7 @@ public struct TranslationConfigSnapshot: Equatable, Sendable {
         return host == "api.deepseek.com"
     }
 
-    // 用户决策：AI 翻译端点解析自动清除多余尾斜杠，对裸域名补齐 /v1/chat/completions，同时保留自定义版本路径与完整 /chat/completions 地址。
-    public var resolvedEndpointURL: URL? {
+    private static func normalizedBaseComponents(for baseURL: String) -> (components: URLComponents, path: String)? {
         let trimmed = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let raw = trimmed.isEmpty ? Self.defaultBaseURL : trimmed
         var stripped = raw
@@ -388,7 +385,7 @@ public struct TranslationConfigSnapshot: Equatable, Sendable {
             stripped.removeLast()
         }
         guard !stripped.isEmpty,
-              var components = URLComponents(string: stripped),
+              let components = URLComponents(string: stripped),
               let scheme = components.scheme?.lowercased(),
               scheme == "http" || scheme == "https",
               let host = components.host,
@@ -399,49 +396,38 @@ public struct TranslationConfigSnapshot: Equatable, Sendable {
         while normalizedPath.hasSuffix("/") {
             normalizedPath.removeLast()
         }
+        return (components, normalizedPath)
+    }
+
+    // 用户决策：AI 翻译端点解析自动清除多余尾斜杠，对裸域名补齐 /v1/chat/completions，同时保留自定义版本路径与完整 /chat/completions 地址。
+    public var resolvedEndpointURL: URL? {
+        guard let parsed = Self.normalizedBaseComponents(for: baseURL) else {
+            return nil
+        }
+        var components = parsed.components
+        let normalizedPath = parsed.path
         if normalizedPath.lowercased().hasSuffix("/chat/completions") {
             components.path = normalizedPath
             return components.url
         }
-        if normalizedPath.isEmpty {
-            components.path = "/v1/chat/completions"
-        } else {
-            components.path = normalizedPath + "/chat/completions"
-        }
+        components.path = normalizedPath.isEmpty ? "/v1/chat/completions" : normalizedPath + "/chat/completions"
         return components.url
     }
 
     /// Resolves the OpenAI-compatible `GET /models` endpoint from any configured `baseURL`.
     public static func resolvedModelsURL(for baseURL: String) -> URL? {
-        let trimmed = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        let raw = trimmed.isEmpty ? Self.defaultBaseURL : trimmed
-        var stripped = raw
-        while stripped.hasSuffix("/") {
-            stripped.removeLast()
-        }
-        guard !stripped.isEmpty,
-              var components = URLComponents(string: stripped),
-              let scheme = components.scheme?.lowercased(),
-              scheme == "http" || scheme == "https",
-              let host = components.host,
-              !host.isEmpty else {
+        guard let parsed = normalizedBaseComponents(for: baseURL) else {
             return nil
         }
-        var normalizedPath = components.path
-        while normalizedPath.hasSuffix("/") {
-            normalizedPath.removeLast()
-        }
+        var components = parsed.components
+        var normalizedPath = parsed.path
         if normalizedPath.lowercased().hasSuffix("/chat/completions") {
             normalizedPath = String(normalizedPath.dropLast("/chat/completions".count))
         } else if normalizedPath.lowercased().hasSuffix("/models") {
             components.path = normalizedPath
             return components.url
         }
-        if normalizedPath.isEmpty {
-            components.path = "/v1/models"
-        } else {
-            components.path = normalizedPath + "/models"
-        }
+        components.path = normalizedPath.isEmpty ? "/v1/models" : normalizedPath + "/models"
         return components.url
     }
 }
@@ -516,7 +502,6 @@ public final class TranslationCircuitBreaker: @unchecked Sendable {
     private let lock = NSLock()
     private var broken = false
     private var notified = false
-    private var message: String?
 
     public init() {}
 
@@ -524,15 +509,11 @@ public final class TranslationCircuitBreaker: @unchecked Sendable {
         lock.withLock { broken }
     }
 
-    public var brokenMessage: String? {
-        lock.withLock { message }
-    }
-
     /// Trips the breaker and returns `true` only for the first caller that should notify the user.
     public func trip(message: String) -> Bool {
-        lock.withLock {
+        _ = message
+        return lock.withLock {
             broken = true
-            self.message = message
             if notified {
                 return false
             }
@@ -545,7 +526,6 @@ public final class TranslationCircuitBreaker: @unchecked Sendable {
         lock.withLock {
             broken = false
             notified = false
-            message = nil
         }
     }
 }
@@ -652,16 +632,6 @@ public struct ImageTranslationBlock: Identifiable, Equatable, Sendable {
         self.kind = kind
         self.scale = scale
         self.angleDeg = angleDeg
-    }
-}
-
-public struct ImageTranslationResult: Sendable {
-    public let blocks: [ImageTranslationBlock]
-    public let usedAppleOfflineFallback: Bool
-
-    public init(blocks: [ImageTranslationBlock], usedAppleOfflineFallback: Bool) {
-        self.blocks = blocks
-        self.usedAppleOfflineFallback = usedAppleOfflineFallback
     }
 }
 

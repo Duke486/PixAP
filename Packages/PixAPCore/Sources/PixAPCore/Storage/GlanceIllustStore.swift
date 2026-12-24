@@ -552,32 +552,24 @@ public final class GlanceIllustStore: @unchecked Sendable {
         return storedOwner == activeOwner
     }
 
-    /// Convenience static helper for `Tinker` Widget Extension using pure `libsqlite3` (no `FMDB`).
-    public static func fetchForWidget(
-        appGroupIdentifier: String = StorageLocations.appGroupIdentifier,
-        limit: Int = 40
-    ) -> [GlanceIllustRecord] {
+    private static func makeWidgetStore(
+        appGroupIdentifier: String
+    ) -> (store: GlanceIllustStore?, selectedType: String) {
         let groupDefaults = UserDefaults(suiteName: appGroupIdentifier)
         let selectedType = groupDefaults?.string(forKey: "widget_illust_type") ?? "recom"
         guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier) else {
-            return []
+            return (nil, selectedType)
         }
         let dbPath = container.appendingPathComponent("DB/glanceillustpersist.db").path
-        let store = GlanceIllustStore(databasePath: dbPath, appGroupDefaults: groupDefaults)
-        return (try? store.fetchRandomSample(type: selectedType, limit: limit, readOnly: true)) ?? []
+        return (GlanceIllustStore(databasePath: dbPath, appGroupDefaults: groupDefaults), selectedType)
     }
 
     public static func fetchMetadataForWidget(
         appGroupIdentifier: String = StorageLocations.appGroupIdentifier,
         limit: Int = 40
     ) -> [GlanceIllustRecord] {
-        let groupDefaults = UserDefaults(suiteName: appGroupIdentifier)
-        let selectedType = groupDefaults?.string(forKey: "widget_illust_type") ?? "recom"
-        guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier) else {
-            return []
-        }
-        let dbPath = container.appendingPathComponent("DB/glanceillustpersist.db").path
-        let store = GlanceIllustStore(databasePath: dbPath, appGroupDefaults: groupDefaults)
+        let (store, selectedType) = makeWidgetStore(appGroupIdentifier: appGroupIdentifier)
+        guard let store else { return [] }
         return (try? store.fetchWidgetMetadata(type: selectedType, limit: limit, readOnly: true)) ?? []
     }
 
@@ -701,14 +693,11 @@ public final class GlanceIllustStore: @unchecked Sendable {
         limit: Int = 40,
         _ body: ([GlanceIllustRecord], WidgetThumbnailReader, WidgetReadCommitToken) -> Result
     ) -> Result {
-        let groupDefaults = UserDefaults(suiteName: appGroupIdentifier)
-        let selectedType = groupDefaults?.string(forKey: "widget_illust_type") ?? "recom"
-        guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier) else {
+        let (store, selectedType) = makeWidgetStore(appGroupIdentifier: appGroupIdentifier)
+        guard let store else {
             let emptyToken = WidgetReadCommitToken(sourceType: selectedType, activeOwner: nil, isAuthorizedAtRead: false)
             return body([], WidgetThumbnailReader(connection: nil, activeOwner: nil), emptyToken)
         }
-        let dbPath = container.appendingPathComponent("DB/glanceillustpersist.db").path
-        let store = GlanceIllustStore(databasePath: dbPath, appGroupDefaults: groupDefaults)
         return store.withWidgetReadSessionValidatingCommit(type: selectedType, limit: limit, body)
     }
 
@@ -718,23 +707,8 @@ public final class GlanceIllustStore: @unchecked Sendable {
     ) -> Bool {
         guard token.isAuthorizedAtRead else { return false }
         guard Self.personalizedSourceTypes.contains(token.sourceType) else { return true }
-        let groupDefaults = UserDefaults(suiteName: appGroupIdentifier)
-        guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier) else {
-            return false
-        }
-        let dbPath = container.appendingPathComponent("DB/glanceillustpersist.db").path
-        let store = GlanceIllustStore(databasePath: dbPath, appGroupDefaults: groupDefaults)
+        guard let store = makeWidgetStore(appGroupIdentifier: appGroupIdentifier).store else { return false }
         return store.isTimelineCommitAuthorized(token)
-    }
-
-    public static func withWidgetReadSession<Result>(
-        appGroupIdentifier: String = StorageLocations.appGroupIdentifier,
-        limit: Int = 40,
-        _ body: ([GlanceIllustRecord], WidgetThumbnailReader) -> Result
-    ) -> Result {
-        withWidgetReadSessionValidatingCommit(appGroupIdentifier: appGroupIdentifier, limit: limit) { candidates, reader, _ in
-            body(candidates, reader)
-        }
     }
 
     public static func fetchWidgetThumbnail(
@@ -743,12 +717,7 @@ public final class GlanceIllustStore: @unchecked Sendable {
         type: String,
         appGroupIdentifier: String = StorageLocations.appGroupIdentifier
     ) -> Data? {
-        let groupDefaults = UserDefaults(suiteName: appGroupIdentifier)
-        guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier) else {
-            return nil
-        }
-        let dbPath = container.appendingPathComponent("DB/glanceillustpersist.db").path
-        let store = GlanceIllustStore(databasePath: dbPath, appGroupDefaults: groupDefaults)
+        guard let store = makeWidgetStore(appGroupIdentifier: appGroupIdentifier).store else { return nil }
         return try? store.fetchThumbnail(rowId: rowId, illustId: illustId, type: type, readOnly: true)
     }
 
@@ -756,12 +725,9 @@ public final class GlanceIllustStore: @unchecked Sendable {
         appGroupIdentifier: String = StorageLocations.appGroupIdentifier,
         _ body: (WidgetThumbnailReader) -> Result
     ) -> Result {
-        let groupDefaults = UserDefaults(suiteName: appGroupIdentifier)
-        guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier) else {
+        guard let store = makeWidgetStore(appGroupIdentifier: appGroupIdentifier).store else {
             return body(WidgetThumbnailReader(connection: nil, activeOwner: nil))
         }
-        let dbPath = container.appendingPathComponent("DB/glanceillustpersist.db").path
-        let store = GlanceIllustStore(databasePath: dbPath, appGroupDefaults: groupDefaults)
         return store.withWidgetThumbnailReader(body)
     }
 }

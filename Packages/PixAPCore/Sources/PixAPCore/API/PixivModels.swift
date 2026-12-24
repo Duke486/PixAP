@@ -350,25 +350,17 @@ public struct PixivIllust: Codable, Equatable, Sendable, Identifiable {
         aiRule: ContentFilterRule,
         allowAI: Bool = false
     ) -> ContentFilterDecision {
-        // Apply per-category hide/replace/mask rules (most restrictive wins: hide > replace > mask > show)
-        var decision: ContentFilterDecision = .show
-        func escalate(_ rule: ContentFilterRule) {
-            switch rule {
-            case .hide:
-                decision = .hide
-            case .replace:
-                if decision != .hide { decision = .replace }
-            case .mask:
-                if decision == .show { decision = .mask }
-            case .show:
-                break
-            }
-        }
-        if isR18G { escalate(r18gRule) }
-        if isR18Only { escalate(r18Rule) }
-        if isSpoiler { escalate(spoilerRule) }
-        if isAI && !allowAI { escalate(aiRule) }
-        return decision
+        ContentFilterDecision.evaluate(
+            isR18Only: isR18Only,
+            isR18G: isR18G,
+            isSpoiler: isSpoiler,
+            isAI: isAI,
+            allowAI: allowAI,
+            r18Rule: r18Rule,
+            r18gRule: r18gRule,
+            spoilerRule: spoilerRule,
+            aiRule: aiRule
+        )
     }
 
     public var shortCreateDate: String {
@@ -429,17 +421,6 @@ public struct PixivIllust: Codable, Equatable, Sendable, Identifiable {
 
     public func pageCountNormalized() -> Int {
         max(1, metaPages.isEmpty ? pageCount : metaPages.count)
-    }
-
-    public func isHiddenByMute(store: MuteStore, banAIEnabled: Bool, allowAI: Bool = false, accountEmail: String? = nil) -> Bool {
-        _ = accountEmail
-        return store.isMuted(
-            illustId: id,
-            userId: user.id,
-            tags: tags.map { ($0.name, $0.translatedName) },
-            isAI: isAI,
-            banAIEnabled: banAIEnabled && !allowAI
-        )
     }
 }
 

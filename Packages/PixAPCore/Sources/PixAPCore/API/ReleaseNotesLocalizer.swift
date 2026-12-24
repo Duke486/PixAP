@@ -380,30 +380,12 @@ public enum ReleaseNotesLocalizer {
     public static func sanitizeAssetDownloadURL(_ raw: String?) -> URL? {
         guard let raw else { return nil }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              !trimmed.contains("\\"),
-              let url = URL(string: trimmed),
-              let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              url.scheme?.lowercased() == "https",
-              components.scheme?.lowercased() == "https",
-              url.host?.lowercased() == "github.com",
-              components.host?.lowercased() == "github.com",
-              url.user == nil,
-              components.user == nil,
-              url.password == nil,
-              components.password == nil,
-              (url.port == nil || url.port == 443),
-              (components.port == nil || components.port == 443) else {
-            return nil
-        }
-        let segments = components.path.split(separator: "/")
-        if segments.contains("..") || segments.contains(".") {
-            return nil
-        }
-        guard components.path.lowercased().hasPrefix(repoPrefixLowercased) else {
-            return nil
-        }
-        return url
+        return StrictHTTPSURLValidator.validate(
+            trimmed,
+            requiredHost: "github.com",
+            requiredPathPrefixLowercased: repoPrefixLowercased,
+            rejectDotPathSegments: true
+        )
     }
 
     public static func releaseNotesAssetURLs(
@@ -431,27 +413,11 @@ public enum ReleaseNotesLocalizer {
         return (sharedURL, bestDedicated?.url)
     }
 
-    public static func releaseNotesAssetURL(
-        fromGitHubReleaseJSON json: [String: Any],
-        platform: UpdatePlatform = .current
-    ) -> URL? {
-        let urls = releaseNotesAssetURLs(fromGitHubReleaseJSON: json, platform: platform)
-        return urls.dedicated ?? urls.shared
-    }
-
     public static func defaultAssetURL(forTag tag: String) -> URL? {
         let trimmed = tag.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !trimmed.contains("/"), !trimmed.contains("..") else { return nil }
         let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? trimmed
         return sanitizeAssetDownloadURL("https://github.com/Duke486/PixAP/releases/download/\(encoded)/\(assetFileName)")
-    }
-
-    public static func fetchLocalizedNotes(
-        from url: URL,
-        platform: UpdatePlatform = .current,
-        session: URLSession = .shared
-    ) async -> [String: String] {
-        await fetchLocalizedNotesWithMeta(from: url, platform: platform, session: session).notes
     }
 
     private static func fetchLocalizedNotesWithMeta(

@@ -617,7 +617,6 @@ public struct HTTP3Frame: Equatable, Sendable {
     public static let typeHeaders: UInt64 = 0x01
     public static let typeCancelPush: UInt64 = 0x03
     public static let typeSettings: UInt64 = 0x04
-    public static let typePushPromise: UInt64 = 0x05
     public static let typeGoaway: UInt64 = 0x07
     public static let typeMaxPushID: UInt64 = 0x0D
 
@@ -1343,34 +1342,6 @@ final class HTTP3QUICClient: @unchecked Sendable {
 /// Single multiplexed QUIC connection (`NWConnectionGroup` + `NWMultiplexGroup`) with a live
 /// RFC 9114 client unidirectional Control Stream and passive draining of server unidirectional streams.
 private final class HTTP3QUICSession: @unchecked Sendable {
-    private struct PendingOp<Value>: @unchecked Sendable {
-        var continuation: CheckedContinuation<Value, Error>?
-        var isDone = false
-
-        mutating func finish() -> CheckedContinuation<Value, Error>? {
-            isDone = true
-            let cont = continuation
-            continuation = nil
-            return cont
-        }
-    }
-
-    private final class CancellableTimeout: @unchecked Sendable {
-        private let workItem: DispatchWorkItem
-
-        init(_ block: @escaping @Sendable () -> Void) {
-            self.workItem = DispatchWorkItem(block: block)
-        }
-
-        func schedule(on queue: DispatchQueue, after seconds: TimeInterval) {
-            queue.asyncAfter(deadline: .now() + max(0.001, seconds), execute: workItem)
-        }
-
-        func cancel() {
-            workItem.cancel()
-        }
-    }
-
     private struct SessionState {
         var closed = false
         var healthy = true
@@ -1493,7 +1464,7 @@ private final class HTTP3QUICSession: @unchecked Sendable {
         }
 
         let effectiveTimeout = max(1, min(timeoutSeconds, 12))
-        let gate = OSAllocatedUnfairLock<PendingOp<Void>>(initialState: PendingOp())
+        let gate = OSAllocatedUnfairLock<NetworkPendingOp<Void>>(initialState: NetworkPendingOp())
         let finish: @Sendable (Result<Void, Error>, Bool) -> Void = { [weak session] result, shouldClose in
             let pending = gate.withLock { $0.finish() }
             guard let pending else { return }
@@ -1502,7 +1473,7 @@ private final class HTTP3QUICSession: @unchecked Sendable {
             }
             pending.resume(with: result)
         }
-        let timeout = CancellableTimeout {
+        let timeout = NetworkCancellableTimeout {
             finish(.failure(HTTP3Error.connectionFailed("HTTP/3 QUIC connect timed out (\(Int(effectiveTimeout))s)")), true)
         }
         defer { timeout.cancel() }
@@ -1698,7 +1669,7 @@ private final class HTTP3QUICSession: @unchecked Sendable {
 
     private func startStreamAndWaitReady(_ stream: NWConnection, timeoutSeconds: TimeInterval) async throws {
         try Task.checkCancellation()
-        let gate = OSAllocatedUnfairLock<PendingOp<Void>>(initialState: PendingOp())
+        let gate = OSAllocatedUnfairLock<NetworkPendingOp<Void>>(initialState: NetworkPendingOp())
         let finish: @Sendable (Result<Void, Error>, Bool) -> Void = { result, shouldCancel in
             let pending = gate.withLock { $0.finish() }
             guard let pending else { return }
@@ -1708,7 +1679,7 @@ private final class HTTP3QUICSession: @unchecked Sendable {
             }
             pending.resume(with: result)
         }
-        let timeout = CancellableTimeout {
+        let timeout = NetworkCancellableTimeout {
             finish(.failure(HTTP3Error.connectionFailed("HTTP/3 stream open timed out")), true)
         }
         defer {
@@ -1764,7 +1735,7 @@ private final class HTTP3QUICSession: @unchecked Sendable {
         timeoutSeconds: TimeInterval
     ) async throws {
         try Task.checkCancellation()
-        let gate = OSAllocatedUnfairLock<PendingOp<Void>>(initialState: PendingOp())
+        let gate = OSAllocatedUnfairLock<NetworkPendingOp<Void>>(initialState: NetworkPendingOp())
         let finish: @Sendable (Result<Void, Error>, Bool) -> Void = { result, shouldCancel in
             let pending = gate.withLock { $0.finish() }
             guard let pending else { return }
@@ -1773,7 +1744,7 @@ private final class HTTP3QUICSession: @unchecked Sendable {
             }
             pending.resume(with: result)
         }
-        let timeout = CancellableTimeout {
+        let timeout = NetworkCancellableTimeout {
             finish(.failure(HTTP3Error.connectionFailed("HTTP/3 stream write timed out")), true)
         }
         defer { timeout.cancel() }
@@ -1817,7 +1788,7 @@ private final class HTTP3QUICSession: @unchecked Sendable {
         timeoutSeconds: TimeInterval
     ) async throws -> (data: Data, isComplete: Bool) {
         try Task.checkCancellation()
-        let gate = OSAllocatedUnfairLock<PendingOp<(Data, Bool)>>(initialState: PendingOp())
+        let gate = OSAllocatedUnfairLock<NetworkPendingOp<(Data, Bool)>>(initialState: NetworkPendingOp())
         let finish: @Sendable (Result<(Data, Bool), Error>, Bool) -> Void = { result, shouldCancel in
             let pending = gate.withLock { $0.finish() }
             guard let pending else { return }
@@ -1826,7 +1797,7 @@ private final class HTTP3QUICSession: @unchecked Sendable {
             }
             pending.resume(with: result)
         }
-        let timeout = CancellableTimeout {
+        let timeout = NetworkCancellableTimeout {
             finish(.failure(HTTP3Error.connectionFailed("HTTP/3 stream read timed out")), true)
         }
         defer { timeout.cancel() }

@@ -37,8 +37,6 @@ public struct CachedFeedArtist: Codable, Equatable, Sendable, Identifiable {
 public final class FeedArtistCacheStore: @unchecked Sendable {
     public static let shared = FeedArtistCacheStore()
 
-    public static let phoneAvatarLimit = 10
-    public static let padAvatarLimit = 16
     public static let macAvatarLimit = 20
 
     private struct PersistedBucket: Codable {

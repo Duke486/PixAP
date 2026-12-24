@@ -353,7 +353,7 @@ public final class IllustHistoryStore: @unchecked Sendable {
         old?.close()
     }
 
-    private static func decodeRow(_ row: SQLiteRow) -> IllustHistoryRecord {
+    static func decodeRow(_ row: SQLiteRow) -> IllustHistoryRecord {
         IllustHistoryRecord(
             id: row.int("id"),
             illustId: row.int("illust_id") ?? 0,

@@ -801,12 +801,6 @@ public final class TranslationSettingsStore: ObservableObject {
         refreshCachedVisionSupportStatus()
     }
 
-    public func resetAdvancedDefaults() {
-        baseURL = TranslationConfigSnapshot.defaultBaseURL
-        model = TranslationConfigSnapshot.defaultModel
-        maxConcurrency = TranslationConfigSnapshot.defaultMaxConcurrency
-    }
-
     private func reloadModeScopedValuesFromDefaults(demo: Bool) {
         isSuppressingPropertyPersistence = true
         defer { isSuppressingPropertyPersistence = false }

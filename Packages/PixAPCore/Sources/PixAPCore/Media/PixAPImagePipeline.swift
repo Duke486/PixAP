@@ -70,7 +70,6 @@ public actor PixAPImagePipeline {
     private var activeClearCount = 0
     private let settingsObserverBox = ObserverTokenBox()
 
-    public static let defaultMaxDiskCacheBytes: Int64 = Int64(AppSettingsStore.defaultImageCacheLimitMB) * 1024 * 1024
     public static let defaultMaxDiskCacheAge: TimeInterval = 14 * 24 * 60 * 60
     private static let lruTouchThrottleInterval: TimeInterval = 10 * 60
 
@@ -566,12 +565,6 @@ public actor PixAPImagePipeline {
             return local
         }
         return try? await fetchImageFileURL(for: reference, onProgress: nil)
-    }
-
-    /// Convenience alias for disk-only raw-byte prefetching without bitmap decoding.
-    @discardableResult
-    public func prefetchImage(for reference: String) async -> URL? {
-        await prefetchToDisk(for: reference)
     }
 
     /// Prefetches a bounded batch of remote images strictly to disk (no bitmap decoding),

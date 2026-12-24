@@ -155,18 +155,7 @@ extension IllustHistoryStore {
             var orderedIds: [Int] = []
             var anyChanged = false
             for row in existingRows {
-                var rec = IllustHistoryRecord(
-                    id: row.int("id"),
-                    illustId: row.int("illust_id") ?? 0,
-                    userId: row.int("user_id") ?? 0,
-                    pictureUrl: row.string("picture_url") ?? "",
-                    title: row.string("title"),
-                    userName: row.string("user_name"),
-                    time: row.int64("time") ?? 0,
-                    xRestrict: row.int("x_restrict") ?? 0,
-                    illustAIType: row.int("illust_ai_type") ?? 0,
-                    sanityLevel: row.int("sanity_level") ?? 0
-                )
+                var rec = Self.decodeRow(row)
                 let newId = resolveId(rec)
                 if newId != rec.illustId {
                     anyChanged = true

@@ -76,11 +76,6 @@ extension PixivAPIClient {
         return patched
     }
 
-    /// Public cache entry point for callers/tests without a pre-request fetch context.
-    public func cacheIllusts(_ items: [PixivIllust]) {
-        _ = cacheFetchedIllusts(items, context: captureIllustFetchContext())
-    }
-
     /// Reconciles freshly fetched illusts against the original request's session scope and pre-request
     /// bookmark mutation version before updating in-memory `illustCache` and SQLite `illust_bookmark_state`.
     /// Stale responses whose session changed (A->B or A->B->A) are dropped completely.

@@ -24,34 +24,6 @@ extension TLS13ECHConnection: AsyncByteStream {}
 /// `Network.framework` TLS stream connecting to an IPv4/IPv6 literal while strictly
 /// verifying the peer certificate chain against `verifyHostname` via `SecTrust`.
 final class CompatTLSStream: AsyncByteStream, @unchecked Sendable {
-    private struct PendingOp<Value>: @unchecked Sendable {
-        var continuation: CheckedContinuation<Value, Error>?
-        var isDone = false
-
-        mutating func finish() -> CheckedContinuation<Value, Error>? {
-            isDone = true
-            let cont = continuation
-            continuation = nil
-            return cont
-        }
-    }
-
-    private final class CancellableTimeout: @unchecked Sendable {
-        private let workItem: DispatchWorkItem
-
-        init(_ block: @escaping @Sendable () -> Void) {
-            self.workItem = DispatchWorkItem(block: block)
-        }
-
-        func schedule(on queue: DispatchQueue, after seconds: TimeInterval) {
-            queue.asyncAfter(deadline: .now() + max(0.001, seconds), execute: workItem)
-        }
-
-        func cancel() {
-            workItem.cancel()
-        }
-    }
-
     private let connection: NWConnection
     private let queue = DispatchQueue(label: "com.duke486.pixap.compat.tls", qos: .userInitiated)
     private let ioTimeoutSeconds: TimeInterval
@@ -116,7 +88,7 @@ final class CompatTLSStream: AsyncByteStream, @unchecked Sendable {
         let nwConn = NWConnection(to: endpoint, using: params)
         let stream = CompatTLSStream(connection: nwConn, ioTimeoutSeconds: ioTimeoutSeconds)
 
-        let gate = OSAllocatedUnfairLock<PendingOp<Void>>(initialState: PendingOp())
+        let gate = OSAllocatedUnfairLock<NetworkPendingOp<Void>>(initialState: NetworkPendingOp())
         let finish: @Sendable (Result<Void, Error>, Bool) -> Void = { result, shouldClose in
             let pending = gate.withLock { $0.finish() }
             guard let pending else { return }
@@ -126,7 +98,7 @@ final class CompatTLSStream: AsyncByteStream, @unchecked Sendable {
             }
             pending.resume(with: result)
         }
-        let timeout = CancellableTimeout {
+        let timeout = NetworkCancellableTimeout {
             finish(.failure(PixAPTransportError.connectionFailed("Compat TLS connect timed out")), true)
         }
         defer {
@@ -181,7 +153,7 @@ final class CompatTLSStream: AsyncByteStream, @unchecked Sendable {
         if closedState.withLock({ $0 }) {
             throw PixAPTransportError.connectionFailed("Compat TLS connection closed")
         }
-        let gate = OSAllocatedUnfairLock<PendingOp<Void>>(initialState: PendingOp())
+        let gate = OSAllocatedUnfairLock<NetworkPendingOp<Void>>(initialState: NetworkPendingOp())
         let finish: @Sendable (Result<Void, Error>, Bool) -> Void = { [weak self] result, shouldClose in
             let pending = gate.withLock { $0.finish() }
             guard let pending else { return }
@@ -190,7 +162,7 @@ final class CompatTLSStream: AsyncByteStream, @unchecked Sendable {
             }
             pending.resume(with: result)
         }
-        let timeout = CancellableTimeout {
+        let timeout = NetworkCancellableTimeout {
             finish(.failure(PixAPTransportError.connectionFailed("Compat TLS write timed out")), true)
         }
         defer { timeout.cancel() }
@@ -233,7 +205,7 @@ final class CompatTLSStream: AsyncByteStream, @unchecked Sendable {
         if closedState.withLock({ $0 }) {
             throw PixAPTransportError.connectionFailed("Compat TLS connection closed")
         }
-        let gate = OSAllocatedUnfairLock<PendingOp<Data>>(initialState: PendingOp())
+        let gate = OSAllocatedUnfairLock<NetworkPendingOp<Data>>(initialState: NetworkPendingOp())
         let finish: @Sendable (Result<Data, Error>, Bool) -> Void = { [weak self] result, shouldClose in
             let pending = gate.withLock { $0.finish() }
             guard let pending else { return }
@@ -242,7 +214,7 @@ final class CompatTLSStream: AsyncByteStream, @unchecked Sendable {
             }
             pending.resume(with: result)
         }
-        let timeout = CancellableTimeout {
+        let timeout = NetworkCancellableTimeout {
             finish(.failure(PixAPTransportError.connectionFailed("Compat TLS read timed out")), true)
         }
         defer { timeout.cancel() }

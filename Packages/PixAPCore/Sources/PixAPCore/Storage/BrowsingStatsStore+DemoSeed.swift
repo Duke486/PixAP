@@ -102,22 +102,7 @@ extension BrowsingStatsStore {
                             calendar: calendar
                         )
                         for seg in segments {
-                            try c.execute(
-                                """
-                                INSERT INTO stats_usage_sessions (
-                                    account_key, started_at_ms, ended_at_ms, duration_sec, local_day, local_month, local_hour
-                                ) VALUES (?, ?, ?, ?, ?, ?, ?);
-                                """,
-                                params: [
-                                    .text(seg.accountKey),
-                                    .int(seg.startedAtMs),
-                                    .int(seg.endedAtMs),
-                                    .int(seg.durationSec),
-                                    .text(seg.localDay),
-                                    .text(seg.localMonth),
-                                    .int(seg.localHour),
-                                ]
-                            )
+                            try Self.insertUsageSession(on: c, seg)
                         }
                     }
 
@@ -157,29 +142,22 @@ extension BrowsingStatsStore {
                         // Harmless synthetic restricted-flagged landscape events to verify hide toggle without forbidden tag labels.
                         let isRestrictedTest = (workCounter % 37 == 0)
 
-                        let eventId = try c.execute(
-                            """
-                            INSERT INTO stats_view_events (
-                                account_key, content_type, work_id, author_id, author_name, author_avatar_url,
-                                is_r18, is_ai, page_count, text_length, viewed_at_ms, local_day, local_month, local_hour
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
-                            """,
-                            params: [
-                                .text(primaryAccount),
-                                .int(contentType.rawValue),
-                                .int((workCounter % 72) + 1),
-                                .int(author.id),
-                                .text(author.name),
-                                .text(author.avatar),
-                                .bool(isRestrictedTest),
-                                .bool(isAI),
-                                .int(pageCount),
-                                .int(textLength),
-                                .int(tsMs),
-                                .text(dayKey),
-                                .text(monthKey),
-                                .int(hour),
-                            ]
+                        let eventId = try Self.insertViewEvent(
+                            on: c,
+                            accountKey: primaryAccount,
+                            contentType: contentType,
+                            workId: (workCounter % 72) + 1,
+                            authorId: author.id,
+                            authorName: author.name,
+                            authorAvatarUrl: author.avatar,
+                            isR18: isRestrictedTest,
+                            isAI: isAI,
+                            pageCount: pageCount,
+                            textLength: textLength,
+                            viewedAtMs: tsMs,
+                            localDay: dayKey,
+                            localMonth: monthKey,
+                            localHour: hour
                         )
 
                         var eventTags: [StatsTagInput] = []
@@ -199,21 +177,15 @@ extension BrowsingStatsStore {
 
                         var dedup = Set<String>()
                         for tag in eventTags where dedup.insert(tag.name.lowercased()).inserted {
-                            try c.execute(
-                                """
-                                INSERT INTO stats_view_tags (
-                                    event_id, account_key, tag_name, translated_name, is_r18, local_day, local_month
-                                ) VALUES (?, ?, ?, ?, ?, ?, ?);
-                                """,
-                                params: [
-                                    .int(eventId),
-                                    .text(primaryAccount),
-                                    .text(tag.name),
-                                    .optionalText(tag.translatedName),
-                                    .bool(isRestrictedTest),
-                                    .text(dayKey),
-                                    .text(monthKey),
-                                ]
+                            try Self.insertViewTag(
+                                on: c,
+                                eventId: eventId,
+                                accountKey: primaryAccount,
+                                tagName: tag.name,
+                                translatedName: tag.translatedName,
+                                isR18: isRestrictedTest,
+                                localDay: dayKey,
+                                localMonth: monthKey
                             )
                         }
                     }
@@ -225,61 +197,44 @@ extension BrowsingStatsStore {
                 let (todayDay, todayMonth, _) = Self.localDateKeys(for: referenceDate, calendar: calendar)
                 let morningStart = calendar.date(bySettingHour: 8, minute: 30, second: 0, of: referenceDate) ?? referenceDate
                 let morningMs = Int64(morningStart.timeIntervalSince1970 * 1000)
-                try c.execute(
-                    """
-                    INSERT INTO stats_usage_sessions (
-                        account_key, started_at_ms, ended_at_ms, duration_sec, local_day, local_month, local_hour
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?);
-                    """,
-                    params: [
-                        .text(secondAccount),
-                        .int(morningMs),
-                        .int(morningMs + 900_000),
-                        .int(900),
-                        .text(todayDay),
-                        .text(todayMonth),
-                        .int(8),
-                    ]
+                try Self.insertUsageSession(
+                    on: c,
+                    StatsUsageSessionRecord(
+                        accountKey: secondAccount,
+                        startedAtMs: morningMs,
+                        endedAtMs: morningMs + 900_000,
+                        durationSec: 900,
+                        localDay: todayDay,
+                        localMonth: todayMonth,
+                        localHour: 8
+                    )
                 )
-                let evId2 = try c.execute(
-                    """
-                    INSERT INTO stats_view_events (
-                        account_key, content_type, work_id, author_id, author_name, author_avatar_url,
-                        is_r18, is_ai, page_count, text_length, viewed_at_ms, local_day, local_month, local_hour
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
-                    """,
-                    params: [
-                        .text(secondAccount),
-                        .int(StatsContentType.illust.rawValue),
-                        .int(5),
-                        .int(4),
-                        .text("林间来信"),
-                        .text(DemoGalleryCatalog.avatar(forArtistId: 4).primaryURLString),
-                        .bool(false),
-                        .bool(false),
-                        .int(1),
-                        .int(0),
-                        .int(morningMs + 60_000),
-                        .text(todayDay),
-                        .text(todayMonth),
-                        .int(8),
-                    ]
+                let evId2 = try Self.insertViewEvent(
+                    on: c,
+                    accountKey: secondAccount,
+                    contentType: .illust,
+                    workId: 5,
+                    authorId: 4,
+                    authorName: "林间来信",
+                    authorAvatarUrl: DemoGalleryCatalog.avatar(forArtistId: 4).primaryURLString,
+                    isR18: false,
+                    isAI: false,
+                    pageCount: 1,
+                    textLength: 0,
+                    viewedAtMs: morningMs + 60_000,
+                    localDay: todayDay,
+                    localMonth: todayMonth,
+                    localHour: 8
                 )
-                try c.execute(
-                    """
-                    INSERT INTO stats_view_tags (
-                        event_id, account_key, tag_name, translated_name, is_r18, local_day, local_month
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?);
-                    """,
-                    params: [
-                        .int(evId2),
-                        .text(secondAccount),
-                        .text("森林"),
-                        .text("森林"),
-                        .bool(false),
-                        .text(todayDay),
-                        .text(todayMonth),
-                    ]
+                try Self.insertViewTag(
+                    on: c,
+                    eventId: evId2,
+                    accountKey: secondAccount,
+                    tagName: "森林",
+                    translatedName: "森林",
+                    isR18: false,
+                    localDay: todayDay,
+                    localMonth: todayMonth
                 )
             }
         }

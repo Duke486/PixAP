@@ -38,20 +38,29 @@ public enum PixAPL10n {
     }()
 
     public static func text(_ key: String, language: AppLanguage, fallback: String? = nil) -> String {
-        if let value = lookup(key, in: language) {
+        resolve(key, language: language, fallback: fallback, lookupProvider: lookup)
+    }
+
+    static func resolve(
+        _ key: String,
+        language: AppLanguage,
+        fallback: String? = nil,
+        lookupProvider: (String, AppLanguage) -> String?
+    ) -> String {
+        if let value = lookupProvider(key, language) {
             return value
         }
         switch language {
         case .zhTW:
-            if let value = lookup(key, in: .zhCN) { return value }
-            if let value = lookup(key, in: .enUS) { return value }
+            if let value = lookupProvider(key, .zhCN) { return value }
+            if let value = lookupProvider(key, .enUS) { return value }
         case .zhCN:
-            if let value = lookup(key, in: .enUS) { return value }
+            if let value = lookupProvider(key, .enUS) { return value }
         case .enUS:
-            if let value = lookup(key, in: .zhCN) { return value }
+            if let value = lookupProvider(key, .zhCN) { return value }
         case .ja, .ko:
-            if let value = lookup(key, in: .enUS) { return value }
-            if let value = lookup(key, in: .zhCN) { return value }
+            if let value = lookupProvider(key, .enUS) { return value }
+            if let value = lookupProvider(key, .zhCN) { return value }
         }
         return fallback ?? key
     }

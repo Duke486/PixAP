@@ -190,6 +190,222 @@ final class PixAPStorageTests: XCTestCase {
         mute2.close()
     }
 
+    func testCommentBlockingUserKeywordRegexAndLegacy() throws {
+        let locations = StorageLocations(documentsDirectory: tempRoot, demoMode: false, appGroupDirectory: tempRoot, cachesDirectory: tempRoot)
+        let mute = MuteStore(locations: locations)
+        defer { mute.close() }
+
+        // Commenter blacklist is independent from artist ban (`banuserid`).
+        _ = try mute.addCommentBlockedUser(userId: 4242, name: "Spammy")
+        XCTAssertTrue(mute.isCommentUserBlocked(userId: 4242))
+        XCTAssertFalse(mute.isUserMuted(userId: 4242))
+        XCTAssertTrue(mute.isCommentBlocked(commentId: 1, userId: 4242, commentText: "hello"))
+        XCTAssertFalse(mute.isCommentBlocked(commentId: 2, userId: 7, commentText: "hello"))
+
+        // Idempotent add updates display name snapshot without duplicating.
+        _ = try mute.addCommentBlockedUser(userId: 4242, name: "Spammy2")
+        XCTAssertEqual(mute.commentBlockedUsers.count, 1)
+        XCTAssertEqual(mute.commentBlockedUsers.first?.name, "Spammy2")
+
+        // Case-insensitive keyword + regex rules + enable/disable + delete.
+        let keyword = try mute.addCommentKeywordRule(pattern: "Free Coins", isRegex: false)
+        XCTAssertTrue(mute.isCommentBlocked(commentId: 3, userId: 7, commentText: "get FREE COINS now"))
+        let regex = try mute.addCommentKeywordRule(pattern: #"https?://\S+\.example"#, isRegex: true)
+        XCTAssertTrue(mute.isCommentBlocked(commentId: 4, userId: 7, commentText: "see https://x.example/a"))
+        try mute.setCommentKeywordRuleEnabled(id: keyword.id!, isEnabled: false)
+        XCTAssertFalse(mute.isCommentBlocked(commentId: 3, userId: 7, commentText: "get FREE COINS now"))
+        try mute.deleteCommentKeywordRule(id: regex.id!)
+        XCTAssertFalse(mute.isCommentBlocked(commentId: 4, userId: 7, commentText: "see https://x.example/a"))
+
+        // Legacy per-comment mute remains effective.
+        _ = try mute.addBanComment(commentId: "9001", name: "legacy")
+        XCTAssertTrue(mute.isCommentBlocked(commentId: 9001, userId: 7, commentText: "anything"))
+
+        let snap = mute.commentBlockSnapshot()
+        let comments = [
+            PixivComment(id: 1, comment: "hi", date: "", user: PixivUser(id: 4242, name: "Spammy")),
+            PixivComment(id: 2, comment: "hi", date: "", user: PixivUser(id: 7, name: "Ok")),
+            PixivComment(id: 9001, comment: "hi", date: "", user: PixivUser(id: 7, name: "Ok")),
+        ]
+        XCTAssertEqual(snap.filtering(comments).map(\.id), [2])
+
+        try mute.removeCommentBlockedUser(userId: 4242)
+        XCTAssertFalse(mute.isCommentBlocked(commentId: 1, userId: 4242, commentText: "hello"))
+    }
+
+    func testCommentKeywordRuleValidationAndICUSafety() throws {
+        XCTAssertEqual(CommentKeywordRuleRecord.validate(pattern: "  ", isRegex: false), .empty)
+        XCTAssertEqual(
+            CommentKeywordRuleRecord.validate(pattern: String(repeating: "a", count: 101), isRegex: false),
+            .tooLong(limit: CommentKeywordRuleRecord.maxKeywordLength)
+        )
+        XCTAssertEqual(
+            CommentKeywordRuleRecord.validate(pattern: String(repeating: "a", count: 201), isRegex: true),
+            .tooLong(limit: CommentKeywordRuleRecord.maxRegexLength)
+        )
+        if case .invalidRegex = CommentKeywordRuleRecord.validate(pattern: "([", isRegex: true) {
+        } else {
+            XCTFail("expected invalidRegex")
+        }
+
+        // Known ReDoS & high-risk patterns must be rejected.
+        let riskyPatterns: [String] = [
+            "(a+)+$",
+            #"((a+))+"#,
+            #"(a)\1"#,
+            "a{0,100000}",
+            "a{201,}",
+            "(a|a)+$",
+            "(a|aa)+$",
+            "((a)+)+$",
+            "(a{1,})+$",
+            "[a-z]+[a-z]+[a-z]+$",
+            "a+(?:)a+(?:)a+!",
+            "(?x)a + a + a + !",
+            String(repeating: "(a|aa)?", count: 12) + "!",
+            String(repeating: "(?:a|a)", count: 12) + "!",
+            #"[\x61]+a+[\x61]+a+!"#,
+            "ß+s+s+b",
+            "🇯🇵+🇵+🇵+b",
+            "(a+a+)a+!",
+            "(a+a+)(a+a+)!",
+            "a+a+ba+a+c$",
+            "a+a+(?=.*spam)",
+            "(a+a+)a++a",
+            "(?>a)+(?>a)+(?>a)+b",
+            "a+(?>(?>a+a+c))",
+            "a+a+" + String(repeating: "a", count: 30) + "c",
+            "(aa){99999999999999999999}",
+        ]
+        for pattern in riskyPatterns {
+            XCTAssertEqual(
+                CommentKeywordRuleRecord.validate(pattern: pattern, isRegex: true),
+                .riskyRegex,
+                "Expected riskyRegex for: \(pattern)"
+            )
+        }
+
+        // Practical user comment-blocking patterns must pass and run fast on real Apple ICU.
+        let allowedPatterns: [String] = [
+            #"^https?://\S+$"#,
+            #"(?:https?|ftp)://\S+"#,
+            "(foo|bar) baz",
+            "(spam|广告|推广)",
+            ".*hello.*",
+            ".*foo.*bar",
+            ".*spam.*|.*ads.*",
+            #"[\d]+[\s]+[\d]+"#,
+            #"\w+\s+\w+"#,
+            #"\w+(?:'\w+)?"#,
+            #"[a-z]+@[a-z]+\.[a-z]{2,}$"#,
+            "[(a+)+]",
+            #"\(\w+\)+"#,
+            "a++a++a++",
+            "免费.{0,20}领取",
+        ]
+        let adversarialInput = String(repeating: "a", count: 600) + "!"
+        for pattern in allowedPatterns {
+            XCTAssertEqual(
+                CommentKeywordRuleRecord.validate(pattern: pattern, isRegex: true),
+                .valid,
+                "Expected valid for: \(pattern)"
+            )
+            let rule = CommentKeywordRuleRecord(pattern: pattern, isRegex: true, isEnabled: true)
+            let start = CFAbsoluteTimeGetCurrent()
+            _ = rule.matches(commentText: adversarialInput)
+            let elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000.0
+            XCTAssertLessThan(elapsedMs, 50.0, "Pattern \(pattern) took \(elapsedMs)ms on adversarial input")
+        }
+
+        // Invalid/disabled rules never match.
+        XCTAssertFalse(CommentKeywordRuleRecord(pattern: "([", isRegex: true, isEnabled: true).matches(commentText: "(["))
+        XCTAssertFalse(CommentKeywordRuleRecord(pattern: "spam", isRegex: false, isEnabled: false).matches(commentText: "spam"))
+
+        // Scalar-based truncation at 512 scalars (including combining marks).
+        let tailRule = CommentKeywordRuleRecord(pattern: "needle", isRegex: true, isEnabled: true)
+        let longText = String(repeating: "x", count: 2000) + "needle"
+        XCTAssertFalse(tailRule.matches(commentText: longText))
+        XCTAssertTrue(tailRule.matches(commentText: "needle" + longText))
+        let combiningText = String(repeating: "a\u{0301}", count: 300) + "needle"
+        XCTAssertFalse(tailRule.matches(commentText: combiningText))
+
+        let locations = StorageLocations(documentsDirectory: tempRoot, demoMode: false, appGroupDirectory: tempRoot, cachesDirectory: tempRoot)
+        let mute = MuteStore(locations: locations)
+        defer { mute.close() }
+        XCTAssertThrowsError(try mute.addCommentKeywordRule(pattern: "(a+)+", isRegex: true))
+        XCTAssertTrue(mute.commentKeywordRules.isEmpty)
+    }
+
+    func testCommentBlockingExportImportMigrationAndNormalization() throws {
+        let locations = StorageLocations(documentsDirectory: tempRoot, demoMode: false, appGroupDirectory: tempRoot, cachesDirectory: tempRoot)
+
+        // Seed v2 legacy DB with only banComment table.
+        let legacyPath = tempRoot.appendingPathComponent("banncommentid.db").path
+        let raw = try SQLiteConnection(path: legacyPath)
+        try raw.execute("CREATE TABLE banComment (id INTEGER PRIMARY KEY AUTOINCREMENT, comment_id TEXT NOT NULL, name TEXT NOT NULL);")
+        try raw.execute("INSERT INTO banComment (comment_id, name) VALUES ('31337', 'legacy spam');")
+        try raw.setUserVersion(2)
+        raw.close()
+
+        let mute = MuteStore(locations: locations)
+        XCTAssertTrue(mute.isCommentBlocked(commentId: 31337, userId: 7, commentText: "hi"))
+        _ = try mute.addCommentBlockedUser(userId: 555, name: "Blocked")
+        let firstKw = try mute.addCommentKeywordRule(pattern: "Spam", isRegex: false)
+        let dupKw = try mute.addCommentKeywordRule(pattern: "spam", isRegex: false)
+        XCTAssertEqual(firstKw.id, dupKw.id)
+        let regexRule = try mute.addCommentKeywordRule(pattern: #"a+b"#, isRegex: true)
+        try mute.setCommentKeywordRuleEnabled(id: regexRule.id!, isEnabled: false)
+        let exported = try mute.exportJSON()
+        mute.close()
+
+        let verify = try SQLiteConnection(path: legacyPath, readOnly: true)
+        XCTAssertEqual(try verify.userVersion(), 3)
+        verify.close()
+
+        // Import into fresh store + verify idempotency and legacy backup compatibility.
+        let dir2 = tempRoot.appendingPathComponent("import_comment_block", isDirectory: true)
+        let mute2 = MuteStore(locations: StorageLocations(documentsDirectory: dir2, demoMode: false, appGroupDirectory: dir2, cachesDirectory: dir2))
+        defer { mute2.close() }
+        try mute2.importJSON(exported)
+        try mute2.importJSON(exported)
+        XCTAssertEqual(mute2.commentBlockedUsers.map(\.userId), ["555"])
+        XCTAssertEqual(mute2.commentKeywordRules.count, 2)
+        XCTAssertEqual(mute2.commentKeywordRules.first { $0.isRegex }?.isEnabled, false)
+
+        // Duplicate / update / normalization checks.
+        let other = try mute2.addCommentKeywordRule(pattern: "other", isRegex: false)
+        XCTAssertThrowsError(try mute2.updateCommentKeywordRule(id: other.id!, pattern: "SPAM", isRegex: false, isEnabled: true)) { error in
+            XCTAssertEqual((error as? CommentKeywordRuleError)?.validation, .duplicate)
+        }
+        _ = try mute2.addCommentKeywordRule(pattern: #"\bspam"#, isRegex: true)
+        _ = try mute2.addCommentKeywordRule(pattern: #"\Bspam"#, isRegex: true)
+        XCTAssertThrowsError(try mute2.addCommentKeywordRule(pattern: "spam", isRegex: false, isEnabled: false))
+
+        let draft = try mute2.addCommentKeywordRule(pattern: "([", isRegex: true, isEnabled: false)
+        XCTAssertFalse(draft.isEnabled)
+        XCTAssertThrowsError(try mute2.setCommentKeywordRuleEnabled(id: draft.id!, isEnabled: true))
+
+        let messyBackup = """
+        {"commentBlockedUsers":[
+           {"user_id":"0123","name":"Zero"},
+           {"user_id":456},
+           {"user_id":"not-a-number","name":"Bad"},
+           {"user_id":"-9","name":"Negative"},
+           "garbage"
+         ],
+         "commentKeywordRules":[
+           {"pattern":"imported","is_regex":0,"is_enabled":1},
+           {"pattern":"([","is_regex":1,"is_enabled":1},
+           {"pattern":"IMPORTED","is_regex":false,"is_enabled":true}
+         ]}
+        """
+        try mute2.importJSON(Data(messyBackup.utf8))
+        XCTAssertTrue(mute2.isCommentUserBlocked(userId: 123))
+        XCTAssertTrue(mute2.isCommentUserBlocked(userId: 456))
+        XCTAssertTrue(mute2.isCommentBlocked(commentId: 1, userId: 7, commentText: "IMPORTED stuff"))
+        XCTAssertFalse(mute2.isCommentBlocked(commentId: 2, userId: 7, commentText: "(["))
+    }
+
     func testSchemaUpgradesAndJsonCompatibilityForHistoryTagsTasksGlanceNovels() throws {
         let groupDir = tempRoot.appendingPathComponent("Group", isDirectory: true)
         let locations = StorageLocations(documentsDirectory: tempRoot, demoMode: false, appGroupDirectory: groupDir, cachesDirectory: tempRoot)
@@ -564,19 +780,12 @@ final class PixAPStorageTests: XCTestCase {
             "menu_close",
             "photos",
             "files",
-            "photos_library",
             "finder_save_folder",
-            "save_destination",
-            "choose_finder_folder",
-            "use_photos_library",
-            "restored_photos_library",
-            "currently_saving_to_photos",
             "download_added_to_queue",
             "download_all_pages_in_queue",
             "download_already_in_queue",
             "download_readded_to_queue",
             "ugoira_encoding_gif",
-            "ugoira_gif_saved_finder",
             "ugoira_gif_saved_photos",
             "ranking_mode_week_r18",
             "ranking_mode_week_r18g",
@@ -2760,6 +2969,20 @@ final class PixAPStorageTests: XCTestCase {
             "pixivision",
             "login_token_section_title",
         ]
+        let allowedUniversalTerms: Set<String> = [
+            "pixiv", "pixivision", "pixap", "saucenao", "ascii2d", "trace.moe",
+            "sidestore", "altstore", "feather", "oauth", "openai", "deepseek",
+            "claude", "gemini", "ollama", "sqlite", "oled", "webp",
+        ]
+        func isUniversalTechnicalToken(_ value: String) -> Bool {
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if allowedUniversalTerms.contains(trimmed.lowercased()) {
+                return true
+            }
+            // Short uppercase technical acronyms / version or format tokens (e.g. "API", "GIF", "PDF", "URL", "ID", "AI").
+            return trimmed.range(of: #"^[A-Z0-9+%@._/-]{1,12}$"#, options: .regularExpression) != nil
+        }
+
         let langPairs: [(AppLanguage, String)] = [
             (.enUS, "en"),
             (.zhCN, "zh-Hans"),
@@ -2780,7 +3003,7 @@ final class PixAPStorageTests: XCTestCase {
                 XCTAssertEqual(PixAPL10n.text(key, language: lang), expectedVal, "Runtime lookup mismatch for \(key) in \(code)")
                 resolvedByCode[code] = expectedVal
             }
-            if !allowedUniversalKeys.contains(key), let enVal = resolvedByCode["en"] {
+            if !allowedUniversalKeys.contains(key), let enVal = resolvedByCode["en"], !isUniversalTechnicalToken(enVal) {
                 if resolvedByCode["ja"] == enVal {
                     untranslatedJa.append(key)
                 }
@@ -2808,7 +3031,10 @@ final class PixAPStorageTests: XCTestCase {
         XCTAssertEqual(PixAPL10n.text("translation_provider_endpoint_title", language: .zhCN), "API 服务商地址")
         XCTAssertEqual(PixAPL10n.text("translation_fetch_models", language: .zhCN), "拉取")
 
-        // 3) Missing-key fallback contract: ja / ko / enUS fall back to `.enUS` before `.zhCN`
+        // 3) Behavioral missing-key fallback contract (decoupled from source file formatting):
+        //    - ja / ko prefer `.enUS` over `.zhCN` when their own translation is absent;
+        //    - zhTW prefers `.zhCN` over `.enUS`;
+        //    - completely missing keys return explicit `fallback` or the key itself.
         for language in AppLanguage.allCases {
             XCTAssertEqual(
                 PixAPL10n.text("__pixap_missing_regression_key__", language: language, fallback: "EN_FALLBACK"),
@@ -2819,14 +3045,27 @@ final class PixAPStorageTests: XCTestCase {
                 "__pixap_missing_regression_key__"
             )
         }
-        // Verify fallback chain order in `PixAPL10n.swift` (`case .ja, .ko:` must probe `.enUS` before `.zhCN`)
-        let l10nSourceURL = packageRoot.appendingPathComponent("Sources/PixAPCore/L10n/PixAPL10n.swift")
-        let l10nSource = try String(contentsOf: l10nSourceURL, encoding: .utf8)
-        let jaKoRange = try XCTUnwrap(l10nSource.range(of: "case .ja, .ko:"))
-        let jaKoTail = l10nSource[jaKoRange.upperBound...]
-        let enFallbackIdx = try XCTUnwrap(jaKoTail.range(of: "in: .enUS")?.lowerBound)
-        let zhFallbackIdx = try XCTUnwrap(jaKoTail.range(of: "in: .zhCN")?.lowerBound)
-        XCTAssertLessThan(enFallbackIdx, zhFallbackIdx, "Japanese/Korean missing-key fallback must probe .enUS before .zhCN")
+        let enAndZhTable: [AppLanguage: String] = [.enUS: "English Value", .zhCN: "简体中文值"]
+        XCTAssertEqual(
+            PixAPL10n.resolve("partial_key", language: .ja) { _, lang in enAndZhTable[lang] },
+            "English Value",
+            "Japanese missing-key fallback must prefer .enUS before .zhCN"
+        )
+        XCTAssertEqual(
+            PixAPL10n.resolve("partial_key", language: .ko) { _, lang in enAndZhTable[lang] },
+            "English Value",
+            "Korean missing-key fallback must prefer .enUS before .zhCN"
+        )
+        XCTAssertEqual(
+            PixAPL10n.resolve("partial_key", language: .zhTW) { _, lang in enAndZhTable[lang] },
+            "简体中文值",
+            "Traditional Chinese missing-key fallback must prefer .zhCN before .enUS"
+        )
+        let zhOnlyTable: [AppLanguage: String] = [.zhCN: "简体兜底"]
+        XCTAssertEqual(
+            PixAPL10n.resolve("zh_only_key", language: .ja) { _, lang in zhOnlyTable[lang] },
+            "简体兜底"
+        )
     }
 
     func testWidgetNsfwPolicyDefaultsIsolationBackupAndFiltering() throws {

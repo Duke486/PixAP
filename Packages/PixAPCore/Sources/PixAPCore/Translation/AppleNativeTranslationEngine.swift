@@ -290,35 +290,14 @@ public actor AppleNativeTranslationEngine {
             return Locale.Language(identifier: "ja")
         }
 
-        var hasKana = false
-        var hasJapaneseSpecificKanji = false
-        var hasHangul = false
-        var hasHan = false
-        var hasLatin = false
-        for ch in trimmed {
-            if LocalTextFilter.japaneseSpecificKanji.contains(ch) {
-                hasJapaneseSpecificKanji = true
-            }
-            for scalar in ch.unicodeScalars {
-                let v = scalar.value
-                if (0x3040...0x309F).contains(v) || (0x30A0...0x30FF).contains(v) || (0xFF65...0xFF9F).contains(v) {
-                    hasKana = true
-                } else if (0xAC00...0xD7AF).contains(v) || (0x1100...0x11FF).contains(v) || (0x3130...0x318F).contains(v) {
-                    hasHangul = true
-                } else if (0x4E00...0x9FFF).contains(v) || (0x3400...0x4DBF).contains(v) {
-                    hasHan = true
-                } else if (0x0041...0x005A).contains(v) || (0x0061...0x007A).contains(v) {
-                    hasLatin = true
-                }
-            }
-        }
+        let script = TranslationScriptScan.scan(trimmed)
 
         // 1) Hiragana / Katakana or Japanese-only Shinjitai/Kokuji: unambiguously Japanese.
-        if hasKana || hasJapaneseSpecificKanji {
+        if script.hasKana || script.hasJapaneseSpecificKanji {
             return Locale.Language(identifier: "ja")
         }
         // 2) Hangul: unambiguously Korean.
-        if hasHangul {
+        if script.hasHangul {
             return Locale.Language(identifier: "ko")
         }
 
@@ -331,7 +310,7 @@ public actor AppleNativeTranslationEngine {
 
         // 3) Short or low-confidence text containing Han characters: Pixiv Kanji/ASCII mixes
         // are frequently misclassified by NLLanguageRecognizer as Chinese or English.
-        if hasHan && (isShortText || isLowConfidence) {
+        if script.hasHan && (isShortText || isLowConfidence) {
             if !targetLanguage.isChinese, !isShortText, confidence >= 0.65 {
                 if dominant == .simplifiedChinese {
                     return Locale.Language(identifier: "zh-Hans")
@@ -349,7 +328,7 @@ public actor AppleNativeTranslationEngine {
                 return Locale.Language(identifier: "ja")
             case .english:
                 // Never treat CJK+ASCII mixed text as English when targeting English or confidence is uncertain.
-                if hasHan && (targetLanguage == .enUS || isLowConfidence) {
+                if script.hasHan && (targetLanguage == .enUS || isLowConfidence) {
                     return Locale.Language(identifier: "ja")
                 }
                 return Locale.Language(identifier: "en")
@@ -377,8 +356,8 @@ public actor AppleNativeTranslationEngine {
             }
         }
 
-        if hasHan { return Locale.Language(identifier: "ja") }
-        if hasLatin { return Locale.Language(identifier: "en") }
+        if script.hasHan { return Locale.Language(identifier: "ja") }
+        if script.hasLatin { return Locale.Language(identifier: "en") }
         return Locale.Language(identifier: "ja")
     }
 

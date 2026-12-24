@@ -403,3 +403,33 @@ extension TLS13ECHConnection {
         return candidateConfigs
     }
 }
+
+// MARK: - Shared Async Network Operation Gate & Timeout
+
+struct NetworkPendingOp<Value>: @unchecked Sendable {
+    var continuation: CheckedContinuation<Value, Error>?
+    var isDone = false
+
+    mutating func finish() -> CheckedContinuation<Value, Error>? {
+        isDone = true
+        let cont = continuation
+        continuation = nil
+        return cont
+    }
+}
+
+final class NetworkCancellableTimeout: @unchecked Sendable {
+    private let workItem: DispatchWorkItem
+
+    init(_ block: @escaping @Sendable () -> Void) {
+        self.workItem = DispatchWorkItem(block: block)
+    }
+
+    func schedule(on queue: DispatchQueue, after seconds: TimeInterval) {
+        queue.asyncAfter(deadline: .now() + max(0.001, seconds), execute: workItem)
+    }
+
+    func cancel() {
+        workItem.cancel()
+    }
+}

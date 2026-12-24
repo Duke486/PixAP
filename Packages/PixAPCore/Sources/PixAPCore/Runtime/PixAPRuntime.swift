@@ -692,11 +692,6 @@ public final class PixAPRuntime: @unchecked Sendable {
         return snapshot.filterMuted(illusts, allowAI: allowAI)
     }
 
-    public func isIllustMuted(_ illust: PixivIllust, allowAI: Bool = false) async -> Bool {
-        let snapshot = await makeMuteFilterSnapshot()
-        return snapshot.isMuted(illust, allowAI: allowAI)
-    }
-
     /// Syncs Pixiv official mute list (`/v1/mute/list`) into local `MuteStore` (additive, never destroys local rules).
     public func syncOfficialMuteListToLocal() async throws -> (tagsAdded: Int, usersAdded: Int) {
         let official = try await api.getOfficialMuteList()

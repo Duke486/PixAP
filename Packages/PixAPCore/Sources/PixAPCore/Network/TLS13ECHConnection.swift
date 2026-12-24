@@ -393,34 +393,6 @@ public final class TLS13ECHConnection: @unchecked Sendable {
         var isClosed = false
     }
 
-    private struct PendingOp<Value>: @unchecked Sendable {
-        var continuation: CheckedContinuation<Value, Error>?
-        var isDone = false
-
-        mutating func finish() -> CheckedContinuation<Value, Error>? {
-            isDone = true
-            let cont = continuation
-            continuation = nil
-            return cont
-        }
-    }
-
-    private final class CancellableTimeout: @unchecked Sendable {
-        private let workItem: DispatchWorkItem
-
-        init(_ block: @escaping @Sendable () -> Void) {
-            self.workItem = DispatchWorkItem(block: block)
-        }
-
-        func schedule(on queue: DispatchQueue, after seconds: TimeInterval) {
-            queue.asyncAfter(deadline: .now() + max(0.001, seconds), execute: workItem)
-        }
-
-        func cancel() {
-            workItem.cancel()
-        }
-    }
-
     private struct UncheckedSendableBox<Value>: @unchecked Sendable {
         let value: Value
     }
@@ -1458,7 +1430,7 @@ public final class TLS13ECHConnection: @unchecked Sendable {
 
     private func startTCP(timeoutSeconds: TimeInterval) async throws {
         try Task.checkCancellation()
-        let gate = OSAllocatedUnfairLock<PendingOp<Void>>(initialState: PendingOp())
+        let gate = OSAllocatedUnfairLock<NetworkPendingOp<Void>>(initialState: NetworkPendingOp())
         let conn = self.connection
         let finish: @Sendable (Result<Void, Error>, Bool) -> Void = { [weak self] result, shouldClose in
             let pending = gate.withLock { $0.finish() }
@@ -1469,7 +1441,7 @@ public final class TLS13ECHConnection: @unchecked Sendable {
             }
             pending.resume(with: result)
         }
-        let timeout = CancellableTimeout {
+        let timeout = NetworkCancellableTimeout {
             finish(.failure(TLS13ECHError.connectionFailed("TCP connect timed out")), true)
         }
         defer {
@@ -1521,7 +1493,7 @@ public final class TLS13ECHConnection: @unchecked Sendable {
     private func sendRaw(_ data: Data) async throws {
         try Task.checkCancellation()
         let timeoutSeconds = try activeIOTimeout()
-        let gate = OSAllocatedUnfairLock<PendingOp<Void>>(initialState: PendingOp())
+        let gate = OSAllocatedUnfairLock<NetworkPendingOp<Void>>(initialState: NetworkPendingOp())
         let finish: @Sendable (Result<Void, Error>, Bool) -> Void = { [weak self] result, shouldClose in
             let pending = gate.withLock { $0.finish() }
             guard let pending else { return }
@@ -1530,7 +1502,7 @@ public final class TLS13ECHConnection: @unchecked Sendable {
             }
             pending.resume(with: result)
         }
-        let timeout = CancellableTimeout {
+        let timeout = NetworkCancellableTimeout {
             finish(.failure(TLS13ECHError.connectionFailed("TLS write timed out")), true)
         }
         defer { timeout.cancel() }
@@ -1602,7 +1574,7 @@ public final class TLS13ECHConnection: @unchecked Sendable {
         if state.withLock({ $0.isClosed }) {
             throw TLS13ECHError.connectionFailed("TLS connection closed")
         }
-        let gate = OSAllocatedUnfairLock<PendingOp<Data>>(initialState: PendingOp())
+        let gate = OSAllocatedUnfairLock<NetworkPendingOp<Data>>(initialState: NetworkPendingOp())
         let finish: @Sendable (Result<Data, Error>, Bool) -> Void = { [weak self] result, shouldClose in
             let pending = gate.withLock { $0.finish() }
             guard let pending else { return }
@@ -1611,7 +1583,7 @@ public final class TLS13ECHConnection: @unchecked Sendable {
             }
             pending.resume(with: result)
         }
-        let timeout = CancellableTimeout {
+        let timeout = NetworkCancellableTimeout {
             finish(.failure(TLS13ECHError.connectionFailed("TLS read timed out")), true)
         }
         defer { timeout.cancel() }

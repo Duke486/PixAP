@@ -100,10 +100,6 @@ public final class TranslationService {
             && settings.effectiveVisionSupportStatus == .supported
     }
 
-    public var canTranslateImages: Bool {
-        isImageTranslationEnabled
-    }
-
     /// Requests translation of a short/medium text (title, tag, comment, search trend/suggestion).
     /// Supports optional viewport dwell `debounceMs` (e.g. 200ms for waterfall feeds) and immediate
     /// cancellation when the caller scrolls off-screen or reuses a cell.
