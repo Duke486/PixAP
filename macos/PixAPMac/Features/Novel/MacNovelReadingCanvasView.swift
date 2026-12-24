@@ -2,13 +2,13 @@ import AppKit
 import PixAPCore
 import SwiftUI
 
-// MARK: - Smooth-Scrolling Novel Reading Canvas (Single / Two-Column / Side-by-Side Bilingual)
+// MARK: - Smooth-Scrolling Novel Reading Canvas (Single-Column Scroll & Side-by-Side Bilingual)
 
-/// Renders the smooth-scrolling desktop reading canvas for `MacNovelReaderView`.
-/// Supports:
-/// - **Single** (`maxWidth: 740`): centered column with optional inline translated prose below each scene block.
-/// - **Two-Column** (`maxWidth: 1160`): balanced 2-column desktop book spread with clean center gutter.
-/// - **Bilingual** (`maxWidth: 1180`): wide side-by-side 2-column alignment (left original / right translated).
+/// Renders the smooth-scrolling desktop reading canvas for `MacNovelReaderView`:
+/// - **Single Scroll** (`maxWidth: 740`): centered column showing translated prose (when translation ON) or original prose.
+/// - **Side-by-Side Bilingual** (`maxWidth: 1220`): strictly left-original / right-translated vertical scrolling,
+///   with fine-grained 1:1 paragraph alignment, subtle block separation, and hover-linked pair highlighting.
+/// (Two-Column Book Spread paging is handled separately by `MacNovelPaginatedSpreadView`.)
 struct MacNovelReadingCanvasView: View {
     @EnvironmentObject private var appState: MacAppState
     @Environment(\.macWindowNavigator) private var windowNavigator
@@ -35,48 +35,29 @@ struct MacNovelReadingCanvasView: View {
     let onSelectEpisode: (Int) -> Void
     let onRetranslateBlock: (Int, String) -> Void
 
-    private enum TwoColumnRow: Identifiable {
-        case fullWidth(MacNovelReaderBlock)
-        case spread(id: Int, left: [MacNovelReaderBlock], right: [MacNovelReaderBlock])
-
-        var id: String {
-            switch self {
-            case let .fullWidth(block): return "full-\(block.id)"
-            case let .spread(id, _, _): return "spread-\(id)"
-            }
-        }
-    }
+    @State private var hoveredBlockId: Int?
+    @State private var hoveredSegmentId: Int?
 
     var body: some View {
-        let maxColWidth: CGFloat = switch layoutMode {
-        case .single: 740
-        case .twoColumn: 1160
-        case .bilingual: 1180
-        }
+        let isBilingual = (layoutMode == .bilingual)
+        let maxColWidth: CGFloat = isBilingual ? 1220 : 740
         let hPad = MacNovelFontResolver.horizontalPadding(for: settings.novelMarginPreset)
         let paraSpacing = CGFloat(max(8, settings.novelParagraphSpacing + 6))
 
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: paraSpacing) {
+                LazyVStack(alignment: .leading, spacing: isBilingual ? max(4, paraSpacing * 0.45) : paraSpacing) {
                     novelHeaderBanner
 
-                    if layoutMode == .bilingual {
+                    if isBilingual {
                         bilingualColumnHeaders
                     }
 
-                    if layoutMode == .twoColumn {
-                        let rows = buildTwoColumnRows(from: document.blocks)
-                        ForEach(rows) { row in
-                            twoColumnRowView(row, paraSpacing: paraSpacing)
-                        }
-                    } else {
-                        ForEach(document.blocks) { block in
-                            readerBlockView(block, paraSpacing: paraSpacing)
-                                .id(block.id)
-                                .onAppear { onBlockAppear(block.id) }
-                                .onDisappear { onBlockDisappear(block.id) }
-                        }
+                    ForEach(document.blocks) { block in
+                        readerBlockView(block, paraSpacing: paraSpacing)
+                            .id(block.id)
+                            .onAppear { onBlockAppear(block.id) }
+                            .onDisappear { onBlockDisappear(block.id) }
                     }
 
                     seriesChapterNavigationFooter
@@ -99,108 +80,6 @@ struct MacNovelReadingCanvasView: View {
                 }
                 pendingScrollTargetBlockId = nil
             }
-        }
-    }
-
-    // MARK: - Balanced Two-Column Book Spread Partitioner
-
-    private func buildTwoColumnRows(from blocks: [MacNovelReaderBlock]) -> [TwoColumnRow] {
-        var rows: [TwoColumnRow] = []
-        var pendingProse: [MacNovelReaderBlock] = []
-        let targetSpreadChars = 1_150
-
-        func flushPendingSpreads() {
-            guard !pendingProse.isEmpty else { return }
-            var cursor = 0
-            while cursor < pendingProse.count {
-                var slice: [MacNovelReaderBlock] = []
-                var chars = 0
-                while cursor < pendingProse.count {
-                    let b = pendingProse[cursor]
-                    let len = blockCharLength(b)
-                    if !slice.isEmpty && chars + len > targetSpreadChars && slice.count >= 2 {
-                        break
-                    }
-                    slice.append(b)
-                    chars += len
-                    cursor += 1
-                }
-                if slice.count == 1 {
-                    rows.append(.spread(id: slice[0].id, left: slice, right: []))
-                } else {
-                    let half = max(1, chars / 2)
-                    var left: [MacNovelReaderBlock] = []
-                    var right: [MacNovelReaderBlock] = []
-                    var leftChars = 0
-                    for (idx, item) in slice.enumerated() {
-                        if left.isEmpty || (leftChars < half && idx < slice.count - 1) {
-                            left.append(item)
-                            leftChars += blockCharLength(item)
-                        } else {
-                            right.append(item)
-                        }
-                    }
-                    rows.append(.spread(id: slice[0].id, left: left, right: right))
-                }
-            }
-            pendingProse.removeAll(keepingCapacity: true)
-        }
-
-        for block in blocks {
-            if case .paragraph = block {
-                pendingProse.append(block)
-            } else {
-                flushPendingSpreads()
-                rows.append(.fullWidth(block))
-            }
-        }
-        flushPendingSpreads()
-        return rows
-    }
-
-    private func blockCharLength(_ block: MacNovelReaderBlock) -> Int {
-        if case let .paragraph(_, _, plainText, _) = block {
-            return max(40, plainText.count)
-        }
-        return 60
-    }
-
-    @ViewBuilder
-    private func twoColumnRowView(_ row: TwoColumnRow, paraSpacing: CGFloat) -> some View {
-        switch row {
-        case let .fullWidth(block):
-            readerBlockView(block, paraSpacing: paraSpacing)
-                .id(block.id)
-                .onAppear { onBlockAppear(block.id) }
-                .onDisappear { onBlockDisappear(block.id) }
-
-        case let .spread(_, left, right):
-            HStack(alignment: .top, spacing: 34) {
-                VStack(alignment: .leading, spacing: paraSpacing) {
-                    ForEach(left) { block in
-                        readerBlockView(block, paraSpacing: paraSpacing)
-                            .id(block.id)
-                            .onAppear { onBlockAppear(block.id) }
-                            .onDisappear { onBlockDisappear(block.id) }
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                Rectangle()
-                    .fill(theme.dividerColor.opacity(0.65))
-                    .frame(width: 1)
-
-                VStack(alignment: .leading, spacing: paraSpacing) {
-                    ForEach(right) { block in
-                        readerBlockView(block, paraSpacing: paraSpacing)
-                            .id(block.id)
-                            .onAppear { onBlockAppear(block.id) }
-                            .onDisappear { onBlockDisappear(block.id) }
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.bottom, 8)
         }
     }
 
@@ -286,17 +165,19 @@ struct MacNovelReadingCanvasView: View {
     }
 
     private var bilingualColumnHeaders: some View {
-        HStack(spacing: 28) {
+        HStack(spacing: 24) {
             Text(appState.l10n("original_text", fallback: "原文"))
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(theme.secondaryTextColor)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            Color.clear.frame(width: 1)
             Text(appState.l10n("translated_text", fallback: "译文"))
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(Color.accentColor)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.bottom, 4)
+        .padding(.horizontal, 14)
+        .padding(.bottom, 6)
     }
 
     // MARK: - Block Renderers
@@ -327,11 +208,12 @@ struct MacNovelReadingCanvasView: View {
             }
             .padding(.vertical, 14)
 
-        case let .paragraph(id, lines, plainText, _):
+        case let .paragraph(id, lines, plainText, segments, _):
             paragraphBlockView(
                 id: id,
                 lines: lines,
                 plainText: plainText,
+                segments: segments,
                 bodyFont: bodyFont,
                 isBold: isBold,
                 lineSpacingPts: lineSpacingPts,
@@ -417,13 +299,15 @@ struct MacNovelReadingCanvasView: View {
         id: Int,
         lines: [[MacNovelInlineRun]],
         plainText: String,
+        segments: [MacNovelParagraphSegment],
         bodyFont: Font,
         isBold: Bool,
         lineSpacingPts: CGFloat,
         paraSpacing: CGFloat
     ) -> some View {
-        let translated = translatedBlocks[id]
-        let isBlockTranslating = activeTranslatingBlockIDs.contains(id)
+        let translated = MacNovelParsedDocument.resolvedTranslation(for: segments, translatedBlocks: translatedBlocks)
+        let isBlockTranslating = segments.contains { activeTranslatingBlockIDs.contains($0.id) }
+        let isMultiSegmentLongParagraph = segments.count > 1
         let originalLinesView = VStack(alignment: .leading, spacing: max(4, paraSpacing * 0.72)) {
             ForEach(Array(lines.enumerated()), id: \.offset) { _, lineRuns in
                 Text(makeAttributedParagraph(runs: lineRuns, bodyFont: bodyFont, isBold: isBold))
@@ -439,40 +323,166 @@ struct MacNovelReadingCanvasView: View {
 
         Group {
             if layoutMode == .bilingual {
-                HStack(alignment: .top, spacing: 28) {
-                    originalLinesView
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                    Rectangle()
-                        .fill(theme.dividerColor)
-                        .frame(width: 1)
-
-                    Group {
-                        if let translated, !translated.isEmpty {
-                            translatedLinesStack(
-                                translated,
-                                bodyFont: bodyFont,
-                                isBold: isBold,
-                                lineSpacingPts: lineSpacingPts,
-                                paraSpacing: paraSpacing
-                            )
-                        } else if isBlockTranslating {
-                            HStack(spacing: 6) {
-                                ProgressView().controlSize(.mini)
-                                Text(appState.l10n("translating", fallback: "翻译中…"))
-                                    .font(.caption)
-                                    .foregroundStyle(theme.secondaryTextColor.opacity(0.75))
+                let isHovered = hoveredBlockId == id
+                // For multi-segment long paragraphs, keep the outer card highlight super subtle so
+                // the active inline sentence sub-segment highlight stands out crisply on both sides!
+                let hoverFill = isMultiSegmentLongParagraph
+                    ? Color.accentColor.opacity(theme == .night ? 0.055 : 0.03)
+                    : Color.accentColor.opacity(theme == .night ? 0.14 : 0.075)
+                let hoverBorder = Color.accentColor.opacity(theme == .night ? 0.28 : 0.20)
+                VStack(spacing: 0) {
+                    ZStack(alignment: .topTrailing) {
+                        HStack(alignment: .top, spacing: 24) {
+                            Group {
+                                if isMultiSegmentLongParagraph {
+                                    MacBilingualHoverTextView(
+                                        segments: segments.map { ($0.id, $0.plainText) },
+                                        font: MacNovelFontResolver.nsFont(
+                                            family: settings.novelReaderFontFamily,
+                                            size: settings.novelFontSize,
+                                            bold: isBold
+                                        ),
+                                        textColor: theme.primaryNSColor,
+                                        highlightColor: NSColor.controlAccentColor.withAlphaComponent(theme == .night ? 0.28 : 0.16),
+                                        lineSpacing: lineSpacingPts,
+                                        firstLineIndent: settings.novelFirstLineIndent,
+                                        hoveredSegmentId: $hoveredSegmentId,
+                                        contextActions: makeHoverContextActions(
+                                            blockId: id,
+                                            plainOriginal: plainText,
+                                            translated: translated
+                                        )
+                                    )
+                                } else {
+                                    originalLinesView
+                                }
                             }
-                            .padding(.top, 4)
-                        } else {
-                            Text(showTranslation ? "—" : appState.l10n("novel_bilingual_hint", fallback: "点击顶部「翻译」生成双语对照"))
-                                .font(.caption)
-                                .foregroundStyle(theme.secondaryTextColor.opacity(0.55))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                            Rectangle()
+                                .fill(isHovered ? Color.accentColor.opacity(0.45) : theme.dividerColor.opacity(0.75))
+                                .frame(width: 1)
+
+                            Group {
+                                if isMultiSegmentLongParagraph, translated != nil {
+                                    MacBilingualHoverTextView(
+                                        segments: segments.map { seg in
+                                            let tr = translatedBlocks[seg.id]?.trimmingCharacters(in: .whitespacesAndNewlines)
+                                            return (seg.id, (tr?.isEmpty == false) ? tr! : seg.plainText)
+                                        },
+                                        font: MacNovelFontResolver.nsFont(
+                                            family: settings.novelReaderFontFamily,
+                                            size: settings.novelFontSize,
+                                            bold: isBold
+                                        ),
+                                        textColor: theme.translatedNSColor,
+                                        highlightColor: NSColor.controlAccentColor.withAlphaComponent(theme == .night ? 0.28 : 0.16),
+                                        lineSpacing: lineSpacingPts,
+                                        firstLineIndent: settings.novelFirstLineIndent,
+                                        hoveredSegmentId: $hoveredSegmentId,
+                                        contextActions: makeHoverContextActions(
+                                            blockId: id,
+                                            plainOriginal: plainText,
+                                            translated: translated
+                                        )
+                                    )
+                                } else if let translated, !translated.isEmpty {
+                                    translatedLinesStack(
+                                        translated,
+                                        bodyFont: bodyFont,
+                                        isBold: isBold,
+                                        lineSpacingPts: lineSpacingPts,
+                                        paraSpacing: paraSpacing
+                                    )
+                                } else if isBlockTranslating {
+                                    HStack(spacing: 6) {
+                                        ProgressView().controlSize(.mini)
+                                        Text(appState.l10n("translating", fallback: "翻译中…"))
+                                            .font(.caption)
+                                            .foregroundStyle(theme.secondaryTextColor.opacity(0.75))
+                                    }
+                                    .padding(.top, 4)
+                                } else {
+                                    Text(showTranslation ? "—" : appState.l10n("novel_bilingual_hint", fallback: "点击顶部「翻译」生成双语对照"))
+                                        .font(.caption)
+                                        .foregroundStyle(theme.secondaryTextColor.opacity(0.55))
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(isHovered ? hoverFill : Color.clear)
+                        )
+                        .overlay(alignment: .leading) {
+                            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                                .fill(Color.accentColor.opacity(isHovered ? 0.85 : 0))
+                                .frame(width: 3)
+                                .padding(.vertical, 8)
+                        }
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(isHovered ? hoverBorder : Color.clear, lineWidth: 0.75)
+                        )
+
+                        if isHovered {
+                            HStack(spacing: 4) {
+                                if canTranslate {
+                                    Button {
+                                        onRetranslateBlock(id, plainText)
+                                    } label: {
+                                        Image(systemName: "arrow.clockwise")
+                                            .font(.system(size: 10.5, weight: .semibold))
+                                            .foregroundStyle(theme.secondaryTextColor)
+                                            .frame(width: 22, height: 22)
+                                            .background(theme.chromeSurfaceColor.opacity(0.92), in: Circle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help(appState.l10n("retranslate_paragraph", fallback: "重新翻译此段"))
+                                }
+                                Button {
+                                    if let translated, !translated.isEmpty {
+                                        copyToPasteboard("\(plainText)\n\n\(translated)")
+                                    } else {
+                                        copyToPasteboard(plainText)
+                                    }
+                                } label: {
+                                    Image(systemName: "doc.on.doc")
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .foregroundStyle(theme.secondaryTextColor)
+                                        .frame(width: 22, height: 22)
+                                        .background(theme.chromeSurfaceColor.opacity(0.92), in: Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .help(appState.l10n("copy_bilingual", fallback: "复制双语"))
+                            }
+                            .padding(.top, 6)
+                            .padding(.trailing, 8)
+                            .transition(.opacity)
                         }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    Rectangle()
+                        .fill(theme.dividerColor.opacity(isHovered ? 0.0 : 0.35))
+                        .frame(height: 0.5)
+                        .padding(.horizontal, 14)
+                        .padding(.top, 2)
                 }
-                .padding(.vertical, 2)
+                .contentShape(Rectangle())
+                .onHover { hovering in
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        if hovering {
+                            hoveredBlockId = id
+                        } else if hoveredBlockId == id {
+                            hoveredBlockId = nil
+                            if isMultiSegmentLongParagraph {
+                                hoveredSegmentId = nil
+                            }
+                        }
+                    }
+                }
             } else if showTranslation, let translated, !translated.isEmpty {
                 // Single & Two-Column with translation ON: show crisp translated prose cleanly
                 // (users wanting side-by-side original + translated pick 双语对照).
@@ -588,6 +598,23 @@ struct MacNovelReadingCanvasView: View {
         return result
     }
 
+    private func makeHoverContextActions(
+        blockId: Int,
+        plainOriginal: String,
+        translated: String?
+    ) -> MacBilingualHoverContextActions {
+        MacBilingualHoverContextActions(
+            retranslateTitle: canTranslate ? appState.l10n("retranslate_paragraph", fallback: "重新翻译此段") : nil,
+            copyOriginalTitle: appState.l10n("copy_original", fallback: "复制原文"),
+            copyTranslationTitle: (translated?.isEmpty == false) ? appState.l10n("copy_translation", fallback: "复制译文") : nil,
+            copyBilingualTitle: (translated?.isEmpty == false) ? appState.l10n("copy_bilingual", fallback: "复制双语") : nil,
+            onRetranslate: { onRetranslateBlock(blockId, plainOriginal) },
+            onCopyOriginal: { copyToPasteboard(plainOriginal) },
+            onCopyTranslation: { if let translated { copyToPasteboard(translated) } },
+            onCopyBilingual: { if let translated { copyToPasteboard("\(plainOriginal)\n\n\(translated)") } }
+        )
+    }
+
     private func copyToPasteboard(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
@@ -644,4 +671,290 @@ struct MacNovelReadingCanvasView: View {
         .padding(.top, 16)
         .padding(.bottom, 32)
     }
+}
+
+// MARK: - Inline Sub-Segment Hover Highlight Text View (Unbroken Long Paragraphs)
+
+/// Renders a multi-segment long paragraph as ONE single continuous paragraph with zero artificial
+/// line breaks, while tracking pointer position over individual characters so hovering ANY sentence
+/// sub-segment highlights its exact corresponding character range on both original and translated sides.
+private struct MacBilingualHoverContextActions {
+    let retranslateTitle: String?
+    let copyOriginalTitle: String
+    let copyTranslationTitle: String?
+    let copyBilingualTitle: String?
+    let onRetranslate: () -> Void
+    let onCopyOriginal: () -> Void
+    let onCopyTranslation: () -> Void
+    let onCopyBilingual: () -> Void
+}
+
+private struct MacBilingualHoverTextView: NSViewRepresentable {
+    let segments: [(id: Int, text: String)]
+    let font: NSFont
+    let textColor: NSColor
+    let highlightColor: NSColor
+    let lineSpacing: CGFloat
+    let firstLineIndent: Bool
+    @Binding var hoveredSegmentId: Int?
+    let contextActions: MacBilingualHoverContextActions
+
+    func makeNSView(context: Context) -> MacHoverSegmentedTextNSView {
+        let tv = MacHoverSegmentedTextNSView()
+        tv.onHoveredSegmentChange = { nextId in
+            if hoveredSegmentId != nextId {
+                hoveredSegmentId = nextId
+            }
+        }
+        tv.onHoverExitedOwnedCheck = { ownedIDs in
+            if let current = hoveredSegmentId, ownedIDs.contains(current) {
+                hoveredSegmentId = nil
+            }
+        }
+        tv.contextActions = contextActions
+        tv.configure(
+            segments: segments,
+            font: font,
+            textColor: textColor,
+            highlightColor: highlightColor,
+            lineSpacing: lineSpacing,
+            firstLineIndent: firstLineIndent,
+            hoveredSegmentId: hoveredSegmentId
+        )
+        return tv
+    }
+
+    func updateNSView(_ nsView: MacHoverSegmentedTextNSView, context: Context) {
+        nsView.onHoveredSegmentChange = { nextId in
+            if hoveredSegmentId != nextId {
+                hoveredSegmentId = nextId
+            }
+        }
+        nsView.onHoverExitedOwnedCheck = { ownedIDs in
+            if let current = hoveredSegmentId, ownedIDs.contains(current) {
+                hoveredSegmentId = nil
+            }
+        }
+        nsView.contextActions = contextActions
+        nsView.configure(
+            segments: segments,
+            font: font,
+            textColor: textColor,
+            highlightColor: highlightColor,
+            lineSpacing: lineSpacing,
+            firstLineIndent: firstLineIndent,
+            hoveredSegmentId: hoveredSegmentId
+        )
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: MacHoverSegmentedTextNSView, context: Context) -> CGSize? {
+        let width = max(120, proposal.width ?? 480)
+        return CGSize(width: width, height: nsView.measuredHeight(forWidth: width))
+    }
+}
+
+private final class MacHoverSegmentedTextNSView: NSTextView {
+    private var segmentRanges: [(id: Int, range: NSRange)] = []
+    private var ownedSegmentIDs: Set<Int> = []
+    private var lastContentKey: String = ""
+    private var lastHighlightId: Int?
+    private var lastHighlightColorKey: String = ""
+    private var highlightColor: NSColor = NSColor.controlAccentColor.withAlphaComponent(0.16)
+    private var hoverTrackingArea: NSTrackingArea?
+    var contextActions: MacBilingualHoverContextActions?
+    var onHoveredSegmentChange: ((Int?) -> Void)?
+    var onHoverExitedOwnedCheck: ((Set<Int>) -> Void)?
+
+    override init(frame frameRect: NSRect, textContainer container: NSTextContainer?) {
+        super.init(frame: frameRect, textContainer: container)
+        commonSetup()
+    }
+
+    convenience init() {
+        let storage = NSTextStorage()
+        let layout = NSLayoutManager()
+        storage.addLayoutManager(layout)
+        let container = NSTextContainer(size: NSSize(width: 480, height: CGFloat.greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        container.widthTracksTextView = true
+        layout.addTextContainer(container)
+        self.init(frame: .zero, textContainer: container)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    private func commonSetup() {
+        isEditable = false
+        isSelectable = true
+        drawsBackground = false
+        textContainerInset = .zero
+        textContainer?.lineFragmentPadding = 0
+        isVerticallyResizable = false
+        isHorizontallyResizable = false
+        autoresizingMask = []
+    }
+
+    override func layout() {
+        super.layout()
+        if let tc = textContainer, bounds.width > 10, abs(tc.containerSize.width - bounds.width) > 0.5 {
+            tc.containerSize = NSSize(width: bounds.width, height: CGFloat.greatestFiniteMagnitude)
+            layoutManager?.ensureLayout(for: tc)
+        }
+    }
+
+    func configure(
+        segments: [(id: Int, text: String)],
+        font: NSFont,
+        textColor: NSColor,
+        highlightColor: NSColor,
+        lineSpacing: CGFloat,
+        firstLineIndent: Bool,
+        hoveredSegmentId: Int?
+    ) {
+        self.highlightColor = highlightColor
+        let contentKey = "\(segments.count)|\(segments.first?.id ?? 0)|\(segments.last?.id ?? 0)|\(segments.reduce(0) { $0 &+ $1.text.hashValue })|\(font.fontName)|\(Int(font.pointSize * 10))|\(Int(lineSpacing * 10))|\(firstLineIndent ? 1 : 0)|\(textColor.description)"
+        if contentKey != lastContentKey {
+            lastContentKey = contentKey
+            let para = NSMutableParagraphStyle()
+            para.lineSpacing = lineSpacing
+            para.lineBreakMode = .byWordWrapping
+            if firstLineIndent {
+                para.firstLineHeadIndent = font.pointSize * 2.0
+            }
+            let baseAttrs: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: textColor,
+                .paragraphStyle: para,
+            ]
+            let built = NSMutableAttributedString()
+            var ranges: [(id: Int, range: NSRange)] = []
+            ranges.reserveCapacity(segments.count)
+            for seg in segments {
+                let start = built.length
+                built.append(NSAttributedString(string: seg.text, attributes: baseAttrs))
+                let len = built.length - start
+                if len > 0 {
+                    ranges.append((id: seg.id, range: NSRange(location: start, length: len)))
+                }
+            }
+            segmentRanges = ranges
+            ownedSegmentIDs = Set(ranges.map(\.id))
+            textStorage?.setAttributedString(built)
+            lastHighlightId = nil
+            invalidateIntrinsicContentSize()
+        }
+
+        applyHighlight(hoveredSegmentId)
+    }
+
+    private func applyHighlight(_ targetId: Int?) {
+        let colorKey = highlightColor.description
+        guard (lastHighlightId != targetId || lastHighlightColorKey != colorKey),
+              let storage = textStorage, storage.length > 0 else { return }
+        lastHighlightId = targetId
+        lastHighlightColorKey = colorKey
+        storage.beginEditing()
+        storage.removeAttribute(.backgroundColor, range: NSRange(location: 0, length: storage.length))
+        if let targetId, let entry = segmentRanges.first(where: { $0.id == targetId }) {
+            let safeLoc = min(entry.range.location, storage.length)
+            let safeLen = min(entry.range.length, storage.length - safeLoc)
+            if safeLen > 0 {
+                storage.addAttribute(.backgroundColor, value: highlightColor, range: NSRange(location: safeLoc, length: safeLen))
+            }
+        }
+        storage.endEditing()
+    }
+
+    func measuredHeight(forWidth width: CGFloat) -> CGFloat {
+        guard let storage = textStorage, storage.length > 0 else { return 24 }
+        // Measure on a dedicated ephemeral layout container so probing never mutates live `textContainer`.
+        let measureLM = NSLayoutManager()
+        let measureTC = NSTextContainer(size: NSSize(width: width, height: CGFloat.greatestFiniteMagnitude))
+        measureTC.lineFragmentPadding = 0
+        measureLM.addTextContainer(measureTC)
+        let copyStorage = NSTextStorage(attributedString: storage)
+        copyStorage.addLayoutManager(measureLM)
+        measureLM.ensureLayout(for: measureTC)
+        return ceil(max(20, measureLM.usedRect(for: measureTC).height))
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = hoverTrackingArea {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        guard let lm = layoutManager, let tc = textContainer else { return }
+        let pt = convert(event.locationInWindow, from: nil)
+        let glyphIdx = lm.glyphIndex(for: pt, in: tc, fractionOfDistanceThroughGlyph: nil)
+        let glyphRect = lm.boundingRect(forGlyphRange: NSRange(location: glyphIdx, length: 1), in: tc)
+        guard glyphRect.insetBy(dx: -4, dy: -2).contains(pt) else {
+            onHoverExitedOwnedCheck?(ownedSegmentIDs)
+            return
+        }
+        let charIdx = lm.characterIndexForGlyph(at: glyphIdx)
+        if let hit = segmentRanges.first(where: { NSLocationInRange(charIdx, $0.range) }) {
+            onHoveredSegmentChange?(hit.id)
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        onHoverExitedOwnedCheck?(ownedSegmentIDs)
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = NSMenu()
+        if let actions = contextActions {
+            if let title = actions.retranslateTitle {
+                let item = NSMenuItem(title: title, action: #selector(handleRetranslateAction), keyEquivalent: "")
+                item.target = self
+                item.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: nil)
+                menu.addItem(item)
+            }
+            let copyOrig = NSMenuItem(title: actions.copyOriginalTitle, action: #selector(handleCopyOriginalAction), keyEquivalent: "")
+            copyOrig.target = self
+            copyOrig.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil)
+            menu.addItem(copyOrig)
+
+            if let title = actions.copyTranslationTitle {
+                let item = NSMenuItem(title: title, action: #selector(handleCopyTranslationAction), keyEquivalent: "")
+                item.target = self
+                item.image = NSImage(systemSymbolName: "doc.on.doc.fill", accessibilityDescription: nil)
+                menu.addItem(item)
+            }
+            if let title = actions.copyBilingualTitle {
+                let item = NSMenuItem(title: title, action: #selector(handleCopyBilingualAction), keyEquivalent: "")
+                item.target = self
+                item.image = NSImage(systemSymbolName: "rectangle.split.2x1", accessibilityDescription: nil)
+                menu.addItem(item)
+            }
+            if selectedRange().length > 0 {
+                menu.addItem(.separator())
+                let copySel = NSMenuItem(title: NSLocalizedString("Copy", comment: ""), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+                menu.addItem(copySel)
+            }
+            return menu
+        }
+        return super.menu(for: event)
+    }
+
+    @objc private func handleRetranslateAction() { contextActions?.onRetranslate() }
+    @objc private func handleCopyOriginalAction() { contextActions?.onCopyOriginal() }
+    @objc private func handleCopyTranslationAction() { contextActions?.onCopyTranslation() }
+    @objc private func handleCopyBilingualAction() { contextActions?.onCopyBilingual() }
 }

@@ -81,7 +81,7 @@ extension MacAppState {
                 initialPageIndex: initialPageIndex
             )
         } else {
-            navigationPath.append(
+            pushDestination(
                 MacNavigationDestination.illust(
                     id: id,
                     title: title,
@@ -102,7 +102,7 @@ extension MacAppState {
         if shouldUseNewWindow {
             pendingNovelRequest = MacNovelWindowRequest(novelId: id, title: title)
         } else {
-            navigationPath.append(MacNavigationDestination.novel(id: id, title: title))
+            pushDestination(MacNavigationDestination.novel(id: id, title: title))
         }
     }
 
@@ -110,41 +110,41 @@ extension MacAppState {
         if forceNewWindow || NSEvent.modifierFlags.contains(.command) {
             pendingNovelRequest = MacNovelWindowRequest(novelId: id, title: title)
         } else {
-            navigationPath.append(MacNavigationDestination.novelReader(id: id, title: title))
+            pushDestination(MacNavigationDestination.novelReader(id: id, title: title))
         }
     }
 
     func openFollowing() {
-        navigationPath.append(MacNavigationDestination.following)
+        pushDestination(MacNavigationDestination.following)
     }
 
     func openUserFollowing(userId: Int, name: String? = nil) {
         guard userId > 0 else { return }
-        navigationPath.append(MacNavigationDestination.userFollowing(userId: userId, name: name))
+        pushDestination(MacNavigationDestination.userFollowing(userId: userId, name: name))
     }
 
     func openSpotlightList() {
-        navigationPath.append(MacNavigationDestination.spotlightList)
+        pushDestination(MacNavigationDestination.spotlightList)
     }
 
     func openArtist(userId: Int, name: String? = nil) {
         guard userId > 0 else { return }
-        navigationPath.append(MacNavigationDestination.artist(userId: userId, name: name))
+        pushDestination(MacNavigationDestination.artist(userId: userId, name: name))
     }
 
     func openMangaSeries(id: Int, title: String? = nil) {
         guard id > 0 else { return }
-        navigationPath.append(MacNavigationDestination.mangaSeries(id: id, title: title))
+        pushDestination(MacNavigationDestination.mangaSeries(id: id, title: title))
     }
 
     func openNovelSeries(id: Int, title: String? = nil) {
         guard id > 0 else { return }
-        navigationPath.append(MacNavigationDestination.novelSeries(id: id, title: title))
+        pushDestination(MacNavigationDestination.novelSeries(id: id, title: title))
     }
 
     func openSpotlight(articleId: String, title: String? = nil) {
         guard !articleId.isEmpty else { return }
-        navigationPath.append(MacNavigationDestination.spotlight(articleId: articleId, title: title))
+        pushDestination(MacNavigationDestination.spotlight(articleId: articleId, title: title))
     }
 
     @discardableResult

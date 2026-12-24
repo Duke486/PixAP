@@ -39,10 +39,12 @@ struct MacNovelReaderView: View {
     @State private var currentBlockId: Int = 1
     @State private var visibleBlockIDs: Set<Int> = []
     @State private var pendingScrollTargetBlockId: Int?
+    @State private var pageTurnCommand: (id: UUID, delta: Int)?
+    @State private var translatedContentRevision: Int = 0
     @State private var lastPersistedProgressTime: Date = .distantPast
     @State private var resumeGuard: (scope: AuthSessionManager.ActiveAccountScopeSnapshot, clearEpoch: UInt64, deletionVersion: UInt64)?
 
-    // Non-Streaming Viewport-Windowed Translation & Story Bible State
+    // Non-Streaming Viewport-Windowed Batch Translation & Story Bible State
     @State private var showTranslation = false
     @State private var userManuallyDisabledTranslation = false
     @State private var isTranslating = false
@@ -63,9 +65,11 @@ struct MacNovelReaderView: View {
     @State private var scrollTranslateDebounceTask: Task<Void, Never>?
     @State private var scrollDebounceGeneration: UInt64 = 0
 
-    private static let lookBehindBlocks = 1
-    private static let lookAheadBlocks = 2
-    private static let maxBatchBlocks = 4
+    // Fine-grained paragraph blocks are packed into numbered LLM batches (~680 chars / up to 10 paras per call)
+    // inside `NovelTranslationEngine`, so a generous viewport window finishes in 1–2 batch requests.
+    private static let lookBehindBlocks = 3
+    private static let lookAheadBlocks = 8
+    private static let maxBatchBlocks = 16
 
     init(novelId: Int, initialTitle: String? = nil, isStandaloneWindow: Bool = false) {
         self.novelId = novelId
@@ -182,8 +186,15 @@ struct MacNovelReaderView: View {
         .animation(.spring(duration: 0.24, bounce: 0.04), value: showOutlineSidebar)
         .animation(.spring(duration: 0.24, bounce: 0.04), value: showInspector)
         .navigationTitle(resolvedTitle)
+        .focusedSceneValue(\.macToggleInspector) { showInspector.toggle() }
         .background(keyboardShortcutsBridge)
         .onChange(of: novelId) { _, next in if activeNovelId != next { switchToEpisode(id: next) } }
+        .onChange(of: layoutMode) { _, next in
+            pendingScrollTargetBlockId = currentBlockId
+            if next == .bilingual && !showTranslation && canTranslate {
+                toggleTranslation(forceRefreshViewport: false)
+            }
+        }
         .task(id: "\(appState.runtime.runtimeInstanceID)-\(activeNovelId)") { await loadActiveNovel() }
         .onDisappear { persistCurrentProgress(force: true); cancelTranslations() }
     }
@@ -326,8 +337,10 @@ struct MacNovelReaderView: View {
     }
 
     private func applyLayoutMode(_ next: MacNovelDesktopLayout) {
+        let anchor = currentBlockId
         MacNovelDesktopLayout.save(next, settings: settings)
         appState.settingsRevision &+= 1
+        pendingScrollTargetBlockId = anchor
         if next == .bilingual && !showTranslation && canTranslate {
             toggleTranslation(forceRefreshViewport: false)
         }
@@ -360,6 +373,38 @@ struct MacNovelReaderView: View {
             }
             .padding(24)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if layoutMode == .twoColumn {
+            MacNovelPaginatedSpreadView(
+                novelId: activeNovelId,
+                theme: theme,
+                settings: settings,
+                novel: novel,
+                webData: webData,
+                document: document,
+                resolvedTitle: resolvedTitle,
+                showTranslation: showTranslation,
+                canTranslate: canTranslate,
+                translatedTitle: translatedTitle,
+                translatedChapters: translatedChapters,
+                translatedBlocks: translatedBlocks,
+                translationRevision: translatedContentRevision,
+                prevEpisode: resolvedPrevEpisode,
+                nextEpisode: resolvedNextEpisode,
+                pendingJumpBlockId: $pendingScrollTargetBlockId,
+                pageTurnCommand: $pageTurnCommand,
+                onVisibleWindowChanged: { visibleIDs, anchorId, ratio in
+                    visibleBlockIDs = visibleIDs
+                    currentBlockId = anchorId
+                    scrollProgressRatio = ratio
+                    persistCurrentProgress(force: false)
+                    scheduleViewportTranslationAfterScrollSettle()
+                },
+                onSelectEpisode: { switchToEpisode(id: $0) },
+                onRetranslateBlock: { blockId, text in
+                    retranslateSingleBlock(id: blockId, plainText: text)
+                }
+            )
+            .id(activeNovelId)
         } else {
             MacNovelReadingCanvasView(
                 theme: theme,
@@ -402,22 +447,29 @@ struct MacNovelReaderView: View {
         }
     }
 
-    // MARK: - Keyboard Shortcuts (`←/→`, `⌘+`/`⌘-`, `⌥⌘I`)
+    // MARK: - Keyboard Shortcuts (`←/→/Space` paging in Two-Column, `⌥←/⌥→` episodes, `⌘+`/`⌘-`)
 
     private var keyboardShortcutsBridge: some View {
         Group {
+            if layoutMode == .twoColumn {
+                Button("") { pageTurnCommand = (UUID(), -1) }.keyboardShortcut(.leftArrow, modifiers: [])
+                Button("") { pageTurnCommand = (UUID(), 1) }.keyboardShortcut(.rightArrow, modifiers: [])
+                Button("") { pageTurnCommand = (UUID(), 1) }.keyboardShortcut(.space, modifiers: [])
+                Button("") { pageTurnCommand = (UUID(), -1) }.keyboardShortcut(.pageUp, modifiers: [])
+                Button("") { pageTurnCommand = (UUID(), 1) }.keyboardShortcut(.pageDown, modifiers: [])
+            }
+
             Button("") {
                 if let prev = resolvedPrevEpisode { switchToEpisode(id: prev.id) }
-            }.keyboardShortcut(.leftArrow, modifiers: [])
+            }.keyboardShortcut(.leftArrow, modifiers: .option)
 
             Button("") {
                 if let next = resolvedNextEpisode { switchToEpisode(id: next.id) }
-            }.keyboardShortcut(.rightArrow, modifiers: [])
+            }.keyboardShortcut(.rightArrow, modifiers: .option)
 
             Button("") { adjustFontSize(by: 1) }.keyboardShortcut("+", modifiers: .command)
             Button("") { adjustFontSize(by: 1) }.keyboardShortcut("=", modifiers: .command)
             Button("") { adjustFontSize(by: -1) }.keyboardShortcut("-", modifiers: .command)
-            Button("") { showInspector.toggle() }.keyboardShortcut("i", modifiers: [.command, .option])
         }
         .labelsHidden().frame(width: 0, height: 0).opacity(0.001).allowsHitTesting(false)
     }
@@ -442,6 +494,10 @@ struct MacNovelReaderView: View {
         cancelTranslations()
         isLoading = true
         errorMessage = nil
+        document = MacNovelParsedDocument(blocks: [], chapters: [], totalPages: 1)
+        currentBlockId = 1
+        scrollProgressRatio = 0
+        pendingScrollTargetBlockId = nil
         translatedTitle = nil
         translatedChapters = [:]
         translatedBlocks = [:]
@@ -450,6 +506,7 @@ struct MacNovelReaderView: View {
         requestedChapterIDs = []
         visibleBlockIDs = []
         showTranslation = false
+        translatedContentRevision &+= 1
 
         let runtime = appState.runtime
         let targetId = activeNovelId
@@ -594,6 +651,7 @@ struct MacNovelReaderView: View {
             translatedChapters = cached.translatedChapters
             translatedBlocks = cached.translatedBlocks
             completedBlockIDs = Set(cached.translatedBlocks.keys)
+            translatedContentRevision &+= 1
             if layoutMode == .bilingual && !cached.translatedBlocks.isEmpty {
                 showTranslation = true
             }
@@ -651,19 +709,19 @@ struct MacNovelReaderView: View {
         }
     }
 
-    /// Computes the full ordered viewport candidate list:
-    /// 1) ALL currently visible prose blocks (never truncated by batch size),
-    /// 2) bounded look-ahead (`lookAheadBlocks`),
-    /// 3) bounded look-behind (`lookBehindBlocks`).
-    /// Batch slicing (`maxBatchBlocks`) happens AFTER filtering out completed blocks so wide
-    /// viewports showing >4 blocks translate every visible block across consecutive bounded batches
-    /// without ever running away to the end of the novel.
+    /// Computes the full ordered viewport translation candidate list by expanding visible paragraph
+    /// blocks (plus bounded look-ahead / look-behind) into their constituent paragraph segments.
     private func targetViewportProseWindow() -> [(id: Int, text: String)] {
-        let allProse = document.translatableParagraphs
-        guard !allProse.isEmpty else { return [] }
+        let paragraphBlocks: [(blockId: Int, segments: [MacNovelParagraphSegment])] = document.blocks.compactMap { block in
+            if case let .paragraph(id, _, _, segments, _) = block, !segments.isEmpty {
+                return (blockId: id, segments: segments)
+            }
+            return nil
+        }
+        guard !paragraphBlocks.isEmpty else { return [] }
 
-        let visibleIndices: [Int] = allProse.enumerated().compactMap { idx, entry in
-            visibleBlockIDs.contains(entry.id) ? idx : nil
+        let visibleIndices: [Int] = paragraphBlocks.enumerated().compactMap { idx, entry in
+            visibleBlockIDs.contains(entry.blockId) ? idx : nil
         }
 
         let minVisIdx: Int
@@ -671,11 +729,11 @@ struct MacNovelReaderView: View {
         if let first = visibleIndices.min(), let last = visibleIndices.max() {
             minVisIdx = first
             maxVisIdx = last
-        } else if let anchor = allProse.firstIndex(where: { $0.id >= currentBlockId }) {
+        } else if let anchor = paragraphBlocks.firstIndex(where: { $0.blockId >= currentBlockId }) {
             minVisIdx = anchor
             maxVisIdx = anchor
-        } else if let lastProse = allProse.last, currentBlockId > lastProse.id {
-            let lastIdx = allProse.count - 1
+        } else if let lastPara = paragraphBlocks.last, currentBlockId > lastPara.blockId {
+            let lastIdx = paragraphBlocks.count - 1
             minVisIdx = lastIdx
             maxVisIdx = lastIdx
         } else {
@@ -685,25 +743,30 @@ struct MacNovelReaderView: View {
 
         var ordered: [(id: Int, text: String)] = []
         var seen = Set<Int>()
+        func appendSegments(at idx: Int) {
+            for seg in paragraphBlocks[idx].segments {
+                let trimmed = seg.plainText.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty && seen.insert(seg.id).inserted {
+                    ordered.append((id: seg.id, text: trimmed))
+                }
+            }
+        }
         // 1) All visible prose blocks first
-        for idx in minVisIdx...min(allProse.count - 1, maxVisIdx) {
-            let entry = allProse[idx]
-            if seen.insert(entry.id).inserted { ordered.append(entry) }
+        for idx in minVisIdx...min(paragraphBlocks.count - 1, maxVisIdx) {
+            appendSegments(at: idx)
         }
         // 2) Bounded look-ahead
-        let aheadEnd = min(allProse.count - 1, maxVisIdx + Self.lookAheadBlocks)
+        let aheadEnd = min(paragraphBlocks.count - 1, maxVisIdx + Self.lookAheadBlocks)
         if maxVisIdx + 1 <= aheadEnd {
             for idx in (maxVisIdx + 1)...aheadEnd {
-                let entry = allProse[idx]
-                if seen.insert(entry.id).inserted { ordered.append(entry) }
+                appendSegments(at: idx)
             }
         }
         // 3) Bounded look-behind
         let behindStart = max(0, minVisIdx - Self.lookBehindBlocks)
         if behindStart < minVisIdx {
             for idx in behindStart..<minVisIdx {
-                let entry = allProse[idx]
-                if seen.insert(entry.id).inserted { ordered.append(entry) }
+                appendSegments(at: idx)
             }
         }
         return ordered
@@ -722,7 +785,10 @@ struct MacNovelReaderView: View {
         if translatedTitle == nil && titleHandle == nil && !novel.title.isEmpty {
             titleHandle = TranslationService.shared.translate(text: novel.title, priority: .critical, context: ctx) { result in
                 guard activeNovelId == targetId else { return }
-                if case let .translated(text, _) = result { translatedTitle = text }
+                if case let .translated(text, _) = result {
+                    translatedTitle = text
+                    translatedContentRevision &+= 1
+                }
             }
         }
 
@@ -736,7 +802,10 @@ struct MacNovelReaderView: View {
             let chapBlockId = chapter.blockId
             let h = TranslationService.shared.translate(text: chapter.title, priority: .high, context: ctx) { result in
                 guard activeNovelId == targetId else { return }
-                if case let .translated(text, _) = result { translatedChapters[chapBlockId] = text }
+                if case let .translated(text, _) = result {
+                    translatedChapters[chapBlockId] = text
+                    translatedContentRevision &+= 1
+                }
             }
             chapterHandles.append(h)
         }
@@ -801,6 +870,9 @@ struct MacNovelReaderView: View {
                 translationHandle = nil
                 activeBatchBlockIDs.removeAll()
                 isTranslating = false
+                if !completedInBatch.isEmpty {
+                    translatedContentRevision &+= 1
+                }
 
                 Task {
                     let config = TranslationService.shared.settings.snapshot
@@ -832,35 +904,47 @@ struct MacNovelReaderView: View {
 
     private func retranslateSingleBlock(id blockId: Int, plainText: String) {
         guard canTranslate, let novel else { return }
-        let trimmed = plainText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard let block = document.blocks.first(where: { $0.id == blockId }),
+              case let .paragraph(_, _, _, segments, _) = block,
+              !segments.isEmpty else {
+            return
+        }
+        let items: [(id: Int, text: String)] = segments.compactMap { seg in
+            let t = seg.plainText.trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.isEmpty ? nil : (id: seg.id, text: t)
+        }
+        guard !items.isEmpty else { return }
 
         showTranslation = true
+        let segIDs = Set(items.map(\.id))
+        let originalByID = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0.text) })
         blockRetranslateHandles[blockId]?.cancel()
         blockRetranslateHandles.removeValue(forKey: blockId)
-        retranslatingBlockIDs.insert(blockId)
-        completedBlockIDs.remove(blockId)
-        failedBlockIDs.remove(blockId)
+        retranslatingBlockIDs.formUnion(segIDs)
+        completedBlockIDs.subtract(segIDs)
+        failedBlockIDs.subtract(segIDs)
 
         let targetId = novel.id
         let meta = makeTranslationMetadata(for: novel)
         var finishedSync = false
         let handle = TranslationService.shared.translateNovelBlocks(
-            [(id: blockId, text: trimmed)],
+            items,
             metadata: meta,
             forceRefresh: true,
             onBlockUpdate: { updatedId, text, isFinal in
-                guard isFinal, activeNovelId == targetId, updatedId == blockId else { return }
-                let cleaned = OpenAICompatibleClient.sanitizeTranslatedOutput(text, original: trimmed)
+                guard isFinal, activeNovelId == targetId, segIDs.contains(updatedId) else { return }
+                let orig = originalByID[updatedId] ?? ""
+                let cleaned = OpenAICompatibleClient.sanitizeTranslatedOutput(text, original: orig)
                 guard !cleaned.isEmpty else { return }
-                translatedBlocks[blockId] = cleaned
-                completedBlockIDs.insert(blockId)
-                failedBlockIDs.remove(blockId)
+                translatedBlocks[updatedId] = cleaned
+                completedBlockIDs.insert(updatedId)
+                failedBlockIDs.remove(updatedId)
+                translatedContentRevision &+= 1
             },
             onAllFinished: {
                 finishedSync = true
                 blockRetranslateHandles.removeValue(forKey: blockId)
-                retranslatingBlockIDs.remove(blockId)
+                retranslatingBlockIDs.subtract(segIDs)
             }
         )
         if !finishedSync {

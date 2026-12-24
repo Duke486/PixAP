@@ -223,6 +223,23 @@ struct MacNovelCommentsSection: View {
                     ForEach(replies) { reply in
                         commentRow(reply, isReply: true, parentThreadId: comment.id)
                     }
+                    if let nextRepliesURL = store.repliesNextURLByParent[comment.id], !nextRepliesURL.isEmpty {
+                        let loadingMore = store.loadingReplyParentIDs.contains(comment.id)
+                        Button {
+                            Task { await store.loadReplies(for: comment.id, nextURL: nextRepliesURL, appState: appState) }
+                        } label: {
+                            HStack(spacing: 4) {
+                                if loadingMore {
+                                    ProgressView().controlSize(.mini)
+                                }
+                                Text(appState.l10n("load_more_replies", fallback: "加载更多回复"))
+                                    .font(.caption2.weight(.medium))
+                            }
+                            .foregroundStyle(Color.accentColor)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(loadingMore)
+                    }
                 }
                 .padding(.leading, 22)
             }

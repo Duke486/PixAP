@@ -65,7 +65,11 @@ final class MacCommentsStore: ObservableObject {
             errorMessage = nil
             cancelAllTranslations()
         } else {
-            guard force || !isLoadingMore, let next = nextURL, !next.isEmpty else { return }
+            guard force || !isLoadingMore, let next = nextURL, !next.isEmpty else {
+                isLoadingInitial = false
+                isLoadingMore = false
+                return
+            }
             autoContinueCursors.insert(next)
             isLoadingMore = true
         }
@@ -398,6 +402,7 @@ struct MacCommentStampPopover: View {
 struct MacArtworkCommentsSheet: View {
     @EnvironmentObject private var appState: MacAppState
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.macWindowNavigator) private var windowNavigator
     @ObservedObject private var translationSettings = TranslationSettingsStore.shared
 
     let illustId: Int
@@ -819,7 +824,11 @@ struct MacArtworkCommentsSheet: View {
     private func openAuthor(_ user: PixivUser) {
         guard user.id > 0 else { return }
         dismiss()
-        appState.openArtist(userId: user.id, name: user.name)
+        if let windowNavigator {
+            windowNavigator(.artist(userId: user.id, name: user.name))
+        } else {
+            appState.openArtist(userId: user.id, name: user.name)
+        }
     }
 
     private static let isoFormatterWithFractional: ISO8601DateFormatter = {
@@ -873,6 +882,7 @@ func macCommentRuleValidationMessage(
 struct MacCommentBlockKeywordPrompt: View {
     @EnvironmentObject private var appState: MacAppState
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.macWindowNavigator) private var windowNavigator
 
     let onSave: (String, Bool) -> CommentKeywordRuleValidation?
 

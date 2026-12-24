@@ -32,7 +32,9 @@ struct MacArtworkWorkspaceView: View {
     @State private var isExportingPDF = false
     @State private var isChromeHidden = false
     @State private var isRestoreHover = false
-    @State private var isWindowFullScreen = false
+    @State private var isLightboxOpen = false
+    @State private var localInspectorVisible = true
+    @StateObject private var lightboxPresenter = MacArtworkLightboxPresenter()
     @State private var neighborPrefetchTask: Task<Void, Never>?
     @State private var mangaProgressOrigin: (scope: AuthSessionManager.ActiveAccountScopeSnapshot, clearEpoch: UInt64, deletionVersion: UInt64)?
     @State private var lastRecordedMangaPage = -1
@@ -67,28 +69,34 @@ struct MacArtworkWorkspaceView: View {
         return (detail.type == "manga" || detail.pageCountNormalized() > 1) ? settings.mangaQuality : settings.pictureQuality
     }
 
+    private var effectiveInspectorVisible: Bool {
+        isStandaloneWindow ? localInspectorVisible : appState.inspectorVisible
+    }
+
+    private func toggleInspector() {
+        if isStandaloneWindow {
+            localInspectorVisible.toggle()
+        } else {
+            appState.inspectorVisible.toggle()
+        }
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             mainStage.frame(maxWidth: .infinity, maxHeight: .infinity).background(stageBackground)
-            if appState.inspectorVisible, let illust {
+            if effectiveInspectorVisible, let illust {
                 MacArtworkInspectorView(illust: illust, onCopyOriginal: copyCurrentOriginalImage, onFollowChanged: { self.illust?.user.isFollowed = $0 })
                     .transition(.move(edge: .trailing))
             }
         }
-        .animation(.spring(duration: 0.28, bounce: 0.05), value: appState.inspectorVisible)
+        .animation(.spring(duration: 0.28, bounce: 0.05), value: effectiveInspectorVisible)
         .navigationTitle(resolvedTitle)
+        .focusedSceneValue(\.macToggleInspector) { toggleInspector() }
         .toolbar { if isStandaloneWindow { standaloneToolbarContent } }
         .background(keyboardShortcutsBridge)
         .task(id: illustId) { await loadIllustDetail() }
         .onAppear {
             publishToolbarBridgeIfInline()
-            syncWindowFullScreenState()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { _ in
-            syncWindowFullScreenState()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { _ in
-            syncWindowFullScreenState()
         }
         .onChange(of: pageIndex) { _, newPage in
             liveZoomScale = 1.0; currentPageCGImage = nil; currentLoadedImagePage = -1
@@ -113,7 +121,13 @@ struct MacArtworkWorkspaceView: View {
         .onChange(of: translationSettings.currentLanguage) { _, newLang in
             translationSession.handleLanguageChanged(newLang)
         }
-        .onDisappear { translationSession.cancel(endAutoSession: true); neighborPrefetchTask?.cancel(); clearToolbarBridgeIfInline() }
+        .onDisappear {
+            lightboxPresenter.dismiss(animated: false)
+            isLightboxOpen = false
+            translationSession.cancel(endAutoSession: true)
+            neighborPrefetchTask?.cancel()
+            clearToolbarBridgeIfInline()
+        }
     }
 
     // MARK: - Toolbar Bridge
@@ -131,7 +145,7 @@ struct MacArtworkWorkspaceView: View {
     private var standaloneToolbarContent: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
             ShareLink(item: artworkShareURL, subject: Text(resolvedTitle)) { Image(systemName: "square.and.arrow.up") }.help(appState.l10n("share", fallback: "分享"))
-            Button { appState.inspectorVisible.toggle() } label: { Image(systemName: "sidebar.trailing") }.help(appState.l10n("mac_menu_toggle_inspector", fallback: "切换检查器") + " (⌥⌘I)")
+            Button { toggleInspector() } label: { Image(systemName: "sidebar.trailing") }.help(appState.l10n("mac_menu_toggle_inspector", fallback: "切换检查器") + " (⌥⌘I)")
         }
     }
 
@@ -210,14 +224,36 @@ struct MacArtworkWorkspaceView: View {
     }
 
     private func toggleChromeVisibility() { withAnimation(.easeInOut(duration: 0.22)) { isChromeHidden.toggle(); if !isChromeHidden { isRestoreHover = false } } }
-    private func syncWindowFullScreenState() {
-        let win = NSApp.keyWindow ?? NSApp.mainWindow
-        isWindowFullScreen = win?.styleMask.contains(.fullScreen) ?? false
-    }
-    private func toggleWindowFullScreen() {
-        let win = NSApp.keyWindow ?? NSApp.mainWindow
-        win?.toggleFullScreen(nil)
-        syncWindowFullScreenState()
+    /// Telegram-style instant borderless pure-black fullscreen lightbox over the active display
+    /// (zero macOS Space transition delay; syncs page index seamlessly and dismisses on Esc/button).
+    private func toggleArtworkLightbox() {
+        if isLightboxOpen {
+            lightboxPresenter.dismiss(animated: true)
+            isLightboxOpen = false
+            return
+        }
+        guard let illust else { return }
+        let displayQuality = resolvedDisplayQuality(for: illust)
+        isLightboxOpen = true
+        let content = MacArtworkLightboxOverlayView(
+            illust: illust,
+            displayQuality: displayQuality,
+            isMangaRTL: isMangaRTL,
+            pageIndex: $pageIndex,
+            translationSession: translationSession,
+            onSaveAll: { appState.enqueueDownload(for: illust) },
+            onContextAction: handleCanvasContextAction,
+            onLoadedCGImage: { cg, page in handleLoadedCGImage(cg, for: page, illust: illust) },
+            onDismiss: {
+                lightboxPresenter.dismiss(animated: true)
+                isLightboxOpen = false
+            }
+        )
+        .environmentObject(appState)
+        .preferredColorScheme(.dark)
+        lightboxPresenter.present(content: content) {
+            isLightboxOpen = false
+        }
     }
     private var canStepLeft: Bool { isMangaRTL ? pageIndex < totalPages - 1 : pageIndex > 0 }
     private var canStepRight: Bool { isMangaRTL ? pageIndex > 0 : pageIndex < totalPages - 1 }
@@ -321,14 +357,14 @@ struct MacArtworkWorkspaceView: View {
                     .buttonStyle(.plain).help(appState.l10n("mac_open_in_new_window", fallback: "在新窗口中打开"))
             }
 
-            Button(action: toggleWindowFullScreen) {
-                Image(systemName: isWindowFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+            Button(action: toggleArtworkLightbox) {
+                Image(systemName: isLightboxOpen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                     .font(.system(size: 14.5, weight: .medium))
                     .frame(width: 28, height: 28)
             }
             .buttonStyle(.plain)
             .help(
-                isWindowFullScreen
+                isLightboxOpen
                     ? appState.l10n("exit_fullscreen", fallback: "退出全屏")
                     : appState.l10n("enter_fullscreen", fallback: "进入全屏")
             )
@@ -661,5 +697,284 @@ private final class MacComicPageTranslationSession: ObservableObject {
         }
         inFlight[page] = InFlight(id: id, targetLanguage: lang, task: task)
         return await task.value
+    }
+}
+
+// MARK: - Telegram-Style Instant Borderless Pure-Black Fullscreen Lightbox
+
+private final class MacBorderlessKeyWindow: NSWindow {
+    var onEscapeKey: (() -> Void)?
+
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+
+    override func cancelOperation(_ sender: Any?) {
+        onEscapeKey?()
+    }
+}
+
+@MainActor
+private final class MacArtworkLightboxPresenter: ObservableObject {
+    private var window: MacBorderlessKeyWindow?
+    private var keyMonitor: Any?
+    private var onDismissCallback: (() -> Void)?
+
+    deinit {
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+        }
+    }
+
+    func present<Content: View>(content: Content, onDismiss: @escaping () -> Void) {
+        dismiss(animated: false)
+        onDismissCallback = onDismiss
+
+        let screen = NSApp.keyWindow?.screen ?? NSApp.mainWindow?.screen ?? NSScreen.main
+        let frame = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let win = MacBorderlessKeyWindow(
+            contentRect: frame,
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        win.isOpaque = true
+        win.backgroundColor = .black
+        win.level = .statusBar
+        win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        win.isReleasedWhenClosed = false
+        win.hasShadow = false
+        win.alphaValue = 0
+        win.contentView = NSHostingView(rootView: content)
+        win.onEscapeKey = { [weak self] in
+            self?.dismiss(animated: true)
+        }
+        window = win
+
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, let activeWin = self.window, activeWin.isKeyWindow else { return event }
+            if event.keyCode == 53 { // Esc
+                self.dismiss(animated: true)
+                return nil
+            }
+            return event
+        }
+
+        win.makeKeyAndOrderFront(nil)
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.16
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            win.animator().alphaValue = 1
+        }
+    }
+
+    func dismiss(animated: Bool) {
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
+        }
+        guard let win = window else { return }
+        window = nil
+        let cb = onDismissCallback
+        onDismissCallback = nil
+
+        let finish: () -> Void = {
+            win.orderOut(nil)
+            win.contentView = nil
+            cb?()
+        }
+        if animated {
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = 0.14
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
+                win.animator().alphaValue = 0
+            }, completionHandler: finish)
+        } else {
+            finish()
+        }
+    }
+}
+
+private struct MacArtworkLightboxOverlayView: View {
+    @EnvironmentObject private var appState: MacAppState
+    let illust: PixivIllust
+    let displayQuality: Int
+    let isMangaRTL: Bool
+    @Binding var pageIndex: Int
+    @ObservedObject var translationSession: MacComicPageTranslationSession
+    let onSaveAll: () -> Void
+    let onContextAction: (MacCanvasContextAction) -> Void
+    let onLoadedCGImage: (CGImage, Int) -> Void
+    let onDismiss: () -> Void
+
+    @State private var zoomCommand: MacZoomCommand?
+    @State private var liveZoomScale: CGFloat = 1.0
+    @State private var isChromeHidden = false
+
+    private var totalPages: Int { illust.pageCountNormalized() }
+    private var canStepLeft: Bool { isMangaRTL ? pageIndex < totalPages - 1 : pageIndex > 0 }
+    private var canStepRight: Bool { isMangaRTL ? pageIndex > 0 : pageIndex < totalPages - 1 }
+    private var activeRenderedBlocks: [MacComicRenderedBlock] {
+        _ = translationSession.cacheRevision
+        return translationSession.renderedBlocks(for: pageIndex)
+    }
+
+    private func stepPage(by delta: Int) {
+        guard totalPages > 1, delta != 0 else { return }
+        let target = min(max(0, pageIndex + delta), totalPages - 1)
+        if target != pageIndex { pageIndex = target }
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            if illust.isUgoira {
+                MacUgoiraPlayerView(
+                    illust: illust,
+                    onContextAction: onContextAction,
+                    onSingleClick: { withAnimation(.easeInOut(duration: 0.18)) { isChromeHidden.toggle() } }
+                )
+            } else {
+                MacZoomableImageCanvas(
+                    displayURL: illust.detailURL(pageIndex: pageIndex, quality: displayQuality),
+                    originalURL: illust.originalImageURL(at: pageIndex),
+                    zoomCommand: $zoomCommand,
+                    renderedBlocks: activeRenderedBlocks,
+                    targetLanguage: translationSession.targetLanguage,
+                    showTranslationOverlay: translationSession.showOverlay,
+                    isMangaRTL: isMangaRTL,
+                    onLoadedCGImage: { onLoadedCGImage($0, pageIndex) },
+                    onContextAction: onContextAction,
+                    onSingleClick: { withAnimation(.easeInOut(duration: 0.18)) { isChromeHidden.toggle() } },
+                    onScrollWheelPageTurn: totalPages > 1 ? { stepPage(by: $0) } : nil,
+                    onZoomScaleChanged: { liveZoomScale = $0 }
+                )
+                .id("lightbox-\(illust.id)-\(pageIndex)-\(displayQuality)")
+            }
+
+            // Top-right crisp close button
+            VStack {
+                HStack {
+                    if totalPages > 1 {
+                        Text("\(pageIndex + 1) / \(totalPages)")
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(.white.opacity(0.9))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .glassEffect(.regular, in: .capsule)
+                    }
+                    Spacer()
+                    Button(action: onDismiss) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13.5, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 34, height: 34)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .help(appState.l10n("exit_fullscreen", fallback: "退出全屏") + " (Esc)")
+                }
+                .padding(.horizontal, 22)
+                .padding(.top, 20)
+                Spacer()
+            }
+            .opacity(isChromeHidden ? 0 : 1)
+            .allowsHitTesting(!isChromeHidden)
+
+            if !illust.isUgoira && totalPages > 1 {
+                HStack {
+                    if canStepLeft {
+                        Button { stepPage(by: isMangaRTL ? 1 : -1) } label: {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 40, height: 40)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .glassEffect(.regular.interactive(), in: .circle)
+                        .padding(.leading, 20)
+                    }
+                    Spacer()
+                    if canStepRight {
+                        Button { stepPage(by: isMangaRTL ? -1 : 1) } label: {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 40, height: 40)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .glassEffect(.regular.interactive(), in: .circle)
+                        .padding(.trailing, 20)
+                    }
+                }
+                .opacity(isChromeHidden ? 0 : 1)
+                .allowsHitTesting(!isChromeHidden)
+            }
+
+            // Bottom compact Liquid Glass bar
+            VStack {
+                Spacer()
+                HStack(spacing: 12) {
+                    Button(action: onSaveAll) {
+                        Image(systemName: "arrow.down.circle")
+                            .font(.system(size: 16, weight: .semibold))
+                            .frame(width: 28, height: 28)
+                    }
+                    .buttonStyle(.plain)
+                    .help(appState.l10n("save_all_pages", fallback: "保存全部原图"))
+
+                    if !illust.isUgoira {
+                        Divider().frame(height: 16).opacity(0.35)
+                        HStack(spacing: 4) {
+                            Button { zoomCommand = .zoomOut } label: { Image(systemName: "minus.magnifyingglass").font(.system(size: 14, weight: .medium)).frame(width: 26, height: 26) }
+                                .buttonStyle(.plain)
+                            Button { zoomCommand = .reset } label: {
+                                Text("\(Int((liveZoomScale * 100).rounded()))%")
+                                    .font(.caption.weight(.semibold).monospacedDigit())
+                                    .frame(minWidth: 42, minHeight: 26)
+                            }
+                            .buttonStyle(.plain)
+                            Button { zoomCommand = .zoomIn } label: { Image(systemName: "plus.magnifyingglass").font(.system(size: 14, weight: .medium)).frame(width: 26, height: 26) }
+                                .buttonStyle(.plain)
+                        }
+                    }
+
+                    Divider().frame(height: 16).opacity(0.35)
+
+                    Button(action: onDismiss) {
+                        Image(systemName: "arrow.down.right.and.arrow.up.left")
+                            .font(.system(size: 14.5, weight: .medium))
+                            .frame(width: 28, height: 28)
+                    }
+                    .buttonStyle(.plain)
+                    .help(appState.l10n("exit_fullscreen", fallback: "退出全屏") + " (Esc)")
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .glassEffect(.regular, in: .capsule)
+                .padding(.bottom, 22)
+            }
+            .opacity(isChromeHidden ? 0 : 1)
+            .allowsHitTesting(!isChromeHidden)
+
+            // Hidden keyboard shortcuts inside lightbox
+            Group {
+                Button("") { stepPage(by: isMangaRTL ? 1 : -1) }.keyboardShortcut(.leftArrow, modifiers: [])
+                Button("") { stepPage(by: isMangaRTL ? -1 : 1) }.keyboardShortcut(.rightArrow, modifiers: [])
+                Button("") { zoomCommand = .zoomIn }.keyboardShortcut("+", modifiers: .command)
+                Button("") { zoomCommand = .zoomIn }.keyboardShortcut("=", modifiers: .command)
+                Button("") { zoomCommand = .zoomOut }.keyboardShortcut("-", modifiers: .command)
+                Button("") { zoomCommand = .reset }.keyboardShortcut("0", modifiers: .command)
+                Button("") { onDismiss() }.keyboardShortcut(.escape, modifiers: [])
+            }
+            .labelsHidden().frame(width: 0, height: 0).opacity(0.001).allowsHitTesting(false)
+        }
+        .onChange(of: pageIndex) { _, _ in
+            liveZoomScale = 1.0
+        }
     }
 }

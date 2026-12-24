@@ -46,6 +46,7 @@ final class MacAppState: ObservableObject {
     @Published var selectedFolderDisplayName: String
     @Published var pendingArtworkRequest: MacArtworkWindowRequest?
     @Published var pendingNovelRequest: MacNovelWindowRequest?
+    @Published var reopenMainWindowRevision: Int = 0
     #if DEBUG
     @Published var debugDemoSettingsTab: String?
     #endif
@@ -58,6 +59,9 @@ final class MacAppState: ObservableObject {
     private var notificationObservers: [NSObjectProtocol] = []
     private var toastDismissTask: Task<Void, Never>?
     private var avatarLoadTask: Task<Void, Never>?
+    private var lastPushedDestination: MacNavigationDestination?
+    private var lastPushUptime: TimeInterval = 0
+    private var lastPushPathCount: Int = 0
 
     init(
         runtime: PixAPRuntime = .shared,
@@ -299,6 +303,32 @@ final class MacAppState: ObservableObject {
         refreshRevision &+= 1
     }
 
+    func pushDestination(_ destination: MacNavigationDestination) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if lastPushedDestination == destination,
+           navigationPath.count == lastPushPathCount,
+           navigationPath.count > 0,
+           now - lastPushUptime < 0.45 {
+            return
+        }
+        navigationPath.append(destination)
+        lastPushedDestination = destination
+        lastPushUptime = now
+        lastPushPathCount = navigationPath.count
+    }
+
+    func consumePendingArtworkRequest() -> MacArtworkWindowRequest? {
+        guard let request = pendingArtworkRequest else { return nil }
+        pendingArtworkRequest = nil
+        return request
+    }
+
+    func consumePendingNovelRequest() -> MacNovelWindowRequest? {
+        guard let request = pendingNovelRequest else { return nil }
+        pendingNovelRequest = nil
+        return request
+    }
+
     func requestFocusSearch() {
         let needsMountDelay = selectedSection != .search || !navigationPath.isEmpty
         if selectedSection != .search {
@@ -386,14 +416,19 @@ final class MacAppState: ObservableObject {
             case let .novel(id, _):
                 pendingNovelRequest = MacNovelWindowRequest(novelId: id)
             case let .user(id):
+                reopenMainWindowRevision &+= 1
                 openArtist(userId: id)
             case let .illustSeries(_, seriesId):
+                reopenMainWindowRevision &+= 1
                 openMangaSeries(id: seriesId)
             case let .novelSeries(id, _):
+                reopenMainWindowRevision &+= 1
                 openNovelSeries(id: id)
             case let .spotlight(articleId, _):
+                reopenMainWindowRevision &+= 1
                 openSpotlight(articleId: String(articleId))
             case let .tag(name):
+                reopenMainWindowRevision &+= 1
                 searchQuery = name
                 selectedSection = .search
                 searchTriggerRevision &+= 1
@@ -411,6 +446,7 @@ final class MacAppState: ObservableObject {
                 pendingArtworkRequest = MacArtworkWindowRequest(illustId: illustId)
             }
         case "search":
+            reopenMainWindowRevision &+= 1
             let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
             if let query = components?.queryItems?.first(where: { $0.name == "q" || $0.name == "word" })?.value {
                 searchQuery = query
@@ -419,14 +455,14 @@ final class MacAppState: ObservableObject {
             } else {
                 selectedSection = .search
             }
-        case "home": selectedSection = .home
-        case "ranking", "rank": selectedSection = .ranking
-        case "feed": selectedSection = .feed
-        case "bookmarks", "bookmark": selectedSection = .bookmarks
-        case "following": selectedSection = .following
-        case "history": selectedSection = .history
-        case "downloads", "download": selectedSection = .downloads
-        case "stats": selectedSection = .stats
+        case "home": reopenMainWindowRevision &+= 1; selectedSection = .home
+        case "ranking", "rank": reopenMainWindowRevision &+= 1; selectedSection = .ranking
+        case "feed": reopenMainWindowRevision &+= 1; selectedSection = .feed
+        case "bookmarks", "bookmark": reopenMainWindowRevision &+= 1; selectedSection = .bookmarks
+        case "following": reopenMainWindowRevision &+= 1; selectedSection = .following
+        case "history": reopenMainWindowRevision &+= 1; selectedSection = .history
+        case "downloads", "download": reopenMainWindowRevision &+= 1; selectedSection = .downloads
+        case "stats": reopenMainWindowRevision &+= 1; selectedSection = .stats
         default:
             break
         }

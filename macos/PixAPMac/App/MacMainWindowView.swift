@@ -104,18 +104,24 @@ struct MacMainWindowView: View {
             tokenInput = ""
             showTokenLoginSheet = true
         }
-        .onChange(of: appState.pendingArtworkRequest) { _, request in
-            guard let request else { return }
+        .onChange(of: appState.pendingArtworkRequest) { _, _ in
+            guard let request = appState.consumePendingArtworkRequest() else { return }
             openWindow(id: "artwork-window", value: request)
-            appState.pendingArtworkRequest = nil
         }
-        .onChange(of: appState.pendingNovelRequest) { _, request in
-            guard let request else { return }
+        .onChange(of: appState.pendingNovelRequest) { _, _ in
+            guard let request = appState.consumePendingNovelRequest() else { return }
             openWindow(id: "novel-window", value: request)
-            appState.pendingNovelRequest = nil
         }
         .task(id: showDownloadsPopover) {
-            if showDownloadsPopover {
+            guard showDownloadsPopover else { return }
+            await refreshDownloadJobs()
+            while !Task.isCancelled && showDownloadsPopover {
+                let hasActive = downloadJobs.contains {
+                    $0.status == DownloadTaskStatus.running.rawValue || $0.status == DownloadTaskStatus.queued.rawValue
+                }
+                guard hasActive else { break }
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                guard !Task.isCancelled && showDownloadsPopover else { break }
                 await refreshDownloadJobs()
             }
         }
@@ -604,36 +610,48 @@ struct MacMainWindowView: View {
                 MacHomeView()
                     .opacity(appState.selectedSection == .home ? 1 : 0)
                     .allowsHitTesting(appState.selectedSection == .home)
+                    .disabled(appState.selectedSection != .home)
+                    .accessibilityHidden(appState.selectedSection != .home)
                     .zIndex(appState.selectedSection == .home ? 1 : 0)
             }
             if mountedSections.contains(.ranking) {
                 MacRankingView()
                     .opacity(appState.selectedSection == .ranking ? 1 : 0)
                     .allowsHitTesting(appState.selectedSection == .ranking)
+                    .disabled(appState.selectedSection != .ranking)
+                    .accessibilityHidden(appState.selectedSection != .ranking)
                     .zIndex(appState.selectedSection == .ranking ? 1 : 0)
             }
             if mountedSections.contains(.feed) {
                 MacFeedView()
                     .opacity(appState.selectedSection == .feed ? 1 : 0)
                     .allowsHitTesting(appState.selectedSection == .feed)
+                    .disabled(appState.selectedSection != .feed)
+                    .accessibilityHidden(appState.selectedSection != .feed)
                     .zIndex(appState.selectedSection == .feed ? 1 : 0)
             }
             if mountedSections.contains(.search) {
                 MacSearchView()
                     .opacity(appState.selectedSection == .search ? 1 : 0)
                     .allowsHitTesting(appState.selectedSection == .search)
+                    .disabled(appState.selectedSection != .search)
+                    .accessibilityHidden(appState.selectedSection != .search)
                     .zIndex(appState.selectedSection == .search ? 1 : 0)
             }
             if mountedSections.contains(.bookmarks) {
                 MacBookmarksView()
                     .opacity(appState.selectedSection == .bookmarks ? 1 : 0)
                     .allowsHitTesting(appState.selectedSection == .bookmarks)
+                    .disabled(appState.selectedSection != .bookmarks)
+                    .accessibilityHidden(appState.selectedSection != .bookmarks)
                     .zIndex(appState.selectedSection == .bookmarks ? 1 : 0)
             }
             if mountedSections.contains(.following) {
                 MacFollowingView()
                     .opacity(appState.selectedSection == .following ? 1 : 0)
                     .allowsHitTesting(appState.selectedSection == .following)
+                    .disabled(appState.selectedSection != .following)
+                    .accessibilityHidden(appState.selectedSection != .following)
                     .zIndex(appState.selectedSection == .following ? 1 : 0)
             }
             if appState.selectedSection == .history {

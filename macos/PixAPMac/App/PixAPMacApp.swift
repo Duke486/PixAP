@@ -13,8 +13,9 @@ struct PixAPMacApp: App {
     }
 
     var body: some Scene {
-        WindowGroup {
+        Window("PixAP", id: "main") {
             MacMainWindowView()
+                .frame(minWidth: 920, minHeight: 620)
                 .environmentObject(appState)
                 .preferredColorScheme(appState.preferredColorScheme)
                 .tint(appState.accentTintColor)
@@ -30,14 +31,22 @@ struct PixAPMacApp: App {
         WindowGroup(id: "artwork-window", for: MacArtworkWindowRequest.self) { $request in
             if let request {
                 MacArtworkWindowView(request: request)
+                    .frame(minWidth: 780, minHeight: 560)
                     .environmentObject(appState)
                     .preferredColorScheme(appState.preferredColorScheme)
                     .tint(appState.accentTintColor)
+                    .onOpenURL { url in
+                        appState.handleOpenURL(url)
+                    }
             } else {
                 MacEmptyWindowPlaceholder(systemImage: "photo.artframe", titleKey: "home_tab_illust", fallback: "插画")
+                    .frame(minWidth: 780, minHeight: 560)
                     .environmentObject(appState)
                     .preferredColorScheme(appState.preferredColorScheme)
                     .tint(appState.accentTintColor)
+                    .onOpenURL { url in
+                        appState.handleOpenURL(url)
+                    }
             }
         }
         .defaultSize(width: 1180, height: 820)
@@ -45,14 +54,22 @@ struct PixAPMacApp: App {
         WindowGroup(id: "novel-window", for: MacNovelWindowRequest.self) { $request in
             if let request {
                 MacNovelWindowView(request: request)
+                    .frame(minWidth: 780, minHeight: 560)
                     .environmentObject(appState)
                     .preferredColorScheme(appState.preferredColorScheme)
                     .tint(appState.accentTintColor)
+                    .onOpenURL { url in
+                        appState.handleOpenURL(url)
+                    }
             } else {
                 MacEmptyWindowPlaceholder(systemImage: "book.pages", titleKey: "home_tab_novel", fallback: "小说")
+                    .frame(minWidth: 780, minHeight: 560)
                     .environmentObject(appState)
                     .preferredColorScheme(appState.preferredColorScheme)
                     .tint(appState.accentTintColor)
+                    .onOpenURL { url in
+                        appState.handleOpenURL(url)
+                    }
             }
         }
         .defaultSize(width: 1080, height: 780)
@@ -70,6 +87,8 @@ struct PixAPMacApp: App {
 
 private struct PixAPMacCommands: Commands {
     @ObservedObject var appState: MacAppState
+    @Environment(\.openWindow) private var openWindow
+    @FocusedValue(\.macToggleInspector) private var focusedToggleInspector
 
     private var lang: AppLanguage {
         _ = appState.settingsRevision
@@ -99,6 +118,7 @@ private struct PixAPMacCommands: Commands {
             .keyboardShortcut("r", modifiers: .command)
 
             Button(appState.l10n("mac_menu_focus_search", fallback: "聚焦搜索")) {
+                openWindow(id: "main")
                 appState.requestFocusSearch()
             }
             .keyboardShortcut("f", modifiers: .command)
@@ -143,6 +163,7 @@ private struct PixAPMacCommands: Commands {
             .disabled(appState.isLoggingIn || appState.isDemoMode)
 
             Button(appState.l10n("mac_login_refresh_token_ellipsis", fallback: "使用 Refresh Token 登录…")) {
+                openWindow(id: "main")
                 appState.requestTokenLoginSheet()
             }
             .disabled(appState.isLoggingIn || appState.isDemoMode)
@@ -150,7 +171,11 @@ private struct PixAPMacCommands: Commands {
 
         CommandGroup(after: .toolbar) {
             Button(appState.l10n("mac_menu_toggle_inspector", fallback: "切换检查器")) {
-                appState.inspectorVisible.toggle()
+                if let focusedToggleInspector {
+                    focusedToggleInspector()
+                } else {
+                    appState.inspectorVisible.toggle()
+                }
             }
             .keyboardShortcut("i", modifiers: [.option, .command])
 
@@ -167,6 +192,7 @@ private struct PixAPMacCommands: Commands {
     }
 
     private func selectOrPopToRoot(_ section: MacSidebarSection) {
+        openWindow(id: "main")
         appState.selectOrResetSection(section)
     }
 }

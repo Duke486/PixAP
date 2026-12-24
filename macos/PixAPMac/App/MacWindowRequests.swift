@@ -234,6 +234,19 @@ private struct MacWindowNavigatorKey: EnvironmentKey {
     static let defaultValue: ((MacNavigationDestination) -> Void)? = nil
 }
 
+private struct MacToggleInspectorFocusedKey: FocusedValueKey {
+    typealias Value = () -> Void
+}
+
+extension FocusedValues {
+    /// Allows views with a window-local inspector (such as `MacNovelReaderView`) to handle the
+    /// global `⌥⌘I` command menu action without registering a conflicting duplicate shortcut.
+    var macToggleInspector: (() -> Void)? {
+        get { self[MacToggleInspectorFocusedKey.self] }
+        set { self[MacToggleInspectorFocusedKey.self] = newValue }
+    }
+}
+
 extension EnvironmentValues {
     /// When set by a secondary window (`MacSecondaryWindowHost`), pushing destinations navigates
     /// inside that window's independent `NavigationStack` instead of mutating the main window.
@@ -302,8 +315,12 @@ struct MacNavigationDestinationView: View {
 struct MacSecondaryWindowHost<RootContent: View>: View {
     @EnvironmentObject private var appState: MacAppState
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.openWindow) private var openWindow
 
     @State private var navigationPath = NavigationPath()
+    @State private var lastPushedDestination: MacNavigationDestination?
+    @State private var lastPushUptime: TimeInterval = 0
+    @State private var lastPushPathCount: Int = 0
     @ViewBuilder let rootContent: () -> RootContent
 
     private var lang: AppLanguage {
@@ -325,7 +342,17 @@ struct MacSecondaryWindowHost<RootContent: View>: View {
                     }
             }
             .environment(\.macWindowNavigator) { destination in
+                let now = ProcessInfo.processInfo.systemUptime
+                if lastPushedDestination == destination,
+                   navigationPath.count == lastPushPathCount,
+                   navigationPath.count > 0,
+                   now - lastPushUptime < 0.45 {
+                    return
+                }
                 navigationPath.append(destination)
+                lastPushedDestination = destination
+                lastPushUptime = now
+                lastPushPathCount = navigationPath.count
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(canvasBackground)
@@ -336,6 +363,17 @@ struct MacSecondaryWindowHost<RootContent: View>: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                     .zIndex(20)
             }
+        }
+        .onChange(of: appState.pendingArtworkRequest) { _, _ in
+            guard let request = appState.consumePendingArtworkRequest() else { return }
+            openWindow(id: "artwork-window", value: request)
+        }
+        .onChange(of: appState.pendingNovelRequest) { _, _ in
+            guard let request = appState.consumePendingNovelRequest() else { return }
+            openWindow(id: "novel-window", value: request)
+        }
+        .onChange(of: appState.reopenMainWindowRevision) { _, _ in
+            openWindow(id: "main")
         }
         .environment(\.locale, Locale(identifier: lang.localeIdentifier))
     }

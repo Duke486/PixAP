@@ -193,6 +193,7 @@
 		D30400000000000300000003 /* MacNovelReaderModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30400000000000200000003 /* MacNovelReaderModels.swift */; };
 		D30400000000000300000004 /* MacNovelReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30400000000000200000004 /* MacNovelReaderView.swift */; };
 		D30400000000000300000005 /* MacNovelReadingCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30400000000000200000005 /* MacNovelReadingCanvasView.swift */; };
+		D30400000000000300000014 /* MacNovelPaginatedSpreadView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30400000000000200000014 /* MacNovelPaginatedSpreadView.swift */; };
 		D30400000000000300000006 /* MacNovelTypographyPopover.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30400000000000200000006 /* MacNovelTypographyPopover.swift */; };
 		D30400000000000300000007 /* MacNovelWindowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30400000000000200000007 /* MacNovelWindowView.swift */; };
 		D30400000000000300000008 /* MacSeriesDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30400000000000200000008 /* MacSeriesDetailView.swift */; };
@@ -428,6 +429,7 @@
 		D30400000000000200000003 /* MacNovelReaderModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacNovelReaderModels.swift; sourceTree = "<group>"; };
 		D30400000000000200000004 /* MacNovelReaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacNovelReaderView.swift; sourceTree = "<group>"; };
 		D30400000000000200000005 /* MacNovelReadingCanvasView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacNovelReadingCanvasView.swift; sourceTree = "<group>"; };
+		D30400000000000200000014 /* MacNovelPaginatedSpreadView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacNovelPaginatedSpreadView.swift; sourceTree = "<group>"; };
 		D30400000000000200000006 /* MacNovelTypographyPopover.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacNovelTypographyPopover.swift; sourceTree = "<group>"; };
 		D30400000000000200000007 /* MacNovelWindowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacNovelWindowView.swift; sourceTree = "<group>"; };
 		D30400000000000200000008 /* MacSeriesDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSeriesDetailView.swift; sourceTree = "<group>"; };
@@ -827,6 +829,7 @@
 				D30400000000000200000003 /* MacNovelReaderModels.swift */,
 				D30400000000000200000004 /* MacNovelReaderView.swift */,
 				D30400000000000200000005 /* MacNovelReadingCanvasView.swift */,
+				D30400000000000200000014 /* MacNovelPaginatedSpreadView.swift */,
 				D30400000000000200000006 /* MacNovelTypographyPopover.swift */,
 				D30400000000000200000007 /* MacNovelWindowView.swift */,
 				D30500000000000200000001 /* MacNovelDetailView.swift */,
@@ -1210,6 +1213,7 @@
 				D30400000000000300000003 /* MacNovelReaderModels.swift in Sources */,
 				D30400000000000300000004 /* MacNovelReaderView.swift in Sources */,
 				D30400000000000300000005 /* MacNovelReadingCanvasView.swift in Sources */,
+				D30400000000000300000014 /* MacNovelPaginatedSpreadView.swift in Sources */,
 				D30400000000000300000006 /* MacNovelTypographyPopover.swift in Sources */,
 				D30400000000000300000007 /* MacNovelWindowView.swift in Sources */,
 				D30400000000000300000008 /* MacSeriesDetailView.swift in Sources */,
