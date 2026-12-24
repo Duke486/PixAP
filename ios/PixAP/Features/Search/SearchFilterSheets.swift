@@ -82,6 +82,7 @@ struct SearchResultFilterSheetView: View {
                 }
                 .listRowBackground(Color.pixapCardBackground)
             }
+            .listSectionSpacing(PixAPLayoutTokens.settingsSectionSpacing)
             .macSettingsPolish()
             .scrollContentBackground(.hidden)
             .background(Color.pixapGroupedBackground.ignoresSafeArea())

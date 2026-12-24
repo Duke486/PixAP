@@ -252,6 +252,7 @@ private struct FullBackupExportOptionsSheet: View {
             }
             .listStyle(.insetGrouped)
             .listSectionSpacing(PixAPLayoutTokens.settingsSectionSpacing)
+            .macSettingsPolish()
             .scrollContentBackground(.hidden)
             .background(Color.pixapGroupedBackground.ignoresSafeArea())
             .navigationTitle(model.l10n("backup_export_sheet_title", fallback: "选择导出内容"))

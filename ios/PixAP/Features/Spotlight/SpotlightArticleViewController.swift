@@ -613,13 +613,13 @@ final class SpotlightArticleViewController: UIViewController,
 
             backButton.leadingAnchor.constraint(equalTo: topBar.leadingAnchor),
             backButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            backButton.widthAnchor.constraint(equalToConstant: 44),
-            backButton.heightAnchor.constraint(equalToConstant: 44),
+            backButton.widthAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeDetail),
+            backButton.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeDetail),
 
             browserButton.trailingAnchor.constraint(equalTo: topBar.trailingAnchor),
             browserButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            browserButton.widthAnchor.constraint(equalToConstant: 44),
-            browserButton.heightAnchor.constraint(equalToConstant: 44),
+            browserButton.widthAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeDetail),
+            browserButton.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeDetail),
         ])
     }
 

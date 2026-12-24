@@ -595,7 +595,7 @@ final class ReverseImageSearchViewController: UIViewController,
                 engineSegmentedControl.centerXAnchor.constraint(equalTo: collectionView.centerXAnchor),
                 engineSegmentedControl.leadingAnchor.constraint(greaterThanOrEqualTo: collectionView.leadingAnchor, constant: 16),
                 engineSegmentedControl.trailingAnchor.constraint(lessThanOrEqualTo: collectionView.trailingAnchor, constant: -16),
-                engineSegmentedControl.heightAnchor.constraint(equalToConstant: 38),
+                engineSegmentedControl.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.segmentHeightStandalone),
             ]
         } else {
             padSidebar.isHidden = true
@@ -610,7 +610,7 @@ final class ReverseImageSearchViewController: UIViewController,
                 engineSegmentedControl.centerXAnchor.constraint(equalTo: view.centerXAnchor),
                 engineSegmentedControl.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 16),
                 engineSegmentedControl.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -16),
-                engineSegmentedControl.heightAnchor.constraint(equalToConstant: 38),
+                engineSegmentedControl.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.segmentHeightStandalone),
             ]
         }
         NSLayoutConstraint.activate(activeConstraints)

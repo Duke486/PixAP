@@ -270,6 +270,7 @@ struct AboutDebugMenuSheetView: View {
             }
             .listStyle(.insetGrouped)
             .listSectionSpacing(PixAPLayoutTokens.settingsSectionSpacing)
+            .macSettingsPolish()
             .scrollContentBackground(.hidden)
             .background(Color.pixapGroupedBackground.ignoresSafeArea())
             .navigationTitle(model.l10n("debug_menu_title", fallback: "调试菜单"))

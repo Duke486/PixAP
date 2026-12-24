@@ -810,6 +810,7 @@ struct NativeBoardView: View {
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(PixAPLayoutTokens.settingsSectionSpacing)
+        .macSettingsPolish()
         .scrollContentBackground(.hidden)
         .background(Color.pixapGroupedBackground.ignoresSafeArea())
         .navigationTitle(l10n("bulletin_board", fallback: title.isEmpty ? "告示板" : title))

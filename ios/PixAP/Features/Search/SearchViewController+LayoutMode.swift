@@ -40,10 +40,11 @@ extension SearchViewController {
         padPopoverCard.removeFromSuperview()
         searchRowContainer.removeFromSuperview()
 
-        let spacing: CGFloat = pad ? 12 : 8
+        let spacing = PixAPLayoutTokens.gridSpacing(containerWidth: view.bounds.width)
         waterfall.columnSpacing = spacing
         waterfall.rowSpacing = spacing
-        waterfall.sectionInsets = UIEdgeInsets(top: 4, left: pad ? 14 : 12, bottom: 8, right: pad ? 14 : 12)
+        let side = PixAPLayoutTokens.pageSideInset(isPadLayout: pad)
+        waterfall.sectionInsets = UIEdgeInsets(top: 4, left: side, bottom: 8, right: side)
         errorStateTopConstraint?.constant = pad ? Self.padHeaderTotalHeight : Self.phoneHeaderTotalHeight
 
         tableView = makeSuggestionTableView(isPad: pad)
@@ -162,8 +163,8 @@ extension SearchViewController {
                 padDismissBackdrop.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
                 padPopoverCard.topAnchor.constraint(equalTo: searchRowContainer.bottomAnchor, constant: 8),
-                padPopoverCard.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 12),
-                padPopoverCard.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12),
+                padPopoverCard.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: PixAPLayoutTokens.pageSideInsetPhone),
+                padPopoverCard.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -PixAPLayoutTokens.pageSideInsetPhone),
                 padPopoverCard.bottomAnchor.constraint(lessThanOrEqualTo: view.keyboardLayoutGuide.topAnchor, constant: -10),
 
                 tableView.topAnchor.constraint(equalTo: padPopoverCard.contentView.topAnchor, constant: 6),
@@ -173,13 +174,13 @@ extension SearchViewController {
                 dynamicTableHeight,
 
                 titleTop,
-                phoneTitleLabel.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
-                phoneTitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -16),
+                phoneTitleLabel.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: PixAPLayoutTokens.pageSideInsetPhone),
+                phoneTitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -PixAPLayoutTokens.pageSideInsetPhone),
 
                 rowTop,
-                searchRowContainer.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 12),
-                searchRowContainer.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12),
-                searchRowContainer.heightAnchor.constraint(equalToConstant: 44),
+                searchRowContainer.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: PixAPLayoutTokens.pageSideInsetPhone),
+                searchRowContainer.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -PixAPLayoutTokens.pageSideInsetPhone),
+                searchRowContainer.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.searchCapsuleHeight(isPadLayout: false)),
             ]
             NSLayoutConstraint.activate(modeLayoutConstraints)
         }

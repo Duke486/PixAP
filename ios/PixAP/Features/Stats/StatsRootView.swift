@@ -1008,6 +1008,7 @@ private struct StatsHiddenTagsSheet: View {
             }
             .listStyle(.insetGrouped)
             .listSectionSpacing(PixAPLayoutTokens.settingsSectionSpacing)
+            .macSettingsPolish()
             .scrollContentBackground(.hidden)
             .background(Color.pixapGroupedBackground.ignoresSafeArea())
             .navigationTitle(l10n("stats_manage_hidden_tags", "管理隐藏标签"))

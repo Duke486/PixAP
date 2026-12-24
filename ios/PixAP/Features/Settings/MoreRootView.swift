@@ -1891,6 +1891,7 @@ private struct NativeAccountSwitcherSheet: View {
             }
             .listStyle(.insetGrouped)
             .listSectionSpacing(PixAPLayoutTokens.settingsSectionSpacing)
+            .macSettingsPolish()
             .scrollContentBackground(.hidden)
             .background(Color.pixapGroupedBackground.ignoresSafeArea())
             .navigationTitle(sheet.title)

@@ -180,6 +180,8 @@ final class SearchResultViewController: UIViewController,
     private let filterStack = UIStackView()
     private var filterStackLeadingConstraint: NSLayoutConstraint?
     private var filterStackTrailingConstraint: NSLayoutConstraint?
+    private var searchRowLeadingConstraint: NSLayoutConstraint?
+    private var searchRowTrailingConstraint: NSLayoutConstraint?
     private let filterSheetButton = UIButton(type: .system)
     // 用户决策：搜索筛选栏中的「AI 作品筛选」采用紧凑的液态玻璃下拉胶囊（默认显示「含AI」，菜单顺序：全部（含AI）、只看手绘、只看AI），不占用三段切换条宽度。
     private let aiMenuButton = UIButton(type: .system)
@@ -429,8 +431,8 @@ final class SearchResultViewController: UIViewController,
         view.addSubview(illustCollectionView)
 
         novelLayout.scrollDirection = .vertical
-        novelLayout.minimumLineSpacing = 12
-        novelLayout.minimumInteritemSpacing = 12
+        novelLayout.minimumLineSpacing = PixAPLayoutTokens.gridSpacingPhone
+        novelLayout.minimumInteritemSpacing = PixAPLayoutTokens.gridSpacingPhone
         novelCollectionView.backgroundColor = .clear
         novelCollectionView.alwaysBounceVertical = true
         novelCollectionView.keyboardDismissMode = .onDrag
@@ -448,8 +450,8 @@ final class SearchResultViewController: UIViewController,
         view.addSubview(novelCollectionView)
 
         artistLayout.scrollDirection = .vertical
-        artistLayout.minimumLineSpacing = 12
-        artistLayout.minimumInteritemSpacing = 12
+        artistLayout.minimumLineSpacing = PixAPLayoutTokens.gridSpacingPhone
+        artistLayout.minimumInteritemSpacing = PixAPLayoutTokens.gridSpacingPhone
         artistCollectionView.backgroundColor = .clear
         artistCollectionView.alwaysBounceVertical = true
         artistCollectionView.keyboardDismissMode = .onDrag
@@ -580,10 +582,17 @@ final class SearchResultViewController: UIViewController,
         view.addSubview(scrollToTopButton)
 
         let safe = view.safeAreaLayoutGuide
-        let stackLeading = filterStack.leadingAnchor.constraint(equalTo: filterScrollView.contentLayoutGuide.leadingAnchor, constant: 12)
-        let stackTrailing = filterStack.trailingAnchor.constraint(equalTo: filterScrollView.contentLayoutGuide.trailingAnchor, constant: -12)
+        let stackLeading = filterStack.leadingAnchor.constraint(equalTo: filterScrollView.contentLayoutGuide.leadingAnchor, constant: PixAPLayoutTokens.pageSideInsetPhone)
+        let stackTrailing = filterStack.trailingAnchor.constraint(equalTo: filterScrollView.contentLayoutGuide.trailingAnchor, constant: -PixAPLayoutTokens.pageSideInsetPhone)
         filterStackLeadingConstraint = stackLeading
         filterStackTrailingConstraint = stackTrailing
+        // Search row edges follow the page side inset (12 phone / 16 pad),
+        // same as the filter row and grids below; constants are refreshed in
+        // `applyLayoutMetrics`.
+        let rowLeading = backButton.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: PixAPLayoutTokens.pageSideInsetPhone)
+        let rowTrailing = queryGlass.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -PixAPLayoutTokens.pageSideInsetPhone)
+        searchRowLeadingConstraint = rowLeading
+        searchRowTrailingConstraint = rowTrailing
 
         // 用户决策（新方案覆盖早期滚出搜索框/右上回顶设计）：搜索框永久置顶配渐进模糊、仅筛选栏随方向显隐、回顶按钮移至右下角 48×48 磨砂液态玻璃（因此顶部搜索框无需伸缩）。
         NSLayoutConstraint.activate([
@@ -593,9 +602,9 @@ final class SearchResultViewController: UIViewController,
             pinnedSearchBarRow.heightAnchor.constraint(equalToConstant: 40),
 
             backButton.topAnchor.constraint(equalTo: pinnedSearchBarRow.topAnchor),
-            backButton.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 12),
-            backButton.widthAnchor.constraint(equalToConstant: 40),
-            backButton.heightAnchor.constraint(equalToConstant: 40),
+            rowLeading,
+            backButton.widthAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeList),
+            backButton.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeList),
 
             scrollToTopButton.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -18),
             scrollToTopButton.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
@@ -604,7 +613,7 @@ final class SearchResultViewController: UIViewController,
 
             queryGlass.topAnchor.constraint(equalTo: pinnedSearchBarRow.topAnchor),
             queryGlass.leadingAnchor.constraint(equalTo: backButton.trailingAnchor, constant: 8),
-            queryGlass.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12),
+            rowTrailing,
             queryGlass.heightAnchor.constraint(equalToConstant: 40),
 
             queryIcon.leadingAnchor.constraint(equalTo: queryGlass.contentView.leadingAnchor, constant: 12),
@@ -705,8 +714,7 @@ final class SearchResultViewController: UIViewController,
     }
 
     private func applyLayoutMetrics() {
-        let pad = isPad
-        let side: CGFloat = PixAPLayoutTokens.pageSideInset(isPadLayout: pad)
+        let side: CGFloat = PixAPLayoutTokens.pageSideInset(isPadLayout: UIDevice.current.isPadOrMac(for: view.bounds.size))
         let safe = view.safeAreaInsets
         let targetFilterLeading = safe.left + side
         if let leading = filterStackLeadingConstraint, abs(leading.constant - targetFilterLeading) > 0.5 {
@@ -716,8 +724,14 @@ final class SearchResultViewController: UIViewController,
         if let trailing = filterStackTrailingConstraint, abs(trailing.constant - targetFilterTrailing) > 0.5 {
             trailing.constant = targetFilterTrailing
         }
+        if let rowLeading = searchRowLeadingConstraint, abs(rowLeading.constant - side) > 0.5 {
+            rowLeading.constant = side
+        }
+        if let rowTrailing = searchRowTrailingConstraint, abs(rowTrailing.constant + side) > 0.5 {
+            rowTrailing.constant = -side
+        }
 
-        let wfSpacing: CGFloat = PixAPLayoutTokens.gridSpacing(isPadLayout: pad)
+        let wfSpacing: CGFloat = PixAPLayoutTokens.gridSpacing(containerWidth: view.bounds.width)
         let wfInset = illustCollectionView.adjustedContentInset
         let wfLeft = side + max(0, safe.left - wfInset.left)
         let wfRight = side + max(0, safe.right - wfInset.right) + wfInset.left + wfInset.right
@@ -752,6 +766,15 @@ final class SearchResultViewController: UIViewController,
             right: side + max(0, safe.right - artistAdjusted.right)
         )
         let geometryChanged = lastLayoutSafeAreaInsets != safe || abs(lastLayoutContainerWidth - view.bounds.width) > 0.5
+        // Novel / artist grids share the illust grid spacing (10 phone / 14 pad).
+        if novelLayout.minimumLineSpacing != wfSpacing || artistLayout.minimumLineSpacing != wfSpacing {
+            novelLayout.minimumLineSpacing = wfSpacing
+            novelLayout.minimumInteritemSpacing = wfSpacing
+            artistLayout.minimumLineSpacing = wfSpacing
+            artistLayout.minimumInteritemSpacing = wfSpacing
+            novelLayout.invalidateLayout()
+            artistLayout.invalidateLayout()
+        }
         if novelLayout.sectionInset != targetNovelInset || geometryChanged {
             novelLayout.sectionInset = targetNovelInset
             novelLayout.invalidateLayout()
@@ -2726,8 +2749,8 @@ extension SearchResultViewController: UICollectionViewDelegateFlowLayout {
         sizeForItemAt indexPath: IndexPath
     ) -> CGSize {
         let pad = isPad
-        let side: CGFloat = PixAPLayoutTokens.pageSideInset(isPadLayout: pad)
-        let spacing: CGFloat = 12
+        let side: CGFloat = PixAPLayoutTokens.pageSideInset(isPadLayout: UIDevice.current.isPadOrMac(for: view.bounds.size))
+        let spacing = PixAPLayoutTokens.gridSpacing(containerWidth: view.bounds.width)
         let adjusted = collectionView.adjustedContentInset
         let sectionInset = (collectionViewLayout as? UICollectionViewFlowLayout)?.sectionInset
             ?? UIEdgeInsets(top: 10, left: side, bottom: 20, right: side)

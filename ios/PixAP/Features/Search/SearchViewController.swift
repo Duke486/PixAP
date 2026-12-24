@@ -661,7 +661,11 @@ final class SearchViewController: UIViewController,
             bottom: 8,
             right: baseSide + systemRight
         )
-        if waterfall.sectionInsets != sectionInsets {
+        let spacing = PixAPLayoutTokens.gridSpacing(containerWidth: view.bounds.width)
+        if waterfall.sectionInsets != sectionInsets
+            || waterfall.columnSpacing != spacing || waterfall.rowSpacing != spacing {
+            waterfall.columnSpacing = spacing
+            waterfall.rowSpacing = spacing
             waterfall.sectionInsets = sectionInsets
             waterfall.invalidateLayout()
         }

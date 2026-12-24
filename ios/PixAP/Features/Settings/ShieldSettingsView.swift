@@ -158,9 +158,7 @@ struct ShieldSettingsView: View {
                     HStack {
                         SettingsRowLabel(title: model.l10n("ai_work_display_settings"), symbol: "sparkles")
                         Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
+                        SettingsRowChevron()
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
@@ -178,9 +176,7 @@ struct ShieldSettingsView: View {
                             symbol: "shield.lefthalf.filled"
                         )
                         Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
+                        SettingsRowChevron()
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
@@ -629,13 +625,11 @@ struct ShieldSettingsView: View {
                     isEnabled: draft.isEnabled
                 )
             } else {
-                let record = try model.muteStore.addCommentKeywordRule(
+                _ = try model.muteStore.addCommentKeywordRule(
                     pattern: draft.pattern,
-                    isRegex: draft.isRegex
+                    isRegex: draft.isRegex,
+                    isEnabled: draft.isEnabled
                 )
-                if !draft.isEnabled, let ruleId = record.id {
-                    try model.muteStore.setCommentKeywordRuleEnabled(id: ruleId, isEnabled: false)
-                }
             }
             model.bumpRevision()
             return nil
@@ -778,7 +772,7 @@ private struct CommentKeywordRuleEditorView: View {
                         Text(isRegex
                             ? model.l10n(
                                 "comment_rule_regex_hint",
-                                fallback: "正则大小写不敏感，最多 200 字；嵌套量词与反向引用会被拒绝以防卡死。"
+                                fallback: "正则大小写不敏感，最多 200 字；嵌套量词、被量化的分支组、反向引用与过多的可变长片段组合会被拒绝以防卡死。"
                             )
                             : model.l10n(
                                 "comment_rule_keyword_hint",
