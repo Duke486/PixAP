@@ -458,6 +458,22 @@ struct MacGeneralSettingsTab: View {
 
     private var otherSection: some View {
         Section(t("other", "其他")) {
+            // 用户决策：设置 → 其他 新增「节日氛围」选择项（自动 / 禁用 / 各具体节日）。
+            Picker(
+                t("holiday_atmosphere_title", "节日氛围"),
+                selection: Binding(
+                    get: { settings.holidayAtmospherePreference },
+                    set: {
+                        settings.holidayAtmospherePreference = $0
+                        bump()
+                    }
+                )
+            ) {
+                ForEach(HolidayAtmospherePreference.allOptions, id: \.self) { option in
+                    Text(option.displayTitle(language: settings.language)).tag(option)
+                }
+            }
+
             // 用户决策：默认开启「允许匿名计入用户数」，零 ID、零数据上传，可随时关闭。
             Toggle(
                 isOn: Binding(

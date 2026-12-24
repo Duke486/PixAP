@@ -19,8 +19,10 @@ let package = Package(
             name: "PixAPCore",
             resources: [
                 .copy("Resources/Demo"),
+                .copy("Resources/HolidayStickers"),
                 .copy("Resources/LICENSE.txt"),
                 .process("Resources/Localizable.xcstrings"),
+                .copy("Resources/PixAPFestiveDetector.mlpackage"),
             ],
             linkerSettings: [
                 .linkedLibrary("sqlite3"),

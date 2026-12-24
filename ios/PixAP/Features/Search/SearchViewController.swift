@@ -260,6 +260,9 @@ final class SearchViewController: UIViewController,
                 refreshLocalizedStrings(language: PixAPRuntime.shared.settings.language)
                 applyLocalizedChromeToViews()
             }
+            if category.contains(.appearance) {
+                refreshLandingDomainButton()
+            }
             if category.requiresLayoutRefresh && !category.requiresFeedRefetch {
                 if isPixAPActivelyVisible {
                     collectionView.reloadData()
@@ -854,7 +857,8 @@ final class SearchViewController: UIViewController,
                 for indexPath in collectionView.indexPathsForVisibleItems where indexPath.section == 1 {
                     guard self.trendTags.indices.contains(indexPath.item),
                           let cell = collectionView.cellForItem(at: indexPath) as? TrendTagCell else { continue }
-                    cell.configure(with: self.trendTags[indexPath.item], crossfadeInPlace: true)
+                    let item = self.trendTags[indexPath.item]
+                    cell.configure(with: item, illustId: self.resolvedCoverIllustId(for: item), crossfadeInPlace: true)
                 }
             } else if !fromCache && !previousTags.isEmpty && collectionView.window != nil && !UIAccessibility.isReduceMotionEnabled {
                 UIView.transition(
@@ -1416,7 +1420,8 @@ final class SearchViewController: UIViewController,
             for: indexPath
         )
         if let cell = cell as? TrendTagCell, trendTags.indices.contains(indexPath.item) {
-            cell.configure(with: trendTags[indexPath.item])
+            let item = trendTags[indexPath.item]
+            cell.configure(with: item, illustId: resolvedCoverIllustId(for: item))
         }
         return cell
     }

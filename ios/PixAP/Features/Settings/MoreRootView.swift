@@ -912,6 +912,7 @@ final class MoreSettingsModel: ObservableObject {
                 // Clear `imagePipeline` FIRST so any in-flight disk prune touching `ugoiraCacheDirectory`
                 // is cancelled and awaited before `UgoiraEngine` rotates/recreates `PixAPUgoira`.
                 await rt.imagePipeline.clearCache()
+                await HolidayAnchorCacheStore.shared.clearAll()
                 if !rt.isDemoMode {
                     await rt.ugoira.clearAllCache()
                 }

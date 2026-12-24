@@ -258,6 +258,10 @@ PixAP 演进自 [PixEz Flutter](https://github.com/Notsfsssf/pixez-flutter)，�
 - **[Hanairo](https://github.com/youshen2/Hanairo)** · [youshen2](https://github.com/youshen2)：在液态玻璃视觉风格与原生交互上提供参考。
 - **[LINUX DO 社区](https://linux.do/)**：感谢社区朋友的支持、实测与建议。
 
+### 端侧模型与分发说明
+
+- **内置节日氛围视觉锚点模型（`PixAPFestiveDetector`，内置于应用包，约 5.0 MB）**：基于 **[Megvii-BaseDetection/YOLOX](https://github.com/Megvii-BaseDetection/YOLOX)**（`YOLOX-Tiny`，Apache-2.0 许可）独立训练并量化为 CoreML W8A16，全部推理 100% 在设备端通过 Apple CoreML 本地执行，不上传任何图片，仅用于作品卡片的无损节日装饰定位，不会修改原图或保存文件。
+
 > 对 Pixiv-SwiftUI 与 Hanairo 的致谢仅限于产品思路与体验启发，PixAP 未复制或引用上述项目的任何源代码，全部功能均独立实现。
 
 <details>

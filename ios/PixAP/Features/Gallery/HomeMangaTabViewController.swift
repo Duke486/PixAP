@@ -909,22 +909,38 @@ final class HomeSubModeSwitcherCell: UICollectionViewCell {
     func configureAsSpacer() {}
 }
 
-/// Shared floating single-layer Liquid Glass switcher (`推荐 | 最新`) for all 3.0 Home tabs.
-/// Follows the confirmed auto-hide rule: rests naturally in-flow, hides smoothly once pinned
-/// at the top while scrolling down content, and immediately reappears on a slight upward scroll.
-// 用户决策：首页各分类「推荐 / 最新」切换器适度拉宽并降低液态玻璃高光；下滑内容触顶后自动隐藏，一旦回拉/上滑一下立即浮现。
+/// Shared floating single-layer Liquid Glass switcher (`推荐 | 最新`) for all 3.0 Home tabs,
+/// plus an optional ultra-compact translucent Holiday Atmosphere checkbox (`☑️ 圣诞？` / `Santa?`)
+/// to its right whenever a festival is active (auto or forced in Settings).
+// 用户决策：首页各分类「推荐 / 最新」切换器适度拉宽并降低液态玻璃高光；下滑内容触顶后自动隐藏，一旦回拉/上滑一下立即浮现；
+// 命中节日时右侧展示极简带问号的半透明复选框（严禁挤压推荐/最新切换器）。
 @MainActor
 final class HomeFloatingModeSwitcherOverlay {
     private let container = PassthroughContainerView()
     private let segmentedControl = LiquidGlassSegmentedControl()
+    private let holidayGlassContainer: UIVisualEffectView
+    private let holidayButton = UIButton(type: .system)
+    private let holidayCheckIcon = UIImageView()
+    private let holidayTitleLabel = UILabel()
     private let topConstraint: NSLayoutConstraint
     private let centerXConstraint: NSLayoutConstraint
     private let leadingConstraint: NSLayoutConstraint
+    private var settingsObserver: NSObjectProtocol?
     private var lastOffsetY: CGFloat = 0
     private var isHiddenByScroll = false
     var onChange: ((Int) -> Void)?
 
     init(hostView: UIView) {
+        let glassEffect: UIVisualEffect
+        if #available(iOS 26.0, *) {
+            let g = UIGlassEffect(style: .regular)
+            g.isInteractive = true
+            glassEffect = g
+        } else {
+            glassEffect = UIBlurEffect(style: .systemUltraThinMaterial)
+        }
+        holidayGlassContainer = UIVisualEffectView(effect: glassEffect)
+
         container.translatesAutoresizingMaskIntoConstraints = false
         container.backgroundColor = .clear
         hostView.addSubview(container)
@@ -934,13 +950,56 @@ final class HomeFloatingModeSwitcherOverlay {
         segmentedControl.apportionsSegmentWidthsByContent = false
         segmentedControl.subtleGlassStyle = true
         segmentedControl.translatesAutoresizingMaskIntoConstraints = false
+        // 用户决策：绝不能让节日复选框挤压「推荐 / 最新」切换器宽度，且切换器始终保持居中对齐。
+        segmentedControl.setContentHuggingPriority(.required, for: .horizontal)
+        segmentedControl.setContentCompressionResistancePriority(.required, for: .horizontal)
         container.addSubview(segmentedControl)
 
+        holidayGlassContainer.translatesAutoresizingMaskIntoConstraints = false
+        holidayGlassContainer.clipsToBounds = true
+        holidayGlassContainer.layer.cornerRadius = PixAPLayoutTokens.segmentHeightPage * 0.5
+        holidayGlassContainer.layer.cornerCurve = .continuous
+        holidayGlassContainer.setContentHuggingPriority(.required, for: .horizontal)
+        holidayGlassContainer.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        container.addSubview(holidayGlassContainer)
+
+        holidayButton.translatesAutoresizingMaskIntoConstraints = false
+        holidayButton.backgroundColor = .clear
+        holidayButton.accessibilityIdentifier = "home-holiday-atmosphere-checkbox"
+        holidayGlassContainer.contentView.addSubview(holidayButton)
+
+        holidayCheckIcon.translatesAutoresizingMaskIntoConstraints = false
+        holidayCheckIcon.contentMode = .scaleAspectFit
+        holidayCheckIcon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 12.5, weight: .semibold)
+        holidayCheckIcon.setContentHuggingPriority(.required, for: .horizontal)
+        holidayCheckIcon.setContentCompressionResistancePriority(.required, for: .horizontal)
+        holidayCheckIcon.isUserInteractionEnabled = false
+
+        holidayTitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        holidayTitleLabel.font = .systemFont(ofSize: 11.5, weight: .semibold)
+        holidayTitleLabel.numberOfLines = 1
+        holidayTitleLabel.lineBreakMode = .byTruncatingTail
+        holidayTitleLabel.textAlignment = .left
+        holidayTitleLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        holidayTitleLabel.isUserInteractionEnabled = false
+
+        let innerStack = UIStackView(arrangedSubviews: [holidayCheckIcon, holidayTitleLabel])
+        innerStack.axis = .horizontal
+        innerStack.alignment = .center
+        innerStack.spacing = 4
+        innerStack.isUserInteractionEnabled = false
+        innerStack.translatesAutoresizingMaskIntoConstraints = false
+        holidayButton.addSubview(innerStack)
+
         topConstraint = container.topAnchor.constraint(equalTo: hostView.topAnchor, constant: 60)
+        // Prefer exact center alignment for `segmentedControl`; yield gracefully leftward only if a long
+        // English prompt pill (e.g. "New Year?") would otherwise clip on compact iPhone widths.
         centerXConstraint = segmentedControl.centerXAnchor.constraint(equalTo: container.centerXAnchor)
+        centerXConstraint.priority = .defaultHigh
         leadingConstraint = segmentedControl.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14)
         leadingConstraint.isActive = false
         segmentedControl.addTarget(self, action: #selector(handleValueChanged), for: .valueChanged)
+        holidayButton.addTarget(self, action: #selector(handleHolidayToggle), for: .touchUpInside)
 
         NSLayoutConstraint.activate([
             topConstraint,
@@ -948,17 +1007,81 @@ final class HomeFloatingModeSwitcherOverlay {
             container.trailingAnchor.constraint(equalTo: hostView.trailingAnchor),
             container.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.homeModeSwitcherSlotHeight),
             centerXConstraint,
+            segmentedControl.leadingAnchor.constraint(greaterThanOrEqualTo: container.leadingAnchor, constant: 10),
             segmentedControl.centerYAnchor.constraint(equalTo: container.centerYAnchor),
             segmentedControl.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.segmentHeightPage),
+            holidayGlassContainer.leadingAnchor.constraint(equalTo: segmentedControl.trailingAnchor, constant: 8),
+            holidayGlassContainer.centerYAnchor.constraint(equalTo: segmentedControl.centerYAnchor),
+            holidayGlassContainer.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor, constant: -10),
+            holidayGlassContainer.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.segmentHeightPage),
+            holidayGlassContainer.widthAnchor.constraint(lessThanOrEqualToConstant: 112),
+            holidayButton.topAnchor.constraint(equalTo: holidayGlassContainer.contentView.topAnchor),
+            holidayButton.leadingAnchor.constraint(equalTo: holidayGlassContainer.contentView.leadingAnchor),
+            holidayButton.trailingAnchor.constraint(equalTo: holidayGlassContainer.contentView.trailingAnchor),
+            holidayButton.bottomAnchor.constraint(equalTo: holidayGlassContainer.contentView.bottomAnchor),
+            innerStack.leadingAnchor.constraint(equalTo: holidayButton.leadingAnchor, constant: 9),
+            innerStack.trailingAnchor.constraint(equalTo: holidayButton.trailingAnchor, constant: -9),
+            innerStack.centerYAnchor.constraint(equalTo: holidayButton.centerYAnchor),
         ])
+
+        refreshHolidayCheckbox()
+        settingsObserver = NotificationCenter.default.addObserver(
+            forName: .pixapSettingsDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.refreshHolidayCheckbox()
+            }
+        }
+    }
+
+    deinit {
+        if let settingsObserver {
+            NotificationCenter.default.removeObserver(settingsObserver)
+        }
     }
 
     func configure(titles: [String], selectedIndex: Int) {
         segmentedControl.configure(titles: titles, selectedIndex: selectedIndex)
+        refreshHolidayCheckbox()
     }
 
     func setSelectedIndex(_ index: Int, animated: Bool) {
         segmentedControl.setSelectedIndex(index, animated: animated)
+    }
+
+    func refreshHolidayCheckbox() {
+        let settings = PixAPRuntime.shared.settings
+        guard let window = settings.resolvedPromptHoliday() else {
+            holidayGlassContainer.isHidden = true
+            return
+        }
+        let checked = settings.isHolidayAtmosphereChecked()
+        let prompt = window.festival.shortPromptTitle(language: settings.language)
+        holidayGlassContainer.isHidden = false
+        holidayTitleLabel.text = prompt
+        holidayCheckIcon.image = UIImage(systemName: checked ? "checkmark.square.fill" : "square")
+        let rgb = UInt32(truncatingIfNeeded: settings.effectiveSeedColorARGB)
+        let accent = UIColor(
+            red: CGFloat((rgb >> 16) & 255) / 255.0,
+            green: CGFloat((rgb >> 8) & 255) / 255.0,
+            blue: CGFloat(rgb & 255) / 255.0,
+            alpha: 1.0
+        )
+        holidayCheckIcon.tintColor = checked ? accent : .secondaryLabel
+        holidayTitleLabel.textColor = checked ? .label : .secondaryLabel
+        holidayButton.alpha = checked ? 1.0 : 0.78
+        holidayButton.accessibilityLabel = window.festival.displayTitle(language: settings.language)
+        holidayButton.accessibilityValue = checked ? "1" : "0"
+    }
+
+    @objc private func handleHolidayToggle() {
+        let settings = PixAPRuntime.shared.settings
+        let next = !settings.isHolidayAtmosphereChecked()
+        PixAPHaptics.selection()
+        settings.setHolidayAtmosphereChecked(next)
+        refreshHolidayCheckbox()
     }
 
     func syncLayout(topPinnedY: CGFloat, restingOffsetY: CGFloat, scrollOffsetPastTop: CGFloat, alignLeading: Bool, leadingInset: CGFloat) {
@@ -973,6 +1096,7 @@ final class HomeFloatingModeSwitcherOverlay {
         if scrollOffsetPastTop <= restingOffsetY + 6 {
             setHidden(false, animated: false)
         }
+        refreshHolidayCheckbox()
     }
 
     func handleScroll(topPinnedY: CGFloat, restingOffsetY: CGFloat, scrollOffsetPastTop: CGFloat, isUserScrolling: Bool = true) {

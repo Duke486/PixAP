@@ -111,6 +111,7 @@ struct MacOpenSourceLicensesSheet: View {
             .init(id: "pixap", name: "PixAP", badge: "GNU GPL v3.0", url: "https://github.com/Duke486/PixAP/blob/main/LICENSE", text: { OpenSourceLicenseCatalog.gplV3FullText() }),
             .init(id: "pixez", name: "PixEz Flutter", badge: "GNU GPL v3.0", url: "https://github.com/Notsfsssf/pixez-flutter/blob/master/LICENSE", text: { OpenSourceLicenseCatalog.gplV3FullText() }),
             .init(id: "font", name: "Resource Han Rounded", badge: "SIL OFL 1.1", url: "https://github.com/CyanoHao/Resource-Han-Rounded", text: { OpenSourceLicenseCatalog.resourceHanRoundedOFL11Text }),
+            .init(id: "holiday-detector", name: "YOLOX-Tiny (Holiday Detector)", badge: "Apache-2.0", url: "https://github.com/Megvii-BaseDetection/YOLOX", text: { OpenSourceLicenseCatalog.holidayAnchorDetectorApache2Notice }),
             .init(id: "sqlite", name: "SQLite 3", badge: "Public Domain", url: "https://www.sqlite.org/copyright.html", text: { OpenSourceLicenseCatalog.sqlitePublicDomainNotice }),
             .init(id: "zlib", name: "zlib", badge: "zlib License", url: "https://zlib.net/zlib_license.html", text: { OpenSourceLicenseCatalog.zlibLicenseText }),
         ]

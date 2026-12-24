@@ -507,6 +507,7 @@ struct MacDataSettingsTab: View {
             // Clear `imagePipeline` FIRST so any active disk prune stops before `UgoiraEngine` rotates its directory.
             await rt.imagePipeline.clearCache()
             await rt.ugoira.clearAllCache()
+            await HolidayAnchorCacheStore.shared.clearAll()
             await TranslationService.shared.clearCache()
             await clearWebAndTempCache()
             await refreshAllCacheSizes()

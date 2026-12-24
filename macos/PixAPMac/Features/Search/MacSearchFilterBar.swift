@@ -255,21 +255,68 @@ struct MacSearchFilterBar: View {
     }
 }
 
+/// SwiftUI bridge around `MacHolidayCardOverlayNSView` for SwiftUI cards such as Trending Tags.
+private struct MacSwiftUIHolidayCardOverlay: NSViewRepresentable {
+    let image: NSImage?
+    let illustId: Int
+    let isR18Artwork: Bool
+    let festival: HolidayFestival?
+    let isDemoMode: Bool
+
+    func makeNSView(context: Context) -> MacHolidayCardOverlayNSView {
+        MacHolidayCardOverlayNSView(frame: .zero)
+    }
+
+    func updateNSView(_ nsView: MacHolidayCardOverlayNSView, context: Context) {
+        if let image, let festival {
+            nsView.configure(
+                image: image,
+                illustId: illustId,
+                isR18Artwork: isR18Artwork,
+                festival: festival,
+                isDemoMode: isDemoMode
+            )
+        } else {
+            nsView.reset()
+        }
+    }
+}
+
 /// Visual card rendered in the pre-search Trending Tags grid.
 struct MacSearchTrendTagCard: View {
+    @EnvironmentObject private var appState: MacAppState
     @Environment(\.colorScheme) private var colorScheme
 
     let tag: String
     let translated: String?
     let coverURL: String
+    var illustId: Int? = nil
+    var isR18Artwork: Bool = false
     var filterDecision: ContentFilterDecision = .show
     var filterSeed: Int = 0
     let onTap: () -> Void
 
+    @State private var loadedCoverRevision: Int = 0
+
+    private static func stableCacheId(for tag: String) -> Int {
+        var hash: UInt64 = 14695981039346656037
+        for byte in tag.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1099511628211
+        }
+        return Int(hash & 0x3FFF_FFFF) + 900_000_000
+    }
+
     var body: some View {
+        let _ = appState.settingsRevision
+        let _ = loadedCoverRevision
         let cleanedTranslated = translated?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let hasPixivTranslation = !cleanedTranslated.isEmpty
             && cleanedTranslated.caseInsensitiveCompare(tag) != .orderedSame
+        let activeHoliday: HolidayFestival? = (filterDecision == .show) ? appState.runtime.settings.activeHoliday() : nil
+        let cachedCover: NSImage? = (!coverURL.isEmpty && activeHoliday != nil)
+            ? MacImageLoaderCache.shared.cachedImage(for: coverURL, maxPixelSize: 560, isDemoMode: appState.isDemoMode)
+            : nil
 
         Button(action: onTap) {
             Color.clear
@@ -279,13 +326,27 @@ struct MacSearchTrendTagCard: View {
                     if filterDecision == .replace {
                         Color.clear
                     } else if !coverURL.isEmpty {
-                        MacAsyncImageView(urlString: coverURL, maxPixelSize: 560, contentMode: .fill)
+                        MacAsyncImageView(urlString: coverURL, maxPixelSize: 560, contentMode: .fill) { _ in
+                            loadedCoverRevision &+= 1
+                        }
                     } else {
                         LinearGradient(
                             colors: [Color.accentColor.opacity(0.32), Color.accentColor.opacity(0.10)],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )
+                    }
+                }
+                .overlay {
+                    if activeHoliday != nil {
+                        MacSwiftUIHolidayCardOverlay(
+                            image: cachedCover,
+                            illustId: illustId ?? Self.stableCacheId(for: coverURL.isEmpty ? tag : coverURL),
+                            isR18Artwork: isR18Artwork,
+                            festival: activeHoliday,
+                            isDemoMode: appState.isDemoMode
+                        )
+                        .allowsHitTesting(false)
                     }
                 }
                 .clipped()

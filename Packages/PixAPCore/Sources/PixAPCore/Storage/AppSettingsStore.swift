@@ -866,6 +866,80 @@ public final class AppSettingsStore: @unchecked Sendable {
         }
     }
 
+    /// Runtime accent color ARGB honoring temporary Holiday Atmosphere override without mutating persisted `seedColorARGB`.
+    public var effectiveSeedColorARGB: Int {
+        if let holiday = activeHoliday() {
+            return holiday.themeSeedColorARGB
+        }
+        return seedColorARGB
+    }
+
+    // 用户决策：设置 → 其他 新增「节日氛围」选项（自动 / 禁用 / 各具体节日）；首页推荐与最新切换器右侧在命中节日时展示极简问号复选框。
+    public var holidayAtmospherePreference: HolidayAtmospherePreference {
+        get {
+            guard let raw = defaults.string(forKey: k("holiday_atmosphere_mode")) else { return .auto }
+            return HolidayAtmospherePreference(rawValue: raw)
+        }
+        set {
+            guard newValue != holidayAtmospherePreference else { return }
+            defaults.set(newValue.rawValue, forKey: k("holiday_atmosphere_mode"))
+            switch newValue {
+            case .forced(let festival):
+                // Selecting a specific festival in Settings immediately activates it for preview.
+                defaults.set("forced-\(festival.rawValue)", forKey: k("holiday_atmosphere_checked_cycle"))
+                defaults.set(true, forKey: k("holiday_atmosphere_checked"))
+            case .disabled:
+                defaults.set(false, forKey: k("holiday_atmosphere_checked"))
+            case .auto:
+                if defaults.bool(forKey: k("holiday_atmosphere_checked")),
+                   let liveWindow = HolidayCalendar.activeWindow() {
+                    defaults.set(liveWindow.cycleKey, forKey: k("holiday_atmosphere_checked_cycle"))
+                }
+            }
+            notifyChange([.appearance, .layout])
+        }
+    }
+
+    /// Returns the festival eligible for the Home quick checkbox (or `nil` when disabled / outside any festival window).
+    public func resolvedPromptHoliday(on date: Date = Date()) -> HolidayCalendar.ActiveWindow? {
+        switch holidayAtmospherePreference {
+        case .disabled:
+            return nil
+        case .forced(let festival):
+            return HolidayCalendar.ActiveWindow(festival: festival, cycleKey: "forced-\(festival.rawValue)")
+        case .auto:
+            return HolidayCalendar.activeWindow(on: date)
+        }
+    }
+
+    /// Whether the user has checked the Home festive checkbox for the current festival window.
+    public func isHolidayAtmosphereChecked(on date: Date = Date()) -> Bool {
+        guard let window = resolvedPromptHoliday(on: date) else { return false }
+        let savedCycle = defaults.string(forKey: k("holiday_atmosphere_checked_cycle"))
+        guard savedCycle == window.cycleKey else { return false }
+        return defaults.bool(forKey: k("holiday_atmosphere_checked"))
+    }
+
+    public func setHolidayAtmosphereChecked(_ checked: Bool, on date: Date = Date()) {
+        guard let window = resolvedPromptHoliday(on: date) else { return }
+        let changed = (defaults.string(forKey: k("holiday_atmosphere_checked_cycle")) != window.cycleKey)
+            || (defaults.bool(forKey: k("holiday_atmosphere_checked")) != checked)
+        defaults.set(window.cycleKey, forKey: k("holiday_atmosphere_checked_cycle"))
+        defaults.set(checked, forKey: k("holiday_atmosphere_checked"))
+        if changed {
+            notifyChange([.appearance, .layout])
+        }
+    }
+
+    /// Returns the currently active festival when both eligible and opted-in via the Home checkbox (or forced in Settings).
+    public func activeHoliday(on date: Date = Date()) -> HolidayFestival? {
+        guard isHolidayAtmosphereChecked(on: date),
+              let window = resolvedPromptHoliday(on: date) else {
+            return nil
+        }
+        return window.festival
+    }
+
     public var isTopMode: Bool {
         get { defaults.bool(forKey: k("is_top_mode")) }
         set {

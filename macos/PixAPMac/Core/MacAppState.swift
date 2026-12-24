@@ -107,7 +107,7 @@ final class MacAppState: ObservableObject {
 
     var accentTintColor: Color? {
         _ = settingsRevision
-        let argb = runtime.settings.seedColorARGB
+        let argb = runtime.settings.effectiveSeedColorARGB
         guard argb != AppSettingsStore.defaultSeedColorARGB else { return nil }
         return Color(pixapARGB: argb)
     }

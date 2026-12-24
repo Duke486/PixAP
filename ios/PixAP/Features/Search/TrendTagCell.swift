@@ -7,6 +7,7 @@ final class TrendTagCell: UICollectionViewCell {
     static let reuseIdentifier = "TrendTagCell"
 
     private let artworkView = UIImageView()
+    private let holidayOverlay = HolidayCardOverlayView()
     private let scrimView = UIImageView()
     private let textStack = UIStackView()
     private let tagLabel = UILabel()
@@ -67,6 +68,7 @@ final class TrendTagCell: UICollectionViewCell {
         representedTag = nil
         artworkView.image = nil
         artworkView.alpha = 1
+        holidayOverlay.reset()
         tagLabel.text = nil
         translatedLabel.text = nil
         translatedLabel.isHidden = false
@@ -114,9 +116,20 @@ final class TrendTagCell: UICollectionViewCell {
         if !completedSync { tagTranslationHandle = h }
     }
 
-    func configure(with item: TrendTagItem, crossfadeInPlace: Bool = false) {
+    func configure(
+        with item: TrendTagItem,
+        illustId: Int? = nil,
+        isR18Artwork: Bool = false,
+        crossfadeInPlace: Bool = false
+    ) {
         let sameTag = representedTag == item.tag
         representedTag = item.tag
+        let cacheSeed = (item.imageUrl?.isEmpty == false ? item.imageUrl! : nil)
+            ?? (item.imagePath?.isEmpty == false ? item.imagePath! : nil)
+            ?? item.tag
+        let resolvedIllustId = illustId ?? Self.stableCacheId(for: cacheSeed)
+        let activeHoliday = PixAPRuntime.shared.settings.activeHoliday()
+        let isDemoMode = PixAPRuntime.shared.isDemoMode
         let officialTranslated = item.translatedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let useTranslatedOnly = TranslationService.shared.isFeatureAvailable
         accessibilityLabel = officialTranslated.isEmpty
@@ -174,6 +187,13 @@ final class TrendTagCell: UICollectionViewCell {
             } else {
                 artworkView.setArtworkImage(cached, animated: false)
             }
+            holidayOverlay.configure(
+                image: cached,
+                illustId: resolvedIllustId,
+                isR18Artwork: isR18Artwork,
+                festival: activeHoliday,
+                isDemoMode: isDemoMode
+            )
             return
         }
 
@@ -181,6 +201,7 @@ final class TrendTagCell: UICollectionViewCell {
             artworkView.image = nil
             artworkView.alpha = 0
         }
+        holidayOverlay.reset()
 
         imageToken = NativeArtworkImageLoader.shared.loadImage(
             path: item.imagePath,
@@ -193,7 +214,23 @@ final class TrendTagCell: UICollectionViewCell {
                 return
             }
             self.artworkView.setArtworkImage(image, animated: true, duration: 0.24)
+            self.holidayOverlay.configure(
+                image: image,
+                illustId: resolvedIllustId,
+                isR18Artwork: isR18Artwork,
+                festival: PixAPRuntime.shared.settings.activeHoliday(),
+                isDemoMode: PixAPRuntime.shared.isDemoMode
+            )
         }
+    }
+
+    private static func stableCacheId(for tag: String) -> Int {
+        var hash: UInt64 = 14695981039346656037
+        for byte in tag.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1099511628211
+        }
+        return Int(hash & 0x3FFF_FFFF) + 900_000_000
     }
 
     override func layoutSubviews() {
@@ -215,6 +252,9 @@ final class TrendTagCell: UICollectionViewCell {
         artworkView.backgroundColor = .tertiarySystemFill
         artworkView.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(artworkView)
+
+        holidayOverlay.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(holidayOverlay)
 
         scrimView.image = Self.scrimImage
         scrimView.contentMode = .scaleToFill
@@ -250,6 +290,11 @@ final class TrendTagCell: UICollectionViewCell {
             artworkView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             artworkView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             artworkView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+
+            holidayOverlay.topAnchor.constraint(equalTo: contentView.topAnchor),
+            holidayOverlay.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            holidayOverlay.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            holidayOverlay.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
 
             scrimView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             scrimView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),

@@ -361,7 +361,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         default: style = .unspecified
         }
         window.overrideUserInterfaceStyle = style
-        let rgb = UInt32(truncatingIfNeeded: settings.seedColorARGB)
+        let rgb = UInt32(truncatingIfNeeded: settings.effectiveSeedColorARGB)
         window.tintColor = UIColor(
             red: CGFloat((rgb >> 16) & 255) / 255,
             green: CGFloat((rgb >> 8) & 255) / 255,

@@ -344,7 +344,10 @@ public final class NovelTranslationEngine: Sendable {
                             )
                             if aborted { return true }
                         }
-                        if let tailAfterBatch, !tailAfterBatch.isEmpty {
+                        let missedLastItem = batch.last.map { last in
+                            outcome.missedItems.contains(where: { $0.0 == last.0 })
+                        } ?? false
+                        if !missedLastItem, let tailAfterBatch, !tailAfterBatch.isEmpty {
                             prevTail = Self.extractSlidingTail(from: tailAfterBatch)
                         }
                     }

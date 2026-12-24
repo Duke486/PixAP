@@ -21,6 +21,9 @@ private final class MacAspectFillImageView: NSView {
     private let imageLayer = CALayer()
     private var isBlurred: Bool = false
     private var rawCGImage: CGImage?
+    var displayedNSImage: NSImage? {
+        rawCGImage.map { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) }
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -167,6 +170,7 @@ final class MacArtworkCollectionItem: NSCollectionViewItem {
     private let cardContainer = NSView()
     private let imageContainer = NSView()
     private let artworkImageView = MacAspectFillImageView()
+    private let holidayOverlayView = MacHolidayCardOverlayNSView()
     private let maskOverlayView = MacNsfwStarMaskNSView()
     private let topRightBadgeStack = NSStackView()
     private let rankBadgeHost = NSView()
@@ -213,6 +217,7 @@ final class MacArtworkCollectionItem: NSCollectionViewItem {
         onAction = nil
         artworkImageView.setImage(nil, animated: false)
         artworkImageView.setBlurred(false)
+        holidayOverlayView.reset()
         maskOverlayView.reset()
         setHovered(false, animated: false)
     }
@@ -260,14 +265,36 @@ final class MacArtworkCollectionItem: NSCollectionViewItem {
             imageLoadTask = nil
             currentImageKey = ""
             artworkImageView.setImage(nil, animated: false)
+            holidayOverlayView.reset()
             return
         }
 
+        let activeHoliday = (decision == .mask) ? nil : runtime.settings.activeHoliday()
         let urlString = illust.cardPreviewURL(feedPreviewQuality: runtime.settings.feedPreviewQuality)
         let maxPixelSize = 720
         let requestKey = "\(runtime.settings.isDemoMode ? "1" : "0")|\(maxPixelSize)|\(urlString)"
 
-        guard currentImageKey != requestKey else { return }
+        if currentImageKey == requestKey {
+            guard let activeHoliday else {
+                holidayOverlayView.reset()
+                return
+            }
+            let displayImg = MacImageLoaderCache.shared.cachedImage(
+                for: urlString,
+                maxPixelSize: maxPixelSize,
+                isDemoMode: runtime.settings.isDemoMode
+            ) ?? artworkImageView.displayedNSImage
+            if let displayImg {
+                holidayOverlayView.configure(
+                    image: displayImg,
+                    illustId: illust.id,
+                    isR18Artwork: illust.isNsfw,
+                    festival: activeHoliday,
+                    isDemoMode: runtime.settings.isDemoMode
+                )
+            }
+            return
+        }
         currentImageKey = requestKey
         imageLoadTask?.cancel()
         imageLoadTask = nil
@@ -278,10 +305,18 @@ final class MacArtworkCollectionItem: NSCollectionViewItem {
             isDemoMode: runtime.settings.isDemoMode
         ) {
             artworkImageView.setImage(cached, animated: false)
+            holidayOverlayView.configure(
+                image: cached,
+                illustId: illust.id,
+                isR18Artwork: illust.isNsfw,
+                festival: activeHoliday,
+                isDemoMode: runtime.settings.isDemoMode
+            )
             return
         }
 
         artworkImageView.setImage(nil, animated: false)
+        holidayOverlayView.reset()
         imageLoadTask = Task { @MainActor [weak self] in
             let image = await MacImageLoaderCache.shared.loadImage(
                 urlString: urlString,
@@ -290,6 +325,15 @@ final class MacArtworkCollectionItem: NSCollectionViewItem {
             )
             guard let self, !Task.isCancelled, self.currentImageKey == requestKey else { return }
             self.artworkImageView.setImage(image, animated: true)
+            if let image {
+                self.holidayOverlayView.configure(
+                    image: image,
+                    illustId: illust.id,
+                    isR18Artwork: illust.isNsfw,
+                    festival: (self.currentDecision == .mask) ? nil : runtime.settings.activeHoliday(),
+                    isDemoMode: runtime.settings.isDemoMode
+                )
+            }
         }
     }
 
@@ -298,11 +342,36 @@ final class MacArtworkCollectionItem: NSCollectionViewItem {
             illust.isBookmarked = isBookmarked
             currentIllust = illust
         }
-        let symbolName = isBookmarked ? "heart.fill" : "heart"
-        let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .semibold)
-        heartButton.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
-            .withSymbolConfiguration(config)
-        heartButton.contentTintColor = isBookmarked ? .systemPink : .secondaryLabelColor
+        if let festival = PixAPRuntime.shared.settings.activeHoliday() {
+            if !isBookmarked,
+               let sfName = HolidayBookmarkIconFactory.unbookmarkedSystemSymbol(for: festival) {
+                let config = NSImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+                heartButton.image = NSImage(systemSymbolName: sfName, accessibilityDescription: nil)?
+                    .withSymbolConfiguration(config)
+                heartButton.contentTintColor = .secondaryLabelColor
+            } else {
+                let isDark = view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                let scale = view.window?.backingScaleFactor ?? 2.0
+                if let cg = HolidayBookmarkIconFactory.makeCGImage(
+                    festival: festival,
+                    bookmarked: isBookmarked,
+                    darkMode: isDark,
+                    pointSize: 18.0,
+                    scale: scale
+                ) {
+                    let img = NSImage(cgImage: cg, size: NSSize(width: 18, height: 18))
+                    img.isTemplate = false
+                    heartButton.image = img
+                    heartButton.contentTintColor = nil
+                }
+            }
+        } else {
+            let symbolName = isBookmarked ? "heart.fill" : "heart"
+            let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .semibold)
+            heartButton.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
+                .withSymbolConfiguration(config)
+            heartButton.contentTintColor = isBookmarked ? .systemPink : .secondaryLabelColor
+        }
 
         if animated, let buttonLayer = heartButton.layer {
             let cx = heartButton.bounds.midX
@@ -339,6 +408,9 @@ final class MacArtworkCollectionItem: NSCollectionViewItem {
 
         imageContainer.addSubview(artworkImageView)
         artworkImageView.pinEdges(to: imageContainer)
+
+        imageContainer.addSubview(holidayOverlayView)
+        holidayOverlayView.pinEdges(to: imageContainer)
 
         imageContainer.addSubview(maskOverlayView)
         maskOverlayView.pinEdges(to: imageContainer)
@@ -377,6 +449,8 @@ final class MacArtworkCollectionItem: NSCollectionViewItem {
         heartButton.translatesAutoresizingMaskIntoConstraints = false
         heartButton.isBordered = false
         heartButton.wantsLayer = true
+        heartButton.imagePosition = .imageOnly
+        heartButton.imageScaling = .scaleProportionallyDown
         heartButton.target = self
         heartButton.action = #selector(handleHeartClick)
         heartButton.setContentHuggingPriority(.required, for: .horizontal)
@@ -459,7 +533,13 @@ final class MacArtworkCollectionItem: NSCollectionViewItem {
             self.onAction?(.open(illust, openInNewWindow: openInNewWindow))
         }
         rootView.onContextMenuRequested = { [weak self] in self?.buildContextMenu() }
-        rootView.onAppearanceChanged = { [weak self] in self?.applyThemeStyling() }
+        rootView.onAppearanceChanged = { [weak self] in
+            guard let self else { return }
+            self.applyThemeStyling()
+            if let illust = self.currentIllust {
+                self.updateBookmarkState(illust.isBookmarked, animated: false)
+            }
+        }
     }
 
     private func setupTranslationObserver() {
@@ -683,5 +763,328 @@ final class MacArtworkCollectionItem: NSCollectionViewItem {
     @objc private func handleQuickNewWindow() {
         guard let illust = currentIllust else { return }
         onAction?(.open(illust, openInNewWindow: true))
+    }
+}
+
+// MARK: - AppKit Card-Only Holiday Atmosphere Overlay (`MacHolidayCardOverlayNSView`)
+
+/// Pure AppKit (`NSView` + `CALayer`/`CAEmitterLayer`, zero UIKit) festive card overlay
+/// matching iOS `HolidayCardOverlayView` 1:1 with flipped Top-Left coordinates, exact crown-pivot
+/// rotation math, and automatic emitter pause when hidden/detached.
+final class MacHolidayCardOverlayNSView: NSView {
+    private let stickerContainerLayer = CALayer()
+    private var emitterLayer: CAEmitterLayer?
+
+    private var activeTask: Task<Void, Never>?
+    private var activeGeneration: Int = 0
+    private var currentPlacements: [HolidayStickerPlacement] = []
+    private var currentFestival: HolidayFestival?
+    private var currentIllustId: Int?
+    private var currentIsR18Artwork: Bool = false
+    private var currentIsDemoMode: Bool = false
+    private var hasResolvedCurrentConfig: Bool = false
+    private var currentImageAspect: CGFloat = 1.0
+    private var lastLayoutSize: CGSize = .zero
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.masksToBounds = true
+        isHidden = true
+
+        stickerContainerLayer.masksToBounds = true
+        layer?.addSublayer(stickerContainerLayer)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    deinit {
+        activeTask?.cancel()
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        emitterLayer?.birthRate = 0
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        emitterLayer?.birthRate = (window != nil && !isHidden) ? 1 : 0
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        emitterLayer?.birthRate = (window != nil && !isHidden && !isHiddenOrHasHiddenAncestor) ? 1 : 0
+    }
+
+    func reset() {
+        activeGeneration &+= 1
+        activeTask?.cancel()
+        activeTask = nil
+        currentFestival = nil
+        currentIllustId = nil
+        currentIsR18Artwork = false
+        currentIsDemoMode = false
+        hasResolvedCurrentConfig = false
+        currentPlacements = []
+        lastLayoutSize = .zero
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        stickerContainerLayer.sublayers?.forEach { $0.removeFromSuperlayer() }
+        emitterLayer?.removeFromSuperlayer()
+        emitterLayer = nil
+        CATransaction.commit()
+        isHidden = true
+    }
+
+    func configure(
+        image: NSImage,
+        illustId: Int,
+        isR18Artwork: Bool,
+        festival: HolidayFestival?,
+        isDemoMode: Bool
+    ) {
+        guard let festival,
+              let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            reset()
+            return
+        }
+
+        let aspect = CGFloat(max(1, cgImage.width)) / CGFloat(max(1, cgImage.height))
+        if currentFestival == festival,
+           currentIllustId == illustId,
+           currentIsR18Artwork == isR18Artwork,
+           currentIsDemoMode == isDemoMode,
+           abs(currentImageAspect - aspect) < 0.01,
+           (hasResolvedCurrentConfig || activeTask != nil) {
+            isHidden = false
+            emitterLayer?.birthRate = (window != nil && !isHiddenOrHasHiddenAncestor) ? 1 : 0
+            return
+        }
+
+        activeGeneration &+= 1
+        let gen = activeGeneration
+        activeTask?.cancel()
+        let festivalChanged = (currentFestival != festival)
+        let illustChanged = (currentIllustId != illustId)
+        currentFestival = festival
+        currentIllustId = illustId
+        currentIsR18Artwork = isR18Artwork
+        currentIsDemoMode = isDemoMode
+        hasResolvedCurrentConfig = false
+        currentImageAspect = aspect
+        isHidden = false
+
+        if festivalChanged || illustChanged {
+            currentPlacements = []
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            stickerContainerLayer.sublayers?.forEach { $0.removeFromSuperlayer() }
+            CATransaction.commit()
+        }
+        if festivalChanged || emitterLayer == nil {
+            configureSeasonalParticles(for: festival)
+        }
+        emitterLayer?.birthRate = (window != nil && !isHiddenOrHasHiddenAncestor) ? 1 : 0
+
+        activeTask = Task(priority: .utility) { [weak self] in
+            let anchors = await HolidayCardVisionEngine.shared.analyze(
+                cgImage: cgImage,
+                illustId: illustId,
+                isDemo: isDemoMode
+            )
+            guard !Task.isCancelled else { return }
+            let resolvedAnchors = anchors ?? HolidayCardAnchors(detections: [])
+            let placements = HolidayStickerPlanner.plan(
+                festival: festival,
+                anchors: resolvedAnchors,
+                illustId: illustId,
+                isR18Artwork: isR18Artwork,
+                isDemoMode: isDemoMode,
+                imageAspect: aspect
+            )
+            await MainActor.run { [weak self] in
+                guard let self, self.activeGeneration == gen, self.currentFestival == festival else { return }
+                self.activeTask = nil
+                self.hasResolvedCurrentConfig = true
+                self.currentPlacements = placements
+                self.lastLayoutSize = self.bounds.size
+                self.rebuildStickerLayers(animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+            }
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        stickerContainerLayer.frame = bounds
+        if let emitter = emitterLayer {
+            emitter.frame = bounds
+            emitter.emitterPosition = CGPoint(x: bounds.width * 0.5, y: -4)
+            emitter.emitterSize = CGSize(width: max(1, bounds.width), height: 2)
+        }
+        CATransaction.commit()
+
+        if abs(bounds.width - lastLayoutSize.width) > 0.5 || abs(bounds.height - lastLayoutSize.height) > 0.5 {
+            lastLayoutSize = bounds.size
+            rebuildStickerLayers(animated: false)
+        }
+    }
+
+    private func configureSeasonalParticles(for festival: HolidayFestival) {
+        emitterLayer?.removeFromSuperlayer()
+        emitterLayer = nil
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+
+        let emitter = CAEmitterLayer()
+        emitter.frame = bounds
+        emitter.emitterShape = .line
+        emitter.emitterPosition = CGPoint(x: bounds.width * 0.5, y: -4)
+        emitter.emitterSize = CGSize(width: max(40, bounds.width), height: 2)
+
+        let cell = CAEmitterCell()
+        cell.contents = Self.particleDotCGImage(for: festival)
+        cell.birthRate = festival == .christmas ? 3.2 : 2.0
+        cell.lifetime = 4.6
+        cell.lifetimeRange = 1.4
+        cell.velocity = festival == .christmas ? 28 : 22
+        cell.velocityRange = 14
+        cell.emissionLongitude = .pi * 0.5
+        cell.emissionRange = 0.35
+        cell.xAcceleration = festival == .christmas ? 4 : 0
+        cell.yAcceleration = 6
+        cell.scale = festival == .christmas ? 0.42 : 0.36
+        cell.scaleRange = 0.22
+        cell.alphaSpeed = -0.14
+        cell.spin = 0.8
+        cell.spinRange = 1.4
+        emitter.emitterCells = [cell]
+
+        layer?.addSublayer(emitter)
+        emitterLayer = emitter
+    }
+
+    private func rebuildStickerLayers(animated: Bool) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        stickerContainerLayer.sublayers?.forEach { $0.removeFromSuperlayer() }
+        guard bounds.width > 12, bounds.height > 12, !currentPlacements.isEmpty else {
+            CATransaction.commit()
+            return
+        }
+
+        let imageFrame = Self.aspectFillImageFrame(imageAspect: currentImageAspect, in: bounds)
+        for placement in currentPlacements {
+            guard case .asset(let asset) = placement.style,
+                  let cg = asset.loadCGImage() else {
+                continue
+            }
+            let aspect = CGFloat(max(1, cg.width)) / CGFloat(max(1, cg.height))
+            var stickerW = max(16, min(bounds.width * 0.66, imageFrame.width * placement.normalizedWidth))
+            var stickerH = stickerW / max(0.35, aspect)
+
+            let anchorX = imageFrame.minX + imageFrame.width * placement.normalizedCenter.x
+            let anchorY = imageFrame.minY + imageFrame.height * placement.normalizedCenter.y
+            if placement.anchorYFraction > 0.65 {
+                let headroom = anchorY - 2
+                let neededAbove = stickerH * placement.anchorYFraction
+                if headroom > 10 && neededAbove > headroom {
+                    let shrink = max(0.72, headroom / neededAbove)
+                    stickerW *= shrink
+                    stickerH *= shrink
+                }
+            }
+
+            let theta = placement.rotationRadians
+            let dx = (0.5 - placement.anchorXFraction) * stickerW
+            let dy = (0.5 - placement.anchorYFraction) * stickerH
+            let center = CGPoint(
+                x: anchorX + cos(theta) * dx - sin(theta) * dy,
+                y: anchorY + sin(theta) * dx + cos(theta) * dy
+            )
+            guard bounds.insetBy(dx: -stickerW * 0.25, dy: -stickerH * 0.25).contains(center) else { continue }
+
+            let stickerLayer = CALayer()
+            stickerLayer.contents = cg
+            stickerLayer.contentsGravity = .resizeAspect
+            stickerLayer.contentsScale = window?.backingScaleFactor ?? 2.0
+            stickerLayer.bounds = CGRect(x: 0, y: 0, width: stickerW, height: stickerH)
+            stickerLayer.position = center
+            stickerLayer.shadowColor = NSColor.black.cgColor
+            stickerLayer.shadowOpacity = 0.30
+            stickerLayer.shadowRadius = 3.5
+            stickerLayer.shadowOffset = CGSize(width: 0, height: 2.0)
+            let rot = CATransform3DMakeRotation(theta, 0, 0, 1)
+            stickerLayer.transform = rot
+            stickerContainerLayer.addSublayer(stickerLayer)
+
+            if animated {
+                let fade = CABasicAnimation(keyPath: "opacity")
+                fade.fromValue = 0.0
+                fade.toValue = 1.0
+                fade.duration = 0.22
+                let pop = CASpringAnimation(keyPath: "transform")
+                pop.fromValue = CATransform3DScale(rot, 0.74, 0.74, 1)
+                pop.toValue = rot
+                pop.damping = 14
+                pop.stiffness = 220
+                pop.duration = 0.30
+                stickerLayer.add(fade, forKey: "fadeIn")
+                stickerLayer.add(pop, forKey: "popIn")
+            }
+        }
+        CATransaction.commit()
+    }
+
+    private static func aspectFillImageFrame(imageAspect: CGFloat, in container: CGRect) -> CGRect {
+        let safeAspect = max(0.1, imageAspect)
+        let containerAspect = container.width / max(1, container.height)
+        if safeAspect > containerAspect {
+            let h = container.height
+            let w = h * safeAspect
+            return CGRect(x: (container.width - w) * 0.5, y: 0, width: w, height: h)
+        } else {
+            let w = container.width
+            let h = w / safeAspect
+            return CGRect(x: 0, y: (container.height - h) * 0.5, width: w, height: h)
+        }
+    }
+
+    private static let particleCache = NSCache<NSString, CGImage>()
+
+    private static func cgColor(fromARGB argb: Int, alpha: CGFloat) -> CGColor {
+        let u = UInt32(truncatingIfNeeded: argb)
+        return CGColor(
+            red: CGFloat((u >> 16) & 255) / 255.0,
+            green: CGFloat((u >> 8) & 255) / 255.0,
+            blue: CGFloat(u & 255) / 255.0,
+            alpha: alpha
+        )
+    }
+
+    private static func particleDotCGImage(for festival: HolidayFestival) -> CGImage? {
+        let key = "mac_pt_\(festival.rawValue)" as NSString
+        if let hit = particleCache.object(forKey: key) { return hit }
+        let px = 28
+        guard let ctx = CGContext(
+            data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: px * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        let center = CGPoint(x: 14, y: 14)
+        let colors = [
+            cgColor(fromARGB: festival.particleTintARGB, alpha: 0.95),
+            cgColor(fromARGB: festival.particleTintARGB, alpha: 0.0),
+        ] as CFArray
+        if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0.0, 1.0]) {
+            ctx.drawRadialGradient(grad, startCenter: center, startRadius: 2.0, endCenter: center, endRadius: 13.5, options: [])
+        }
+        guard let cg = ctx.makeImage() else { return nil }
+        particleCache.setObject(cg, forKey: key)
+        return cg
     }
 }

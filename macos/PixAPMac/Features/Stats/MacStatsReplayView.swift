@@ -12,7 +12,7 @@ enum MacStatsPalette {
     static let novel = Color(red: 0.16, green: 0.74, blue: 0.68)
 
     static func accentColor(settings: AppSettingsStore) -> Color {
-        Color(pixapARGB: settings.seedColorARGB)
+        Color(pixapARGB: settings.effectiveSeedColorARGB)
     }
 }
 

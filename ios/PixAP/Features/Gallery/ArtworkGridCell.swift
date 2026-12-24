@@ -9,6 +9,7 @@ final class ArtworkGridCell: UICollectionViewCell {
     private let artworkPlaceholder = UIView()
     private let artworkMediaContainer = UIView()
     private let artworkView = UIImageView()
+    private let holidayOverlay = HolidayCardOverlayView()
     private let nsfwOverlay = NsfwStarMaskView()
     private let infoContainer = UIView()
     private let footerGlowView = UIImageView()
@@ -57,6 +58,7 @@ final class ArtworkGridCell: UICollectionViewCell {
         registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitPreferredContentSizeCategory.self]) { (self: Self, previousTraits) in
             if self.traitCollection.userInterfaceStyle != previousTraits.userInterfaceStyle {
                 self.updateCardElevation()
+                self.updateBookmarkAppearance()
             }
             if self.traitCollection.preferredContentSizeCategory != previousTraits.preferredContentSizeCategory {
                 self.refreshTypographyForContentSizeCategory()
@@ -92,6 +94,7 @@ final class ArtworkGridCell: UICollectionViewCell {
         footerGlowView.layer.removeAllAnimations()
         footerGlowView.image = nil
         footerGlowView.alpha = traitCollection.userInterfaceStyle == .dark ? 0.28 : 0.21
+        holidayOverlay.reset()
         nsfwOverlay.reset()
         representedID = nil
         representedTitle = ""
@@ -331,9 +334,12 @@ final class ArtworkGridCell: UICollectionViewCell {
         guard !replacesArtwork else {
             artworkView.image = nil
             footerGlowView.image = nil
+            holidayOverlay.reset()
             return
         }
 
+        let activeHoliday = needsBlur ? nil : PixAPRuntime.shared.settings.activeHoliday()
+        let isDemoMode = PixAPRuntime.shared.isDemoMode
         let maxPixelDim = targetMaxPixelDimension(for: item)
         if let cached = NativeArtworkImageLoader.shared.cachedImage(
             path: item.imagePath,
@@ -343,12 +349,20 @@ final class ArtworkGridCell: UICollectionViewCell {
         ) {
             artworkView.setArtworkImage(cached, animated: false)
             applyFooterGlow(from: cached, item: item, generation: generation, animated: false)
+            holidayOverlay.configure(
+                image: cached,
+                illustId: item.id,
+                isR18Artwork: item.isNsfw ?? false,
+                festival: activeHoliday,
+                isDemoMode: isDemoMode
+            )
             return
         }
 
         artworkView.image = nil
         artworkView.alpha = 0
         footerGlowView.image = nil
+        holidayOverlay.reset()
         imageToken = NativeArtworkImageLoader.shared.loadImage(
             path: item.imagePath,
             url: item.imageUrl,
@@ -360,6 +374,13 @@ final class ArtworkGridCell: UICollectionViewCell {
             guard let image else { return }
             self.artworkView.setArtworkImage(image, animated: true)
             self.applyFooterGlow(from: image, item: item, generation: generation, animated: true)
+            self.holidayOverlay.configure(
+                image: image,
+                illustId: item.id,
+                isR18Artwork: item.isNsfw ?? false,
+                festival: needsBlur ? nil : PixAPRuntime.shared.settings.activeHoliday(),
+                isDemoMode: PixAPRuntime.shared.isDemoMode
+            )
         }
     }
 
@@ -519,6 +540,9 @@ final class ArtworkGridCell: UICollectionViewCell {
         artworkView.translatesAutoresizingMaskIntoConstraints = false
         artworkMediaContainer.addSubview(artworkView)
 
+        holidayOverlay.translatesAutoresizingMaskIntoConstraints = false
+        artworkMediaContainer.addSubview(holidayOverlay)
+
         nsfwOverlay.translatesAutoresizingMaskIntoConstraints = false
         artworkMediaContainer.addSubview(nsfwOverlay)
 
@@ -562,6 +586,9 @@ final class ArtworkGridCell: UICollectionViewCell {
 
         bookmarkButton.translatesAutoresizingMaskIntoConstraints = false
         bookmarkButton.tintColor = .secondaryLabel
+        bookmarkButton.imageView?.contentMode = .scaleAspectFit
+        bookmarkButton.contentHorizontalAlignment = .center
+        bookmarkButton.contentVerticalAlignment = .center
         bookmarkButton.setContentHuggingPriority(.required, for: .horizontal)
         bookmarkButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         bookmarkButton.addTarget(self, action: #selector(toggleBookmark), for: .touchUpInside)
@@ -600,6 +627,11 @@ final class ArtworkGridCell: UICollectionViewCell {
             artworkView.leadingAnchor.constraint(equalTo: artworkMediaContainer.leadingAnchor),
             artworkView.trailingAnchor.constraint(equalTo: artworkMediaContainer.trailingAnchor),
             artworkView.bottomAnchor.constraint(equalTo: artworkMediaContainer.bottomAnchor),
+
+            holidayOverlay.topAnchor.constraint(equalTo: artworkMediaContainer.topAnchor),
+            holidayOverlay.leadingAnchor.constraint(equalTo: artworkMediaContainer.leadingAnchor),
+            holidayOverlay.trailingAnchor.constraint(equalTo: artworkMediaContainer.trailingAnchor),
+            holidayOverlay.bottomAnchor.constraint(equalTo: artworkMediaContainer.bottomAnchor),
 
             nsfwOverlay.topAnchor.constraint(equalTo: artworkMediaContainer.topAnchor),
             nsfwOverlay.leadingAnchor.constraint(equalTo: artworkMediaContainer.leadingAnchor),
@@ -696,12 +728,25 @@ final class ArtworkGridCell: UICollectionViewCell {
     }
 
     private func updateBookmarkAppearance() {
-        bookmarkButton.setImage(
-            UIImage(systemName: bookmarked ? "heart.fill" : "heart"),
-            for: .normal
-        )
-        bookmarkButton.tintColor = bookmarked ? .systemPink : .secondaryLabel
-        let lang = PixAPRuntime.shared.settings.language
+        let settings = PixAPRuntime.shared.settings
+        if let festival = settings.activeHoliday() {
+            let dark = traitCollection.userInterfaceStyle == .dark
+            let resolved = HolidayBookmarkIconRenderer.icon(
+                for: festival,
+                bookmarked: bookmarked,
+                darkMode: dark,
+                displayScale: traitCollection.displayScale
+            )
+            bookmarkButton.setImage(resolved.image, for: .normal)
+            bookmarkButton.tintColor = resolved.isTemplate ? .secondaryLabel : .clear
+        } else {
+            bookmarkButton.setImage(
+                UIImage(systemName: bookmarked ? "heart.fill" : "heart"),
+                for: .normal
+            )
+            bookmarkButton.tintColor = bookmarked ? .systemPink : .secondaryLabel
+        }
+        let lang = settings.language
         bookmarkButton.accessibilityLabel = bookmarked
             ? PixAPL10n.text("unbookmark", language: lang, fallback: "取消收藏")
             : PixAPL10n.text("bookmark", language: lang, fallback: "收藏")

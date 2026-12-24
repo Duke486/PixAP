@@ -584,6 +584,22 @@ struct QualitySettingsView: View {
     @ViewBuilder
     private func otherSection(s: AppSettingsStore) -> some View {
         Section(header: Text(model.l10n("other", fallback: "其他"))) {
+            // 用户决策：设置 → 其他 新增「节日氛围」选择项（自动 / 禁用 / 各具体节日），与同组设置项保持一致不加左侧图标。
+            MacCleanMenuPickerRow(
+                title: model.l10n("holiday_atmosphere_title", fallback: "节日氛围"),
+                options: HolidayAtmospherePreference.allOptions.map { ($0, $0.displayTitle(language: s.language)) },
+                selection: Binding(
+                    get: { s.holidayAtmospherePreference },
+                    set: {
+                        model.triggerHaptic()
+                        s.holidayAtmospherePreference = $0
+                        model.bumpRevision()
+                    }
+                )
+            )
+            .settingsRowBackground()
+            .accessibilityIdentifier("settings-quality-holiday_atmosphere")
+
             // 用户决策：偏好设置 → 小组件推荐内容增加小字提示：iOS 开启「需要 Face ID」会禁用小组件。
             qualityPicker(
                 id: "widget_type",

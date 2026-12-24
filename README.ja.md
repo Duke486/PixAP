@@ -258,6 +258,10 @@ PixAP は [PixEz Flutter](https://github.com/Notsfsssf/pixez-flutter) からの�
 - **[Hanairo](https://github.com/youshen2/Hanairo)** · [youshen2](https://github.com/youshen2)：Liquid Glass の表現とネイティブ操作性の着想元。
 - **[LINUX DO コミュニティ](https://linux.do/)**：テストとフィードバックに感謝いたします。
 
+### オンデバイスモデルと配布について
+
+- **内蔵ホリデー装飾アンカー検出モデル（`PixAPFestiveDetector`、アプリ同梱、約 5.0 MB）**：**[Megvii-BaseDetection/YOLOX](https://github.com/Megvii-BaseDetection/YOLOX)**（`YOLOX-Tiny`、Apache-2.0 ライセンス）アーキテクチャに基づき独自学習し CoreML W8A16 へ量子化しています。Apple CoreML により端末上で 100% ローカル実行され、画像は一切外部送信されません。作品カードの非破壊装飾位置合わせにのみ使用され、元画像や保存ファイルには一切影響しません。
+
 > Pixiv-SwiftUI および Hanairo への謝辞は製品アイデア・体験設計の着想に限られ、ソースコードは一切複製・流用していません。すべての機能は独自に実装されています。
 
 <details>

@@ -258,6 +258,10 @@ PixAP originated as a fork of [PixEz Flutter](https://github.com/Notsfsssf/pixez
 - **[Hanairo](https://github.com/youshen2/Hanairo)** · [youshen2](https://github.com/youshen2): Inspiration for Liquid Glass visuals and native interactions.
 - **[LINUX DO Community](https://linux.do/)**: Thank you for testing, feedback, and support.
 
+### On-Device Models & Distribution
+
+- **Built-in Holiday Anchor Detector (`PixAPFestiveDetector`, bundled, ~5.0 MB)**: Independently trained on the **[Megvii-BaseDetection/YOLOX](https://github.com/Megvii-BaseDetection/YOLOX)** (`YOLOX-Tiny`, Apache-2.0) architecture and quantized to CoreML W8A16. Runs 100% locally on-device via Apple CoreML (no images are ever uploaded) solely for non-destructive holiday overlays on artwork cards without altering original artworks or saved files.
+
 > Acknowledgements to Pixiv-SwiftUI and Hanairo refer solely to product ideas and UX inspiration. PixAP contains no copied or derived source code from either project; all features are independently implemented.
 
 <details>

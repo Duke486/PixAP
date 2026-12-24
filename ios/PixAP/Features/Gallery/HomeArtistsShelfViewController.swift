@@ -211,7 +211,11 @@ final class HomeArtistsShelfViewController: UIViewController,
         guard isViewLoaded else { return }
         if note.name == .pixapSettingsDidChange {
             let cat = AppSettingsStore.changeCategory(from: note)
-            guard cat.requiresFeedRefetch || cat.requiresLayoutRefresh else { return }
+            if cat.requiresLayoutRefresh && !cat.requiresFeedRefetch {
+                collectionView.reloadData()
+                return
+            }
+            guard cat.requiresFeedRefetch else { return }
         }
         if view.window != nil {
             fetchArtists(reset: true)

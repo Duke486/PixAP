@@ -55,6 +55,18 @@ struct OpenSourceLicensesView: View {
                 urlString: "https://github.com/CyanoHao/Resource-Han-Rounded",
                 fullTextProvider: { OpenSourceLicenseCatalog.resourceHanRoundedOFL11Text }
             ),
+            OpenSourceLicenseEntry(
+                id: "holiday-anchor-detector",
+                name: "YOLOX-Tiny (Holiday Anchor Detector)",
+                licenseName: "Apache-2.0",
+                role: model.l10n(
+                    "about_licenses_holiday_detector_role",
+                    fallback: "内置节日氛围作品卡片端侧视觉锚点模型（YOLOX-Tiny）"
+                ),
+                symbol: "sparkles",
+                urlString: "https://github.com/Megvii-BaseDetection/YOLOX",
+                fullTextProvider: { OpenSourceLicenseCatalog.holidayAnchorDetectorApache2Notice }
+            ),
         ]
     }
 

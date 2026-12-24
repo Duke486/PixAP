@@ -44967,6 +44967,76 @@
           }
         }
       }
+    },
+    "holiday_atmosphere_title" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "节日氛围"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "節日氛圍"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Holiday Atmosphere"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "イベント演出"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시즌 분위기"
+          }
+        }
+      }
+    },
+    "about_licenses_holiday_detector_role" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内置节日氛围作品卡片端侧视觉锚点模型（YOLOX-Tiny）"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "內建節日氛圍作品卡片端側視覺錨點模型（YOLOX-Tiny）"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Built-in on-device holiday card visual anchor model (YOLOX-Tiny)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内蔵ホリデー装飾用オンデバイス視覚アンカーモデル（YOLOX-Tiny）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "내장 홀리데이 카드 온디바이스 시각 앵커 모델 (YOLOX-Tiny)"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

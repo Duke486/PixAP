@@ -16,7 +16,7 @@ enum StatsPalette {
     static let aiGenerated = Color(red: 0.64, green: 0.44, blue: 0.96)
 
     static func accentFromSettings() -> Color {
-        let rgb = UInt32(truncatingIfNeeded: PixAPRuntime.shared.settings.seedColorARGB)
+        let rgb = UInt32(truncatingIfNeeded: PixAPRuntime.shared.settings.effectiveSeedColorARGB)
         return Color(
             red: Double((rgb >> 16) & 255) / 255.0,
             green: Double((rgb >> 8) & 255) / 255.0,

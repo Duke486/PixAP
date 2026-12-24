@@ -155,7 +155,7 @@ struct MacHomeArtworkFeedTabView<TopStrip: View>: View {
         VStack(alignment: .leading, spacing: 14) {
             topStrip()
 
-            HStack {
+            HStack(spacing: 10) {
                 MacGlassSegmentedCapsule(
                     options: MacHomeFeedMode.allCases,
                     selection: $mode,
@@ -171,6 +171,31 @@ struct MacHomeArtworkFeedTabView<TopStrip: View>: View {
                     },
                     onSelect: { switchMode(to: $0) }
                 )
+                .layoutPriority(1)
+
+                if let holidayWindow = appState.runtime.settings.resolvedPromptHoliday() {
+                    let checked = appState.runtime.settings.isHolidayAtmosphereChecked()
+                    Button {
+                        appState.runtime.settings.setHolidayAtmosphereChecked(!checked)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: checked ? "checkmark.square.fill" : "square")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(checked ? (appState.accentTintColor ?? Color.accentColor) : .secondary)
+                            Text(holidayWindow.festival.shortPromptTitle(language: lang))
+                                .font(.system(size: 12, weight: .semibold))
+                                .lineLimit(1)
+                                .foregroundStyle(checked ? .primary : .secondary)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5.5)
+                        .glassEffect(.regular.interactive(), in: Capsule())
+                        .opacity(checked ? 0.96 : 0.78)
+                    }
+                    .buttonStyle(.plain)
+                    .help(holidayWindow.festival.displayTitle(language: lang))
+                }
+
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 16)

@@ -369,7 +369,13 @@ struct MacSearchView: View {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 220, maximum: 300), spacing: 14)], spacing: 14) {
                         if isNovel {
                             ForEach(novelTrendTags, id: \.tag) { item in
-                                MacSearchTrendTagCard(tag: item.tag, translated: item.translatedName, coverURL: item.coverURL ?? "") {
+                                MacSearchTrendTagCard(
+                                    tag: item.tag,
+                                    translated: item.translatedName,
+                                    coverURL: item.coverURL ?? "",
+                                    illustId: nil,
+                                    isR18Artwork: false
+                                ) {
                                     runTagSearch(item.tag, translated: item.translatedName ?? "")
                                 }
                             }
@@ -383,6 +389,8 @@ struct MacSearchView: View {
                                     tag: item.tag,
                                     translated: item.translatedName,
                                     coverURL: item.illust?.imageUrls.squareMedium ?? item.illust?.imageUrls.medium ?? "",
+                                    illustId: item.illust?.id,
+                                    isR18Artwork: item.illust?.isNsfw ?? false,
                                     filterDecision: coverDecision,
                                     filterSeed: item.illust?.id ?? item.tag.hashValue
                                 ) {

@@ -184,7 +184,7 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
     func applySettingsFromCore() {
         let settings = PixAPRuntime.shared.settings
         let lang = settings.language
-        let seedARGB = settings.seedColorARGB
+        let seedARGB = settings.effectiveSeedColorARGB
         let themeMode = settings.themeMode
         let sig = (seedARGB: seedARGB, themeMode: themeMode, language: lang)
         if let last = lastAppliedAppearanceSignature,
@@ -207,12 +207,14 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
         }
 
         let rgb = UInt32(truncatingIfNeeded: seedARGB)
-        view.tintColor = UIColor(
+        let resolvedTint = UIColor(
             red: CGFloat((rgb >> 16) & 255) / 255,
             green: CGFloat((rgb >> 8) & 255) / 255,
             blue: CGFloat(rgb & 255) / 255,
             alpha: 1
         )
+        view.tintColor = resolvedTint
+        view.window?.tintColor = resolvedTint
 
         let appearance = Self.resolvedInterfaceStyle(for: themeMode)
         overrideUserInterfaceStyle = appearance
