@@ -2088,6 +2088,7 @@ public actor HolidayCoreMLDetector {
                 }
                 return true
             case .float16:
+                #if arch(arm64)
                 guard requiredElements <= raw.count / MemoryLayout<Float16>.stride else { return false }
                 let buf = raw.bindMemory(to: Float16.self)
                 for r in 0..<rows {
@@ -2097,6 +2098,17 @@ public actor HolidayCoreMLDetector {
                         out[dstRow + c] = Float(buf[srcRow + c * colStride])
                     }
                 }
+                #else
+                guard requiredElements <= raw.count / MemoryLayout<UInt16>.stride else { return false }
+                let buf = raw.bindMemory(to: UInt16.self)
+                for r in 0..<rows {
+                    let srcRow = r * rowStride
+                    let dstRow = r * cols
+                    for c in 0..<cols {
+                        out[dstRow + c] = float16BitsToFloat(buf[srcRow + c * colStride])
+                    }
+                }
+                #endif
                 return true
             case .double:
                 guard requiredElements <= raw.count / MemoryLayout<Double>.stride else { return false }
@@ -2115,4 +2127,30 @@ public actor HolidayCoreMLDetector {
         }
         return ok ? out : nil
     }
+
+    #if !arch(arm64)
+    private static func float16BitsToFloat(_ bits: UInt16) -> Float {
+        let sign = UInt32(bits & 0x8000) << 16
+        let exp = Int((bits >> 10) & 0x1F)
+        let frac = UInt32(bits & 0x03FF)
+        if exp == 0 {
+            if frac == 0 {
+                return Float(bitPattern: sign)
+            }
+            var m = frac
+            var e: UInt32 = 127 - 14
+            while (m & 0x0400) == 0 {
+                m <<= 1
+                e -= 1
+            }
+            m &= 0x03FF
+            return Float(bitPattern: sign | (e << 23) | (m << 13))
+        } else if exp == 31 {
+            return Float(bitPattern: sign | 0x7F80_0000 | (frac << 13))
+        } else {
+            let e = UInt32(exp - 15 + 127)
+            return Float(bitPattern: sign | (e << 23) | (frac << 13))
+        }
+    }
+    #endif
 }
