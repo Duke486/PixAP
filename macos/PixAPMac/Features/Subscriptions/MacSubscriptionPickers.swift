@@ -2,7 +2,7 @@ import AppKit
 import PixAPCore
 import SwiftUI
 
-// MARK: - Tag Picker Sheet (Raw Input First + Bilingual Autocomplete + 3 Scrollable Sections)
+// MARK: - Tag Picker Sheet (Distinct Separated Category Cards + Raw Input First + Bilingual Autocomplete)
 
 struct MacSubscriptionTagPickerSheet: View {
     @EnvironmentObject private var appState: MacAppState
@@ -55,46 +55,55 @@ struct MacSubscriptionTagPickerSheet: View {
         searchText.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private var cardSurface: Color {
+        colorScheme == .dark ? Color.white.opacity(0.06) : Color(nsColor: .controlBackgroundColor)
+    }
+
+    private var subtleBorder: Color {
+        colorScheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.07)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             headerBar
-            Divider()
+            Divider().opacity(0.35)
             searchFieldRow
 
             if let limitNotice {
-                HStack(spacing: 6) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                    Text(limitNotice)
-                }
-                .font(.caption)
-                .foregroundStyle(.orange)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 6)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            if !selectedTags.isEmpty {
-                selectedStrip
-                Divider()
+                Text(limitNotice)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    if !trimmedSearch.isEmpty {
-                        recommendationsSection
+                VStack(alignment: .leading, spacing: 14) {
+                    if !selectedTags.isEmpty {
+                        selectedTagsCard
                     }
-                    tagPoolSection(
-                        title: t("subscription_tag_section_other_lists", "在其他清单中"),
+                    if !trimmedSearch.isEmpty {
+                        recommendationsCard
+                    }
+                    tagPoolCard(
+                        title: t("subscription_section_other_lists", "其他清单"),
+                        symbol: "square.stack.3d.up",
+                        tint: .blue,
                         items: filteredPool(otherListTags),
                         emptyText: t("subscription_section_empty", "空")
                     )
-                    tagPoolSection(
-                        title: t("subscription_tag_section_searched", "搜索过"),
+                    tagPoolCard(
+                        title: t("subscription_section_searched", "搜索历史"),
+                        symbol: "clock",
+                        tint: .orange,
                         items: filteredPool(searchedTags),
                         emptyText: t("subscription_section_empty", "空")
                     )
-                    tagPoolSection(
-                        title: t("subscription_tag_section_trending", "热门"),
+                    tagPoolCard(
+                        title: t("subscription_section_trending", "热门标签"),
+                        symbol: "flame",
+                        tint: .pink,
                         items: filteredPool(trendingTags),
                         emptyText: isLoadingTrending
                             ? t("loading", "加载中…")
@@ -104,7 +113,7 @@ struct MacSubscriptionTagPickerSheet: View {
                 .padding(16)
             }
         }
-        .frame(width: 560, height: 600)
+        .frame(width: 540, height: 580)
         .task {
             loadLocalPools()
             await loadTrendingTags()
@@ -112,19 +121,14 @@ struct MacSubscriptionTagPickerSheet: View {
         .onChange(of: searchText) { _, next in
             scheduleAutocomplete(for: next)
         }
-        .onDisappear {
-            autocompleteTask?.cancel()
-        }
+        .onDisappear { autocompleteTask?.cancel() }
     }
 
     private var headerBar: some View {
         HStack {
-            Text(t("subscription_add_tag_title", "添加 Tag"))
+            Text(t("subscription_add_tags_title", "添加标签"))
                 .font(.headline)
             Spacer()
-            Text("\(selectedTags.count + currentCreatorCount)/\(SubscriptionListLimits.maxSourcesPerList)")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
             Button(t("cancel", "取消")) { dismiss() }
                 .keyboardShortcut(.cancelAction)
             Button(t("done", "完成")) {
@@ -141,11 +145,8 @@ struct MacSubscriptionTagPickerSheet: View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
-            TextField(
-                t("subscription_tag_search_placeholder", "输入 Tag 或关键词（支持自定义词条）"),
-                text: $searchText
-            )
-            .textFieldStyle(.plain)
+            TextField(t("subscription_tag_search_placeholder", "搜索或输入标签"), text: $searchText)
+                .textFieldStyle(.plain)
             if isLoadingAutocomplete {
                 ProgressView().controlSize(.mini)
             }
@@ -162,17 +163,27 @@ struct MacSubscriptionTagPickerSheet: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(
-            colorScheme == .dark ? Color.white.opacity(0.08) : Color(nsColor: .controlBackgroundColor),
-            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-        )
+        .background(cardSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(subtleBorder, lineWidth: 0.75))
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
     }
 
-    private var selectedStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+    private var selectedTagsCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                Text(t("subscription_selected_section", "已选"))
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Text("\(selectedTags.count)/\(maxAllowedTags)")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(selectedTags.count >= maxAllowedTags ? .red : .secondary)
+            }
+
+            MacFlowLayout(horizontalSpacing: 7, verticalSpacing: 7) {
                 ForEach(selectedTags) { tag in
                     HStack(spacing: 5) {
                         Text(tagDisplayLabel(tag))
@@ -193,13 +204,14 @@ struct MacSubscriptionTagPickerSheet: View {
                     .background(Color.accentColor, in: Capsule())
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
         }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(subtleBorder, lineWidth: 0.75))
     }
 
-    private var recommendationsSection: some View {
-        // 用户决策：推荐第一位永远固定为用户键入的原样内容（自定义词条），随后展示官方双语联想；添加后存日语原名。
+    private var recommendationsCard: some View {
         let rawKey = SubscriptionTagItem.canonicalKey(trimmedSearch)
         let exactMatchTranslation = autocompleteTags
             .first(where: { SubscriptionTagItem.canonicalKey($0.name) == rawKey })?
@@ -208,82 +220,100 @@ struct MacSubscriptionTagPickerSheet: View {
         let suggestions = autocompleteTags
             .map { SubscriptionTagItem(rawName: $0.name, displayName: $0.translatedName) }
             .filter { $0.id != rawItem.id }
+        let allItems = [rawItem] + suggestions
 
-        return VStack(alignment: .leading, spacing: 8) {
-            Text(t("subscription_tag_recommendations", "推荐"))
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-
-            VStack(spacing: 4) {
-                recommendationRow(item: rawItem, isRawInput: true)
-                ForEach(suggestions) { item in
-                    recommendationRow(item: item, isRawInput: false)
-                }
-            }
-        }
-    }
-
-    private func recommendationRow(item: SubscriptionTagItem, isRawInput: Bool) -> some View {
-        let selected = isSelected(item)
-        return Button {
-            toggle(item)
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: selected ? "checkmark.circle.fill" : "plus.circle")
-                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(item.rawName)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.primary)
-                    if isRawInput {
-                        Text(t("subscription_tag_custom_input_hint", "按原样添加自定义词条"))
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    } else if let tr = item.displayName, !tr.isEmpty {
-                        Text(tr)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                Text(t("subscription_tag_recommendations", "推荐"))
+                    .font(.subheadline.weight(.semibold))
                 Spacer()
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(
-                selected ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.03),
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-            )
-            .contentShape(Rectangle())
+            .padding(.horizontal, 14)
+            .padding(.top, 12)
+            .padding(.bottom, 8)
+
+            Divider().opacity(0.4)
+
+            ForEach(Array(allItems.enumerated()), id: \.element.id) { idx, item in
+                let selected = isSelected(item)
+                let tr = resolvedTranslation(for: item)
+                Button { toggle(item) } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: selected ? "checkmark.circle.fill" : "plus.circle")
+                            .foregroundStyle(selected || idx == 0 ? Color.accentColor : Color.secondary)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(idx == 0 ? String(format: t("subscription_add_raw_format", "添加「%@」"), item.rawName) : (tr ?? item.rawName))
+                                .font(.subheadline.weight(idx == 0 ? .semibold : .regular))
+                                .foregroundStyle(.primary)
+                            if let tr, idx > 0 {
+                                Text(item.rawName)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            } else if let tr, idx == 0 {
+                                Text(tr)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer()
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if idx < allItems.count - 1 {
+                    Divider().opacity(0.35).padding(.leading, 38)
+                }
+            }
         }
-        .buttonStyle(.plain)
+        .background(cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(subtleBorder, lineWidth: 0.75))
     }
 
-    private func tagPoolSection(title: String, items: [SubscriptionTagItem], emptyText: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+    private func tagPoolCard(
+        title: String,
+        symbol: String,
+        tint: Color,
+        items: [SubscriptionTagItem],
+        emptyText: String
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(tint)
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                if !items.isEmpty {
+                    Text("\(items.count)")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                }
+            }
 
             if items.isEmpty {
                 Text(emptyText)
                     .font(.caption)
                     .foregroundStyle(.tertiary)
-                    .padding(.vertical, 2)
             } else {
                 MacFlowLayout(horizontalSpacing: 7, verticalSpacing: 7) {
                     ForEach(items) { tag in
                         let selected = isSelected(tag)
-                        Button {
-                            toggle(tag)
-                        } label: {
+                        Button { toggle(tag) } label: {
                             HStack(spacing: 4) {
-                                Text(tag.rawName)
-                                    .font(.caption.weight(.medium))
-                                if let tr = tag.displayName, !tr.isEmpty {
-                                    Text(tr)
-                                        .font(.caption2)
-                                        .foregroundStyle(selected ? Color.white.opacity(0.85) : Color.secondary)
+                                if selected {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 9.5, weight: .bold))
                                 }
+                                Text(tagDisplayLabel(tag))
+                                    .font(.caption.weight(selected ? .semibold : .regular))
+                                    .lineLimit(1)
                             }
                             .foregroundStyle(selected ? Color.white : Color.primary)
                             .padding(.horizontal, 10)
@@ -298,6 +328,19 @@ struct MacSubscriptionTagPickerSheet: View {
                 }
             }
         }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(subtleBorder, lineWidth: 0.75))
+    }
+
+    private func resolvedTranslation(for item: SubscriptionTagItem) -> String? {
+        if let tr = item.displayName?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !tr.isEmpty,
+           tr.caseInsensitiveCompare(item.rawName) != .orderedSame {
+            return tr
+        }
+        return MacTranslatedText.cachedSync(item.rawName)
     }
 
     private func isSelected(_ item: SubscriptionTagItem) -> Bool {
@@ -311,10 +354,7 @@ struct MacSubscriptionTagPickerSheet: View {
             return
         }
         guard selectedTags.count < maxAllowedTags else {
-            limitNotice = String(
-                format: t("subscription_hard_limit_reached_format", "已达到单清单 %d 个来源上限，请先移除部分条目。"),
-                SubscriptionListLimits.maxSourcesPerList
-            )
+            limitNotice = t("subscription_source_limit_reached", "单个清单最多添加 25 个标签或作者")
             return
         }
         limitNotice = nil
@@ -322,8 +362,8 @@ struct MacSubscriptionTagPickerSheet: View {
     }
 
     private func tagDisplayLabel(_ item: SubscriptionTagItem) -> String {
-        if let tr = item.displayName, !tr.isEmpty {
-            return "\(item.rawName) · \(tr)"
+        if let tr = resolvedTranslation(for: item) {
+            return "\(tr) · \(item.rawName)"
         }
         return item.rawName
     }
@@ -356,23 +396,44 @@ struct MacSubscriptionTagPickerSheet: View {
     }
 
     private func loadTrendingTags() async {
-        isLoadingTrending = true
-        defer { isLoadingTrending = false }
         let rt = appState.runtime
+        let accKey = rt.activeAccountKey
+        let isDemo = rt.settings.isDemoMode
+        let epoch = await SubscriptionPickerCache.shared.currentEpoch()
+        if let cached = await SubscriptionPickerCache.shared.loadTrendTags(
+            accountKey: accKey,
+            mode: mode,
+            isDemo: isDemo
+        ) {
+            trendingTags = cached.tags
+            isLoadingTrending = false
+            if cached.isFresh { return }
+        } else {
+            isLoadingTrending = true
+        }
+        defer { isLoadingTrending = false }
         do {
+            let fetched: [SubscriptionTagItem]
             if mode == .novel {
                 let res = try await rt.api.getNovelTrendTags()
-                trendingTags = res.map {
-                    SubscriptionTagItem(rawName: $0.tag, displayName: $0.translatedName)
-                }
+                fetched = res.map { SubscriptionTagItem(rawName: $0.tag, displayName: $0.translatedName) }
             } else {
                 let res = try await rt.api.getIllustTrendTags()
-                trendingTags = res.map {
-                    SubscriptionTagItem(rawName: $0.tag, displayName: $0.translatedName)
-                }
+                fetched = res.map { SubscriptionTagItem(rawName: $0.tag, displayName: $0.translatedName) }
             }
+            let deduped = SubscriptionList.deduplicatedTags(fetched)
+            await SubscriptionPickerCache.shared.saveTrendTags(
+                deduped,
+                accountKey: accKey,
+                mode: mode,
+                isDemo: isDemo,
+                expectedEpoch: epoch
+            )
+            trendingTags = deduped
         } catch {
-            trendingTags = []
+            if trendingTags.isEmpty {
+                trendingTags = []
+            }
         }
     }
 
@@ -399,7 +460,7 @@ struct MacSubscriptionTagPickerSheet: View {
     }
 }
 
-// MARK: - Creator Picker Sheet (Debounced Search + Numeric ID First + Public/Private Followed)
+// MARK: - Creator Picker Sheet (Debounced Search + Numeric ID First + Followed Card)
 
 struct MacSubscriptionCreatorPickerSheet: View {
     @EnvironmentObject private var appState: MacAppState
@@ -417,6 +478,7 @@ struct MacSubscriptionCreatorPickerSheet: View {
     @State private var searchTask: Task<Void, Never>?
 
     @State private var followedCreators: [SubscriptionCreatorItem] = []
+    @State private var hasCompleteInitialFollowSnapshot = false
     @State private var publicNextURL: String?
     @State private var privateNextURL: String?
     @State private var isLoadingFollowed = false
@@ -454,43 +516,44 @@ struct MacSubscriptionCreatorPickerSheet: View {
         return parsed
     }
 
+    private var cardSurface: Color {
+        colorScheme == .dark ? Color.white.opacity(0.06) : Color(nsColor: .controlBackgroundColor)
+    }
+
+    private var subtleBorder: Color {
+        colorScheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.07)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             headerBar
-            Divider()
+            Divider().opacity(0.35)
             searchFieldRow
 
             if let limitNotice {
-                HStack(spacing: 6) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                    Text(limitNotice)
-                }
-                .font(.caption)
-                .foregroundStyle(.orange)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 6)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            if !selectedCreators.isEmpty {
-                selectedStrip
-                Divider()
+                Text(limitNotice)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    if !trimmedSearch.isEmpty {
-                        searchResultsSection
+                VStack(alignment: .leading, spacing: 14) {
+                    if !selectedCreators.isEmpty {
+                        selectedCreatorsCard
                     }
-                    followedSection
+                    if !trimmedSearch.isEmpty {
+                        searchResultsCard
+                    }
+                    followedCard
                 }
                 .padding(16)
             }
         }
-        .frame(width: 560, height: 600)
-        .task {
-            await loadInitialFollowed()
-        }
+        .frame(width: 540, height: 580)
+        .task { await loadInitialFollowed() }
         .onChange(of: searchText) { _, next in
             scheduleUserSearch(for: next)
         }
@@ -502,12 +565,9 @@ struct MacSubscriptionCreatorPickerSheet: View {
 
     private var headerBar: some View {
         HStack {
-            Text(t("subscription_add_creator_title", "添加作者 / 创作者"))
+            Text(t("subscription_add_creators_title", "添加作者"))
                 .font(.headline)
             Spacer()
-            Text("\(selectedCreators.count + currentTagCount)/\(SubscriptionListLimits.maxSourcesPerList)")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
             Button(t("cancel", "取消")) { dismiss() }
                 .keyboardShortcut(.cancelAction)
             Button(t("done", "完成")) {
@@ -524,11 +584,8 @@ struct MacSubscriptionCreatorPickerSheet: View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
-            TextField(
-                t("subscription_creator_search_placeholder", "搜索作者昵称或输入纯数字 ID"),
-                text: $searchText
-            )
-            .textFieldStyle(.plain)
+            TextField(t("subscription_creator_search_placeholder", "全站搜索昵称 / ID"), text: $searchText)
+                .textFieldStyle(.plain)
             if isSearching {
                 ProgressView().controlSize(.mini)
             }
@@ -545,17 +602,27 @@ struct MacSubscriptionCreatorPickerSheet: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(
-            colorScheme == .dark ? Color.white.opacity(0.08) : Color(nsColor: .controlBackgroundColor),
-            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-        )
+        .background(cardSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(subtleBorder, lineWidth: 0.75))
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
     }
 
-    private var selectedStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+    private var selectedCreatorsCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                Text(t("subscription_selected_section", "已选"))
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Text("\(selectedCreators.count)/\(maxAllowedCreators)")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(selectedCreators.count >= maxAllowedCreators ? .red : .secondary)
+            }
+
+            MacFlowLayout(horizontalSpacing: 7, verticalSpacing: 7) {
                 ForEach(selectedCreators) { creator in
                     HStack(spacing: 5) {
                         Text(creator.name)
@@ -576,52 +643,71 @@ struct MacSubscriptionCreatorPickerSheet: View {
                     .background(Color.accentColor, in: Capsule())
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
         }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(subtleBorder, lineWidth: 0.75))
     }
 
-    private var searchResultsSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(t("subscription_creator_search_results", "搜索推荐"))
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+    private var searchResultsCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                Text(t("subscription_creator_search_results", "搜索结果"))
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 12)
+            .padding(.bottom, 8)
+
+            Divider().opacity(0.4)
 
             if let uid = numericUserId {
                 let idCreator = SubscriptionCreatorItem(userId: uid, name: "ID \(uid)", avatarURL: nil)
                 let selected = isSelected(uid)
-                Button {
-                    toggle(idCreator)
-                } label: {
+                Button { toggle(idCreator) } label: {
                     HStack(spacing: 10) {
                         Image(systemName: selected ? "checkmark.circle.fill" : "plus.circle.fill")
                             .foregroundStyle(Color.accentColor)
-                        Text(String(format: t("subscription_add_creator_by_id_format", "添加 ID 为 %d 的作者"), uid))
+                        Text(String(format: t("subscription_add_creator_by_id", "添加 ID 为 %d 的作者"), uid))
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.primary)
                         Spacer()
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+
+                if !searchResults.isEmpty {
+                    Divider().opacity(0.35).padding(.leading, 42)
+                }
             }
 
             if searchResults.isEmpty && !isSearching && numericUserId == nil {
-                Text(t("empty_state_generic", "这里什么也没有喵"))
+                Text(t("subscription_creator_search_empty", "未找到匹配作者"))
                     .font(.caption)
                     .foregroundStyle(.tertiary)
+                    .padding(14)
             } else {
-                ForEach(searchResults) { creator in
+                ForEach(Array(searchResults.enumerated()), id: \.element.userId) { idx, creator in
                     creatorRow(creator)
+                    if idx < searchResults.count - 1 {
+                        Divider().opacity(0.35).padding(.leading, 54)
+                    }
                 }
             }
         }
+        .background(cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(subtleBorder, lineWidth: 0.75))
     }
 
-    private var followedSection: some View {
+    private var followedCard: some View {
         let filtered: [SubscriptionCreatorItem] = {
             guard !trimmedSearch.isEmpty else { return followedCreators }
             let q = trimmedSearch.lowercased()
@@ -630,29 +716,39 @@ struct MacSubscriptionCreatorPickerSheet: View {
             }
         }()
 
-        return VStack(alignment: .leading, spacing: 8) {
-            Text(t("subscription_creator_followed_section", "已关注的作者"))
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-
-            if isLoadingFollowed && followedCreators.isEmpty {
-                HStack {
-                    ProgressView().controlSize(.small)
-                    Text(t("loading", "加载中…"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Image(systemName: "person.2")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.blue)
+                Text(t("subscription_section_followed_creators", "已关注"))
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                if isLoadingFollowed {
+                    ProgressView().controlSize(.mini)
                 }
-                .padding(.vertical, 8)
-            } else if filtered.isEmpty {
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 12)
+            .padding(.bottom, 8)
+
+            Divider().opacity(0.4)
+
+            if filtered.isEmpty && !isLoadingFollowed {
                 Text(t("subscription_section_empty", "空"))
                     .font(.caption)
                     .foregroundStyle(.tertiary)
+                    .padding(14)
             } else {
-                ForEach(filtered) { creator in
+                ForEach(Array(filtered.enumerated()), id: \.element.userId) { idx, creator in
                     creatorRow(creator)
+                    if idx < filtered.count - 1 {
+                        Divider().opacity(0.35).padding(.leading, 54)
+                    }
                 }
 
                 if publicNextURL != nil || privateNextURL != nil {
+                    Divider().opacity(0.35)
                     HStack {
                         Spacer()
                         Button {
@@ -665,22 +761,22 @@ struct MacSubscriptionCreatorPickerSheet: View {
                                 Text(t("load_more", "加载更多"))
                             }
                         }
-                        .buttonStyle(.glass)
-                        .controlSize(.small)
+                        .buttonStyle(.borderless)
+                        .font(.caption.weight(.medium))
                         .disabled(isLoadingMoreFollowed)
+                        .padding(.vertical, 8)
                         Spacer()
                     }
-                    .padding(.top, 6)
                 }
             }
         }
+        .background(cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(subtleBorder, lineWidth: 0.75))
     }
 
     private func creatorRow(_ creator: SubscriptionCreatorItem) -> some View {
         let selected = isSelected(creator.userId)
-        return Button {
-            toggle(creator)
-        } label: {
+        return Button { toggle(creator) } label: {
             HStack(spacing: 10) {
                 ZStack {
                     Circle().fill(Color.primary.opacity(0.08))
@@ -693,11 +789,11 @@ struct MacSubscriptionCreatorPickerSheet: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                .frame(width: 34, height: 34)
+                .frame(width: 32, height: 32)
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(creator.name)
-                        .font(.subheadline.weight(.medium))
+                        .font(.subheadline)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                     Text("ID \(creator.userId)")
@@ -708,12 +804,8 @@ struct MacSubscriptionCreatorPickerSheet: View {
                 Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                     .foregroundStyle(selected ? Color.accentColor : Color.secondary)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(
-                selected ? Color.accentColor.opacity(0.10) : Color.primary.opacity(0.03),
-                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-            )
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -730,10 +822,7 @@ struct MacSubscriptionCreatorPickerSheet: View {
             return
         }
         guard selectedCreators.count < maxAllowedCreators else {
-            limitNotice = String(
-                format: t("subscription_hard_limit_reached_format", "已达到单清单 %d 个来源上限，请先移除部分条目。"),
-                SubscriptionListLimits.maxSourcesPerList
-            )
+            limitNotice = t("subscription_source_limit_reached", "单个清单最多添加 25 个标签或作者")
             return
         }
         limitNotice = nil
@@ -771,25 +860,48 @@ struct MacSubscriptionCreatorPickerSheet: View {
 
     private func loadInitialFollowed() async {
         let rt = appState.runtime
+        let isDemo = rt.settings.isDemoMode
+        let epoch = await SubscriptionPickerCache.shared.currentEpoch()
         guard let rawUid = await rt.auth.activeAccount()?.userId,
-              let uid = Int(rawUid), uid > 0 else {
-            return
+              let uid = Int(rawUid), uid > 0 else { return }
+        let accKey = rt.activeAccountKey
+        let cached = await SubscriptionPickerCache.shared.loadFollowedCreators(accountKey: accKey, isDemo: isDemo)
+        if let cached {
+            followedCreators = cached.entry.creators
+            publicNextURL = cached.entry.publicNextURL
+            privateNextURL = cached.entry.privateNextURL
+            hasCompleteInitialFollowSnapshot = true
+            isLoadingFollowed = false
+            if cached.isFresh { return }
+        } else {
+            hasCompleteInitialFollowSnapshot = false
+            isLoadingFollowed = true
         }
-        isLoadingFollowed = true
         defer { isLoadingFollowed = false }
 
-        async let pubTask = try? rt.api.getUserFollowing(userId: uid, restrict: "public")
-        async let privTask = try? rt.api.getUserFollowing(userId: uid, restrict: "private")
-        let (pubResp, privResp) = await (pubTask, privTask)
+        async let pubTask: Result<PixivUserPreviewsResponse, Error> = {
+            do { return .success(try await rt.api.getUserFollowing(userId: uid, restrict: "public")) }
+            catch { return .failure(error) }
+        }()
+        async let privTask: Result<PixivUserPreviewsResponse, Error> = {
+            do { return .success(try await rt.api.getUserFollowing(userId: uid, restrict: "private")) }
+            catch { return .failure(error) }
+        }()
+        let (pubRes, privRes) = await (pubTask, privTask)
         guard !Task.isCancelled else { return }
 
-        publicNextURL = pubResp?.nextUrl
-        privateNextURL = privResp?.nextUrl
+        let pubResp: PixivUserPreviewsResponse? = {
+            if case let .success(v) = pubRes { return v }
+            return nil
+        }()
+        let privResp: PixivUserPreviewsResponse? = {
+            if case let .success(v) = privRes { return v }
+            return nil
+        }()
+        guard pubResp != nil || privResp != nil else { return }
 
         var merged: [SubscriptionCreatorItem] = []
-        var seen: Set<Int> = []
         for preview in (pubResp?.userPreviews ?? []) + (privResp?.userPreviews ?? []) {
-            guard seen.insert(preview.user.id).inserted else { continue }
             merged.append(
                 SubscriptionCreatorItem(
                     userId: preview.user.id,
@@ -798,7 +910,27 @@ struct MacSubscriptionCreatorPickerSheet: View {
                 )
             )
         }
-        followedCreators = merged
+        let fullySucceeded = (pubResp != nil && privResp != nil)
+        let finalCreators = fullySucceeded
+            ? SubscriptionList.deduplicatedCreators(merged)
+            : SubscriptionList.deduplicatedCreators(merged + (cached?.entry.creators ?? []))
+        let resolvedPubNext = pubResp != nil ? pubResp?.nextUrl : cached?.entry.publicNextURL
+        let resolvedPrivNext = privResp != nil ? privResp?.nextUrl : cached?.entry.privateNextURL
+
+        publicNextURL = resolvedPubNext
+        privateNextURL = resolvedPrivNext
+        followedCreators = finalCreators
+        if fullySucceeded {
+            hasCompleteInitialFollowSnapshot = true
+            await SubscriptionPickerCache.shared.saveFollowedCreators(
+                finalCreators,
+                publicNextURL: resolvedPubNext,
+                privateNextURL: resolvedPrivNext,
+                accountKey: accKey,
+                isDemo: isDemo,
+                expectedEpoch: epoch
+            )
+        }
     }
 
     private func loadMoreFollowed() async {
@@ -806,23 +938,32 @@ struct MacSubscriptionCreatorPickerSheet: View {
         isLoadingMoreFollowed = true
         defer { isLoadingMoreFollowed = false }
 
-        let api = appState.runtime.api
-        let uid = (await appState.runtime.auth.activeAccount()?.userId).flatMap(Int.init) ?? 0
+        let rt = appState.runtime
+        let api = rt.api
+        let accKey = rt.activeAccountKey
+        let isDemo = rt.settings.isDemoMode
+        let epoch = await SubscriptionPickerCache.shared.currentEpoch()
+        let uid = (await rt.auth.activeAccount()?.userId).flatMap(Int.init) ?? 0
         var nextItems: [PixivUserPreview] = []
+        var anySucceeded = false
         if let nextPub = publicNextURL, !nextPub.isEmpty {
-            if let resp = try? await api.getUserFollowing(userId: uid, restrict: "public", nextURL: nextPub) {
+            do {
+                let resp = try await api.getUserFollowing(userId: uid, restrict: "public", nextURL: nextPub)
                 nextItems.append(contentsOf: resp.userPreviews)
                 publicNextURL = resp.nextUrl
-            } else {
-                publicNextURL = nil
+                anySucceeded = true
+            } catch {
+                // Keep `publicNextURL` intact on transient error so user can retry.
             }
         }
         if let nextPriv = privateNextURL, !nextPriv.isEmpty {
-            if let resp = try? await api.getUserFollowing(userId: uid, restrict: "private", nextURL: nextPriv) {
+            do {
+                let resp = try await api.getUserFollowing(userId: uid, restrict: "private", nextURL: nextPriv)
                 nextItems.append(contentsOf: resp.userPreviews)
                 privateNextURL = resp.nextUrl
-            } else {
-                privateNextURL = nil
+                anySucceeded = true
+            } catch {
+                // Keep `privateNextURL` intact on transient error so user can retry.
             }
         }
         guard !Task.isCancelled else { return }
@@ -835,6 +976,16 @@ struct MacSubscriptionCreatorPickerSheet: View {
                     name: preview.user.name,
                     avatarURL: preview.user.profileImageUrls.medium
                 )
+            )
+        }
+        if anySucceeded && hasCompleteInitialFollowSnapshot {
+            await SubscriptionPickerCache.shared.saveFollowedCreators(
+                followedCreators,
+                publicNextURL: publicNextURL,
+                privateNextURL: privateNextURL,
+                accountKey: accKey,
+                isDemo: isDemo,
+                expectedEpoch: epoch
             )
         }
     }

@@ -53,11 +53,11 @@ struct MacGeneralSettingsTab: View {
             t("subscription_disable_confirm_title", "关闭订阅清单？"),
             isPresented: $showDisableSubscriptionsAlert
         ) {
-            Button(t("subscription_disable_hide_only", "仅隐藏入口")) {
+            Button(t("subscription_disable_hide_only", "仅隐藏")) {
                 settings.subscriptionListsEnabled = false
                 bump()
             }
-            Button(t("subscription_disable_hide_and_clear", "隐藏并清空订阅清单"), role: .destructive) {
+            Button(t("subscription_disable_hide_and_clear", "隐藏并清空"), role: .destructive) {
                 let rt = appState.runtime
                 do {
                     try rt.subscriptionListStore.clearAllLists(forAccountKey: rt.activeAccountKey)
@@ -69,7 +69,7 @@ struct MacGeneralSettingsTab: View {
             }
             Button(t("cancel", "取消"), role: .cancel) {}
         } message: {
-            Text(t("subscription_disable_confirm_message", "仅隐藏入口会保留你已创建的订阅清单，随时重新开启即可恢复；清空操作无法撤销。"))
+            Text(t("subscription_disable_confirm_message", "仅隐藏将保留现有清单；清空不可撤销。"))
         }
     }
 
@@ -541,8 +541,8 @@ struct MacGeneralSettingsTab: View {
                 )
             ) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(t("subscription_lists_experimental_title", "订阅清单（实验性）"))
-                    Text(t("subscription_lists_experimental_subtitle", "在动态页与侧边栏中显示自定义订阅清单"))
+                    Text(t("subscription_lists", "订阅清单"))
+                    Text(t("experimental_badge", "实验性"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

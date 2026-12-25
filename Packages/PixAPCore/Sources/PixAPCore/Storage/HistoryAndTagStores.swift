@@ -326,8 +326,31 @@ public final class IllustHistoryStore: @unchecked Sendable {
         let c = try db()
         try c.transaction {
             for var item in items {
+                // Preserve newer local browsing timestamp when merging an older backup.
+                if let existingTime = try c.query(
+                    "SELECT time FROM illustpersist WHERE illust_id = ? LIMIT 1;",
+                    params: [.int(item.illustId)]
+                ).first?.int64("time"), existingTime > item.time {
+                    continue
+                }
                 item.id = nil
                 _ = try upsertUnlocked(item, on: c)
+            }
+        }
+    }
+
+    /// Atomically replaces the entire illust history table from a backup JSON array inside a single
+    /// SQLite lock + transaction (used for rollback so the table can never be left half-cleared).
+    public func replaceAllFromBackupJSON(_ data: Data) throws {
+        let items = try JSONDecoder().decode([IllustHistoryRecord].self, from: data)
+        let c = try db()
+        try c.withLock { conn in
+            try conn.transaction {
+                try conn.execute("DELETE FROM illustpersist;")
+                for var item in items {
+                    item.id = nil
+                    _ = try upsertUnlocked(item, on: conn)
+                }
             }
         }
     }
@@ -804,6 +827,13 @@ public final class NovelHistoryStore: @unchecked Sendable {
         let c = try db()
         try c.transaction {
             for var item in items {
+                // Preserve newer local browsing timestamp when merging an older backup.
+                if let existingTime = try c.query(
+                    "SELECT time FROM Novelpersist WHERE novel_id = ? LIMIT 1;",
+                    params: [.int(item.novelId)]
+                ).first?.int64("time"), existingTime > item.time {
+                    continue
+                }
                 item.id = nil
                 _ = try upsertUnlocked(item, on: c)
             }
@@ -983,6 +1013,46 @@ public enum BrowsingHistoryBackupCodec {
         return try enc.encode(payload)
     }
 
+    /// Commits illust + novel history payloads with an atomic single-transaction compensating rollback
+    /// on `illustStore` if `novelStore` fails, preventing half-imported state across the two SQLite files.
+    private static func commitBothWithRollback(
+        illustData: Data?,
+        novelData: Data?,
+        illustStore: IllustHistoryStore,
+        novelStore: NovelHistoryStore
+    ) throws {
+        let shouldWriteIllust = illustData != nil
+        let shouldWriteNovel = novelData != nil
+        // Require a verified pre-import snapshot BEFORE mutating either store when both stores participate.
+        let backupBeforeIllust: Data? = (shouldWriteIllust && shouldWriteNovel)
+            ? try illustStore.exportJSON()
+            : nil
+
+        if let illustData {
+            try illustStore.importJSON(illustData)
+        }
+        if let novelData {
+            do {
+                try novelStore.importJSON(novelData)
+            } catch let novelError {
+                if let backupBeforeIllust {
+                    do {
+                        try illustStore.replaceAllFromBackupJSON(backupBeforeIllust)
+                    } catch let rollbackError {
+                        throw NSError(
+                            domain: "PixAPCore.BrowsingHistoryBackupCodec",
+                            code: 500,
+                            userInfo: [
+                                NSLocalizedDescriptionKey: "Novel history import failed (\(novelError.localizedDescription)) and illust rollback also failed (\(rollbackError.localizedDescription))"
+                            ]
+                        )
+                    }
+                }
+                throw novelError
+            }
+        }
+    }
+
     /// Imports either the new unified `CombinedBrowsingHistoryPayload` OR legacy standalone
     /// `[IllustHistoryRecord]` / `[NovelHistoryRecord]` JSON arrays (including empty `[]`).
     @discardableResult
@@ -997,14 +1067,14 @@ public enum BrowsingHistoryBackupCodec {
         // 1. Unified combined history backup (`pixap_browsing_history_v1`)
         if let combined = try? dec.decode(CombinedBrowsingHistoryPayload.self, from: data),
            combined.backupFormat == CombinedBrowsingHistoryPayload.formatIdentifier {
-            if !combined.illustHistory.isEmpty {
-                let illustData = try JSONEncoder().encode(combined.illustHistory)
-                try illustStore.importJSON(illustData)
-            }
-            if !combined.novelHistory.isEmpty {
-                let novelData = try JSONEncoder().encode(combined.novelHistory)
-                try novelStore.importJSON(novelData)
-            }
+            let illustData: Data? = combined.illustHistory.isEmpty ? nil : try JSONEncoder().encode(combined.illustHistory)
+            let novelData: Data? = combined.novelHistory.isEmpty ? nil : try JSONEncoder().encode(combined.novelHistory)
+            try commitBothWithRollback(
+                illustData: illustData,
+                novelData: novelData,
+                illustStore: illustStore,
+                novelStore: novelStore
+            )
             return BrowsingHistoryImportOutcome(
                 importedIllustCount: combined.illustHistory.count,
                 importedNovelCount: combined.novelHistory.count,
@@ -1013,37 +1083,47 @@ public enum BrowsingHistoryBackupCodec {
             )
         }
 
-        // 2. Full settings backup payload (extracts embedded illust/novel history without touching settings)
+        // 2. Full settings backup payload (pre-validate ALL declared history fields before writing either store)
         if let full = try? dec.decode(AppSettingsStore.FullSettingsBackupPayload.self, from: data),
            (full.illustHistoryJSONBase64 != nil || full.novelHistoryJSONBase64 != nil) {
-            var illustCount = 0
-            var novelCount = 0
-            var importedIllust = false
-            var importedNovel = false
-            if let illustB64 = full.illustHistoryJSONBase64, let illustData = Data(base64Encoded: illustB64) {
+            var preparedIllust: (data: Data, count: Int)? = nil
+            var preparedNovel: (data: Data, count: Int)? = nil
+
+            if let illustB64 = full.illustHistoryJSONBase64 {
+                guard let illustData = Data(base64Encoded: illustB64) else {
+                    throw NSError(
+                        domain: "PixAPCore.BrowsingHistoryBackupCodec",
+                        code: 422,
+                        userInfo: [NSLocalizedDescriptionKey: "Corrupted illust history data in backup"]
+                    )
+                }
                 let records = try JSONDecoder().decode([IllustHistoryRecord].self, from: illustData)
-                if !records.isEmpty {
-                    try illustStore.importJSON(illustData)
-                }
-                illustCount = records.count
-                importedIllust = true
+                preparedIllust = (illustData, records.count)
             }
-            if let novelB64 = full.novelHistoryJSONBase64, let novelData = Data(base64Encoded: novelB64) {
+            if let novelB64 = full.novelHistoryJSONBase64 {
+                guard let novelData = Data(base64Encoded: novelB64) else {
+                    throw NSError(
+                        domain: "PixAPCore.BrowsingHistoryBackupCodec",
+                        code: 422,
+                        userInfo: [NSLocalizedDescriptionKey: "Corrupted novel history data in backup"]
+                    )
+                }
                 let records = try JSONDecoder().decode([NovelHistoryRecord].self, from: novelData)
-                if !records.isEmpty {
-                    try novelStore.importJSON(novelData)
-                }
-                novelCount = records.count
-                importedNovel = true
+                preparedNovel = (novelData, records.count)
             }
-            if importedIllust || importedNovel {
-                return BrowsingHistoryImportOutcome(
-                    importedIllustCount: illustCount,
-                    importedNovelCount: novelCount,
-                    importedIllust: importedIllust,
-                    importedNovel: importedNovel
-                )
-            }
+
+            try commitBothWithRollback(
+                illustData: (preparedIllust?.count ?? 0) > 0 ? preparedIllust?.data : nil,
+                novelData: (preparedNovel?.count ?? 0) > 0 ? preparedNovel?.data : nil,
+                illustStore: illustStore,
+                novelStore: novelStore
+            )
+            return BrowsingHistoryImportOutcome(
+                importedIllustCount: preparedIllust?.count ?? 0,
+                importedNovelCount: preparedNovel?.count ?? 0,
+                importedIllust: preparedIllust != nil,
+                importedNovel: preparedNovel != nil
+            )
         }
 
         // 3. Legacy standalone illust-only or novel-only JSON array (including valid empty `[]`)

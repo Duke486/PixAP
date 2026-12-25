@@ -890,4 +890,266 @@ final class SubscriptionListTests: XCTestCase {
             try BrowsingHistoryBackupCodec.importHistoryJSON(Data("{\"foo\":1}".utf8), illustStore: illustB, novelStore: novelB)
         )
     }
+
+    // MARK: - Codex Devil Review Regression Tests (P0/P1/P2 Coverage)
+
+    func testEngineDeallocatesCleanlyAfterCancelAndResumeFromCachedItemsPaginates() async {
+        let mock = MockFeedDataSource()
+        let cached1 = makeIllust(id: 1001, title: "Cached 1", createDate: "2026-12-24T12:00:00+09:00")
+        let fresh2 = makeIllust(id: 1002, title: "Fresh 2", createDate: "2026-12-24T11:00:00+09:00")
+        let page2Item = makeIllust(id: 1003, title: "Page 2 Item", createDate: "2026-12-24T10:00:00+09:00")
+        await mock.configure(
+            illustTags: [
+                "sky": [
+                    SubscriptionFeedPageResult(items: [cached1, fresh2], nextURL: "1"),
+                    SubscriptionFeedPageResult(items: [page2Item], nextURL: nil),
+                ],
+            ]
+        )
+
+        let list = SubscriptionList(name: "Resume", mode: .illust, tags: [SubscriptionTagItem(rawName: "sky")])
+        weak var weakEngine: SubscriptionFeedEngine?
+        do {
+            let engine = SubscriptionFeedEngine(
+                dataSource: mock,
+                configuration: .init(maxConcurrency: 2, interRequestThrottleNs: 0, initialWaveMinSources: 1, initialWaveMaxSources: 1)
+            )
+            weakEngine = engine
+            await engine.setUpdateHandler { [weak engine] _ in
+                _ = engine
+            }
+            _ = await engine.resumeFromCachedItems(list: list, muteSnapshot: nil, cachedIllusts: [cached1], shuffleSources: false)
+            await engine.waitForIdle()
+            let snap1 = await engine.currentSnapshot()
+            XCTAssertEqual(snap1.illusts.map(\.id), [1001, 1002], "Cached prefix must stay locked at index 0 while new item appends")
+            XCTAssertTrue(snap1.hasMore)
+
+            // Now actually invoke loadMore() on the resumed engine to verify page 2 pagination!
+            _ = await engine.loadMore()
+            await engine.waitForIdle()
+            let snap2 = await engine.currentSnapshot()
+            XCTAssertEqual(snap2.illusts.map(\.id), [1001, 1002, 1003], "Page 2 after cache restore must append cleanly")
+            XCTAssertFalse(snap2.hasMore)
+            await engine.cancel()
+        }
+        // Give ARC a brief moment to release detached task closures.
+        try? await Task.sleep(nanoseconds: 30_000_000)
+        XCTAssertNil(weakEngine, "SubscriptionFeedEngine must deallocate with zero retain cycles after cancel()")
+    }
+
+    func test429CooldownAutoWakesAndUnlocksPagination() async {
+        let mock = MockFeedDataSource()
+        let p1 = makeIllust(id: 2001, title: "Wave 1", createDate: "2026-12-24T10:00:00+09:00")
+        await mock.configure(
+            illustTags: [
+                "ok": [SubscriptionFeedPageResult(items: [p1], nextURL: "1")],
+            ],
+            errors: ["rate": PixivAPIError.apiError(statusCode: 429, message: "429")]
+        )
+
+        let list = SubscriptionList(
+            name: "AutoWake429",
+            mode: .illust,
+            tags: [SubscriptionTagItem(rawName: "rate"), SubscriptionTagItem(rawName: "ok")]
+        )
+        let engine = SubscriptionFeedEngine(
+            dataSource: mock,
+            configuration: .init(
+                maxConcurrency: 2,
+                interRequestThrottleNs: 0,
+                initialWaveMinSources: 2,
+                initialWaveMaxSources: 2,
+                baseBackoffSeconds: 0.12
+            )
+        )
+        let latestRateLimited = LockedFlag(initial: false)
+        await engine.setUpdateHandler { snap in
+            latestRateLimited.set(snap.isRateLimited)
+        }
+        _ = await engine.start(list: list, muteSnapshot: nil, shuffleSources: false)
+        await engine.waitForIdle()
+        let beforeWake = await engine.currentSnapshot()
+        XCTAssertTrue(beforeWake.isRateLimited)
+
+        // Wait for the 0.12s backoff wakeup timer to fire automatically.
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        let afterWake = await engine.currentSnapshot()
+        XCTAssertFalse(afterWake.isRateLimited, "429 backoff wakeup timer must automatically clear isRateLimited")
+        XCTAssertFalse(latestRateLimited.get(), "UI update handler must receive fresh snapshot with isRateLimited == false")
+        await engine.cancel()
+    }
+
+    func testSourcePageCacheVersionGuardAndPickerCacheDemoLiveIsolation() async {
+        let pageCache = SubscriptionSourcePageCache.shared
+        await pageCache.invalidateAll()
+        let key = "live|u1|it|sky|partial|0|0|all|"
+        let oldToken = await pageCache.beginFetch(forKey: key)
+        let newerToken = await pageCache.beginFetch(forKey: key)
+        let freshPage = SubscriptionFeedPageResult(items: [makeIllust(id: 3002)], nextURL: nil)
+        let stalePage = SubscriptionFeedPageResult(items: [makeIllust(id: 3001)], nextURL: nil)
+
+        await pageCache.storeIllustPage(freshPage, forKey: key, token: newerToken)
+        // Stale older fetch returns later and MUST NOT overwrite newer result
+        await pageCache.storeIllustPage(stalePage, forKey: key, token: oldToken)
+        let hit = await pageCache.illustPage(forKey: key)
+        XCTAssertEqual(hit?.items.map(\.id), [3002])
+
+        // Picker cache strictly isolates demo vs live for the same accountKey
+        let picker = SubscriptionPickerCache.shared
+        await picker.invalidateAll()
+        let liveCreators = [SubscriptionCreatorItem(userId: 9001, name: "Private Real Artist")]
+        let demoCreators = [SubscriptionCreatorItem(userId: 1001, name: "Demo Artist")]
+        await picker.saveFollowedCreators(liveCreators, publicNextURL: nil, privateNextURL: "https://private", accountKey: "u1", isDemo: false)
+        await picker.saveFollowedCreators(demoCreators, publicNextURL: nil, privateNextURL: nil, accountKey: "u1", isDemo: true)
+
+        let loadedDemo = await picker.loadFollowedCreators(accountKey: "u1", isDemo: true)
+        let loadedLive = await picker.loadFollowedCreators(accountKey: "u1", isDemo: false)
+        XCTAssertEqual(loadedDemo?.entry.creators.map(\.userId), [1001])
+        XCTAssertNil(loadedDemo?.entry.privateNextURL)
+        XCTAssertEqual(loadedLive?.entry.creators.map(\.userId), [9001])
+        XCTAssertEqual(loadedLive?.entry.privateNextURL, "https://private")
+    }
+
+    func testImportRejectsLossyOrUnsupportedBackupAndCoverRespectsExpectedSignature() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SubscriptionListStore(path: dir.appendingPathComponent("strict.db").path)
+        defer { store.close() }
+
+        let existing = try store.createList(
+            forAccountKey: "user:1",
+            name: "KeepMe",
+            initialTags: [SubscriptionTagItem(rawName: "orig")]
+        )
+        let originalSig = existing.contentSignature
+
+        // 1. Unsupported schemaVersion must throw and preserve existing DB intact
+        let futureVersionJSON = """
+        {"backupFormat":"pixap_subscription_lists_v1","schemaVersion":99,"accounts":[{"accountKey":"user:1","lists":[]}]}
+        """.data(using: .utf8)!
+        XCTAssertThrowsError(try store.importJSON(futureVersionJSON))
+        XCTAssertEqual(try store.lists(forAccountKey: "user:1").first(where: { $0.id == existing.id })?.name, "KeepMe")
+
+        // 2. Over-limit sources (>25) must throw instead of silently truncating & wiping DB
+        let tooManyTags = (1...26).map { SubscriptionTagItem(rawName: "tag\($0)") }
+        let oversizedList = SubscriptionList(name: "TooBig", tags: tooManyTags)
+        let oversizedSnap = SubscriptionListsBackupSnapshot(
+            accounts: [.init(accountKey: "user:1", lists: [oversizedList])]
+        )
+        let oversizedData = try JSONEncoder().encode(oversizedSnap)
+        XCTAssertThrowsError(try store.importJSON(oversizedData))
+        XCTAssertEqual(try store.lists(forAccountKey: "user:1").first(where: { $0.id == existing.id })?.name, "KeepMe")
+
+        // 2b. Corrupted source (creator userId == 0) & duplicate list UUID must throw without touching existing DB
+        let corruptSourceJSON = """
+        {"backupFormat":"pixap_subscription_lists_v1","schemaVersion":1,"accounts":[{"accountKey":"user:1","lists":[{"id":"CCCCCCCC-BBBB-CCCC-DDDD-EEEEEEEEEEEE","name":"Corrupt","mode":"illust","tags":[],"creators":[{"userId":0,"name":"Zero"}],"blockedKeywords":[],"filter":{"mustIncludeKeywords":[],"minBookmarks":0,"aiFilterType":0,"dateRange":"all","searchTarget":"partial_match_for_tags"},"coverURLs":[],"coverUpdatedAtMs":0,"isPinnedToMacSidebar":false,"sortOrder":0,"isDefaultSeed":false,"createdAtMs":1,"updatedAtMs":1}]}]}
+        """.data(using: .utf8)!
+        XCTAssertThrowsError(try store.importJSON(corruptSourceJSON))
+        let dupId = UUID()
+        let dupSnap = SubscriptionListsBackupSnapshot(
+            accounts: [.init(accountKey: "user:1", lists: [
+                SubscriptionList(id: dupId, name: "A"),
+                SubscriptionList(id: dupId, name: "B"),
+            ])]
+        )
+        XCTAssertThrowsError(try store.importJSON(try JSONEncoder().encode(dupSnap)))
+        XCTAssertEqual(try store.lists(forAccountKey: "user:1").first(where: { $0.id == existing.id })?.name, "KeepMe")
+
+        // 3. Stale cover write with outdated expectedSignature OR outdated coverInvalidationEpoch must be rejected
+        var modified = existing
+        modified.tags = [SubscriptionTagItem(rawName: "new_tag")]
+        let updated = try store.updateList(modified, forAccountKey: "user:1")
+        XCTAssertNotEqual(originalSig, updated.contentSignature)
+        let staleApplied = try store.updateCoverURLsIfEligible(
+            listId: existing.id,
+            forAccountKey: "user:1",
+            candidateURLs: ["https://i.pximg.net/stale.jpg"],
+            expectedSignature: originalSig
+        )
+        XCTAssertFalse(staleApplied, "Stale cover write with mismatched signature must be ignored")
+        XCTAssertTrue(try XCTUnwrap(try store.list(id: existing.id, forAccountKey: "user:1")).coverURLs.isEmpty)
+
+        // 4. Valid cover write succeeds; after global invalidateCachedCovers, stale coverEpoch write is rejected
+        let epochBeforeMute = store.currentCoverEpoch()
+        XCTAssertTrue(try store.updateCoverURLsIfEligible(
+            listId: existing.id,
+            forAccountKey: "user:1",
+            candidateURLs: ["https://i.pximg.net/fresh.jpg"],
+            expectedSignature: updated.contentSignature,
+            expectedCoverEpoch: epochBeforeMute
+        ))
+        XCTAssertEqual(try XCTUnwrap(try store.list(id: existing.id, forAccountKey: "user:1")).coverURLs, ["https://i.pximg.net/fresh.jpg"])
+        try store.invalidateCachedCovers(forAccountKey: "user:1")
+        XCTAssertTrue(try XCTUnwrap(try store.list(id: existing.id, forAccountKey: "user:1")).coverURLs.isEmpty)
+        XCTAssertFalse(try store.updateCoverURLsIfEligible(
+            listId: existing.id,
+            forAccountKey: "user:1",
+            candidateURLs: ["https://i.pximg.net/zombie_muted.jpg"],
+            expectedSignature: updated.contentSignature,
+            expectedCoverEpoch: epochBeforeMute
+        ), "Old async cover write from before invalidateCachedCovers must NOT repopulate covers")
+        XCTAssertTrue(try XCTUnwrap(try store.list(id: existing.id, forAccountKey: "user:1")).coverURLs.isEmpty)
+    }
+
+    func testHistoryMergePreservesNewerTimestampAndRejectsCorruptedPartialBackup() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let loc = StorageLocations(documentsDirectory: dir, demoMode: false)
+        let illustStore = IllustHistoryStore(locations: loc)
+        let novelStore = NovelHistoryStore(locations: loc)
+        defer { illustStore.close(); novelStore.close() }
+
+        // Local record has newer time (2000), backup has older time (1000) -> local newer time must be preserved!
+        try illustStore.insert(IllustHistoryRecord(illustId: 777, userId: 1, pictureUrl: "https://i.pximg.net/new.jpg", title: "Newer", time: 2000))
+        let olderBackup = try JSONEncoder().encode([
+            IllustHistoryRecord(illustId: 777, userId: 1, pictureUrl: "https://i.pximg.net/old.jpg", title: "Older", time: 1000),
+            IllustHistoryRecord(illustId: 778, userId: 2, pictureUrl: "https://i.pximg.net/778.jpg", title: "Added", time: 1500),
+        ])
+        try illustStore.importJSON(olderBackup)
+        let afterMerge = try illustStore.all()
+        XCTAssertEqual(afterMerge.first(where: { $0.illustId == 777 })?.time, 2000)
+        XCTAssertEqual(afterMerge.first(where: { $0.illustId == 778 })?.time, 1500)
+
+        // Full backup with valid illust base64 + corrupted novel base64 must throw BEFORE mutating illustStore
+        let validIllustB64 = try JSONEncoder().encode([
+            IllustHistoryRecord(illustId: 888, userId: 3, pictureUrl: "https://i.pximg.net/888.jpg", title: "ShouldNotCommit", time: 3000),
+        ]).base64EncodedString()
+        let corruptFullJSON = """
+        {"schemaVersion":1,"exportedAt":"2026-12-25T00:00:00Z","settings":{},"illustHistoryJSONBase64":"\(validIllustB64)","novelHistoryJSONBase64":"!!!NOT_VALID_BASE64!!!"}
+        """.data(using: .utf8)!
+        XCTAssertThrowsError(
+            try BrowsingHistoryBackupCodec.importHistoryJSON(corruptFullJSON, illustStore: illustStore, novelStore: novelStore)
+        )
+        XCTAssertNil(try illustStore.all().first(where: { $0.illustId == 888 }), "Illust history must not partially commit when novel field is corrupted")
+
+        // Second-DB write failure must roll back illustStore cleanly (no half-imported state)
+        let brokenLoc = StorageLocations(documentsDirectory: dir.appendingPathComponent("broken_novel"), demoMode: false)
+        try FileManager.default.createDirectory(
+            at: brokenLoc.databaseDirectory.appendingPathComponent(NovelHistoryStore.filename),
+            withIntermediateDirectories: true
+        )
+        let brokenNovelStore = NovelHistoryStore(locations: brokenLoc)
+        let combinedBoth = CombinedBrowsingHistoryPayload(
+            illustHistory: [IllustHistoryRecord(illustId: 999, userId: 4, pictureUrl: "https://i.pximg.net/999.jpg", title: "RollbackMe", time: 4000)],
+            novelHistory: [NovelHistoryRecord(novelId: 9991, userId: 4, pictureUrl: "https://i.pximg.net/9991.jpg", title: "FailNovel", userName: "A", time: 4000)]
+        )
+        let enc = JSONEncoder()
+        enc.dateEncodingStrategy = .iso8601
+        XCTAssertThrowsError(
+            try BrowsingHistoryBackupCodec.importHistoryJSON(try enc.encode(combinedBoth), illustStore: illustStore, novelStore: brokenNovelStore)
+        )
+        let afterRollback = try illustStore.all()
+        XCTAssertNil(afterRollback.first(where: { $0.illustId == 999 }), "Illust commit must roll back when novelStore fails to write")
+        XCTAssertEqual(afterRollback.count, 2, "Pre-existing illust history records must stay completely intact after rollback")
+        XCTAssertEqual(afterRollback.first(where: { $0.illustId == 777 })?.time, 2000)
+        XCTAssertEqual(afterRollback.first(where: { $0.illustId == 778 })?.time, 1500)
+    }
+}
+
+private final class LockedFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Bool
+    init(initial: Bool) { self.value = initial }
+    func set(_ next: Bool) { lock.withLock { value = next } }
+    func get() -> Bool { lock.withLock { value } }
 }

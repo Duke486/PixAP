@@ -79,7 +79,7 @@ struct MacMainWindowView: View {
             .environmentObject(appState)
         }
         .sheet(item: $appState.modalSubscriptionEditorTarget) { target in
-            MacModalSubscriptionEditorSheet(listId: target.id)
+            MacModalSubscriptionEditorSheet(listId: target.id, pendingNewList: target.pendingNewList)
                 .environmentObject(appState)
         }
         .sheet(item: $updateManager.detailSheetInfo) { info in

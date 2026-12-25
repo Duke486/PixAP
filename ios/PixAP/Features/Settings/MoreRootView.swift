@@ -645,6 +645,10 @@ final class MoreSettingsModel: ObservableObject {
         }.value
 
         guard hasSensitiveData else { return false }
+        // When history & stats lock is enabled in real mode, always require authentication (fail closed if unavailable).
+        if !rt.settings.isDemoMode && rt.settings.historyStatsLockEnabled {
+            return true
+        }
         let context = LAContext()
         var authError: NSError?
         return context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError)
@@ -654,6 +658,10 @@ final class MoreSettingsModel: ObservableObject {
         let context = LAContext()
         var authError: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError) else {
+            if !runtime.settings.isDemoMode && runtime.settings.historyStatsLockEnabled {
+                NativeHUD.showError(l10n("app_lock_unavailable", fallback: "请先在系统设置中启用设备密码或面容 ID"))
+                return false
+            }
             return true
         }
         let reason = sensitiveExportAuthReason(language: runtime.settings.language)

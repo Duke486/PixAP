@@ -348,16 +348,20 @@ struct MacDataSettingsTab: View {
         onAuthorized: @escaping @MainActor () -> Void
     ) {
         guard !isAuthenticatingExport else { return }
-        guard !settings.isDemoMode,
-              settings.historyStatsLockEnabled,
-              MacAppLockManager.canEvaluateDeviceOwnerAuth() else {
+        // DemoMode or lock disabled: no authentication required.
+        guard !settings.isDemoMode, settings.historyStatsLockEnabled else {
             onAuthorized()
             return
         }
+        // Fail closed when history/stats lock is enabled but system authentication is unavailable.
         let context = LAContext()
         var authError: NSError?
-        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError) else {
-            onAuthorized()
+        guard MacAppLockManager.canEvaluateDeviceOwnerAuth(),
+              context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError) else {
+            appState.showToast(
+                t("app_lock_unavailable", "请先在系统设置中启用设备密码或触控 ID"),
+                isError: true
+            )
             return
         }
         isAuthenticatingExport = true

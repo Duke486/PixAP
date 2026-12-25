@@ -18,7 +18,52 @@ enum MacSubscriptionQuickAddActions {
         )) ?? []
     }
 
-    static func addTag(_ tag: SubscriptionTagItem, toList list: SubscriptionList, appState: MacAppState) {
+    private static func modeLabel(_ mode: SubscriptionListMode, lang: AppLanguage) -> String {
+        switch mode {
+        case .illust: return t("tab_illust", "插画", lang: lang)
+        case .novel: return t("home_tab_novel", "小说", lang: lang)
+        }
+    }
+
+    static func addTag(
+        _ tag: SubscriptionTagItem,
+        toList list: SubscriptionList,
+        sourceMode: SubscriptionListMode? = nil,
+        appState: MacAppState
+    ) {
+        let lang = appState.language
+        let alreadyIn = list.tags.contains { $0.id == tag.id }
+        if let sourceMode, sourceMode != list.mode, !alreadyIn {
+            let alert = NSAlert()
+            alert.alertStyle = .informational
+            alert.messageText = String(
+                format: t(
+                    "subscription_cross_mode_tag_confirm",
+                    "你正在尝试把一个「%@」作品的标签添加到「%@」订阅中，确定要这样做吗？",
+                    lang: lang
+                ),
+                modeLabel(sourceMode, lang: lang),
+                modeLabel(list.mode, lang: lang)
+            )
+            alert.addButton(withTitle: t("ok", "好", lang: lang))
+            alert.addButton(withTitle: t("cancel", "取消", lang: lang))
+            if let win = NSApp.keyWindow {
+                alert.beginSheetModal(for: win) { response in
+                    if response == .alertFirstButtonReturn {
+                        Task { @MainActor in
+                            performAddTag(tag, toList: list, appState: appState)
+                        }
+                    }
+                }
+            } else if alert.runModal() == .alertFirstButtonReturn {
+                performAddTag(tag, toList: list, appState: appState)
+            }
+            return
+        }
+        performAddTag(tag, toList: list, appState: appState)
+    }
+
+    private static func performAddTag(_ tag: SubscriptionTagItem, toList list: SubscriptionList, appState: MacAppState) {
         let rt = appState.runtime
         let lang = appState.language
         do {
@@ -28,6 +73,8 @@ enum MacSubscriptionQuickAddActions {
             } else {
                 appState.showToast(String(format: t("subscription_already_in_list_format", "已在「%@」中", lang: lang), list.name))
             }
+        } catch let storeErr as SubscriptionListStoreError {
+            appState.showToast(storeErr.localizedMessage(language: lang), isError: true)
         } catch {
             appState.showToast(error.localizedDescription, isError: true)
         }
@@ -43,27 +90,23 @@ enum MacSubscriptionQuickAddActions {
         let rt = appState.runtime
         let lang = appState.language
         do {
-            var created = try rt.subscriptionListStore.createList(
+            // Unsaved in-memory draft: discarding or emptying never leaves an orphan list in SQLite.
+            let draft = try rt.subscriptionListStore.makePendingNewList(
                 forAccountKey: rt.activeAccountKey,
                 name: nil,
                 untitledPrefix: t("subscription_untitled_prefix", "未命名清单", lang: lang),
                 mode: mode,
                 initialTags: [tag],
+                initialFilter: initialFilter ?? SubscriptionFilterConfig(),
                 defaultListName: t("subscription_default_list_name", "默认清单", lang: lang)
             )
-            if let initialFilter, !initialFilter.isDefault {
-                created.filter = initialFilter
-                created = try rt.subscriptionListStore.updateList(
-                    created,
-                    forAccountKey: rt.activeAccountKey,
-                    defaultListName: t("subscription_default_list_name", "默认清单", lang: lang)
-                )
-            }
             if let windowNavigator {
-                windowNavigator(.subscriptionEditor(listId: created.id))
+                windowNavigator(.subscriptionNewEditor(draft: draft))
             } else {
-                appState.presentModalSubscriptionEditor(listId: created.id)
+                appState.presentModalSubscriptionEditor(listId: draft.id, pendingNewList: draft)
             }
+        } catch let storeErr as SubscriptionListStoreError {
+            appState.showToast(storeErr.localizedMessage(language: lang), isError: true)
         } catch {
             appState.showToast(error.localizedDescription, isError: true)
         }
@@ -79,6 +122,8 @@ enum MacSubscriptionQuickAddActions {
             } else {
                 appState.showToast(String(format: t("subscription_already_in_list_format", "已在「%@」中", lang: lang), list.name))
             }
+        } catch let storeErr as SubscriptionListStoreError {
+            appState.showToast(storeErr.localizedMessage(language: lang), isError: true)
         } catch {
             appState.showToast(error.localizedDescription, isError: true)
         }
@@ -93,7 +138,7 @@ enum MacSubscriptionQuickAddActions {
         let rt = appState.runtime
         let lang = appState.language
         do {
-            let created = try rt.subscriptionListStore.createList(
+            let draft = try rt.subscriptionListStore.makePendingNewList(
                 forAccountKey: rt.activeAccountKey,
                 name: nil,
                 untitledPrefix: t("subscription_untitled_prefix", "未命名清单", lang: lang),
@@ -102,10 +147,12 @@ enum MacSubscriptionQuickAddActions {
                 defaultListName: t("subscription_default_list_name", "默认清单", lang: lang)
             )
             if let windowNavigator {
-                windowNavigator(.subscriptionEditor(listId: created.id))
+                windowNavigator(.subscriptionNewEditor(draft: draft))
             } else {
-                appState.presentModalSubscriptionEditor(listId: created.id)
+                appState.presentModalSubscriptionEditor(listId: draft.id, pendingNewList: draft)
             }
+        } catch let storeErr as SubscriptionListStoreError {
+            appState.showToast(storeErr.localizedMessage(language: lang), isError: true)
         } catch {
             appState.showToast(error.localizedDescription, isError: true)
         }
@@ -227,7 +274,7 @@ struct MacSubscriptionTagChipMenu<LabelContent: View>: View {
     private func addButton(tagItem: SubscriptionTagItem, list: SubscriptionList) -> some View {
         let alreadyIn = list.tags.contains { $0.id == tagItem.id }
         return Button {
-            MacSubscriptionQuickAddActions.addTag(tagItem, toList: list, appState: appState)
+            MacSubscriptionQuickAddActions.addTag(tagItem, toList: list, sourceMode: sourceMode, appState: appState)
         } label: {
             Label(
                 String(format: t("subscription_menu_add_to_format", "添加到「%@」"), list.name),
@@ -329,7 +376,7 @@ struct MacSubscriptionSearchQueryButton: View {
                 ForEach(lists) { list in
                     let alreadyIn = list.tags.contains { $0.id == tagItem.id }
                     Button {
-                        MacSubscriptionQuickAddActions.addTag(tagItem, toList: list, appState: appState)
+                        MacSubscriptionQuickAddActions.addTag(tagItem, toList: list, sourceMode: mode, appState: appState)
                     } label: {
                         Label(
                             String(format: t("subscription_menu_add_to_format", "添加到「%@」"), list.name),
@@ -379,10 +426,11 @@ struct MacSubscriptionSearchQueryButton: View {
 
 struct MacModalSubscriptionEditorSheet: View {
     let listId: UUID
+    var pendingNewList: SubscriptionList? = nil
 
     var body: some View {
         NavigationStack {
-            MacSubscriptionListEditorView(listId: listId, isModalSheet: true)
+            MacSubscriptionListEditorView(listId: listId, pendingNewList: pendingNewList, isModalSheet: true)
         }
         .frame(minWidth: 660, idealWidth: 740, minHeight: 580, idealHeight: 680)
     }

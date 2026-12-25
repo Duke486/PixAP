@@ -593,20 +593,24 @@ public actor PixivAPIClient {
         if settings.isDemoMode {
             await demo.setFollow(userId: userId, follow: true)
             updateCachedFollow(userId: userId, followed: true)
+            await SubscriptionPickerCache.shared.invalidateFollowedCreators(accountKey: "demo", isDemo: true)
             return
         }
         _ = try await postForm(path: "/v1/user/follow/add", form: ["user_id": String(userId), "restrict": restrict])
         updateCachedFollow(userId: userId, followed: true)
+        await SubscriptionPickerCache.shared.invalidateAllFollowedCreators(isDemo: false)
     }
 
     public func postUnfollowUser(userId: Int) async throws {
         if settings.isDemoMode {
             await demo.setFollow(userId: userId, follow: false)
             updateCachedFollow(userId: userId, followed: false)
+            await SubscriptionPickerCache.shared.invalidateFollowedCreators(accountKey: "demo", isDemo: true)
             return
         }
         _ = try await postForm(path: "/v1/user/follow/delete", form: ["user_id": String(userId)])
         updateCachedFollow(userId: userId, followed: false)
+        await SubscriptionPickerCache.shared.invalidateAllFollowedCreators(isDemo: false)
     }
 
     // MARK: - Search, Trends, Autocomplete & Estimated Popularity

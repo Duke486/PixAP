@@ -12,6 +12,11 @@ public final class SubscriptionListStore: @unchecked Sendable {
     private let lock = NSLock()
     private var database: SQLiteConnection?
     private var isRetired = false
+    private var coverInvalidationEpoch: UInt64 = 0
+
+    public func currentCoverEpoch() -> UInt64 {
+        lock.withLock { coverInvalidationEpoch }
+    }
 
     public init(locations: StorageLocations) {
         self.path = locations.databaseDirectory.appendingPathComponent(Self.filename).path
@@ -282,6 +287,106 @@ public final class SubscriptionListStore: @unchecked Sendable {
         }
     }
 
+    /// Builds an in-memory unsaved draft list (computes `未命名清单 (N)` and validates account/source limits
+    /// without inserting any row into SQLite until the user explicitly taps Save).
+    public func makePendingNewList(
+        forAccountKey accountKey: String,
+        name: String? = nil,
+        untitledPrefix: String = "未命名清单",
+        mode: SubscriptionListMode = .illust,
+        initialTags: [SubscriptionTagItem] = [],
+        initialCreators: [SubscriptionCreatorItem] = [],
+        initialFilter: SubscriptionFilterConfig = SubscriptionFilterConfig(),
+        defaultListName: String = "默认清单"
+    ) throws -> SubscriptionList {
+        let existing = try lists(forAccountKey: accountKey, defaultListName: defaultListName)
+        guard existing.count < SubscriptionListLimits.maxListsPerAccount else {
+            throw SubscriptionListStoreError.listLimitReached(max: SubscriptionListLimits.maxListsPerAccount)
+        }
+        let cleanTags = SubscriptionList.deduplicatedTags(
+            initialTags.map { SubscriptionTagItem(rawName: $0.rawName, displayName: $0.displayName) }
+        )
+        let cleanCreators = SubscriptionList.deduplicatedCreators(
+            initialCreators.map { SubscriptionCreatorItem(userId: $0.userId, name: $0.name, avatarURL: $0.avatarURL) }
+        )
+        if cleanTags.count + cleanCreators.count > SubscriptionListLimits.maxSourcesPerList {
+            throw SubscriptionListStoreError.sourceLimitReached(max: SubscriptionListLimits.maxSourcesPerList)
+        }
+        let trimmedName = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let resolvedName = trimmedName.isEmpty
+            ? Self.nextUntitledName(prefix: untitledPrefix, existingNames: existing.map(\.name))
+            : trimmedName
+        let now = Self.nowMs()
+        return SubscriptionList(
+            id: UUID(),
+            name: resolvedName,
+            mode: mode,
+            tags: cleanTags,
+            creators: cleanCreators,
+            blockedKeywords: [],
+            filter: initialFilter,
+            coverURLs: [],
+            coverUpdatedAtMs: 0,
+            isPinnedToMacSidebar: false,
+            sortOrder: (existing.map(\.sortOrder).max() ?? -1) + 1,
+            isDefaultSeed: false,
+            createdAtMs: now,
+            updatedAtMs: now
+        )
+    }
+
+    /// Persists a previously prepared unsaved draft list atomically when the user confirms Save.
+    @discardableResult
+    public func insertNewList(
+        _ draft: SubscriptionList,
+        forAccountKey accountKey: String,
+        defaultListName: String = "默认清单"
+    ) throws -> SubscriptionList {
+        let key = Self.normalizedAccountKey(accountKey)
+        let cleanTags = SubscriptionList.deduplicatedTags(
+            draft.tags.map { SubscriptionTagItem(rawName: $0.rawName, displayName: $0.displayName) }
+        )
+        let cleanCreators = SubscriptionList.deduplicatedCreators(
+            draft.creators.map { SubscriptionCreatorItem(userId: $0.userId, name: $0.name, avatarURL: $0.avatarURL) }
+        )
+        if cleanTags.count + cleanCreators.count > SubscriptionListLimits.maxSourcesPerList {
+            throw SubscriptionListStoreError.sourceLimitReached(max: SubscriptionListLimits.maxSourcesPerList)
+        }
+        let persisted: SubscriptionList = try lock.withLock {
+            let db = try openDatabaseLocked()
+            return try db.transaction {
+                let existing = try ensureDefaultListLocked(db: db, accountKey: key, defaultListName: defaultListName)
+                guard existing.count < SubscriptionListLimits.maxListsPerAccount else {
+                    throw SubscriptionListStoreError.listLimitReached(max: SubscriptionListLimits.maxListsPerAccount)
+                }
+                let nextOrder = (existing.map(\.sortOrder).max() ?? -1) + 1
+                let now = Self.nowMs()
+                let trimmedName = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                let fallback = defaultListName.trimmingCharacters(in: .whitespacesAndNewlines)
+                let list = SubscriptionList(
+                    id: draft.id,
+                    name: trimmedName.isEmpty ? (fallback.isEmpty ? "默认清单" : fallback) : trimmedName,
+                    mode: draft.mode,
+                    tags: cleanTags,
+                    creators: cleanCreators,
+                    blockedKeywords: SubscriptionFilterConfig.sanitizedKeywords(draft.blockedKeywords),
+                    filter: draft.filter,
+                    coverURLs: SubscriptionList.sanitizedCoverURLs(draft.coverURLs),
+                    coverUpdatedAtMs: draft.coverUpdatedAtMs,
+                    isPinnedToMacSidebar: draft.isPinnedToMacSidebar,
+                    sortOrder: nextOrder,
+                    isDefaultSeed: false,
+                    createdAtMs: now,
+                    updatedAtMs: now
+                )
+                try upsertListLocked(db: db, accountKey: key, list: list)
+                return list
+            }
+        }
+        NotificationCenter.default.postOnMain(name: .pixapSubscriptionListsDidChange, object: self)
+        return persisted
+    }
+
     @discardableResult
     public func createList(
         forAccountKey accountKey: String,
@@ -391,22 +496,21 @@ public final class SubscriptionListStore: @unchecked Sendable {
                 } else {
                     sanitized.name = trimmedName
                 }
-                // Preserve cached covers from SQLite so editing metadata/previewing never clobbers freshly cached covers.
-                if sanitized.isEmptySources || old.mode != sanitized.mode {
+                // Preserve cached covers only when safe; clear stale covers immediately whenever
+                // mode changes, sources are removed, or filters/blocked words change so muted/removed works never linger.
+                let removedTag = !Set(old.tags.map(\.id)).isSubset(of: Set(sanitized.tags.map(\.id)))
+                let removedCreator = !Set(old.creators.map(\.userId)).isSubset(of: Set(sanitized.creators.map(\.userId)))
+                let filterOrBlockChanged = old.filter != sanitized.filter || old.blockedKeywords != sanitized.blockedKeywords
+                if sanitized.isEmptySources || old.mode != sanitized.mode || removedTag || removedCreator || filterOrBlockChanged {
                     sanitized.coverURLs = []
+                    sanitized.coverUpdatedAtMs = 0
+                } else if old.tags != sanitized.tags || old.creators != sanitized.creators {
+                    // Only new OR sources were added; keep existing covers as placeholder and lift cooldown.
+                    sanitized.coverURLs = old.coverURLs
                     sanitized.coverUpdatedAtMs = 0
                 } else {
                     sanitized.coverURLs = old.coverURLs
-                    if old.tags != sanitized.tags
-                        || old.creators != sanitized.creators
-                        || old.filter != sanitized.filter
-                        || old.blockedKeywords != sanitized.blockedKeywords {
-                        // Keep existing cover URLs as placeholder while lifting the 6h cooldown
-                        // so the very next real browse updates the collage promptly.
-                        sanitized.coverUpdatedAtMs = 0
-                    } else {
-                        sanitized.coverUpdatedAtMs = old.coverUpdatedAtMs
-                    }
+                    sanitized.coverUpdatedAtMs = old.coverUpdatedAtMs
                 }
                 try upsertListLocked(db: db, accountKey: key, list: sanitized)
                 return sanitized
@@ -678,24 +782,54 @@ public final class SubscriptionListStore: @unchecked Sendable {
         return outcome.list
     }
 
+    /// Clears cached cover thumbnails across an account (e.g. when global mute/NSFW rules tighten)
+    /// so previously cached covers never bypass updated content filters.
+    public func invalidateCachedCovers(forAccountKey accountKey: String) throws {
+        let key = Self.normalizedAccountKey(accountKey)
+        let didMutate: Bool = try lock.withLock {
+            coverInvalidationEpoch &+= 1
+            let db = try openDatabaseLocked()
+            return try db.transaction {
+                let existing = try fetchRawListsLocked(db: db, accountKey: key)
+                var changed = false
+                for var item in existing where !item.coverURLs.isEmpty || item.coverUpdatedAtMs != 0 {
+                    item.coverURLs = []
+                    item.coverUpdatedAtMs = 0
+                    try upsertListLocked(db: db, accountKey: key, list: item)
+                    changed = true
+                }
+                return changed
+            }
+        }
+        if didMutate {
+            NotificationCenter.default.postOnMain(name: .pixapSubscriptionListsDidChange, object: self)
+        }
+    }
+
     /// Cautiously caches up to 4 cover URLs strictly after an actual browse/preview fetch.
-    /// Avoids churn by skipping writes when covers are already populated and within the cooldown window,
-    /// and never downgrades an existing 4-grid collage to < 4 images during a partial first-wave snapshot.
+    /// Guards against stale async writers via `expectedSignature` and `expectedCoverEpoch`, avoids churn
+    /// within the cooldown window, and supports clearing stale covers when a settled fetch returns zero safe candidates.
     @discardableResult
     public func updateCoverURLsIfEligible(
         listId: UUID,
         forAccountKey accountKey: String,
         candidateURLs: [String],
+        expectedSignature: SubscriptionListContentSignature? = nil,
+        expectedCoverEpoch: UInt64? = nil,
+        allowClearWhenEmpty: Bool = false,
         force: Bool = false,
         now: Date = Date()
     ) throws -> Bool {
         let sanitized = SubscriptionList.sanitizedCoverURLs(candidateURLs)
-        guard !sanitized.isEmpty else { return false }
+        if sanitized.isEmpty && !allowClearWhenEmpty { return false }
         let key = Self.normalizedAccountKey(accountKey)
         let nowMs = Int64(now.timeIntervalSince1970 * 1000)
         let cooldownMs = Int64(SubscriptionListLimits.coverRefreshCooldownSeconds * 1000)
 
         let didWrite: Bool = try lock.withLock {
+            if let expectedCoverEpoch, expectedCoverEpoch != coverInvalidationEpoch {
+                return false
+            }
             let db = try openDatabaseLocked()
             return try db.transaction {
                 let rows = try db.query(
@@ -706,6 +840,16 @@ public final class SubscriptionListStore: @unchecked Sendable {
                       var list = Self.decodeList(json),
                       !list.isEmptySources else {
                     return false
+                }
+                if let expectedSignature, list.contentSignature != expectedSignature {
+                    return false
+                }
+                if sanitized.isEmpty {
+                    guard allowClearWhenEmpty, !list.coverURLs.isEmpty else { return false }
+                    list.coverURLs = []
+                    list.coverUpdatedAtMs = 0
+                    try upsertListLocked(db: db, accountKey: key, list: list)
+                    return true
                 }
                 let hasQuadCover = list.coverURLs.count >= SubscriptionListLimits.maxCoverURLs
                 let withinCooldown = list.coverUpdatedAtMs > 0 && (nowMs - list.coverUpdatedAtMs) < cooldownMs
@@ -747,7 +891,9 @@ public final class SubscriptionListStore: @unchecked Sendable {
             for row in rows {
                 guard let acc = row.string("account_key"),
                       let json = row.string("payload_json"),
-                      let list = Self.decodeList(json) else { continue }
+                      let list = Self.decodeList(json) else {
+                    throw SubscriptionListStoreError.corruptedStoredData
+                }
                 grouped[acc, default: []].append(list)
             }
             let accounts = grouped.keys.sorted().map {
@@ -763,13 +909,14 @@ public final class SubscriptionListStore: @unchecked Sendable {
     public func importJSON(_ data: Data, defaultListName: String = "默认清单") throws {
         let snapshot = try JSONDecoder().decode(SubscriptionListsBackupSnapshot.self, from: data)
         guard snapshot.backupFormat == SubscriptionListsBackupSnapshot.formatIdentifier else {
-            throw NSError(
-                domain: "PixAPCore.SubscriptionListStore",
-                code: 422,
-                userInfo: [NSLocalizedDescriptionKey: "Invalid subscription lists backup format"]
-            )
+            throw SubscriptionListStoreError.invalidBackupData("Invalid subscription lists backup format")
         }
-        // Merge duplicate normalized account keys before writing so `""` and `"guest"` never clobber each other.
+        guard snapshot.schemaVersion == 1 else {
+            throw SubscriptionListStoreError.unsupportedBackupVersion(snapshot.schemaVersion)
+        }
+
+        // Pre-validate EVERY account group and list BEFORE mutating SQLite so invalid/lossy backups
+        // never delete existing user data or silently truncate lists/sources.
         var mergedByAccount: [String: [SubscriptionList]] = [:]
         for group in snapshot.accounts {
             let key = Self.normalizedAccountKey(group.accountKey)
@@ -780,19 +927,53 @@ public final class SubscriptionListStore: @unchecked Sendable {
             ? "默认清单"
             : defaultListName.trimmingCharacters(in: .whitespacesAndNewlines)
 
+        var validatedByAccount: [String: [SubscriptionList]] = [:]
+        for key in mergedByAccount.keys.sorted() {
+            let rawLists = mergedByAccount[key] ?? []
+            var seenIds = Set<UUID>()
+            var cleanedLists: [SubscriptionList] = []
+            for raw in rawLists {
+                guard seenIds.insert(raw.id).inserted else {
+                    throw SubscriptionListStoreError.invalidBackupData("Duplicate subscription list ID in backup")
+                }
+                guard cleanedLists.count < SubscriptionListLimits.maxListsPerAccount else {
+                    throw SubscriptionListStoreError.listLimitReached(max: SubscriptionListLimits.maxListsPerAccount)
+                }
+                // Validate raw source integrity BEFORE deduplication/sanitization so corrupted sources
+                // (empty tag name or userId <= 0) never silently drop data while overwriting local lists.
+                for tag in raw.tags {
+                    if tag.rawName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        throw SubscriptionListStoreError.emptyTagName
+                    }
+                }
+                for creator in raw.creators {
+                    if creator.userId <= 0 {
+                        throw SubscriptionListStoreError.invalidCreatorId
+                    }
+                }
+                let dedupedTags = SubscriptionList.deduplicatedTags(
+                    raw.tags.map { SubscriptionTagItem(rawName: $0.rawName, displayName: $0.displayName) }
+                )
+                let dedupedCreators = SubscriptionList.deduplicatedCreators(
+                    raw.creators.map { SubscriptionCreatorItem(userId: $0.userId, name: $0.name, avatarURL: $0.avatarURL) }
+                )
+                guard dedupedTags.count + dedupedCreators.count <= SubscriptionListLimits.maxSourcesPerList else {
+                    throw SubscriptionListStoreError.sourceLimitReached(max: SubscriptionListLimits.maxSourcesPerList)
+                }
+                let clean = Self.sanitizeImportedList(raw, fallbackName: fallback, sortOrder: cleanedLists.count)
+                cleanedLists.append(clean)
+            }
+            validatedByAccount[key] = cleanedLists
+        }
+
         try lock.withLock {
             let db = try openDatabaseLocked()
             _ = try db.transaction {
-                for key in mergedByAccount.keys.sorted() {
-                    let rawLists = mergedByAccount[key] ?? []
+                for key in validatedByAccount.keys.sorted() {
+                    let cleanLists = validatedByAccount[key] ?? []
                     try db.execute("DELETE FROM subscription_lists WHERE account_key = ?;", params: [.text(key)])
-                    var seenIds = Set<UUID>()
-                    var order = 0
-                    for raw in rawLists where seenIds.insert(raw.id).inserted {
-                        guard order < SubscriptionListLimits.maxListsPerAccount else { break }
-                        let clean = Self.sanitizeImportedList(raw, fallbackName: fallback, sortOrder: order)
+                    for clean in cleanLists {
                         try upsertListLocked(db: db, accountKey: key, list: clean)
-                        order += 1
                     }
                 }
             }

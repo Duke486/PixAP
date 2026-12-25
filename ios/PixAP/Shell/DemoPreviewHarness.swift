@@ -1,5 +1,6 @@
 #if targetEnvironment(simulator)
 import PixAPCore
+import SwiftUI
 import UIKit
 
 extension PhoneTabShellController {
@@ -607,6 +608,94 @@ extension PhoneTabShellController {
                 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) {
                     zoomVC.injectDemoTranslatedBlocksForSpotlightPreview(blocks, targetLanguage: .zhCN)
+                }
+            } else if ["sub_manager", "sub_empty", "sub_guide", "sub_editor", "sub_tag_picker", "sub_creator_picker", "sub_preview", "sub_dynamic"].contains(preview) {
+                let rt = PixAPRuntime.shared
+                let lang = rt.settings.language
+                let acc = rt.activeAccountKey
+                let scheme: ColorScheme? = rt.settings.themeMode == 1 ? .light : (rt.settings.themeMode == 2 ? .dark : nil)
+                if preview == "sub_empty" {
+                    try? rt.subscriptionListStore.clearAllLists(forAccountKey: acc)
+                    _ = try? rt.subscriptionListStore.lists(forAccountKey: acc, defaultListName: "默认清单")
+                } else {
+                    try? rt.subscriptionListStore.clearAllLists(forAccountKey: acc)
+                    rt.subscriptionListStore.seedDemoListsIfNeeded(accountKey: acc)
+                }
+                let lists = (try? rt.subscriptionListStore.lists(forAccountKey: acc, defaultListName: "默认清单")) ?? []
+                let sampleList = lists.first ?? SubscriptionList(name: "默认清单")
+
+                switch preview {
+                case "sub_manager", "sub_empty":
+                    self.moreModel.selected = SettingsDestination.subscriptions.rawValue
+                    self.moreModel.path = [SettingsDestination.subscriptions.rawValue]
+                    self.select(4)
+                case "sub_guide":
+                    self.moreModel.selected = SettingsDestination.subscriptions.rawValue
+                    self.moreModel.path = [SettingsDestination.subscriptions.rawValue]
+                    self.select(4)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                        let hc = UIHostingController(rootView: SubscriptionGuideSheetView(language: lang, preferredColorScheme: scheme))
+                        hc.modalPresentationStyle = .pageSheet
+                        if let sheet = hc.sheetPresentationController {
+                            sheet.detents = [.medium()]
+                            sheet.prefersGrabberVisible = true
+                        }
+                        self.topMostPresenter().present(hc, animated: false)
+                    }
+                case "sub_editor":
+                    let host = SubscriptionModalEditorHost(listId: sampleList.id, language: lang, preferredColorScheme: scheme)
+                    let hc = UIHostingController(rootView: host)
+                    hc.modalPresentationStyle = .fullScreen
+                    self.topMostPresenter().present(hc, animated: false)
+                case "sub_tag_picker":
+                    let picker = SubscriptionTagPickerSheet(
+                        initialTags: sampleList.tags + [
+                            SubscriptionTagItem(rawName: "オリジナル", displayName: "原创"),
+                            SubscriptionTagItem(rawName: "青空", displayName: "蓝天"),
+                            SubscriptionTagItem(rawName: "海辺", displayName: "海边"),
+                            SubscriptionTagItem(rawName: "背景", displayName: "背景"),
+                            SubscriptionTagItem(rawName: "女の子", displayName: "女孩子"),
+                            SubscriptionTagItem(rawName: "夏", displayName: "夏天"),
+                        ],
+                        excludingListId: sampleList.id,
+                        mode: sampleList.mode,
+                        accountKey: acc,
+                        maxSelectableTags: 20,
+                        language: lang,
+                        preferredColorScheme: scheme
+                    ) { _ in }
+                    let hc = UIHostingController(rootView: picker)
+                    hc.modalPresentationStyle = .fullScreen
+                    self.topMostPresenter().present(hc, animated: false)
+                case "sub_creator_picker":
+                    let picker = SubscriptionCreatorPickerSheet(
+                        initialCreators: sampleList.creators + [
+                            SubscriptionCreatorItem(userId: 101, name: "凪咲ハル"),
+                            SubscriptionCreatorItem(userId: 102, name: "白雪ミント"),
+                            SubscriptionCreatorItem(userId: 103, name: "星野カエデ"),
+                            SubscriptionCreatorItem(userId: 104, name: "水瀬アオイ"),
+                        ],
+                        maxSelectableCreators: 20,
+                        language: lang,
+                        preferredColorScheme: scheme
+                    ) { _ in }
+                    let hc = UIHostingController(rootView: picker)
+                    hc.modalPresentationStyle = .fullScreen
+                    self.topMostPresenter().present(hc, animated: false)
+                case "sub_preview":
+                    let previewView = NavigationStack {
+                        SubscriptionPreviewContainerView(list: sampleList, language: lang, preferredColorScheme: scheme)
+                    }
+                    let hc = UIHostingController(rootView: previewView)
+                    hc.modalPresentationStyle = .fullScreen
+                    self.topMostPresenter().present(hc, animated: false)
+                case "sub_dynamic":
+                    self.select(2)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        self.quickViewFeed.selectSubscriptionsTabForDemo()
+                    }
+                default:
+                    break
                 }
             }
 

@@ -1,27 +1,30 @@
 import PixAPCore
 import SwiftUI
 
-// MARK: - Subscription List Editor View
+// MARK: - Subscription List Editor View (Explicit Draft + Theme-Colored Save + Unsaved Guard)
 
 struct SubscriptionListEditorView: View {
     let listId: UUID
+    /// Non-nil when creating a brand-new unsaved draft list (not persisted until user confirms Save).
+    var pendingNewList: SubscriptionList? = nil
     let language: AppLanguage
     let preferredColorScheme: ColorScheme?
+    var isModalSheet: Bool = false
     var onDeleted: (() -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.scenePhase) private var scenePhase
+    @State private var original: SubscriptionList?
     @State private var draft: SubscriptionList?
     @State private var blockedInput = ""
     @State private var mustIncludeInput = ""
+    @State private var mustIncludeSuggestions: [SubscriptionTagItem] = []
+    @State private var mustIncludeAutocompleteTask: Task<Void, Never>?
     @State private var showTagPicker = false
     @State private var showCreatorPicker = false
-    @State private var showPreviewSheet = false
     @State private var showDeleteConfirm = false
+    @State private var showUnsavedDialog = false
     @State private var loadFailed = false
     @State private var isDeleted = false
-    @State private var hasDirtyName = false
-    @State private var nameSaveTask: Task<Void, Never>?
 
     private var accountKey: String {
         PixAPRuntime.shared.activeAccountKey
@@ -31,9 +34,37 @@ struct SubscriptionListEditorView: View {
         PixAPL10n.text(key, language: language, fallback: fallback)
     }
 
+    private var isNewUnsavedList: Bool {
+        pendingNewList != nil
+    }
+
+    private var hasPendingTypedKeywords: Bool {
+        !blockedInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !mustIncludeInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var hasUnsavedChanges: Bool {
+        guard let draft else { return false }
+        // 用户决策：新建清单若清空所有标签/作者后直接返回，不保存任何清单且直接返回；
+        // 若仍含内容（如从作品 Tag 快捷新建带入的 Tag），返回时弹窗询问「保存 / 放弃更改 / 取消」。
+        if isNewUnsavedList {
+            return !draft.isEmptySources || hasPendingTypedKeywords
+        }
+        guard let original else { return false }
+        let normOrigName = original.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normDraftName = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return normOrigName != normDraftName
+            || original.mode != draft.mode
+            || original.tags != draft.tags
+            || original.creators != draft.creators
+            || original.blockedKeywords != draft.blockedKeywords
+            || original.filter != draft.filter
+            || hasPendingTypedKeywords
+    }
+
     private var bookmarkThresholds: [(Int, String)] {
         [
-            (0, t("all", "全部")),
+            (0, t("filter_unlimited", "不限")),
             (100, "100+"),
             (500, "500+"),
             (1000, "1000+"),
@@ -44,15 +75,15 @@ struct SubscriptionListEditorView: View {
 
     private var aiFilterOptions: [(Int, String)] {
         [
-            (0, t("search_ai_all", "全部（含AI）")),
-            (1, t("search_ai_human_only", "只看手绘")),
-            (2, t("search_ai_only", "只看AI")),
+            (0, t("filter_unlimited", "不限")),
+            (1, t("subscription_ai_hide", "隐藏 AI")),
+            (2, t("subscription_ai_only", "仅看 AI")),
         ]
     }
 
     private var dateRangeOptions: [(SubscriptionDateRangePreset, String)] {
         [
-            (.all, t("all", "全部")),
+            (.all, t("filter_unlimited", "不限")),
             (.withinDay, t("search_date_day", "一天内")),
             (.withinWeek, t("search_date_week", "一周内")),
             (.withinMonth, t("search_date_month", "一个月内")),
@@ -61,22 +92,14 @@ struct SubscriptionListEditorView: View {
         ]
     }
 
-    private var searchTargetOptions: [(String, String)] {
-        [
-            ("partial_match_for_tags", t("search_target_partial", "标签部分匹配")),
-            ("exact_match_for_tags", t("search_target_exact", "标签完全匹配")),
-            ("title_and_caption", t("search_target_title_caption", "标题与简介")),
-        ]
-    }
-
     var body: some View {
         Group {
             if let list = draft {
                 editorList(list)
             } else if loadFailed {
-                VStack(spacing: 12) {
+                VStack(spacing: 10) {
                     Text("(´・ω・`)")
-                        .font(.title)
+                        .font(.title2)
                         .foregroundStyle(.secondary)
                     Text(t("subscription_list_not_found", "未找到该订阅清单"))
                         .font(.subheadline)
@@ -90,35 +113,66 @@ struct SubscriptionListEditorView: View {
                     .background(Color.pixapGroupedBackground.ignoresSafeArea())
             }
         }
-        .navigationTitle(t("subscription_edit_title", "编辑订阅清单"))
+        .navigationTitle(t("subscription_edit_title", "编辑清单"))
         .navigationBarTitleDisplayMode(.inline)
+        // 用户决策：未更改直接返回（支持原生左右侧滑返回）；有更改时拦截返回并询问「保存 / 放弃更改 / 取消」。
+        .navigationBarBackButtonHidden(hasUnsavedChanges || isModalSheet)
+        .interactiveDismissDisabled(hasUnsavedChanges)
+        .pixapEnableRightEdgePop(enabled: !hasUnsavedChanges && !isModalSheet)
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    flushDirtyNameIfNeeded()
-                    showPreviewSheet = true
-                } label: {
-                    Label(t("subscription_preview_action", "预览"), systemImage: "eye")
+            if isModalSheet || hasUnsavedChanges {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        handleAttemptBack()
+                    } label: {
+                        if isModalSheet {
+                            Text(t("cancel", "取消"))
+                        } else {
+                            Image(systemName: "chevron.left")
+                                .fontWeight(.semibold)
+                        }
+                    }
                 }
+            }
+
+            // 用户决策：清单编辑页右上角是主题色的保存。
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    saveAndDismiss()
+                } label: {
+                    Text(t("save", "保存"))
+                        .fontWeight(.semibold)
+                        .foregroundStyle(Color.accentColor)
+                }
+                .tint(Color.accentColor)
                 .disabled(draft == nil)
             }
+        }
+        .confirmationDialog(
+            t("subscription_unsaved_changes_title", "是否保存更改？"),
+            isPresented: $showUnsavedDialog,
+            titleVisibility: .visible
+        ) {
+            Button(t("save", "保存")) {
+                saveAndDismiss()
+            }
+            Button(t("subscription_discard_changes", "放弃更改"), role: .destructive) {
+                dismiss()
+            }
+            Button(t("cancel", "取消"), role: .cancel) {}
         }
         .task(id: listId) {
             loadList()
         }
-        .onChange(of: scenePhase) { _, phase in
-            if phase != .active {
-                flushDirtyNameIfNeeded()
-            }
+        .onDisappear {
+            mustIncludeAutocompleteTask?.cancel()
+        }
+        .onChange(of: mustIncludeInput) { _, next in
+            scheduleMustIncludeAutocomplete(for: next)
         }
         .onReceive(NotificationCenter.default.publisher(for: .pixapAccountDidChange)) { _ in
             isDeleted = true
-            nameSaveTask?.cancel()
             dismiss()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .pixapSubscriptionListsDidChange)) { _ in
-            guard !isDeleted, !hasDirtyName else { return }
-            syncFreshCoverAndEnrichment()
         }
         .sheet(isPresented: $showTagPicker) {
             if let list = draft {
@@ -132,7 +186,7 @@ struct SubscriptionListEditorView: View {
                     language: language,
                     preferredColorScheme: preferredColorScheme
                 ) { updatedTags in
-                    mutateDraft { $0.tags = updatedTags }
+                    draft?.tags = updatedTags
                 }
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
@@ -147,25 +201,14 @@ struct SubscriptionListEditorView: View {
                     language: language,
                     preferredColorScheme: preferredColorScheme
                 ) { updatedCreators in
-                    mutateDraft { $0.creators = updatedCreators }
-                    enrichPlaceholderCreatorsIfNeeded(updatedCreators)
+                    draft?.creators = updatedCreators
                 }
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
             }
         }
-        .sheet(isPresented: $showPreviewSheet) {
-            if let list = draft {
-                SubscriptionQuickPreviewView(
-                    list: list,
-                    accountKey: accountKey,
-                    language: language,
-                    preferredColorScheme: preferredColorScheme
-                )
-            }
-        }
         .alert(
-            t("subscription_delete_confirm_title", "删除订阅清单"),
+            t("subscription_delete_confirm_title", "删除清单"),
             isPresented: $showDeleteConfirm
         ) {
             Button(t("delete", "删除"), role: .destructive) {
@@ -186,78 +229,63 @@ struct SubscriptionListEditorView: View {
                 let target: SubscriptionListMode = idx == 1 ? .novel : .illust
                 guard target != list.mode else { return }
                 PixAPHaptics.selection()
-                mutateDraft { $0.mode = target }
+                draft?.mode = target
             }
         )
 
         List {
-            // Mode selector (True single-layer Liquid Glass segmented control) & List Name
+            // Mode Switcher (Standalone single-layer Liquid Glass bar)
             Section {
-                VStack(alignment: .leading, spacing: 12) {
-                    LiquidGlassSegmentedBar(
-                        titles: [
-                            t("subscription_mode_illust", "插画模式"),
-                            t("subscription_mode_novel", "小说模式"),
-                        ],
-                        selectedIndex: modeIndexBinding,
-                        height: 38,
-                        apportionsByContent: false,
-                        fillsProposedWidth: true
-                    )
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 38)
+                LiquidGlassSegmentedBar(
+                    titles: [
+                        t("tab_illust", "插画"),
+                        t("home_tab_novel", "小说"),
+                    ],
+                    selectedIndex: modeIndexBinding,
+                    height: 36,
+                    apportionsByContent: false,
+                    fillsProposedWidth: true
+                )
+                .frame(maxWidth: .infinity)
+                .frame(height: 36)
+                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                .listRowBackground(Color.clear)
+            }
 
-                    Text(
-                        list.mode == .illust
-                            ? t("subscription_mode_illust_hint", "将在「动态 → 订阅」中以插画瀑布流展示")
-                            : t("subscription_mode_novel_hint", "将在「动态 → 订阅」中以小说列表展示")
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                }
-                .padding(.vertical, 4)
-                .listRowBackground(Color.pixapCardBackground)
-
-                HStack(spacing: 10) {
-                    Text(t("subscription_list_name", "清单名称"))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+            // Dedicated standalone Name input field
+            Section {
+                HStack(spacing: 8) {
                     TextField(
-                        t("subscription_default_list_name", "默认清单"),
+                        t("subscription_list_name_placeholder", "输入清单名称"),
                         text: Binding(
                             get: { draft?.name ?? "" },
-                            set: { newVal in
-                                draft?.name = newVal
-                                hasDirtyName = true
-                                scheduleDebouncedNameSave()
-                            }
+                            set: { draft?.name = $0 }
                         )
                     )
-                    .multilineTextAlignment(.trailing)
                     .submitLabel(.done)
-                    .onSubmit {
-                        flushDirtyNameIfNeeded()
+
+                    if let n = draft?.name, !n.isEmpty {
+                        Button {
+                            draft?.name = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.tertiary)
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
                 .listRowBackground(Color.pixapCardBackground)
             } header: {
-                Text(t("subscription_basic_section", "基本设置"))
-            } footer: {
-                performanceWarningFooter(for: list)
+                Text(t("subscription_list_name", "清单名称"))
             }
 
-            // Section 1: Tags
+            // Tags
             Section {
-                if list.tags.isEmpty {
-                    Text(t("subscription_no_tags_yet", "暂未添加 Tag"))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .listRowBackground(Color.pixapCardBackground)
-                } else {
+                if !list.tags.isEmpty {
                     PixAPFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
                         ForEach(list.tags) { tag in
                             removableTagChip(tag) {
-                                mutateDraft { $0.tags.removeAll { $0.id == tag.id } }
+                                draft?.tags.removeAll { $0.id == tag.id }
                             }
                         }
                     }
@@ -268,76 +296,66 @@ struct SubscriptionListEditorView: View {
                 Button {
                     showTagPicker = true
                 } label: {
-                    Label(t("subscription_add_tags_title", "添加 Tag"), systemImage: "plus.circle.fill")
+                    Label(t("add", "添加"), systemImage: "plus")
                         .font(.subheadline.weight(.medium))
                 }
                 .disabled(list.isAtHardLimit)
                 .listRowBackground(Color.pixapCardBackground)
             } header: {
-                Text(String(format: t("subscription_tags_section_header", "Tag（%d）"), list.tags.count))
+                Text(t("tags", "标签"))
             }
 
-            // Section 2: Creators / Authors
+            // Creators
             Section {
-                if list.creators.isEmpty {
-                    Text(t("subscription_no_creators_yet", "暂未添加作者 / 创作者"))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .listRowBackground(Color.pixapCardBackground)
-                } else {
-                    ForEach(list.creators) { creator in
-                        HStack(spacing: 10) {
-                            if let avatar = creator.avatarURL, !avatar.isEmpty {
-                                SubscriptionRemoteThumbnailView(urlString: avatar, maxPixelDimension: 100)
-                                    .frame(width: 32, height: 32)
-                                    .clipShape(Circle())
-                            } else {
-                                ZStack {
-                                    Circle().fill(Color.accentColor.opacity(0.14))
-                                    Image(systemName: "person.fill")
-                                        .font(.caption)
-                                        .foregroundStyle(Color.accentColor)
-                                }
-                                .frame(width: 32, height: 32)
-                            }
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(creator.name)
-                                    .font(.subheadline.weight(.medium))
-                                    .lineLimit(1)
-                                Text("ID: \(creator.userId)")
+                ForEach(list.creators) { creator in
+                    HStack(spacing: 10) {
+                        if let avatar = creator.avatarURL, !avatar.isEmpty {
+                            SubscriptionRemoteThumbnailView(urlString: avatar, maxPixelDimension: 100)
+                                .frame(width: 30, height: 30)
+                                .clipShape(Circle())
+                        } else {
+                            ZStack {
+                                Circle().fill(Color(uiColor: .tertiarySystemFill))
+                                Image(systemName: "person.fill")
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                             }
-                            Spacer()
-                            Button(role: .destructive) {
-                                mutateDraft { $0.creators.removeAll { $0.userId == creator.userId } }
-                            } label: {
-                                Image(systemName: "minus.circle.fill")
-                                    .foregroundStyle(.red.opacity(0.85))
-                            }
-                            .buttonStyle(.plain)
+                            .frame(width: 30, height: 30)
                         }
-                        .listRowBackground(Color.pixapCardBackground)
+                        Text(creator.name)
+                            .font(.subheadline)
+                            .lineLimit(1)
+                        Spacer()
+                        Button(role: .destructive) {
+                            draft?.creators.removeAll { $0.userId == creator.userId }
+                        } label: {
+                            Image(systemName: "minus.circle.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
                     }
+                    .listRowBackground(Color.pixapCardBackground)
                 }
 
                 Button {
                     showCreatorPicker = true
                 } label: {
-                    Label(t("subscription_add_creators_title", "添加作者 / 创作者"), systemImage: "person.badge.plus")
+                    Label(t("add", "添加"), systemImage: "plus")
                         .font(.subheadline.weight(.medium))
                 }
                 .disabled(list.isAtHardLimit)
                 .listRowBackground(Color.pixapCardBackground)
             } header: {
-                Text(String(format: t("subscription_creators_section_header", "作者 / 创作者（%d）"), list.creators.count))
+                Text(t("subscription_creators_label", "作者"))
+            } footer: {
+                performanceFooter(for: list)
             }
 
-            // Section 3: Blocked Keywords (filters Title + Tags)
+            // Blocked Keywords
             Section {
                 HStack(spacing: 8) {
                     TextField(
-                        t("subscription_blocked_placeholder", "输入要屏蔽的标题或 Tag 关键词…"),
+                        t("subscription_blocked_placeholder", "屏蔽标题或标签"),
                         text: $blockedInput
                     )
                     .textInputAutocapitalization(.never)
@@ -345,12 +363,10 @@ struct SubscriptionListEditorView: View {
                     .submitLabel(.done)
                     .onSubmit { addBlockedKeyword() }
 
-                    Button(t("add", "添加")) {
-                        addBlockedKeyword()
+                    if !blockedInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Button(t("add", "添加")) { addBlockedKeyword() }
+                            .font(.subheadline.weight(.medium))
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(blockedInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 .listRowBackground(Color.pixapCardBackground)
 
@@ -358,7 +374,7 @@ struct SubscriptionListEditorView: View {
                     PixAPFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
                         ForEach(list.blockedKeywords, id: \.self) { kw in
                             removablePlainChip(kw, tint: .red) {
-                                mutateDraft { $0.blockedKeywords.removeAll { $0 == kw } }
+                                draft?.blockedKeywords.removeAll { $0 == kw }
                             }
                         }
                     }
@@ -366,50 +382,75 @@ struct SubscriptionListEditorView: View {
                     .listRowBackground(Color.pixapCardBackground)
                 }
             } header: {
-                Text(t("subscription_blocked_section", "屏蔽词（过滤标题与 Tag）"))
+                Text(t("subscription_blocked_section", "屏蔽词"))
             }
 
-            // Section 4: Filter Settings (aligned with Search filters + Must-Include)
+            // Filters (Clean native rows with crisp row separators + bilingual Tag suggestions for Must-Include)
             Section {
-                // Must-include keywords (compensates for OR semantics across multiple tags/creators)
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
-                        TextField(
-                            t("subscription_must_include_placeholder", "必须包含的关键词（匹配标题或 Tag）…"),
-                            text: $mustIncludeInput
-                        )
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .submitLabel(.done)
-                        .onSubmit { addMustIncludeKeyword() }
+                HStack(spacing: 8) {
+                    TextField(
+                        t("subscription_must_include_placeholder", "必须包含的关键词"),
+                        text: $mustIncludeInput
+                    )
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.done)
+                    .onSubmit { addMustIncludeKeyword() }
 
-                        Button(t("add", "添加")) {
-                            addMustIncludeKeyword()
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .disabled(mustIncludeInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    if !mustIncludeInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Button(t("add", "添加")) { addMustIncludeKeyword() }
+                            .font(.subheadline.weight(.medium))
                     }
+                }
+                .listRowBackground(Color.pixapCardBackground)
 
-                    if !list.filter.mustIncludeKeywords.isEmpty {
-                        PixAPFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
-                            ForEach(list.filter.mustIncludeKeywords, id: \.self) { kw in
-                                removablePlainChip(kw, tint: Color.accentColor) {
-                                    mutateDraft { $0.filter.mustIncludeKeywords.removeAll { $0 == kw } }
+                // Bilingual Tag autocomplete suggestions for Must-Include (vertical rows, zero horizontal scroll)
+                ForEach(mustIncludeSuggestions.prefix(5)) { item in
+                    Button {
+                        addMustIncludeKeyword(item.rawName)
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "plus.circle")
+                                .font(.subheadline)
+                                .foregroundStyle(Color.accentColor)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(item.displayName ?? item.rawName)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                if let tr = item.displayName, !tr.isEmpty {
+                                    Text(item.rawName)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
                                 }
+                            }
+                            Spacer()
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .listRowBackground(Color.pixapCardBackground)
+                }
+
+                if !list.filter.mustIncludeKeywords.isEmpty {
+                    PixAPFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+                        ForEach(list.filter.mustIncludeKeywords, id: \.self) { kw in
+                            removablePlainChip(kw, tint: Color.accentColor) {
+                                draft?.filter.mustIncludeKeywords.removeAll { $0 == kw }
                             }
                         }
                     }
+                    .padding(.vertical, 4)
+                    .listRowBackground(Color.pixapCardBackground)
                 }
-                .padding(.vertical, 2)
-                .listRowBackground(Color.pixapCardBackground)
 
                 MacCleanMenuPickerRow(
-                    title: t("subscription_filter_bookmarks", "收藏数门槛（users入り）"),
+                    title: t("subscription_filter_bookmarks", "收藏数"),
                     options: bookmarkThresholds,
                     selection: Binding(
                         get: { list.filter.minBookmarks },
-                        set: { val in mutateDraft { $0.filter.minBookmarks = val } }
+                        set: { draft?.filter.minBookmarks = $0 }
                     )
                 )
                 .listRowBackground(Color.pixapCardBackground)
@@ -419,222 +460,227 @@ struct SubscriptionListEditorView: View {
                     options: aiFilterOptions,
                     selection: Binding(
                         get: { list.filter.aiFilterType },
-                        set: { val in mutateDraft { $0.filter.aiFilterType = val } }
+                        set: { draft?.filter.aiFilterType = $0 }
                     )
                 )
                 .listRowBackground(Color.pixapCardBackground)
 
                 MacCleanMenuPickerRow(
-                    title: t("subscription_filter_date", "发布时间"),
+                    title: t("subscription_filter_date", "时间"),
                     options: dateRangeOptions,
                     selection: Binding(
                         get: { list.filter.dateRange },
-                        set: { val in mutateDraft { $0.filter.dateRange = val } }
-                    )
-                )
-                .listRowBackground(Color.pixapCardBackground)
-
-                MacCleanMenuPickerRow(
-                    title: t("subscription_filter_target", "匹配方式"),
-                    options: searchTargetOptions,
-                    selection: Binding(
-                        get: { list.filter.searchTarget },
-                        set: { val in mutateDraft { $0.filter.searchTarget = val } }
+                        set: { draft?.filter.dateRange = $0 }
                     )
                 )
                 .listRowBackground(Color.pixapCardBackground)
             } header: {
-                Text(t("subscription_filter_section", "筛选设置"))
-            } footer: {
-                Text(t("subscription_or_relation_hint", "清单内多个 Tag 与创作者之间为并集（OR）关系；如需限定交集条件，请在上方添加「必须包含」关键词。"))
+                Text(t("filter", "筛选"))
             }
 
-            // Delete list action
-            Section {
-                Button(role: .destructive) {
-                    showDeleteConfirm = true
-                } label: {
-                    HStack {
-                        Spacer()
-                        Text(t("subscription_delete_list", "删除此清单"))
-                        Spacer()
+            // Delete (only shown for persisted lists)
+            if !isNewUnsavedList {
+                Section {
+                    Button(role: .destructive) {
+                        showDeleteConfirm = true
+                    } label: {
+                        HStack {
+                            Spacer()
+                            Text(t("subscription_delete_list", "删除清单"))
+                            Spacer()
+                        }
                     }
+                    .listRowBackground(Color.pixapCardBackground)
                 }
-                .listRowBackground(Color.pixapCardBackground)
             }
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(Color.pixapGroupedBackground.ignoresSafeArea())
-        .onDisappear {
-            flushDirtyNameIfNeeded()
-        }
     }
 
     @ViewBuilder
-    private func performanceWarningFooter(for list: SubscriptionList) -> some View {
+    private func performanceFooter(for list: SubscriptionList) -> some View {
         let count = list.sourceCount
         let maxCount = SubscriptionListLimits.maxSourcesPerList
-        HStack(alignment: .top, spacing: 6) {
-            Image(systemName: list.isAtHardLimit ? "exclamationmark.octagon.fill" : (list.isOverSoftWarningLimit ? "exclamationmark.triangle.fill" : "info.circle"))
-                .font(.caption)
-                .foregroundStyle(list.isAtHardLimit ? .red : (list.isOverSoftWarningLimit ? .orange : .secondary))
-            Text(
-                list.isAtHardLimit
-                    ? String(format: t("subscription_limit_hard_footer", "已达安全上限（%d / %d），请先移除部分 Tag 或创作者再添加。"), count, maxCount)
-                    : String(format: t("subscription_limit_soft_footer", "添加太多 Tag 或创作者会显著减慢加载速度（当前 %d / %d）。"), count, maxCount)
-            )
-            .font(.caption)
-            .foregroundStyle(list.isAtHardLimit ? .red : (list.isOverSoftWarningLimit ? .orange : .secondary))
+        if list.isAtHardLimit {
+            Text(String(format: t("subscription_limit_hard_footer", "已达上限（%d/%d）"), count, maxCount))
+                .foregroundStyle(.red)
+        } else {
+            Text(String(format: t("subscription_limit_soft_footer", "来源过多会减慢加载（%d/%d）"), count, maxCount))
+                .foregroundStyle(list.isOverSoftWarningLimit ? .orange : .secondary)
         }
     }
 
     private func removableTagChip(_ tag: SubscriptionTagItem, onRemove: @escaping () -> Void) -> some View {
-        let label = (tag.displayName?.isEmpty == false && tag.displayName?.caseInsensitiveCompare(tag.rawName) != .orderedSame)
-            ? "\(tag.displayName!) · \(tag.rawName)"
-            : tag.rawName
-        return removablePlainChip(label, tint: Color.accentColor, onRemove: onRemove)
+        let label: String = {
+            if let tr = tag.displayName, !tr.isEmpty, tr.caseInsensitiveCompare(tag.rawName) != .orderedSame {
+                return "\(tr) · \(tag.rawName)"
+            }
+            return tag.rawName
+        }()
+        return HStack(spacing: 5) {
+            Text("#\(label)")
+                .font(.footnote.weight(.medium))
+                .lineLimit(1)
+            Button(action: onRemove) {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
     }
 
     private func removablePlainChip(_ text: String, tint: Color, onRemove: @escaping () -> Void) -> some View {
-        Button(action: onRemove) {
-            HStack(spacing: 5) {
-                Text(text)
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(tint)
-                    .lineLimit(1)
+        HStack(spacing: 5) {
+            Text(text)
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(tint)
+                .lineLimit(1)
+            Button(action: onRemove) {
                 Image(systemName: "xmark.circle.fill")
                     .font(.caption)
-                    .foregroundStyle(tint.opacity(0.75))
+                    .foregroundStyle(tint.opacity(0.65))
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(tint.opacity(0.12), in: Capsule())
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(tint.opacity(0.10), in: Capsule())
     }
 
-    private func addBlockedKeyword() {
-        let trimmed = blockedInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        blockedInput = ""
-        mutateDraft { $0.blockedKeywords = SubscriptionFilterConfig.sanitizedKeywords($0.blockedKeywords + [trimmed]) }
-    }
-
-    private func addMustIncludeKeyword() {
-        let trimmed = mustIncludeInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        mustIncludeInput = ""
-        mutateDraft { $0.filter.mustIncludeKeywords = SubscriptionFilterConfig.sanitizedKeywords($0.filter.mustIncludeKeywords + [trimmed]) }
-    }
+    // MARK: - Actions
 
     private func loadList() {
-        isDeleted = false
-        hasDirtyName = false
-        nameSaveTask?.cancel()
-        do {
-            if let loaded = try PixAPRuntime.shared.subscriptionListStore.list(id: listId, forAccountKey: accountKey) {
-                draft = loaded
-                loadFailed = false
-                enrichPlaceholderCreatorsIfNeeded(loaded.creators)
-            } else {
-                loadFailed = true
-            }
-        } catch {
+        if let pendingNewList {
+            original = pendingNewList
+            draft = pendingNewList
+            loadFailed = false
+            return
+        }
+        let all = (try? PixAPRuntime.shared.subscriptionListStore.lists(
+            forAccountKey: accountKey,
+            defaultListName: t("subscription_default_list_name", "默认清单")
+        )) ?? []
+        if let found = all.first(where: { $0.id == listId }) {
+            original = found
+            draft = found
+            loadFailed = false
+        } else {
             loadFailed = true
         }
     }
 
-    private func syncFreshCoverAndEnrichment() {
-        guard let fresh = try? PixAPRuntime.shared.subscriptionListStore.list(id: listId, forAccountKey: accountKey) else {
+    private func handleAttemptBack() {
+        if hasUnsavedChanges {
+            showUnsavedDialog = true
+        } else {
+            dismiss()
+        }
+    }
+
+    private func saveAndDismiss() {
+        guard !isDeleted, var pending = draft else { return }
+        let trimmedName = pending.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        pending.name = trimmedName.isEmpty
+            ? (original?.name ?? t("subscription_default_list_name", "默认清单"))
+            : trimmedName
+        let pendingBlocked = blockedInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !pendingBlocked.isEmpty,
+           !pending.blockedKeywords.contains(where: { $0.caseInsensitiveCompare(pendingBlocked) == .orderedSame }) {
+            pending.blockedKeywords.append(pendingBlocked)
+        }
+        let pendingMust = mustIncludeInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !pendingMust.isEmpty,
+           !pending.filter.mustIncludeKeywords.contains(where: { $0.caseInsensitiveCompare(pendingMust) == .orderedSame }) {
+            pending.filter.mustIncludeKeywords.append(pendingMust)
+        }
+
+        // If a brand-new list was emptied completely, do not persist an empty unwanted list.
+        if isNewUnsavedList && pending.isEmptySources {
+            dismiss()
             return
         }
-        if draft?.coverURLs != fresh.coverURLs || draft?.creators != fresh.creators {
-            draft?.coverURLs = fresh.coverURLs
-            draft?.coverUpdatedAtMs = fresh.coverUpdatedAtMs
-            draft?.creators = fresh.creators
-        }
-    }
 
-    private func scheduleDebouncedNameSave() {
-        nameSaveTask?.cancel()
-        nameSaveTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 350_000_000)
-            guard !Task.isCancelled else { return }
-            flushDirtyNameIfNeeded()
-        }
-    }
-
-    private func flushDirtyNameIfNeeded() {
-        nameSaveTask?.cancel()
-        nameSaveTask = nil
-        guard hasDirtyName, !isDeleted else { return }
-        hasDirtyName = false
-        persistCurrentDraft()
-    }
-
-    private func enrichPlaceholderCreatorsIfNeeded(_ creators: [SubscriptionCreatorItem]) {
-        let placeholders = creators.filter { $0.name == "ID \($0.userId)" || $0.avatarURL == nil }
-        guard !placeholders.isEmpty else { return }
-        let targetListId = listId
-        let targetAcc = accountKey
-        Task.detached(priority: .utility) {
-            let rt = PixAPRuntime.shared
-            for creator in placeholders {
-                if let detail = try? await rt.api.getUserDetail(userId: creator.userId) {
-                    let resolved = SubscriptionCreatorItem(
-                        userId: creator.userId,
-                        name: detail.user.name,
-                        avatarURL: detail.user.profileImageUrls.medium
-                    )
-                    _ = try? rt.subscriptionListStore.updateCreatorMetadataIfPresent(
-                        resolved,
-                        inListId: targetListId,
-                        forAccountKey: targetAcc
-                    )
-                }
+        do {
+            let saved: SubscriptionList
+            if isNewUnsavedList {
+                saved = try PixAPRuntime.shared.subscriptionListStore.insertNewList(
+                    pending,
+                    forAccountKey: accountKey,
+                    defaultListName: t("subscription_default_list_name", "默认清单")
+                )
+            } else {
+                saved = try PixAPRuntime.shared.subscriptionListStore.updateList(
+                    pending,
+                    forAccountKey: accountKey,
+                    defaultListName: t("subscription_default_list_name", "默认清单")
+                )
             }
-        }
-    }
-
-    private func mutateDraft(_ mutate: (inout SubscriptionList) -> Void) {
-        guard !isDeleted, var current = draft else { return }
-        nameSaveTask?.cancel()
-        nameSaveTask = nil
-        hasDirtyName = false
-        mutate(&current)
-        do {
-            let saved = try PixAPRuntime.shared.subscriptionListStore.updateList(
-                current,
-                forAccountKey: accountKey,
-                defaultListName: t("subscription_default_list_name", "默认清单")
-            )
+            original = saved
             draft = saved
+            blockedInput = ""
+            mustIncludeInput = ""
+            mustIncludeSuggestions = []
+            enrichPlaceholderCreatorsIfNeeded(saved.creators)
+            PixAPHaptics.notification(.success)
+            dismiss()
+        } catch let storeErr as SubscriptionListStoreError {
+            NativeHUD.showError(storeErr.localizedMessage(language: language))
         } catch {
             NativeHUD.showError(error.localizedDescription)
         }
     }
 
-    private func persistCurrentDraft() {
-        guard !isDeleted, let current = draft else { return }
-        do {
-            let saved = try PixAPRuntime.shared.subscriptionListStore.updateList(
-                current,
-                forAccountKey: accountKey,
-                defaultListName: t("subscription_default_list_name", "默认清单")
+    private func addBlockedKeyword() {
+        let kw = blockedInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !kw.isEmpty else { return }
+        blockedInput = ""
+        if draft?.blockedKeywords.contains(where: { $0.caseInsensitiveCompare(kw) == .orderedSame }) == false {
+            draft?.blockedKeywords.append(kw)
+        }
+    }
+
+    private func addMustIncludeKeyword(_ explicit: String? = nil) {
+        let kw = (explicit ?? mustIncludeInput).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !kw.isEmpty else { return }
+        mustIncludeInput = ""
+        mustIncludeSuggestions = []
+        mustIncludeAutocompleteTask?.cancel()
+        if draft?.filter.mustIncludeKeywords.contains(where: { $0.caseInsensitiveCompare(kw) == .orderedSame }) == false {
+            draft?.filter.mustIncludeKeywords.append(kw)
+        }
+    }
+
+    private func scheduleMustIncludeAutocomplete(for raw: String) {
+        mustIncludeAutocompleteTask?.cancel()
+        let q = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else {
+            mustIncludeSuggestions = []
+            return
+        }
+        mustIncludeAutocompleteTask = Task {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled else { return }
+            let tags = (try? await PixAPRuntime.shared.api.getSearchAutocomplete(word: q)) ?? []
+            guard !Task.isCancelled else { return }
+            let mapped = SubscriptionList.deduplicatedTags(
+                tags.prefix(8).map { SubscriptionTagItem(rawName: $0.name, displayName: $0.translatedName) }
             )
-            draft = saved
-        } catch {
-            NativeHUD.showError(error.localizedDescription)
+            await MainActor.run {
+                guard !Task.isCancelled,
+                      self.mustIncludeInput.trimmingCharacters(in: .whitespacesAndNewlines) == q else { return }
+                self.mustIncludeSuggestions = mapped
+            }
         }
     }
 
     private func deleteCurrentList() {
         isDeleted = true
-        hasDirtyName = false
-        nameSaveTask?.cancel()
-        nameSaveTask = nil
-        draft = nil
         do {
             _ = try PixAPRuntime.shared.subscriptionListStore.deleteLists(
                 ids: [listId],
@@ -645,8 +691,30 @@ struct SubscriptionListEditorView: View {
             dismiss()
         } catch {
             isDeleted = false
-            loadList()
             NativeHUD.showError(error.localizedDescription)
+        }
+    }
+
+    private func enrichPlaceholderCreatorsIfNeeded(_ creators: [SubscriptionCreatorItem]) {
+        let placeholders = creators.filter { $0.avatarURL == nil && $0.name == "ID \($0.userId)" }
+        guard !placeholders.isEmpty else { return }
+        let targetListId = listId
+        let acc = accountKey
+        Task.detached(priority: .utility) {
+            let rt = PixAPRuntime.shared
+            for creator in placeholders {
+                guard let detail = try? await rt.api.getUserDetail(userId: creator.userId) else { continue }
+                let enriched = SubscriptionCreatorItem(
+                    userId: detail.user.id,
+                    name: detail.user.name,
+                    avatarURL: detail.user.profileImageUrls.medium
+                )
+                _ = try? rt.subscriptionListStore.updateCreatorMetadataIfPresent(
+                    enriched,
+                    inListId: targetListId,
+                    forAccountKey: acc
+                )
+            }
         }
     }
 }

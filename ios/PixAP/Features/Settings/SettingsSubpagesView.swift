@@ -181,12 +181,12 @@ struct QualitySettingsView: View {
                 model.l10n("subscription_disable_title", fallback: "禁用订阅清单"),
                 isPresented: $showDisableSubscriptionsConfirm
             ) {
-                Button(model.l10n("subscription_disable_hide_only", fallback: "仅隐藏入口")) {
+                Button(model.l10n("subscription_disable_hide_only", fallback: "仅隐藏")) {
                     model.triggerHaptic()
                     s.subscriptionListsEnabled = false
                     model.bumpRevision()
                 }
-                Button(model.l10n("subscription_disable_hide_and_clear", fallback: "隐藏并清空订阅清单"), role: .destructive) {
+                Button(model.l10n("subscription_disable_hide_and_clear", fallback: "隐藏并清空"), role: .destructive) {
                     model.triggerHaptic()
                     do {
                         try PixAPRuntime.shared.subscriptionListStore.clearAllLists(
@@ -200,7 +200,7 @@ struct QualitySettingsView: View {
                 }
                 Button(model.l10n("cancel", fallback: "取消"), role: .cancel) {}
             } message: {
-                Text(model.l10n("subscription_disable_message", fallback: "您可以选择仅隐藏入口（保留清单数据），或隐藏入口并清空所有订阅清单。"))
+                Text(model.l10n("subscription_disable_message", fallback: "可仅隐藏入口，或同时清空所有订阅清单。"))
             }
             .settingsSubpageStyle(title: model.l10n("quality_setting"), pageKey: "quality", preferredColorScheme: model.preferredColorScheme)
             #if targetEnvironment(simulator) || DEBUG
@@ -642,8 +642,8 @@ struct QualitySettingsView: View {
                 )
             ) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(model.l10n("subscription_lists_experimental", fallback: "订阅清单（实验性）"))
-                    Text(model.l10n("subscription_lists_pref_subtitle", fallback: "在「动态」和「我的」中管理与浏览自定义订阅流"))
+                    Text(model.l10n("subscription_lists", fallback: "订阅清单"))
+                    Text(model.l10n("experimental_badge", fallback: "实验性"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

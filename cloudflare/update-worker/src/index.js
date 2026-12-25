@@ -913,12 +913,17 @@ async function refreshReleaseCache(env) {
   const etagTag = latestTag || macLatestTag || "latest";
 
   const hasNotes = hasUsableReleaseNotes(payloadObj);
-  const latestRel = releases[0];
-  const expectedLocalizedMissing =
-    Boolean(latestRel?.localized_notes_url) &&
-    !hasLocalizedTextMap(payloadObj.localized_bodies) &&
-    !hasLocalizedTextMap(payloadObj.platforms?.ios?.localized_bodies) &&
-    !hasLocalizedTextMap(payloadObj.platforms?.macos?.localized_bodies);
+  const relByTag = new Map(releases.map((r) => [r.tag_name, r]));
+  const latestRel = relByTag.get(latestTag) || releases[0];
+  const iosRel = iosLatestTag ? relByTag.get(iosLatestTag) : null;
+  const macRel = macLatestTag ? relByTag.get(macLatestTag) : null;
+  const rootLocalizedMissing =
+    Boolean(latestRel?.localized_notes_url) && !hasLocalizedTextMap(payloadObj.localized_bodies);
+  const iosLocalizedMissing =
+    Boolean(iosRel?.localized_notes_url) && !hasLocalizedTextMap(payloadObj.platforms?.ios?.localized_bodies);
+  const macLocalizedMissing =
+    Boolean(macRel?.localized_notes_url) && !hasLocalizedTextMap(payloadObj.platforms?.macos?.localized_bodies);
+  const expectedLocalizedMissing = rootLocalizedMissing || iosLocalizedMissing || macLocalizedMissing;
   const isCompletePayload = hasNotes && !expectedLocalizedMissing;
   const nowSec = Math.floor(Date.now() / 1000);
 

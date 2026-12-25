@@ -20,6 +20,7 @@ enum MacNavigationDestination: Hashable, Sendable {
     case spotlight(articleId: String, title: String?)
     case spotlightList
     case subscriptionEditor(listId: UUID)
+    case subscriptionNewEditor(draft: SubscriptionList)
     case subscriptionPreview(listId: UUID)
 }
 

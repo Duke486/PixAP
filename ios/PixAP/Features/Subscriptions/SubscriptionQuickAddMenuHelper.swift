@@ -19,7 +19,12 @@ enum SubscriptionQuickAddMenuHelper {
     }
 
     /// Presents `SubscriptionListEditorView` in a clean modal `NavigationStack` sheet from any UIKit/SwiftUI context.
-    static func presentEditorSheet(forListId listId: UUID, from host: UIViewController? = nil) {
+    /// Pass `pendingNewList` for unsaved new-list drafts so discarding or clearing leaves zero rows in SQLite.
+    static func presentEditorSheet(
+        forListId listId: UUID? = nil,
+        pendingNewList: SubscriptionList? = nil,
+        from host: UIViewController? = nil
+    ) {
         let presentBlock: @MainActor () -> Void = {
             var presenter = host ?? AppRootCoordinator.visibleViewController()
             while let presented = presenter?.presentedViewController, !presented.isBeingDismissed {
@@ -29,7 +34,8 @@ enum SubscriptionQuickAddMenuHelper {
             let lang = PixAPRuntime.shared.settings.language
             let scheme = preferredColorScheme
             let wrapper = SubscriptionModalEditorHost(
-                listId: listId,
+                listId: pendingNewList?.id ?? listId ?? UUID(),
+                pendingNewList: pendingNewList,
                 language: lang,
                 preferredColorScheme: scheme
             )
@@ -54,9 +60,51 @@ enum SubscriptionQuickAddMenuHelper {
         }
     }
 
+    private static func modeLabel(_ mode: SubscriptionListMode) -> String {
+        switch mode {
+        case .illust:
+            return l10n("tab_illust", fallback: "插画")
+        case .novel:
+            return l10n("home_tab_novel", fallback: "小说")
+        }
+    }
+
     // MARK: - Actions
 
-    static func addTag(_ tag: SubscriptionTagItem, toList list: SubscriptionList) {
+    static func addTag(
+        _ tag: SubscriptionTagItem,
+        toList list: SubscriptionList,
+        sourceMode: SubscriptionListMode? = nil,
+        from host: UIViewController? = nil
+    ) {
+        let alreadyIn = list.tags.contains { $0.id == tag.id }
+        if let sourceMode, sourceMode != list.mode, !alreadyIn {
+            let msg = String(
+                format: l10n(
+                    "subscription_cross_mode_tag_confirm",
+                    fallback: "你正在尝试把一个「%@」作品的标签添加到「%@」订阅中，确定要这样做吗？"
+                ),
+                modeLabel(sourceMode),
+                modeLabel(list.mode)
+            )
+            var presenter = host ?? AppRootCoordinator.visibleViewController()
+            while let presented = presenter?.presentedViewController, !presented.isBeingDismissed {
+                presenter = presented
+            }
+            // Fail closed: cross-mode tag addition must NEVER execute without explicit user confirmation.
+            guard let presenter else { return }
+            let alert = UIAlertController(title: nil, message: msg, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: l10n("cancel", fallback: "取消"), style: .cancel))
+            alert.addAction(UIAlertAction(title: l10n("ok", fallback: "好"), style: .default) { _ in
+                performAddTag(tag, toList: list)
+            })
+            presenter.present(alert, animated: true)
+            return
+        }
+        performAddTag(tag, toList: list)
+    }
+
+    private static func performAddTag(_ tag: SubscriptionTagItem, toList list: SubscriptionList) {
         let rt = PixAPRuntime.shared
         do {
             let res = try rt.subscriptionListStore.addTag(tag, toListId: list.id, forAccountKey: rt.activeAccountKey)
@@ -70,6 +118,8 @@ enum SubscriptionQuickAddMenuHelper {
                     String(format: l10n("subscription_already_in_list_format", fallback: "已在「%@」中"), list.name)
                 )
             }
+        } catch let storeErr as SubscriptionListStoreError {
+            NativeHUD.showError(storeErr.localizedMessage(language: PixAPRuntime.shared.settings.language))
         } catch {
             NativeHUD.showError(error.localizedDescription)
         }
@@ -83,24 +133,20 @@ enum SubscriptionQuickAddMenuHelper {
     ) {
         let rt = PixAPRuntime.shared
         do {
-            var created = try rt.subscriptionListStore.createList(
+            // Prepare an unsaved draft in memory so discarding or clearing never persists an empty/unwanted list.
+            let draft = try rt.subscriptionListStore.makePendingNewList(
                 forAccountKey: rt.activeAccountKey,
                 name: nil,
                 untitledPrefix: l10n("subscription_untitled_prefix", fallback: "未命名清单"),
                 mode: mode,
                 initialTags: [tag],
+                initialFilter: initialFilter ?? SubscriptionFilterConfig(),
                 defaultListName: l10n("subscription_default_list_name", fallback: "默认清单")
             )
-            if let initialFilter, !initialFilter.isDefault {
-                created.filter = initialFilter
-                created = try rt.subscriptionListStore.updateList(
-                    created,
-                    forAccountKey: rt.activeAccountKey,
-                    defaultListName: l10n("subscription_default_list_name", fallback: "默认清单")
-                )
-            }
-            PixAPHaptics.notification(.success)
-            presentEditorSheet(forListId: created.id, from: host)
+            PixAPHaptics.selection()
+            presentEditorSheet(pendingNewList: draft, from: host)
+        } catch let storeErr as SubscriptionListStoreError {
+            NativeHUD.showError(storeErr.localizedMessage(language: PixAPRuntime.shared.settings.language))
         } catch {
             NativeHUD.showError(error.localizedDescription)
         }
@@ -120,6 +166,8 @@ enum SubscriptionQuickAddMenuHelper {
                     String(format: l10n("subscription_already_in_list_format", fallback: "已在「%@」中"), list.name)
                 )
             }
+        } catch let storeErr as SubscriptionListStoreError {
+            NativeHUD.showError(storeErr.localizedMessage(language: PixAPRuntime.shared.settings.language))
         } catch {
             NativeHUD.showError(error.localizedDescription)
         }
@@ -132,7 +180,7 @@ enum SubscriptionQuickAddMenuHelper {
     ) {
         let rt = PixAPRuntime.shared
         do {
-            let created = try rt.subscriptionListStore.createList(
+            let draft = try rt.subscriptionListStore.makePendingNewList(
                 forAccountKey: rt.activeAccountKey,
                 name: nil,
                 untitledPrefix: l10n("subscription_untitled_prefix", fallback: "未命名清单"),
@@ -140,8 +188,10 @@ enum SubscriptionQuickAddMenuHelper {
                 initialCreators: [creator],
                 defaultListName: l10n("subscription_default_list_name", fallback: "默认清单")
             )
-            PixAPHaptics.notification(.success)
-            presentEditorSheet(forListId: created.id, from: host)
+            PixAPHaptics.selection()
+            presentEditorSheet(pendingNewList: draft, from: host)
+        } catch let storeErr as SubscriptionListStoreError {
+            NativeHUD.showError(storeErr.localizedMessage(language: PixAPRuntime.shared.settings.language))
         } catch {
             NativeHUD.showError(error.localizedDescription)
         }
@@ -199,7 +249,7 @@ enum SubscriptionQuickAddMenuHelper {
                                 title: String(format: l10n("subscription_menu_add_to_format", fallback: "添加到「%@」"), single.name),
                                 image: UIImage(systemName: alreadyIn ? "checkmark.circle.fill" : "plus.circle")
                             ) { _ in
-                                addTag(tagItem, toList: single)
+                                addTag(tagItem, toList: single, sourceMode: sourceMode, from: presenterProvider())
                             }
                         )
                     } else if !lists.isEmpty {
@@ -209,7 +259,7 @@ enum SubscriptionQuickAddMenuHelper {
                                 title: String(format: l10n("subscription_menu_add_to_format", fallback: "添加到「%@」"), list.name),
                                 image: UIImage(systemName: alreadyIn ? "checkmark.circle.fill" : "square.stack.3d.up")
                             ) { _ in
-                                addTag(tagItem, toList: list)
+                                addTag(tagItem, toList: list, sourceMode: sourceMode, from: presenterProvider())
                             }
                         }
                         if listActions.count <= 4 {
@@ -312,7 +362,7 @@ enum SubscriptionQuickAddMenuHelper {
                         title: String(format: l10n("subscription_menu_add_to_format", fallback: "添加到「%@」"), list.name),
                         image: UIImage(systemName: alreadyIn ? "checkmark.circle.fill" : "square.stack.3d.up")
                     ) { _ in
-                        addTag(tagItem, toList: list)
+                        addTag(tagItem, toList: list, sourceMode: sourceMode, from: presenterProvider())
                     }
                 }
                 let createAction = UIAction(
@@ -338,6 +388,7 @@ enum SubscriptionQuickAddMenuHelper {
 
 struct SubscriptionModalEditorHost: View {
     let listId: UUID
+    var pendingNewList: SubscriptionList? = nil
     let language: AppLanguage
     let preferredColorScheme: ColorScheme?
     @Environment(\.dismiss) private var dismiss
@@ -346,17 +397,12 @@ struct SubscriptionModalEditorHost: View {
         NavigationStack {
             SubscriptionListEditorView(
                 listId: listId,
+                pendingNewList: pendingNewList,
                 language: language,
                 preferredColorScheme: preferredColorScheme,
+                isModalSheet: true,
                 onDeleted: { dismiss() }
             )
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(PixAPL10n.text("done", language: language, fallback: "完成")) {
-                        dismiss()
-                    }
-                }
-            }
         }
         .preferredColorScheme(preferredColorScheme)
     }
@@ -455,7 +501,7 @@ struct SubscriptionSwiftUITagMenuContent: View {
     private func listAddButton(tagItem: SubscriptionTagItem, list: SubscriptionList) -> some View {
         let alreadyIn = list.tags.contains { $0.id == tagItem.id }
         return Button {
-            SubscriptionQuickAddMenuHelper.addTag(tagItem, toList: list)
+            SubscriptionQuickAddMenuHelper.addTag(tagItem, toList: list, sourceMode: sourceMode)
         } label: {
             Label(
                 String(format: t("subscription_menu_add_to_format", "添加到「%@」"), list.name),

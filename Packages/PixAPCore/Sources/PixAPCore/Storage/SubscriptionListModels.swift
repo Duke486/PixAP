@@ -131,7 +131,7 @@ public enum SubscriptionDateRangePreset: String, Codable, CaseIterable, Sendable
 
 /// Per-list filter settings aligned with PixAP search filters plus "must include" keywords
 /// (compensating for OR semantics across multiple tags/creators in a subscription list).
-public struct SubscriptionFilterConfig: Codable, Equatable, Sendable {
+public struct SubscriptionFilterConfig: Codable, Equatable, Hashable, Sendable {
     /// All listed keywords must appear in the work's title or tags (case-insensitive NFKC match).
     public var mustIncludeKeywords: [String]
     /// Minimum bookmark count threshold (`users入り`, 0 = no limit).
@@ -187,7 +187,26 @@ public enum SubscriptionCoverDisplay: Equatable, Sendable {
     case emptyKaomoji(String)
 }
 
-public struct SubscriptionList: Codable, Equatable, Sendable, Identifiable {
+/// Structured, collision-free signature of a subscription list's source & filter semantics.
+public struct SubscriptionListContentSignature: Codable, Equatable, Hashable, Sendable {
+    public let listId: UUID
+    public let mode: SubscriptionListMode
+    public let tagIds: [String]
+    public let creatorIds: [Int]
+    public let blockedKeywords: [String]
+    public let filter: SubscriptionFilterConfig
+
+    public init(list: SubscriptionList) {
+        self.listId = list.id
+        self.mode = list.mode
+        self.tagIds = list.tags.map(\.id)
+        self.creatorIds = list.creators.map(\.userId)
+        self.blockedKeywords = list.blockedKeywords
+        self.filter = list.filter
+    }
+}
+
+public struct SubscriptionList: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var id: UUID
     public var name: String
     public var mode: SubscriptionListMode
@@ -241,6 +260,7 @@ public struct SubscriptionList: Codable, Equatable, Sendable, Identifiable {
     public var isEmptySources: Bool { tags.isEmpty && creators.isEmpty }
     public var isOverSoftWarningLimit: Bool { sourceCount > SubscriptionListLimits.softWarningSourceCount }
     public var isAtHardLimit: Bool { sourceCount >= SubscriptionListLimits.maxSourcesPerList }
+    public var contentSignature: SubscriptionListContentSignature { SubscriptionListContentSignature(list: self) }
 
     public static let emptyKaomojis: [String] = [
         "(・ω・)",
@@ -318,6 +338,9 @@ public enum SubscriptionListStoreError: Error, LocalizedError, Equatable, Sendab
     case sourceLimitReached(max: Int)
     case emptyTagName
     case invalidCreatorId
+    case corruptedStoredData
+    case unsupportedBackupVersion(Int)
+    case invalidBackupData(String)
 
     public var errorDescription: String? {
         switch self {
@@ -331,6 +354,29 @@ public enum SubscriptionListStoreError: Error, LocalizedError, Equatable, Sendab
             return "Tag cannot be empty"
         case .invalidCreatorId:
             return "Invalid creator ID"
+        case .corruptedStoredData:
+            return "Corrupted subscription list record in database"
+        case .unsupportedBackupVersion(let ver):
+            return "Unsupported subscription backup schema version \(ver)"
+        case .invalidBackupData(let detail):
+            return detail
+        }
+    }
+
+    /// Maps typed store errors to user-facing localized text across all 5 app languages.
+    public func localizedMessage(language: AppLanguage) -> String {
+        switch self {
+        case .listNotFound:
+            return PixAPL10n.text("subscription_list_not_found", language: language, fallback: "未找到该订阅清单")
+        case .listLimitReached(let max):
+            return String(
+                format: PixAPL10n.text("subscription_list_limit_error_format", language: language, fallback: "最多创建 %d 个订阅清单"),
+                max
+            )
+        case .sourceLimitReached:
+            return PixAPL10n.text("subscription_source_limit_reached", language: language, fallback: "单个清单最多添加 25 个标签或作者")
+        case .emptyTagName, .invalidCreatorId, .corruptedStoredData, .unsupportedBackupVersion, .invalidBackupData:
+            return PixAPL10n.text("failed", language: language, fallback: "操作失败")
         }
     }
 }

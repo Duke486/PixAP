@@ -2,14 +2,133 @@ import PixAPCore
 import SwiftUI
 import UIKit
 
+// MARK: - Shared Per-List Immutable Session Cache (Zero-Blank Instant Restore, Zero Shared Engine Ownership)
+
+@MainActor
+final class SubscriptionFeedSessionCache {
+    struct Entry {
+        let signature: SubscriptionListContentSignature
+        let artworks: [ArtworkCardItem]
+        let rawIllusts: [PixivIllust]
+        let novels: [PixivNovel]
+        let hasMore: Bool
+        let isRateLimited: Bool
+        let scrollOffsetY: CGFloat?
+        let savedAt: Date
+    }
+
+    static let shared = SubscriptionFeedSessionCache()
+
+    private let ttl: TimeInterval = 10 * 60
+    private let maxEntries = 16
+    private var storage: [String: Entry] = [:]
+
+    private init() {
+        NotificationCenter.default.addObserver(
+            forName: .pixapAccountDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.clearAll()
+            }
+            Task {
+                await SubscriptionSourcePageCache.shared.invalidateAll()
+                await SubscriptionPickerCache.shared.invalidateAll()
+            }
+        }
+        NotificationCenter.default.addObserver(
+            forName: .pixapDemoModeRestartRequested,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.clearAll()
+            }
+            Task {
+                await SubscriptionSourcePageCache.shared.invalidateAll()
+                await SubscriptionPickerCache.shared.invalidateAll()
+            }
+        }
+        NotificationCenter.default.addObserver(
+            forName: .pixapMuteDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.clearAll()
+                let rt = PixAPRuntime.shared
+                let store = rt.subscriptionListStore
+                let acc = rt.activeAccountKey
+                Task.detached(priority: .utility) {
+                    try? store.invalidateCachedCovers(forAccountKey: acc)
+                }
+            }
+        }
+        NotificationCenter.default.addObserver(
+            forName: .pixapSettingsDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let cat = AppSettingsStore.changeCategory(from: note)
+            guard cat.requiresFeedRefetch else { return }
+            Task { @MainActor [weak self] in
+                self?.clearAll()
+                let rt = PixAPRuntime.shared
+                let store = rt.subscriptionListStore
+                let acc = rt.activeAccountKey
+                Task.detached(priority: .utility) {
+                    try? store.invalidateCachedCovers(forAccountKey: acc)
+                }
+            }
+        }
+    }
+
+    func cacheKey(accountKey: String, isDemo: Bool, listId: UUID) -> String {
+        "\(isDemo ? "demo" : "live")|\(accountKey)|\(listId.uuidString)"
+    }
+
+    func get(accountKey: String, isDemo: Bool, listId: UUID, signature: SubscriptionListContentSignature) -> Entry? {
+        let key = cacheKey(accountKey: accountKey, isDemo: isDemo, listId: listId)
+        guard let entry = storage[key] else { return nil }
+        guard entry.signature == signature else {
+            storage.removeValue(forKey: key)
+            return nil
+        }
+        if Date().timeIntervalSince(entry.savedAt) > ttl {
+            storage.removeValue(forKey: key)
+            return nil
+        }
+        return entry
+    }
+
+    func store(accountKey: String, isDemo: Bool, listId: UUID, entry: Entry) {
+        let key = cacheKey(accountKey: accountKey, isDemo: isDemo, listId: listId)
+        if storage.count >= maxEntries, storage[key] == nil {
+            if let oldestKey = storage.min(by: { $0.value.savedAt < $1.value.savedAt })?.key {
+                storage.removeValue(forKey: oldestKey)
+            }
+        }
+        storage[key] = entry
+    }
+
+    func remove(accountKey: String, isDemo: Bool, listId: UUID) {
+        storage.removeValue(forKey: cacheKey(accountKey: accountKey, isDemo: isDemo, listId: listId))
+    }
+
+    func clearAll() {
+        storage.removeAll()
+    }
+}
+
 // MARK: - Dynamic -> Subscriptions Native Dual-Mode Feed Controller (Illust Waterfall + Novel Grid)
 
 @MainActor
 final class SubscriptionDynamicFeedController: UIViewController,
     UICollectionViewDataSource,
     UICollectionViewDelegate,
-    WaterfallLayoutDelegate,
-    ArtworkZoomSourceProviding
+    @preconcurrency WaterfallLayoutDelegate,
+    @preconcurrency ArtworkZoomSourceProviding
 {
     private final class CancellationBox: @unchecked Sendable {
         private let lock = NSLock()
@@ -81,7 +200,57 @@ final class SubscriptionDynamicFeedController: UIViewController,
         @Published var revision: UInt64 = 0
     }
 
-    // Callbacks provided by parent UnifiedFeedViewController
+    // Optional single-list preview mode (reuses full Waterfall/Novel/Zoom/Translation/Cache)
+    private var fixedPreviewList: SubscriptionList?
+    private var isPreviewMode: Bool { fixedPreviewList != nil }
+
+    // Per-list disk snapshot cache payloads (structured collision-free signature + live filter replay)
+    private struct SubIllustDiskSnapshot: Codable, Sendable, FeedSnapshotFilterable {
+        var signature: SubscriptionListContentSignature
+        var artworks: [ArtworkCardItem]
+
+        mutating func reapplyLiveContentFilter(allowAI: Bool) {
+            artworks = NativeFeedDiskCache.reapplyLiveContentFilter(to: artworks, allowAI: allowAI)
+        }
+    }
+
+    private struct SubNovelDiskSnapshot: Codable, Sendable, FeedSnapshotFilterable {
+        var signature: SubscriptionListContentSignature
+        var novels: [PixivNovel]
+
+        mutating func reapplyLiveContentFilter(allowAI: Bool) {
+            novels = novels.filter { NovelContentFilter.decision(for: $0, allowAI: allowAI) != .hide }
+        }
+    }
+
+    init(previewList: SubscriptionList? = nil) {
+        self.fixedPreviewList = previewList
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("Use init(previewList:)") }
+
+    private enum FeedLoadMode {
+        /// Restore instantaneously from in-memory session cache or disk snapshot; only fetch when needed.
+        case restoreOrLoad
+        /// User-triggered pull-to-refresh or policy invalidation; bypasses source page cache while keeping screen populated.
+        case explicitRefresh
+    }
+
+    func updatePreviewList(_ list: SubscriptionList) {
+        guard isPreviewMode else { return }
+        let changed = fixedPreviewList != list
+        fixedPreviewList = list
+        lists = [list]
+        selectedListId = list.id
+        if isViewLoaded && changed {
+            updateVisibleContainers()
+            startFeed(for: list, loadMode: .restoreOrLoad)
+        }
+    }
+
+    // Callbacks provided by parent UnifiedFeedViewController (or handled internally in preview mode)
     var onOpenNovel: ((PixivNovel, Bool) -> Void)?
     var onOpenAuthor: ((PixivUser) -> Void)?
     var onOpenNovelSeries: ((Int) -> Void)?
@@ -139,18 +308,24 @@ final class SubscriptionDynamicFeedController: UIViewController,
     }
     private var isActiveTab = false
     private var artworks: [ArtworkCardItem] = []
+    private var rawLoadedIllusts: [PixivIllust] = []
     private var displayedToEngineIndex: [Int] = []
     private var illustBookmarkOverrides: [Int: Bool] = [:]
     private var novelBookmarkOverrides: [Int: Bool] = [:]
     private var emptyFilterBackfillRemaining = 0
     private var pendingRefreshContinuations: [(gen: UInt64, cont: CheckedContinuation<Void, Never>)] = []
     private var currentSnapshot: SubscriptionFeedSnapshot?
+    private var cachedHasMore = false
+    private var cachedIsRateLimited = false
     private var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
     private var bookmarkSync = FeedBookmarkSyncTracker()
     private var engine: SubscriptionFeedEngine?
     private let cancellationBox = CancellationBox()
     private var sessionGeneration: UInt64 = 0
-    private var lastLoadedSignature: String?
+    private var lastLoadedSignature: SubscriptionListContentSignature?
+    /// True while cached items (from disk or pre-refresh state) are displayed on screen waiting for fresh wave.
+    /// Prevents early empty `isPreparingContent == true` snapshots from flashing the grid blank.
+    private var isShowingCachedSnapshot = false
     private weak var activePager: ArtworkPagerViewController?
     private var observers: [NSObjectProtocol] = []
 
@@ -168,7 +343,38 @@ final class SubscriptionDynamicFeedController: UIViewController,
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .clear
+        view.backgroundColor = isPreviewMode ? .pixapGroupedBackground : .clear
+        if isPreviewMode {
+            onOpenNovel = { [weak self] novel, allowAI in
+                guard let self else { return }
+                PixAPNovelZoomPresenter.present(
+                    novelId: novel.id,
+                    preloadedNovel: novel,
+                    allowAI: allowAI,
+                    from: self,
+                    sourceGroup: "sub_feed_novel"
+                )
+            }
+            onOpenAuthor = { [weak self] user in
+                guard let self, user.id > 0 else { return }
+                let (p, u) = NativeCoreService.shared.resolveLocalOrRemote(user.profileImageUrls.medium)
+                let vc = UserProfileViewController(
+                    userId: user.id,
+                    initialName: user.name,
+                    initialAvatarPath: p,
+                    initialAvatarUrl: u,
+                    initialFollowed: user.isFollowed ?? false
+                )
+                PixAPProfileZoomPresenter.present(vc, userId: user.id, from: self)
+            }
+            onOpenNovelSeries = { [weak self] sid in
+                guard let self, sid > 0 else { return }
+                PixAPSeriesZoomPresenter.presentNovelSeries(seriesId: sid, from: self)
+            }
+            onToggleNovelBookmark = { [weak self] novel, isPrivate in
+                self?.togglePreviewNovelBookmark(novel: novel, isPrivate: isPrivate)
+            }
+        }
         buildIllustCollectionView()
         buildNovelHost()
         buildOnboardingHost()
@@ -176,12 +382,24 @@ final class SubscriptionDynamicFeedController: UIViewController,
         buildFloatingListSwitcher()
         reloadDisplayConfig()
         registerObservers()
-        reloadListsFromStore(restartIfNeeded: false)
+        reloadListsFromStore(restartIfNeeded: isPreviewMode)
+        if isPreviewMode {
+            isActiveTab = true
+            if let list = activeList, !list.isEmptySources {
+                startFeed(for: list, loadMode: .restoreOrLoad)
+            }
+        }
+        applyInsets()
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
         applyInsets()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        saveCurrentListToSessionCache()
         artworkPrefetcher?.cancelAll()
     }
 
@@ -199,13 +417,22 @@ final class SubscriptionDynamicFeedController: UIViewController,
         if active {
             reloadDisplayConfig()
             reloadListsFromStore(restartIfNeeded: true)
-            if engine == nil, let list = activeList, !list.isEmptySources {
-                startFeed(for: list, force: true)
+            if let list = activeList, !list.isEmptySources {
+                let sig = listContentSignature(list)
+                let hasRenderedContent = (list.mode == .novel) ? !novelState.novels.isEmpty : !artworks.isEmpty
+                if lastLoadedSignature != sig || (!hasRenderedContent && engine == nil) {
+                    startFeed(for: list, loadMode: .restoreOrLoad)
+                }
             }
         } else {
+            saveCurrentListToSessionCache()
             artworkPrefetcher?.cancelAll()
-            cancelEngine()
+            // Preserve live loaded feed & engine so switching back to `订阅` is 0ms instant with zero API calls.
+            if artworks.isEmpty && novelState.novels.isEmpty {
+                cancelEngine()
+            }
         }
+        updateVisibleContainers()
     }
 
     func scrollToTop() {
@@ -241,7 +468,7 @@ final class SubscriptionDynamicFeedController: UIViewController,
             return
         }
         if let list = activeList {
-            startFeed(for: list, force: force)
+            startFeed(for: list, loadMode: force ? .explicitRefresh : .restoreOrLoad)
         }
     }
 
@@ -430,6 +657,7 @@ final class SubscriptionDynamicFeedController: UIViewController,
 
         listBarScrollView.showsHorizontalScrollIndicator = false
         listBarScrollView.showsVerticalScrollIndicator = false
+        listBarScrollView.scrollsToTop = false
         listBarScrollView.alwaysBounceHorizontal = true
         listBarScrollView.clipsToBounds = false
         listBarScrollView.translatesAutoresizingMaskIntoConstraints = false
@@ -549,10 +777,11 @@ final class SubscriptionDynamicFeedController: UIViewController,
     }
 
     private func invalidateAndReloadForPolicyChange() {
+        SubscriptionFeedSessionCache.shared.clearAll()
         lastLoadedSignature = nil
         currentSnapshot = nil
         if isActiveTab, let list = activeList, !list.isEmptySources {
-            startFeed(for: list, force: true)
+            startFeed(for: list, loadMode: .explicitRefresh)
         } else {
             cancelEngine()
             artworks = []
@@ -580,10 +809,16 @@ final class SubscriptionDynamicFeedController: UIViewController,
     // MARK: - Store & Layout Sync
 
     private var isSingleEmptyDefaultList: Bool {
-        lists.count == 1 && lists[0].isEmptySources
+        !isPreviewMode && lists.count == 1 && lists[0].isEmptySources
     }
 
     private func reloadListsFromStore(restartIfNeeded: Bool) {
+        if let preview = fixedPreviewList {
+            lists = [preview]
+            selectedListId = preview.id
+            updateVisibleContainers()
+            return
+        }
         let rt = PixAPRuntime.shared
         let loaded = (try? rt.subscriptionListStore.lists(
             forAccountKey: rt.activeAccountKey,
@@ -616,17 +851,13 @@ final class SubscriptionDynamicFeedController: UIViewController,
         if let active = activeList {
             let sig = listContentSignature(active)
             if sig != lastLoadedSignature {
-                startFeed(for: active, force: true)
+                startFeed(for: active, loadMode: .restoreOrLoad)
             }
         }
     }
 
-    private func listContentSignature(_ list: SubscriptionList) -> String {
-        let tagSig = list.tags.map(\.id).joined(separator: ",")
-        let creatorSig = list.creators.map { String($0.userId) }.joined(separator: ",")
-        let blockSig = list.blockedKeywords.joined(separator: ",")
-        let reqSig = list.filter.mustIncludeKeywords.joined(separator: ",")
-        return "\(list.id.uuidString)|\(list.mode.rawValue)|\(tagSig)|\(creatorSig)|\(blockSig)|\(reqSig)|\(list.filter.minBookmarks)|\(list.filter.aiFilterType)|\(list.filter.dateRange.rawValue)|\(list.filter.searchTarget)"
+    private func listContentSignature(_ list: SubscriptionList) -> SubscriptionListContentSignature {
+        list.contentSignature
     }
 
     private func reloadDisplayConfig() {
@@ -651,33 +882,50 @@ final class SubscriptionDynamicFeedController: UIViewController,
 
     private func applyInsets() {
         guard isViewLoaded else { return }
-        let showSwitcher = !isSingleEmptyDefaultList && !lists.isEmpty
+        let effectiveTop: CGFloat
+        let effectiveBottom: CGFloat
+        let effectiveLeading: CGFloat
+        let effectiveTrailing: CGFloat
+        if isPreviewMode {
+            let isPadLayout = UIDevice.current.isPadOrMac(for: view.bounds.size)
+            let side = PixAPLayoutTokens.pageSideInset(isPadLayout: isPadLayout)
+            effectiveTop = view.safeAreaInsets.top
+            effectiveBottom = view.safeAreaInsets.bottom + 12
+            effectiveLeading = view.safeAreaInsets.left + side
+            effectiveTrailing = view.safeAreaInsets.right + side
+        } else {
+            effectiveTop = topBarBottomInset
+            effectiveBottom = bottomSafeInset
+            effectiveLeading = horizontalLeadingInset
+            effectiveTrailing = horizontalTrailingInset
+        }
+        let showSwitcher = !isPreviewMode && !isSingleEmptyDefaultList && !lists.isEmpty
         let switcherHeight: CGFloat = showSwitcher ? 54 : 0
-        listBarTopConstraint?.constant = topBarBottomInset + 6
-        preparingTopConstraint?.constant = topBarBottomInset + switcherHeight + 24
+        listBarTopConstraint?.constant = effectiveTop + 6
+        preparingTopConstraint?.constant = effectiveTop + switcherHeight + 24
 
-        let topInset = topBarBottomInset + switcherHeight + 4
-        let illustInsets = UIEdgeInsets(top: topInset, left: 0, bottom: bottomSafeInset + 16, right: 0)
+        let topInset = effectiveTop + switcherHeight + (isPreviewMode ? 8 : 4)
+        let illustInsets = UIEdgeInsets(top: topInset, left: 0, bottom: effectiveBottom + 16, right: 0)
         if illustCollectionView.contentInset != illustInsets {
             illustCollectionView.contentInset = illustInsets
             illustCollectionView.verticalScrollIndicatorInsets = illustInsets
         }
-        let sec = UIEdgeInsets(top: 0, left: horizontalLeadingInset, bottom: 12, right: horizontalTrailingInset)
+        let sec = UIEdgeInsets(top: 0, left: effectiveLeading, bottom: 12, right: effectiveTrailing)
         if waterfallLayout.sectionInsets != sec {
             waterfallLayout.sectionInsets = sec
             waterfallLayout.invalidateLayout()
         }
 
         if abs(novelState.topInset - topInset) > 0.5 { novelState.topInset = topInset }
-        if abs(novelState.bottomInset - bottomSafeInset) > 0.5 { novelState.bottomInset = bottomSafeInset }
-        if abs(novelState.horizontalLeadingInset - horizontalLeadingInset) > 0.5 { novelState.horizontalLeadingInset = horizontalLeadingInset }
-        if abs(novelState.horizontalTrailingInset - horizontalTrailingInset) > 0.5 { novelState.horizontalTrailingInset = horizontalTrailingInset }
+        if abs(novelState.bottomInset - effectiveBottom) > 0.5 { novelState.bottomInset = effectiveBottom }
+        if abs(novelState.horizontalLeadingInset - effectiveLeading) > 0.5 { novelState.horizontalLeadingInset = effectiveLeading }
+        if abs(novelState.horizontalTrailingInset - effectiveTrailing) > 0.5 { novelState.horizontalTrailingInset = effectiveTrailing }
         novelState.isWideLayout = view.bounds.width >= 680
 
-        if abs(onboardingState.topInset - topBarBottomInset) > 0.5 { onboardingState.topInset = topBarBottomInset }
-        if abs(onboardingState.bottomInset - bottomSafeInset) > 0.5 { onboardingState.bottomInset = bottomSafeInset }
-        if abs(onboardingState.horizontalLeadingInset - horizontalLeadingInset) > 0.5 { onboardingState.horizontalLeadingInset = horizontalLeadingInset }
-        if abs(onboardingState.horizontalTrailingInset - horizontalTrailingInset) > 0.5 { onboardingState.horizontalTrailingInset = horizontalTrailingInset }
+        if abs(onboardingState.topInset - effectiveTop) > 0.5 { onboardingState.topInset = effectiveTop }
+        if abs(onboardingState.bottomInset - effectiveBottom) > 0.5 { onboardingState.bottomInset = effectiveBottom }
+        if abs(onboardingState.horizontalLeadingInset - effectiveLeading) > 0.5 { onboardingState.horizontalLeadingInset = effectiveLeading }
+        if abs(onboardingState.horizontalTrailingInset - effectiveTrailing) > 0.5 { onboardingState.horizontalTrailingInset = effectiveTrailing }
     }
 
     private func updateListBarHorizontalAlignment() {
@@ -696,10 +944,11 @@ final class SubscriptionDynamicFeedController: UIViewController,
     private func updateVisibleContainers() {
         let onboarding = isSingleEmptyDefaultList
         onboardingHostController?.view.isHidden = !onboarding
-        listBarContainer.isHidden = onboarding || lists.isEmpty
+        listBarContainer.isHidden = isPreviewMode || onboarding || lists.isEmpty
 
         let mode = activeList?.mode ?? .illust
         illustCollectionView.isHidden = onboarding || mode != .illust
+        illustCollectionView.scrollsToTop = isActiveTab && !onboarding && mode == .illust
         novelHostController?.view.isHidden = onboarding || mode != .novel
         applyInsets()
         updateEmptyOrPreparingViews()
@@ -726,16 +975,16 @@ final class SubscriptionDynamicFeedController: UIViewController,
             if list.isEmptySources {
                 emptyStateStack.isHidden = false
                 emptyKaomojiLabel.text = list.emptyKaomoji
-                emptyMessageLabel.text = l10n("subscription_preview_empty_sources", fallback: "该清单暂未添加 Tag 或作者，请先编辑添加。")
-                emptyActionButton.configuration?.title = l10n("subscription_edit_title", fallback: "编辑订阅清单")
+                emptyMessageLabel.text = l10n("subscription_preview_empty_sources", fallback: "暂未添加标签或作者")
+                emptyActionButton.configuration?.title = l10n("edit", fallback: "编辑")
                 emptyActionButton.isHidden = false
             } else if artworks.isEmpty && !isPreparingInitial {
                 emptyStateStack.isHidden = false
                 emptyKaomojiLabel.text = list.emptyKaomoji
                 emptyMessageLabel.text = (currentSnapshot?.isRateLimited == true)
                     ? l10n("subscription_rate_limited_hint", fallback: "请求过于频繁，请稍后再试")
-                    : l10n("subscription_preview_no_results", fallback: "暂未找到符合当前筛选条件的作品")
-                emptyActionButton.configuration?.title = l10n("subscription_edit_title", fallback: "编辑订阅清单")
+                    : l10n("subscription_preview_no_results", fallback: "这里什么也没有喵")
+                emptyActionButton.configuration?.title = l10n("edit", fallback: "编辑")
                 emptyActionButton.isHidden = false
             } else {
                 emptyStateStack.isHidden = true
@@ -777,7 +1026,7 @@ final class SubscriptionDynamicFeedController: UIViewController,
 
     private func refreshAndAwaitSettlement(for list: SubscriptionList) async {
         guard !list.isEmptySources else { return }
-        startFeed(for: list, force: true)
+        startFeed(for: list, loadMode: .explicitRefresh)
         let targetGen = sessionGeneration
         await withTaskCancellationHandler {
             await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
@@ -794,57 +1043,238 @@ final class SubscriptionDynamicFeedController: UIViewController,
         }
     }
 
-    private func startFeed(for list: SubscriptionList, force: Bool) {
-        let sig = listContentSignature(list)
-        if !force, sig == lastLoadedSignature, currentSnapshot != nil, engine != nil {
-            return
+    private func illustDiskSlot(for listId: UUID) -> String {
+        "v3_sub_illust_\(listId.uuidString)"
+    }
+
+    private func novelDiskSlot(for listId: UUID) -> String {
+        "v3_sub_novel_\(listId.uuidString)"
+    }
+
+    @discardableResult
+    private func hydrateDiskSnapshotIfAvailable(for list: SubscriptionList, signature: SubscriptionListContentSignature) -> Bool {
+        let allowAI = list.filter.aiFilterType == 2
+        if list.mode == .illust {
+            if let snap = NativeFeedDiskCache.load(
+                SubIllustDiskSnapshot.self,
+                slot: illustDiskSlot(for: list.id),
+                reapplyContentFilter: true,
+                allowAI: allowAI
+            ), snap.signature == signature, !snap.artworks.isEmpty {
+                artworks = IllustBookmarkSyncCoordinator.shared.overlayConfirmedStates(on: snap.artworks)
+                illustCollectionView.reloadData()
+                return true
+            }
+        } else {
+            if let snap = NativeFeedDiskCache.load(
+                SubNovelDiskSnapshot.self,
+                slot: novelDiskSlot(for: list.id),
+                reapplyContentFilter: true,
+                allowAI: allowAI
+            ), snap.signature == signature, !snap.novels.isEmpty {
+                // Replay full mute rules (author/tag/novel/keyword) BEFORE exposing novels to UI
+                // so muted novels never briefly flash on screen, and commit only if fresh network
+                // results have not already settled for this session generation.
+                let rt = PixAPRuntime.shared
+                let expectedGen = sessionGeneration
+                let initialNovels = snap.novels
+                Task { [weak self] in
+                    let mute = await rt.makeMuteFilterSnapshot()
+                    let filtered = initialNovels.filter { !mute.isMuted($0, allowAI: allowAI) }
+                    await MainActor.run {
+                        guard let self,
+                              self.sessionGeneration == expectedGen,
+                              self.novelState.novels.isEmpty,
+                              self.currentSnapshot == nil || self.currentSnapshot?.isPreparingContent == true,
+                              !filtered.isEmpty else { return }
+                        self.isShowingCachedSnapshot = true
+                        self.novelState.novels = filtered
+                        self.novelState.isPreparingContent = false
+                    }
+                }
+                return false
+            }
         }
+        return false
+    }
+
+    private func saveCurrentListToSessionCache() {
+        guard let list = activeList, let sig = lastLoadedSignature else { return }
+        let hasItems = (list.mode == .novel) ? !novelState.novels.isEmpty : !artworks.isEmpty
+        guard hasItems else { return }
+        let offsetY: CGFloat? = (list.mode == .illust && isViewLoaded)
+            ? illustCollectionView.contentOffset.y
+            : nil
+        let rt = PixAPRuntime.shared
+        SubscriptionFeedSessionCache.shared.store(
+            accountKey: rt.activeAccountKey,
+            isDemo: rt.settings.isDemoMode,
+            listId: list.id,
+            entry: SubscriptionFeedSessionCache.Entry(
+                signature: sig,
+                artworks: artworks,
+                rawIllusts: rawLoadedIllusts,
+                novels: novelState.novels,
+                hasMore: currentSnapshot?.hasMore ?? cachedHasMore,
+                isRateLimited: currentSnapshot?.isRateLimited ?? cachedIsRateLimited,
+                scrollOffsetY: offsetY,
+                savedAt: Date()
+            )
+        )
+    }
+
+    private func togglePreviewNovelBookmark(novel: PixivNovel, isPrivate: Bool) {
+        let rt = PixAPRuntime.shared
+        let expectedScope = rt.auth.activeScopeSnapshot
+        Task {
+            let target = isPrivate ? true : !novel.isBookmarked
+            do {
+                try await rt.api.setNovelBookmark(
+                    novelId: novel.id,
+                    bookmarked: target,
+                    restrict: isPrivate ? "private" : "public",
+                    expectedScope: expectedScope
+                )
+                await MainActor.run {
+                    NotificationCenter.default.post(
+                        name: .pixapNovelBookmarkDidChange,
+                        object: nil,
+                        userInfo: ["novelId": novel.id, "bookmarked": target, "restrict": isPrivate ? "private" : "public"]
+                    )
+                }
+            } catch {
+                await MainActor.run {
+                    NativeHUD.showError(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    private func startFeed(for list: SubscriptionList, loadMode: FeedLoadMode) {
+        let rt = PixAPRuntime.shared
+        let accountKey = rt.activeAccountKey
+        let isDemo = rt.settings.isDemoMode
+        let sig = listContentSignature(list)
+
+        if loadMode == .restoreOrLoad {
+            // Fast path 0: already showing this exact list with live data.
+            let alreadyHasItems = (list.mode == .novel) ? !novelState.novels.isEmpty : !artworks.isEmpty
+            if sig == lastLoadedSignature, (currentSnapshot != nil || alreadyHasItems) {
+                return
+            }
+
+            // Fast path 1: fresh immutable session cache (shared across Dynamic <-> Preview <-> list switching).
+            // Never shares a mutable `SubscriptionFeedEngine`; pagination lazily spawns a dedicated owned engine.
+            if let cached = SubscriptionFeedSessionCache.shared.get(
+                accountKey: accountKey,
+                isDemo: isDemo,
+                listId: list.id,
+                signature: sig
+            ) {
+                let hasCachedItems = (list.mode == .novel) ? !cached.novels.isEmpty : !cached.artworks.isEmpty
+                if hasCachedItems {
+                    lastLoadedSignature = sig
+                    sessionGeneration &+= 1
+                    engine = nil
+                    cancellationBox.cancelAll()
+                    resumePendingRefreshContinuations()
+                    isShowingCachedSnapshot = false
+                    artworks = IllustBookmarkSyncCoordinator.shared.overlayConfirmedStates(on: cached.artworks)
+                    rawLoadedIllusts = cached.rawIllusts
+                    displayedToEngineIndex = Array(0..<artworks.count)
+                    currentSnapshot = nil
+                    cachedHasMore = cached.hasMore
+                    cachedIsRateLimited = cached.isRateLimited
+                    illustCollectionView.reloadData()
+                    if list.mode == .illust, let savedOffset = cached.scrollOffsetY {
+                        illustCollectionView.layoutIfNeeded()
+                        illustCollectionView.setContentOffset(CGPoint(x: 0, y: savedOffset), animated: false)
+                    }
+                    novelState.novels = cached.novels
+                    novelState.allowAI = list.filter.aiFilterType == 2
+                    novelState.emptyKaomoji = list.emptyKaomoji
+                    novelState.isEmptySources = list.isEmptySources
+                    novelState.isPreparingContent = false
+                    novelState.isRateLimited = cached.isRateLimited
+                    novelState.hasMore = cached.hasMore
+                    illustRefreshControl.endRefreshing()
+                    updateEmptyOrPreparingViews()
+                    return
+                }
+            }
+        }
+
+        let keepExistingForRefresh = (loadMode == .explicitRefresh)
+            && (sig == lastLoadedSignature)
+            && ((list.mode == .novel && !novelState.novels.isEmpty) || (list.mode == .illust && !artworks.isEmpty))
+
         lastLoadedSignature = sig
         sessionGeneration &+= 1
         let expectedGen = sessionGeneration
         engine = nil
         cancellationBox.cancelAll()
         resumePendingRefreshContinuations()
-        artworks = []
-        displayedToEngineIndex = []
         illustBookmarkOverrides.removeAll()
         novelBookmarkOverrides.removeAll()
         emptyFilterBackfillRemaining = 3
         currentSnapshot = nil
-        illustCollectionView.reloadData()
+        cachedHasMore = false
+        cachedIsRateLimited = false
 
-        novelState.novels = []
+        if !keepExistingForRefresh {
+            artworks = []
+            rawLoadedIllusts = []
+            displayedToEngineIndex = []
+            novelState.novels = []
+            illustCollectionView.reloadData()
+        }
+
         novelState.allowAI = list.filter.aiFilterType == 2
         novelState.emptyKaomoji = list.emptyKaomoji
         novelState.isEmptySources = list.isEmptySources
-        novelState.isPreparingContent = !list.isEmptySources
         novelState.isRateLimited = false
         novelState.hasMore = false
 
         guard !list.isEmptySources else {
+            isShowingCachedSnapshot = false
+            novelState.isPreparingContent = false
             illustRefreshControl.endRefreshing()
             updateEmptyOrPreparingViews()
             return
         }
 
-        let rt = PixAPRuntime.shared
-        let dataSource = PixivSubscriptionFeedDataSource(api: rt.api)
+        // Fast path 2: disk snapshot cache (zero-blank cold start & instant list switch).
+        var hydratedFromDisk = false
+        if !keepExistingForRefresh {
+            hydratedFromDisk = hydrateDiskSnapshotIfAvailable(for: list, signature: sig)
+        }
+        isShowingCachedSnapshot = keepExistingForRefresh || hydratedFromDisk
+        novelState.isPreparingContent = !isShowingCachedSnapshot
+        updateEmptyOrPreparingViews()
+
+        let dataSource = PixivSubscriptionFeedDataSource(
+            api: rt.api,
+            accountKey: accountKey,
+            isDemo: isDemo,
+            bypassCache: loadMode == .explicitRefresh
+        )
         let newEngine = SubscriptionFeedEngine(dataSource: dataSource)
         engine = newEngine
         cancellationBox.replace(startTask: nil, engine: newEngine)
-        let accountKey = rt.activeAccountKey
+        let capturedStore = rt.subscriptionListStore
+        let capturedCoverEpoch = capturedStore.currentCoverEpoch()
 
-        let task = Task { [weak self] in
-            guard let self else { return }
+        let task = Task { [weak self, weak newEngine] in
+            guard let self, let newEngine else { return }
             let muteSnapshot = await rt.makeMuteFilterSnapshot()
             guard !Task.isCancelled, self.sessionGeneration == expectedGen, self.engine === newEngine else {
                 await newEngine.cancel()
                 return
             }
-            await newEngine.setUpdateHandler { [weak self] snap in
-                Task { @MainActor [weak self] in
-                    guard let self, self.sessionGeneration == expectedGen, self.engine === newEngine else { return }
-                    self.applySnapshot(snap, list: list, accountKey: accountKey)
+            await newEngine.setUpdateHandler { [weak self, weak newEngine] snap in
+                Task { @MainActor [weak self, weak newEngine] in
+                    guard let self, let newEngine, self.sessionGeneration == expectedGen, self.engine === newEngine else { return }
+                    self.applySnapshot(snap, list: list, accountKey: accountKey, store: capturedStore, coverEpoch: capturedCoverEpoch)
                 }
             }
             guard !Task.isCancelled, self.sessionGeneration == expectedGen, self.engine === newEngine else {
@@ -856,13 +1286,77 @@ final class SubscriptionDynamicFeedController: UIViewController,
                 await newEngine.cancel()
                 return
             }
-            self.applySnapshot(initial, list: list, accountKey: accountKey)
+            self.applySnapshot(initial, list: list, accountKey: accountKey, store: capturedStore, coverEpoch: capturedCoverEpoch)
         }
         cancellationBox.setStartTask(task)
     }
 
-    private func applySnapshot(_ snap: SubscriptionFeedSnapshot, list: SubscriptionList, accountKey: String) {
+    /// Spawns a dedicated owned engine seeded with immutable cached items when the user scrolls
+    /// to the bottom of a cache-restored list, preserving the viewed prefix without jumping.
+    private func resumePaginationFromCachedItems(for list: SubscriptionList) {
+        guard engine == nil, !list.isEmptySources else { return }
+        let rt = PixAPRuntime.shared
+        let accountKey = rt.activeAccountKey
+        let isDemo = rt.settings.isDemoMode
+        let capturedStore = rt.subscriptionListStore
+        let capturedCoverEpoch = capturedStore.currentCoverEpoch()
+        let expectedGen = sessionGeneration
+        let seedIllusts = rawLoadedIllusts
+        let seedNovels = novelState.novels
+
+        let dataSource = PixivSubscriptionFeedDataSource(
+            api: rt.api,
+            accountKey: accountKey,
+            isDemo: isDemo,
+            bypassCache: false
+        )
+        let newEngine = SubscriptionFeedEngine(dataSource: dataSource)
+        engine = newEngine
+        cancellationBox.replace(startTask: nil, engine: newEngine)
+        isShowingCachedSnapshot = true
+
+        let task = Task { [weak self, weak newEngine] in
+            guard let self, let newEngine else { return }
+            let muteSnapshot = await rt.makeMuteFilterSnapshot()
+            guard !Task.isCancelled, self.sessionGeneration == expectedGen, self.engine === newEngine else {
+                await newEngine.cancel()
+                return
+            }
+            await newEngine.setUpdateHandler { [weak self, weak newEngine] snap in
+                Task { @MainActor [weak self, weak newEngine] in
+                    guard let self, let newEngine, self.sessionGeneration == expectedGen, self.engine === newEngine else { return }
+                    self.applySnapshot(snap, list: list, accountKey: accountKey, store: capturedStore, coverEpoch: capturedCoverEpoch)
+                }
+            }
+            guard !Task.isCancelled, self.sessionGeneration == expectedGen, self.engine === newEngine else {
+                await newEngine.cancel()
+                return
+            }
+            let initial = await newEngine.resumeFromCachedItems(
+                list: list,
+                muteSnapshot: muteSnapshot,
+                cachedIllusts: seedIllusts,
+                cachedNovels: seedNovels
+            )
+            guard !Task.isCancelled, self.sessionGeneration == expectedGen, self.engine === newEngine else {
+                await newEngine.cancel()
+                return
+            }
+            self.applySnapshot(initial, list: list, accountKey: accountKey, store: capturedStore, coverEpoch: capturedCoverEpoch)
+        }
+        cancellationBox.setStartTask(task)
+    }
+
+    private func applySnapshot(
+        _ snap: SubscriptionFeedSnapshot,
+        list: SubscriptionList,
+        accountKey: String,
+        store: SubscriptionListStore,
+        coverEpoch: UInt64
+    ) {
         currentSnapshot = snap
+        cachedHasMore = snap.hasMore
+        cachedIsRateLimited = snap.isRateLimited
         if !snap.isPreparingContent {
             illustRefreshControl.endRefreshing()
             resumePendingRefreshContinuations(matchingGen: sessionGeneration)
@@ -875,7 +1369,9 @@ final class SubscriptionDynamicFeedController: UIViewController,
             let rt = PixAPRuntime.shared
             let allowAI = list.filter.aiFilterType == 2
             var mapped: [ArtworkCardItem] = []
+            var keptRaw: [PixivIllust] = []
             mapped.reserveCapacity(snap.illusts.count)
+            keptRaw.reserveCapacity(snap.illusts.count)
             indexMap.reserveCapacity(snap.illusts.count)
             for (engineIdx, item) in snap.illusts.enumerated() {
                 let decision = rt.evaluateContentFilter(for: item, allowAI: allowAI)
@@ -908,13 +1404,30 @@ final class SubscriptionDynamicFeedController: UIViewController,
                         isSpoiler: item.isSpoiler
                     )
                 )
+                keptRaw.append(item)
                 indexMap.append(engineIdx)
+            }
+            // Keep cached items on screen while fresh wave is still preparing (or if rate-limited with 0 results).
+            if mapped.isEmpty && isShowingCachedSnapshot && !artworks.isEmpty && (snap.isPreparingContent || snap.isRateLimited) {
+                updateEmptyOrPreparingViews()
+                return
+            }
+            if !mapped.isEmpty || !snap.isPreparingContent {
+                isShowingCachedSnapshot = false
             }
             displayedToEngineIndex = indexMap
             artworks = mapped
+            rawLoadedIllusts = keptRaw
             displayedCount = mapped.count
             illustCollectionView.reloadData()
             activePager?.updateItems(mapped)
+            if !mapped.isEmpty {
+                NativeFeedDiskCache.save(
+                    SubIllustDiskSnapshot(signature: listContentSignature(list), artworks: Array(mapped.prefix(60))),
+                    slot: illustDiskSlot(for: list.id)
+                )
+                saveCurrentListToSessionCache()
+            }
         } else {
             let allowAI = list.filter.aiFilterType == 2
             var mappedNovels: [PixivNovel] = []
@@ -929,12 +1442,26 @@ final class SubscriptionDynamicFeedController: UIViewController,
                 mappedNovels.append(patched)
                 indexMap.append(engineIdx)
             }
+            if mappedNovels.isEmpty && isShowingCachedSnapshot && !novelState.novels.isEmpty && (snap.isPreparingContent || snap.isRateLimited) {
+                novelState.isRateLimited = snap.isRateLimited
+                return
+            }
+            if !mappedNovels.isEmpty || !snap.isPreparingContent {
+                isShowingCachedSnapshot = false
+            }
             displayedToEngineIndex = indexMap
             novelState.novels = mappedNovels
             displayedCount = mappedNovels.count
             novelState.isPreparingContent = snap.isPreparingContent
             novelState.isRateLimited = snap.isRateLimited
             novelState.hasMore = snap.hasMore
+            if !mappedNovels.isEmpty {
+                NativeFeedDiskCache.save(
+                    SubNovelDiskSnapshot(signature: listContentSignature(list), novels: Array(mappedNovels.prefix(60))),
+                    slot: novelDiskSlot(for: list.id)
+                )
+                saveCurrentListToSessionCache()
+            }
         }
 
         if displayedCount > 0 {
@@ -946,41 +1473,51 @@ final class SubscriptionDynamicFeedController: UIViewController,
                   let activeEngine = engine {
             emptyFilterBackfillRemaining -= 1
             let expectedGen = sessionGeneration
-            Task { [weak self] in
-                guard let self, self.sessionGeneration == expectedGen, self.engine === activeEngine else { return }
+            Task { [weak self, weak activeEngine] in
+                guard let self, let activeEngine, self.sessionGeneration == expectedGen, self.engine === activeEngine else { return }
                 _ = await activeEngine.loadMore()
             }
         }
 
         updateEmptyOrPreparingViews()
 
-        // Cautiously persist up to 4 safe cover URLs for the square collage card.
-        if !snap.coverCandidateURLs.isEmpty {
+        // Cautiously persist up to 4 safe cover URLs with signature version guard (never pollutes modified lists).
+        let allowClearEmptyCovers = !snap.isPreparingContent && !snap.isRateLimited && snap.coverCandidateURLs.isEmpty
+        if !snap.coverCandidateURLs.isEmpty || allowClearEmptyCovers {
             let listId = list.id
+            let expectedSig = list.contentSignature
             let candidates = snap.coverCandidateURLs
             Task.detached(priority: .utility) {
-                _ = try? PixAPRuntime.shared.subscriptionListStore.updateCoverURLsIfEligible(
+                _ = try? store.updateCoverURLsIfEligible(
                     listId: listId,
                     forAccountKey: accountKey,
-                    candidateURLs: candidates
+                    candidateURLs: candidates,
+                    expectedSignature: expectedSig,
+                    expectedCoverEpoch: coverEpoch,
+                    allowClearWhenEmpty: allowClearEmptyCovers
                 )
             }
         }
     }
 
     private func handleItemVisible(index: Int) {
-        guard let engine else { return }
-        let engineIndex = displayedToEngineIndex.indices.contains(index) ? displayedToEngineIndex[index] : index
-        Task {
-            await engine.markVisibleMaxIndex(engineIndex)
-        }
-        guard let snap = currentSnapshot, snap.hasMore, !snap.isPreparingContent, !snap.isRateLimited else { return }
         let displayedCount = (activeList?.mode == .novel) ? novelState.novels.count : artworks.count
         let threshold = max(0, displayedCount - 6)
-        if index >= threshold {
-            Task {
-                _ = await engine.loadMore()
+
+        if let engine {
+            let engineIndex = displayedToEngineIndex.indices.contains(index) ? displayedToEngineIndex[index] : index
+            Task { [weak engine] in
+                await engine?.markVisibleMaxIndex(engineIndex)
             }
+            guard let snap = currentSnapshot, snap.hasMore, !snap.isPreparingContent, !snap.isRateLimited else { return }
+            if index >= threshold {
+                Task { [weak engine] in
+                    _ = await engine?.loadMore()
+                }
+            }
+        } else if index >= threshold, cachedHasMore, !cachedIsRateLimited, let list = activeList {
+            // Cache-restored list reached bottom: lazily spin up a dedicated engine seeded with cached items.
+            resumePaginationFromCachedItems(for: list)
         }
     }
 
@@ -994,6 +1531,7 @@ final class SubscriptionDynamicFeedController: UIViewController,
             scrollToTop()
             return
         }
+        saveCurrentListToSessionCache()
         selectedListId = next.id
         setListBarHidden(false, animated: true)
         if next.mode == .novel {
@@ -1003,7 +1541,7 @@ final class SubscriptionDynamicFeedController: UIViewController,
             illustCollectionView.setContentOffset(topOffset, animated: false)
         }
         updateVisibleContainers()
-        startFeed(for: next, force: true)
+        startFeed(for: next, loadMode: .restoreOrLoad)
     }
 
     @objc private func handlePullToRefresh() {
@@ -1011,7 +1549,7 @@ final class SubscriptionDynamicFeedController: UIViewController,
             illustRefreshControl.endRefreshing()
             return
         }
-        startFeed(for: list, force: true)
+        startFeed(for: list, loadMode: .explicitRefresh)
     }
 
     @objc private func handleEditActiveList() {
@@ -1159,9 +1697,12 @@ final class SubscriptionDynamicFeedController: UIViewController,
     }
 
     func requestMoreArtworksForPager() {
-        guard let engine, let snap = currentSnapshot, snap.hasMore, !snap.isPreparingContent, !snap.isRateLimited else { return }
-        Task {
-            _ = await engine.loadMore()
+        if let engine, let snap = currentSnapshot, snap.hasMore, !snap.isPreparingContent, !snap.isRateLimited {
+            Task { [weak engine] in
+                _ = await engine?.loadMore()
+            }
+        } else if engine == nil, cachedHasMore, !cachedIsRateLimited, let list = activeList {
+            resumePaginationFromCachedItems(for: list)
         }
     }
 

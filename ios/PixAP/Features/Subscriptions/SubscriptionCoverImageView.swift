@@ -23,15 +23,9 @@ struct SubscriptionRemoteThumbnailView: View {
                 }
             }
             .clipped()
-            .onAppear {
-                loadIfNeeded()
-            }
-            .onChange(of: urlString) { _, _ in
-                loadIfNeeded()
-            }
-            .onDisappear {
-                cancelLoad()
-            }
+            .onAppear { loadIfNeeded() }
+            .onChange(of: urlString) { _, _ in loadIfNeeded() }
+            .onDisappear { cancelLoad() }
     }
 
     private func loadIfNeeded() {
@@ -60,7 +54,6 @@ struct SubscriptionRemoteThumbnailView: View {
             return
         }
 
-        // Clear stale bitmap from previous URL immediately so cells never flash wrong imagery.
         image = nil
         let targetURL = trimmed
         loaderToken = NativeArtworkImageLoader.shared.loadImage(
@@ -87,7 +80,7 @@ struct SubscriptionRemoteThumbnailView: View {
 
 struct SubscriptionSquareCoverView: View {
     let coverDisplay: SubscriptionCoverDisplay
-    var cornerRadius: CGFloat = 14
+    var cornerRadius: CGFloat = 12
 
     var body: some View {
         GeometryReader { geo in
@@ -115,7 +108,7 @@ struct SubscriptionSquareCoverView: View {
                         }
                     }
                     .frame(width: side, height: side)
-                    .background(Color(uiColor: .separator).opacity(0.22))
+                    .background(Color(uiColor: .separator).opacity(0.18))
 
                 case .single(let url):
                     SubscriptionRemoteThumbnailView(urlString: url, maxPixelDimension: 420)
@@ -124,17 +117,10 @@ struct SubscriptionSquareCoverView: View {
 
                 case .emptyKaomoji(let kaomoji):
                     ZStack {
-                        LinearGradient(
-                            colors: [
-                                Color.accentColor.opacity(0.10),
-                                Color(uiColor: .secondarySystemFill).opacity(0.75),
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
+                        Color(uiColor: .tertiarySystemFill)
                         Text(kaomoji)
-                            .font(.system(size: max(16, min(28, side * 0.17)), weight: .medium, design: .rounded))
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: max(15, min(26, side * 0.16)), weight: .regular, design: .rounded))
+                            .foregroundStyle(.secondary.opacity(0.8))
                             .lineLimit(1)
                             .minimumScaleFactor(0.7)
                             .padding(.horizontal, 8)
@@ -145,7 +131,7 @@ struct SubscriptionSquareCoverView: View {
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(Color(uiColor: .separator).opacity(0.24), lineWidth: 0.5)
+                    .strokeBorder(Color(uiColor: .separator).opacity(0.20), lineWidth: 0.5)
             )
         }
         .aspectRatio(1, contentMode: .fit)
@@ -175,465 +161,335 @@ struct SpotlightEndlessProgressBarView: UIViewRepresentable {
     }
 }
 
-// MARK: - Real Subscription Feed Preview View (Powered by SubscriptionFeedEngine)
+// MARK: - Minimalist Language-Neutral Guide Diagrams (3 Subtle Schematic Illustrations)
 
-@MainActor
-final class SubscriptionPreviewFeedViewModel: ObservableObject {
-    /// Thread-safe handle allowing `deinit` to cancel in-flight tasks and actor sessions cleanly
-    /// when the preview sheet is dismissed (including swipe-down), while keeping the engine alive
-    /// when `.fullScreen` artwork/novel modals temporarily cover the sheet.
-    private final class CancellationBox: @unchecked Sendable {
-        private let lock = NSLock()
-        private var startTask: Task<Void, Never>?
-        private var engine: SubscriptionFeedEngine?
-
-        func replace(startTask: Task<Void, Never>?, engine: SubscriptionFeedEngine?) {
-            let (oldTask, oldEngine): (Task<Void, Never>?, SubscriptionFeedEngine?) = lock.withLock {
-                let prev = (self.startTask, self.engine)
-                self.startTask = startTask
-                self.engine = engine
-                return prev
-            }
-            oldTask?.cancel()
-            if let oldEngine, oldEngine !== engine {
-                Task { await oldEngine.cancel() }
-            }
-        }
-
-        func setStartTask(_ task: Task<Void, Never>?) {
-            let old: Task<Void, Never>? = lock.withLock {
-                let prev = self.startTask
-                self.startTask = task
-                return prev
-            }
-            old?.cancel()
-        }
-
-        func cancelAll() {
-            let (oldTask, oldEngine): (Task<Void, Never>?, SubscriptionFeedEngine?) = lock.withLock {
-                let prev = (self.startTask, self.engine)
-                self.startTask = nil
-                self.engine = nil
-                return prev
-            }
-            oldTask?.cancel()
-            if let oldEngine {
-                Task { await oldEngine.cancel() }
-            }
-        }
-    }
-
-    @Published var snapshot: SubscriptionFeedSnapshot?
-    @Published var isInitialLoading = false
-
-    private let list: SubscriptionList
-    private let accountKey: String
-    private var engine: SubscriptionFeedEngine?
-    private let cancellationBox = CancellationBox()
-    private var generation: UInt64 = 0
-
-    init(list: SubscriptionList, accountKey: String) {
-        self.list = list
-        self.accountKey = accountKey
-    }
-
-    deinit {
-        cancellationBox.cancelAll()
-    }
-
-    func start(force: Bool = false) {
-        if !force, snapshot != nil, engine != nil { return }
-        generation &+= 1
-        let expectedGen = generation
-        engine = nil
-        cancellationBox.cancelAll()
-
-        guard !list.isEmptySources else {
-            snapshot = SubscriptionFeedSnapshot(
-                sessionEpoch: 0,
-                listId: list.id,
-                mode: list.mode,
-                illusts: [],
-                novels: [],
-                lockedPrefixCount: 0,
-                isPreparingContent: false,
-                hasMore: false,
-                isRateLimited: false,
-                completedSourcesCount: 0,
-                totalSourcesCount: 0,
-                coverCandidateURLs: [],
-                lastErrorMessage: nil
-            )
-            return
-        }
-
-        isInitialLoading = true
-        let rt = PixAPRuntime.shared
-        let dataSource = PixivSubscriptionFeedDataSource(api: rt.api)
-        let newEngine = SubscriptionFeedEngine(dataSource: dataSource)
-        engine = newEngine
-        cancellationBox.replace(startTask: nil, engine: newEngine)
-
-        let task = Task { [weak self] in
-            guard let self else { return }
-            let muteSnapshot = await rt.makeMuteFilterSnapshot()
-            guard !Task.isCancelled, self.generation == expectedGen, self.engine === newEngine else {
-                await newEngine.cancel()
-                return
-            }
-            await newEngine.setUpdateHandler { [weak self] snap in
-                Task { @MainActor [weak self] in
-                    guard let self, self.generation == expectedGen, self.engine === newEngine else { return }
-                    self.snapshot = snap
-                    self.isInitialLoading = snap.isPreparingContent && snap.itemCount == 0
-                    self.cacheCoversIfEligible(from: snap)
-                }
-            }
-            guard !Task.isCancelled, self.generation == expectedGen, self.engine === newEngine else {
-                await newEngine.cancel()
-                return
-            }
-            let initial = await newEngine.start(list: self.list, muteSnapshot: muteSnapshot)
-            guard !Task.isCancelled, self.generation == expectedGen, self.engine === newEngine else {
-                await newEngine.cancel()
-                return
-            }
-            self.snapshot = initial
-            self.isInitialLoading = initial.isPreparingContent && initial.itemCount == 0
-        }
-        cancellationBox.setStartTask(task)
-    }
-
-    func markVisible(index: Int) {
-        guard let engine else { return }
-        Task {
-            await engine.markVisibleMaxIndex(index)
-        }
-    }
-
-    func loadMoreIfNeeded(currentIndex: Int) {
-        guard let snap = snapshot, snap.hasMore, !snap.isPreparingContent, !snap.isRateLimited else { return }
-        guard currentIndex >= max(0, snap.itemCount - 6), let engine else { return }
-        Task {
-            _ = await engine.loadMore()
-        }
-    }
-
-    func cancel() {
-        generation &+= 1
-        engine = nil
-        cancellationBox.cancelAll()
-    }
-
-    private func cacheCoversIfEligible(from snap: SubscriptionFeedSnapshot) {
-        guard !snap.coverCandidateURLs.isEmpty else { return }
-        let listId = list.id
-        let acc = accountKey
-        let candidates = snap.coverCandidateURLs
-        Task.detached(priority: .utility) {
-            _ = try? PixAPRuntime.shared.subscriptionListStore.updateCoverURLsIfEligible(
-                listId: listId,
-                forAccountKey: acc,
-                candidateURLs: candidates
-            )
-        }
-    }
-}
-
-struct SubscriptionQuickPreviewView: View {
-    let list: SubscriptionList
+/// Subtle, airy, language-neutral visual diagrams explaining Subscription Lists in 3 clear steps:
+/// 1. Combine Tags & Creators into a list
+/// 2. Tap any Tag to quick-add
+/// 3. Browse in Feed -> Subscriptions
+struct SubscriptionMinimalGuideDiagramsView: View {
     let language: AppLanguage
-    let preferredColorScheme: ColorScheme?
-
-    @StateObject private var vm: SubscriptionPreviewFeedViewModel
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.horizontalSizeClass) private var sizeClass
-
-    init(list: SubscriptionList, accountKey: String, language: AppLanguage, preferredColorScheme: ColorScheme?) {
-        self.list = list
-        self.language = language
-        self.preferredColorScheme = preferredColorScheme
-        _vm = StateObject(wrappedValue: SubscriptionPreviewFeedViewModel(list: list, accountKey: accountKey))
-    }
+    var compact: Bool = false
 
     private func t(_ key: String, _ fallback: String) -> String {
         PixAPL10n.text(key, language: language, fallback: fallback)
     }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 12) {
-                    // Explicit hint clarifying this is a management preview, not the primary Feed entry.
-                    HStack(spacing: 8) {
-                        Image(systemName: "eye")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color.accentColor)
-                        Text(t("subscription_preview_banner", "预览模式 · 日常浏览请前往「动态 → 订阅」"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .background(Color.pixapCardBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-
-                    if let snap = vm.snapshot, snap.isPreparingContent && snap.itemCount == 0 {
-                        preparingBanner
-                    }
-
-                    if list.isEmptySources {
-                        emptyStateView(
-                            kaomoji: list.emptyKaomoji,
-                            message: t("subscription_preview_empty_sources", "该清单暂未添加 Tag 或作者，请先编辑添加。")
-                        )
-                    } else if let snap = vm.snapshot {
-                        if snap.itemCount == 0 && !snap.isPreparingContent {
-                            emptyStateView(
-                                kaomoji: list.emptyKaomoji,
-                                message: snap.isRateLimited
-                                    ? t("subscription_rate_limited_hint", "请求过于频繁，请稍后再试")
-                                    : t("subscription_preview_no_results", "暂未找到符合当前筛选条件的作品")
-                            )
-                        } else if list.mode == .illust {
-                            illustGrid(snap.illusts)
-                        } else {
-                            novelList(snap.novels)
-                        }
-
-                        if snap.isPreparingContent && snap.itemCount > 0 {
-                            preparingBanner
-                        } else if snap.isRateLimited {
-                            Text(t("subscription_rate_limited_hint", "请求过于频繁，已自动放慢加载速度"))
-                                .font(.caption)
-                                .foregroundStyle(.orange)
-                                .padding(.vertical, 12)
-                        }
-                    }
-                }
-                .padding(.bottom, 24)
+        HStack(alignment: .top, spacing: compact ? 10 : 12) {
+            diagramTile(caption: t("subscription_diagram_combine", "组合标签与作者")) {
+                combineIllustration
             }
-            .background(Color.pixapGroupedBackground.ignoresSafeArea())
-            .navigationTitle(list.name)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(t("close", "关闭")) {
-                        vm.cancel()
-                        dismiss()
-                    }
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        vm.start(force: true)
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                    }
-                    .disabled(list.isEmptySources)
-                }
+            diagramTile(caption: t("subscription_diagram_quick_add", "点按标签加入")) {
+                quickAddIllustration
+            }
+            diagramTile(caption: t("subscription_diagram_browse", "在动态中浏览")) {
+                browseFeedIllustration
             }
         }
-        .preferredColorScheme(preferredColorScheme)
-        .onAppear { vm.start() }
     }
 
-    private var preparingBanner: some View {
+    private func diagramTile<Content: View>(
+        caption: String,
+        @ViewBuilder illustration: () -> Content
+    ) -> some View {
         VStack(spacing: 8) {
-            SpotlightEndlessProgressBarView(isAnimating: true)
-                .frame(height: 4)
-            Text(t("subscription_preparing_content", "准备清单内容…"))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 10)
-    }
+            ZStack {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color.primary.opacity(0.035))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5)
+                    )
+                illustration()
+                    .padding(10)
+            }
+            .frame(height: compact ? 84 : 96)
 
-    private func emptyStateView(kaomoji: String, message: String) -> some View {
-        VStack(spacing: 10) {
-            Text(kaomoji)
-                .font(.system(size: 32, weight: .medium, design: .rounded))
-                .foregroundStyle(.secondary)
-            Text(message)
-                .font(.subheadline)
+            Text(caption)
+                .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 56)
-        .padding(.horizontal, 24)
     }
 
-    @ViewBuilder
-    private func illustGrid(_ illusts: [PixivIllust]) -> some View {
-        let allowAI = list.filter.aiFilterType == 2
-        let visibleIllusts = illusts.filter {
-            PixAPRuntime.shared.evaluateContentFilter(for: $0, allowAI: allowAI) != .hide
-        }
-        let cols = sizeClass == .regular ? 3 : 2
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: cols)
-        LazyVGrid(columns: columns, spacing: 10) {
-            ForEach(Array(visibleIllusts.enumerated()), id: \.element.id) { idx, illust in
-                let decision = PixAPRuntime.shared.evaluateContentFilter(for: illust, allowAI: allowAI)
-                let maskMode: String = decision == .show ? "show" : (decision == .mask ? "mask" : "replace")
-                let thumbURL = illust.imageUrls.squareMedium.isEmpty ? illust.imageUrls.medium : illust.imageUrls.squareMedium
-                Button {
-                    openIllust(at: idx, in: visibleIllusts)
-                } label: {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ZStack {
-                            if maskMode != "replace" {
-                                SubscriptionRemoteThumbnailView(
-                                    urlString: thumbURL,
-                                    maxPixelDimension: 420
-                                )
-                            } else {
-                                Color(uiColor: .secondarySystemFill)
-                            }
-                            if maskMode != "show" {
-                                NovelNsfwStarMaskOverlay(mode: maskMode, seed: illust.id)
-                                    .allowsHitTesting(false)
-                            }
-                        }
-                        .aspectRatio(1, contentMode: .fit)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        Text(illust.title)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                        Text(illust.user.name)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
+    // Schematic 1: [#] + [Avatar] -> [2x2 List Tile]
+    private var combineIllustration: some View {
+        VStack(spacing: 7) {
+            HStack(spacing: 6) {
+                HStack(spacing: 2) {
+                    Text("#")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(Color.accentColor.opacity(0.32))
+                        .frame(width: 14, height: 4)
                 }
-                .buttonStyle(.plain)
-                .onAppear {
-                    vm.markVisible(index: idx)
-                    vm.loadMoreIfNeeded(currentIndex: idx)
+                .foregroundStyle(Color.accentColor.opacity(0.85))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .background(Color.accentColor.opacity(0.10), in: Capsule())
+
+                Circle()
+                    .fill(Color.primary.opacity(0.08))
+                    .frame(width: 18, height: 18)
+                    .overlay(
+                        Image(systemName: "person.fill")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(.secondary.opacity(0.75))
+                    )
+            }
+
+            Image(systemName: "arrow.down")
+                .font(.system(size: 8, weight: .semibold))
+                .foregroundStyle(.tertiary)
+
+            // Mini 2x2 collage card
+            VStack(spacing: 2) {
+                HStack(spacing: 2) {
+                    RoundedRectangle(cornerRadius: 2.5, style: .continuous).fill(Color.accentColor.opacity(0.24))
+                    RoundedRectangle(cornerRadius: 2.5, style: .continuous).fill(Color.primary.opacity(0.10))
+                }
+                HStack(spacing: 2) {
+                    RoundedRectangle(cornerRadius: 2.5, style: .continuous).fill(Color.primary.opacity(0.08))
+                    RoundedRectangle(cornerRadius: 2.5, style: .continuous).fill(Color.accentColor.opacity(0.16))
                 }
             }
+            .frame(width: 28, height: 28)
+            .padding(3)
+            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
-        .padding(.horizontal, 14)
     }
 
-    @ViewBuilder
-    private func novelList(_ novels: [PixivNovel]) -> some View {
-        let allowAI = list.filter.aiFilterType == 2
-        let visibleNovels = novels.filter {
-            NovelContentFilter.decision(for: $0, allowAI: allowAI) != .hide
-        }
-        let cols = sizeClass == .regular ? 2 : 1
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: cols)
-        LazyVGrid(columns: columns, spacing: 12) {
-            ForEach(Array(visibleNovels.enumerated()), id: \.element.id) { idx, novel in
-                let maskMode = NovelContentFilter.coverMaskMode(for: novel, allowAI: allowAI)
-                Button {
-                    openNovel(novel)
-                } label: {
-                    HStack(alignment: .top, spacing: 12) {
-                        ZStack {
-                            if maskMode != "replace" {
-                                SubscriptionRemoteThumbnailView(
-                                    urlString: novel.imageUrls.medium.isEmpty ? novel.imageUrls.squareMedium : novel.imageUrls.medium,
-                                    maxPixelDimension: 260
-                                )
-                            } else {
-                                Color(uiColor: .secondarySystemFill)
-                            }
-                            if maskMode != "show" {
-                                NovelNsfwStarMaskOverlay(mode: maskMode, seed: novel.id)
-                                    .allowsHitTesting(false)
-                            }
-                        }
-                        .frame(width: 68, height: 96)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    // Schematic 2: [#Tag] pill tapping to pop a subtle floating menu with +
+    private var quickAddIllustration: some View {
+        VStack(spacing: 5) {
+            HStack(spacing: 3) {
+                Text("#")
+                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(Color.accentColor.opacity(0.38))
+                    .frame(width: 22, height: 4)
+            }
+            .foregroundStyle(Color.accentColor)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(Color.accentColor.opacity(0.12), in: Capsule())
 
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(novel.title)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.primary)
-                                .lineLimit(2)
-                            Text(novel.user.name)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                            if !novel.tags.isEmpty {
-                                Text(novel.tags.prefix(4).map { "#\($0.translatedName ?? $0.name)" }.joined(separator: " "))
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(2)
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .padding(10)
-                    .frame(height: 118, alignment: .top)
-                    .background(Color.pixapCardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            // Mini popover menu
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 4) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 7.5, weight: .semibold))
+                        .foregroundStyle(.secondary.opacity(0.7))
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(Color.primary.opacity(0.14))
+                        .frame(width: 24, height: 3.5)
                 }
-                .buttonStyle(.plain)
-                .onAppear {
-                    vm.markVisible(index: idx)
-                    vm.loadMoreIfNeeded(currentIndex: idx)
+                HStack(spacing: 4) {
+                    Image(systemName: "plus.circle.fill")
+                        .font(.system(size: 8, weight: .semibold))
+                        .foregroundStyle(Color.accentColor.opacity(0.85))
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(Color.accentColor.opacity(0.32))
+                        .frame(width: 28, height: 3.5)
                 }
             }
-        }
-        .padding(.horizontal, 14)
-    }
-
-    private func openIllust(at index: Int, in illusts: [PixivIllust]) {
-        let rt = PixAPRuntime.shared
-        let allowAI = list.filter.aiFilterType == 2
-        let cards: [ArtworkCardItem] = illusts.map { item in
-            let previewURL = item.feedPreviewURL(quality: rt.settings.feedPreviewQuality)
-            let isDemoAsset = previewURL.hasPrefix("assets/demo/")
-            let decision = rt.evaluateContentFilter(for: item, allowAI: allowAI)
-            let maskMode: String? = decision == .show ? "show" : (decision == .mask ? "mask" : "replace")
-            return ArtworkCardItem(
-                id: item.id,
-                title: item.title,
-                authorName: item.user.name,
-                authorId: item.user.id,
-                imagePath: isDemoAsset ? previewURL : nil,
-                imageUrl: isDemoAsset ? nil : previewURL,
-                width: max(1, item.width),
-                height: max(1, item.height),
-                pageCount: max(1, item.pageCount),
-                isBookmarked: item.isBookmarked,
-                isAI: item.isAI,
-                isUgoira: item.isUgoira,
-                isMuted: item.isMuted,
-                isNsfw: item.xRestrict > 0 || item.isR18Only || item.isR18G,
-                tags: item.tags.map(\.name),
-                maskMode: maskMode,
-                totalBookmarks: item.totalBookmarks,
-                isManga: item.type == "manga",
-                isR18G: item.isR18G,
-                isSpoiler: item.isSpoiler
+            .padding(.horizontal, 7)
+            .padding(.vertical, 6)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
             )
         }
-        guard let host = AppRootCoordinator.visibleViewController(),
-              cards.indices.contains(index) else { return }
-        let pager = ArtworkPagerViewController(
-            items: cards,
-            initialIndex: index,
-            nsfwMode: rt.settings.nsfwDisplayMode.rawValue,
-            zoomSource: nil
-        )
-        pager.modalPresentationStyle = .fullScreen
-        host.present(pager, animated: true)
     }
 
-    private func openNovel(_ novel: PixivNovel) {
-        guard let host = AppRootCoordinator.visibleViewController() else { return }
-        let vc = NovelReaderViewController(novelId: novel.id, preloadedNovel: novel)
-        let nav = UINavigationController(rootViewController: vc)
-        nav.setNavigationBarHidden(true, animated: false)
-        nav.enableSystemEdgeSwipeBack()
-        nav.modalPresentationStyle = .fullScreen
-        host.present(nav, animated: true)
+    // Schematic 3: 4-tab bar with 4th tab active + 2-column mini waterfall
+    private var browseFeedIllustration: some View {
+        VStack(spacing: 6) {
+            // Mini 4-pill bar (4th highlighted)
+            HStack(spacing: 3) {
+                Capsule().fill(Color.primary.opacity(0.10)).frame(width: 11, height: 5)
+                Capsule().fill(Color.primary.opacity(0.10)).frame(width: 11, height: 5)
+                Capsule().fill(Color.primary.opacity(0.10)).frame(width: 11, height: 5)
+                Capsule().fill(Color.accentColor.opacity(0.75)).frame(width: 15, height: 5)
+            }
+            .padding(.horizontal, 5)
+            .padding(.vertical, 3)
+            .background(Color.primary.opacity(0.04), in: Capsule())
+
+            // Mini 2-column staggered waterfall
+            HStack(alignment: .top, spacing: 4) {
+                VStack(spacing: 4) {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(Color.accentColor.opacity(0.20))
+                        .frame(width: 24, height: 22)
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(Color.primary.opacity(0.09))
+                        .frame(width: 24, height: 14)
+                }
+                VStack(spacing: 4) {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(Color.primary.opacity(0.10))
+                        .frame(width: 24, height: 14)
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(Color.accentColor.opacity(0.14))
+                        .frame(width: 24, height: 22)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Minimalist Empty Onboarding Block (Diagrams + Single CTA)
+
+struct SubscriptionEmptyOnboardingCard: View {
+    let language: AppLanguage
+    let onPrimaryAction: () -> Void
+
+    private func t(_ key: String, _ fallback: String) -> String {
+        PixAPL10n.text(key, language: language, fallback: fallback)
+    }
+
+    var body: some View {
+        VStack(spacing: 18) {
+            SubscriptionMinimalGuideDiagramsView(language: language, compact: false)
+
+            Button(action: onPrimaryAction) {
+                Text(t("subscription_onboarding_cta", "编辑清单"))
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minWidth: 140)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+            }
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
+        }
+        .padding(.vertical, 16)
+        .padding(.horizontal, 12)
+    }
+}
+
+// MARK: - Native Preview Container (Reuses Full SubscriptionDynamicFeedController: Zoom, Translation, Edge Back, Scroll-to-Top & Cache)
+
+struct SubscriptionPreviewContainerView: View {
+    let list: SubscriptionList
+    let language: AppLanguage
+    let preferredColorScheme: ColorScheme?
+
+    var body: some View {
+        SubscriptionSingleListFeedRepresentable(list: list)
+            .ignoresSafeArea(edges: [.top, .bottom])
+            .navigationTitle(list.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .pixapDisableInteractiveContentPop()
+            .pixapEnableRightEdgePop()
+            .preferredColorScheme(preferredColorScheme)
+    }
+}
+
+private struct SubscriptionSingleListFeedRepresentable: UIViewControllerRepresentable {
+    let list: SubscriptionList
+
+    func makeUIViewController(context: Context) -> SubscriptionDynamicFeedController {
+        SubscriptionDynamicFeedController(previewList: list)
+    }
+
+    func updateUIViewController(_ uiViewController: SubscriptionDynamicFeedController, context: Context) {
+        uiViewController.updatePreviewList(list)
+    }
+}
+
+// MARK: - Right-Edge Swipe Back Helper for SwiftUI Pushed Views (Complements Native Left-Edge Pop)
+
+private struct PixAPRightEdgePopBridge: UIViewRepresentable {
+    var isEnabled: Bool
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView(frame: .zero)
+        v.isUserInteractionEnabled = false
+        v.backgroundColor = .clear
+        return v
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        context.coordinator.isEnabled = isEnabled
+        DispatchQueue.main.async {
+            context.coordinator.attachIfPossible(from: uiView)
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var isEnabled = true
+        private weak var attachedNav: UINavigationController?
+        private var rightEdgePan: UIScreenEdgePanGestureRecognizer?
+
+        func attachIfPossible(from view: UIView) {
+            var responder: UIResponder? = view
+            while let r = responder {
+                if let vc = r as? UIViewController, let nav = vc.navigationController {
+                    nav.enableSystemEdgeSwipeBack()
+                    if attachedNav !== nav {
+                        detach()
+                        let pan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleRightEdge(_:)))
+                        pan.edges = .right
+                        pan.delegate = self
+                        nav.view.addGestureRecognizer(pan)
+                        attachedNav = nav
+                        rightEdgePan = pan
+                    }
+                    rightEdgePan?.isEnabled = isEnabled
+                    return
+                }
+                responder = r.next
+            }
+        }
+
+        private func detach() {
+            if let pan = rightEdgePan, let nav = attachedNav {
+                nav.view.removeGestureRecognizer(pan)
+            }
+            rightEdgePan = nil
+            attachedNav = nil
+        }
+
+        deinit {
+            let pan = rightEdgePan
+            let nav = attachedNav
+            if let pan, let nav {
+                Task { @MainActor in
+                    nav.view.removeGestureRecognizer(pan)
+                }
+            }
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard isEnabled, let nav = attachedNav else { return false }
+            return nav.viewControllers.count > 1 && nav.presentedViewController == nil
+        }
+
+        @objc private func handleRightEdge(_ pan: UIScreenEdgePanGestureRecognizer) {
+            guard pan.state == .ended || pan.state == .recognized,
+                  isEnabled,
+                  let nav = attachedNav,
+                  nav.viewControllers.count > 1 else { return }
+            let dx = pan.translation(in: nav.view).x
+            let vx = pan.velocity(in: nav.view).x
+            if dx < -48 || vx < -320 {
+                nav.popViewController(animated: true)
+            }
+        }
+    }
+}
+
+extension View {
+    func pixapEnableRightEdgePop(enabled: Bool = true) -> some View {
+        background(PixAPRightEdgePopBridge(isEnabled: enabled).frame(width: 0, height: 0))
     }
 }

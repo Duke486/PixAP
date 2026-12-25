@@ -2,7 +2,7 @@ import AppKit
 import PixAPCore
 import SwiftUI
 
-// MARK: - Native macOS Subscription Lists Manager View (With Sidebar Pin Button)
+// MARK: - Native macOS Subscription Lists Manager (Clean Cards, Minimalist Diagrams, Pin & Preview)
 
 struct MacSubscriptionListsManagerView: View {
     @EnvironmentObject private var appState: MacAppState
@@ -24,17 +24,17 @@ struct MacSubscriptionListsManagerView: View {
     }
 
     private static let cardColumns: [GridItem] = [
-        GridItem(.adaptive(minimum: 220, maximum: 280), spacing: 16, alignment: .top),
+        GridItem(.adaptive(minimum: 200, maximum: 260), spacing: 16, alignment: .top),
     ]
 
     var body: some View {
         let _ = appState.subscriptionListsRevision
         VStack(spacing: 0) {
             headerToolbar
-            Divider().opacity(0.35)
+            Divider().opacity(0.30)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 24) {
                     LazyVGrid(columns: Self.cardColumns, spacing: 16) {
                         ForEach(lists) { list in
                             subscriptionCard(list)
@@ -42,8 +42,12 @@ struct MacSubscriptionListsManagerView: View {
                     }
 
                     if isSingleEmptyDefaultList, let first = lists.first {
-                        MacSubscriptionEmptyOnboardingCard(language: lang) {
-                            appState.pushDestination(.subscriptionEditor(listId: first.id))
+                        HStack {
+                            Spacer(minLength: 0)
+                            MacSubscriptionEmptyOnboardingCard(language: lang) {
+                                appState.pushDestination(.subscriptionEditor(listId: first.id))
+                            }
+                            Spacer(minLength: 0)
                         }
                         .padding(.top, 8)
                     }
@@ -59,7 +63,7 @@ struct MacSubscriptionListsManagerView: View {
             reloadLists()
         }
         .alert(
-            String(format: t("subscription_batch_delete_title_format", "删除已选中的 %d 个清单？"), selectedIds.count),
+            t("subscription_batch_delete_title", "删除所选清单"),
             isPresented: $showBatchDeleteConfirm
         ) {
             Button(t("cancel", "取消"), role: .cancel) {}
@@ -67,66 +71,61 @@ struct MacSubscriptionListsManagerView: View {
                 performBatchDelete()
             }
         } message: {
-            Text(t("subscription_delete_confirm_message", "删除后无法撤销。如果所有清单都被删除，系统会自动重建一个空的默认清单。"))
+            Text(
+                String(
+                    format: t("subscription_batch_delete_message", "确定删除已选的 %d 个订阅清单吗？若删空将自动新建一个空的默认清单。"),
+                    selectedIds.count
+                )
+            )
         }
     }
 
-    // MARK: - Top Management Bar (+ New / Multi-Select / ? Guide)
+    // MARK: - Minimal Top Bar (+ / Select checkmark.circle / ? Guide)
 
     private var headerToolbar: some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(t("subscription_lists_title", "订阅清单"))
-                        .font(.title3.weight(.bold))
-                    Text(t("subscription_experimental_badge", "实验性"))
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(Color.accentColor)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(Color.accentColor.opacity(0.14), in: Capsule())
-                }
-                Text(t("subscription_manager_subtitle", "此处为管理与编辑入口；日常浏览请前往「动态 → 订阅」或固定到侧边栏"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+        HStack(spacing: 8) {
+            Text(t("subscription_lists", "订阅清单"))
+                .font(.title3.weight(.semibold))
 
             Spacer(minLength: 12)
 
             if isSelecting {
+                Button(t("cancel", "取消")) {
+                    isSelecting = false
+                    selectedIds.removeAll()
+                }
+                .buttonStyle(.glass)
+
                 Button(role: .destructive) {
                     showBatchDeleteConfirm = true
                 } label: {
-                    Label(
-                        String(format: t("subscription_delete_selected_format", "删除 (%d)"), selectedIds.count),
-                        systemImage: "trash"
+                    Text(
+                        selectedIds.isEmpty
+                            ? t("delete", "删除")
+                            : "\(t("delete", "删除")) (\(selectedIds.count))"
                     )
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(.red)
                 .disabled(selectedIds.isEmpty)
-
-                Button(t("done", "完成")) {
-                    isSelecting = false
-                    selectedIds.removeAll()
-                }
-                .buttonStyle(.glass)
             } else {
                 Button {
                     createNewList()
                 } label: {
-                    Label(t("subscription_create_new_short", "新建"), systemImage: "plus")
+                    Image(systemName: "plus")
                 }
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.glass)
+                .help(t("subscription_create_new", "新建"))
                 .disabled(lists.count >= SubscriptionListLimits.maxListsPerAccount)
 
                 Button {
                     isSelecting = true
                     selectedIds.removeAll()
                 } label: {
-                    Label(t("subscription_multi_select", "多选"), systemImage: "checklist")
+                    Image(systemName: "checkmark.circle")
                 }
                 .buttonStyle(.glass)
+                .help(t("subscription_multi_select", "多选"))
 
                 Button {
                     showGuidePopover.toggle()
@@ -134,9 +133,9 @@ struct MacSubscriptionListsManagerView: View {
                     Image(systemName: "questionmark.circle")
                 }
                 .buttonStyle(.glass)
-                .help(t("subscription_guide_title", "订阅清单使用指南"))
+                .help(t("subscription_guide_title", "说明"))
                 .popover(isPresented: $showGuidePopover, arrowEdge: .bottom) {
-                    guidePopoverContent
+                    MacSubscriptionGuidePopoverView(language: lang)
                 }
             }
         }
@@ -144,11 +143,11 @@ struct MacSubscriptionListsManagerView: View {
         .padding(.vertical, 12)
     }
 
-    // MARK: - Subscription Card (Square Cover + Summary + Preview & Pin Buttons)
+    // MARK: - Clean Card (Square Cover + Title/Mode Icon + 1-Line Summary + Preview & Pin)
 
     private func subscriptionCard(_ list: SubscriptionList) -> some View {
         let isPicked = selectedIds.contains(list.id)
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 9) {
             Button {
                 if isSelecting {
                     if isPicked { selectedIds.remove(list.id) } else { selectedIds.insert(list.id) }
@@ -156,7 +155,7 @@ struct MacSubscriptionListsManagerView: View {
                     appState.pushDestination(.subscriptionEditor(listId: list.id))
                 }
             } label: {
-                VStack(alignment: .leading, spacing: 9) {
+                VStack(alignment: .leading, spacing: 8) {
                     ZStack(alignment: .topTrailing) {
                         MacSubscriptionSquareCoverView(coverDisplay: list.coverDisplay, cornerRadius: 12)
 
@@ -165,50 +164,37 @@ struct MacSubscriptionListsManagerView: View {
                                 .font(.title3)
                                 .foregroundStyle(isPicked ? Color.accentColor : Color.white)
                                 .padding(8)
-                                .shadow(color: .black.opacity(0.45), radius: 4)
-                        } else if list.isPinnedToMacSidebar {
-                            Image(systemName: "pin.fill")
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(.white)
-                                .padding(6)
-                                .background(.ultraThinMaterial, in: Circle())
-                                .environment(\.colorScheme, .dark)
-                                .padding(8)
+                                .shadow(color: .black.opacity(0.4), radius: 3)
                         }
                     }
 
-                    HStack(spacing: 6) {
-                        Text(list.name)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        Text(list.mode == .novel
-                            ? t("home_tab_novel", "小说")
-                            : t("home_tab_illust", "插画"))
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(Color.accentColor)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.accentColor.opacity(0.14), in: Capsule())
-                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 5) {
+                            Text(list.name)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            Image(systemName: list.mode == .novel ? "book.closed" : "photo")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.tertiary)
+                        }
 
-                    Text(sourceSummaryText(list))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .frame(minHeight: 30, alignment: .topLeading)
+                        Text(sourceSummaryText(list))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
-            // 用户决策：卡片下方放「预览」按钮（表明此处是管理入口），Mac 版在预览旁边加「固定到侧边栏」按钮。
             HStack(spacing: 8) {
                 Button {
                     appState.pushDestination(.subscriptionPreview(listId: list.id))
                 } label: {
-                    Label(t("subscription_preview_button", "预览"), systemImage: "eye")
+                    Text(t("subscription_preview_action", "预览"))
                         .font(.caption.weight(.medium))
                         .frame(maxWidth: .infinity)
                 }
@@ -222,8 +208,8 @@ struct MacSubscriptionListsManagerView: View {
                     Label(
                         list.isPinnedToMacSidebar
                             ? t("subscription_unpin_short", "取消固定")
-                            : t("subscription_pin_short", "固定侧边栏"),
-                        systemImage: list.isPinnedToMacSidebar ? "pin.slash" : "pin"
+                            : t("subscription_pin_short", "固定"),
+                        systemImage: list.isPinnedToMacSidebar ? "pin.fill" : "pin"
                     )
                     .font(.caption.weight(.medium))
                     .frame(maxWidth: .infinity)
@@ -234,7 +220,7 @@ struct MacSubscriptionListsManagerView: View {
                 .disabled(isSelecting)
             }
         }
-        .padding(12)
+        .padding(10)
         .background(
             colorScheme == .dark ? Color.white.opacity(0.06) : Color(nsColor: .controlBackgroundColor),
             in: RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -242,40 +228,21 @@ struct MacSubscriptionListsManagerView: View {
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(
-                    isPicked ? Color.accentColor : Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.08),
+                    isPicked ? Color.accentColor : Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.07),
                     lineWidth: isPicked ? 2 : 0.75
                 )
         )
-    }
-
-    private var guidePopoverContent: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(t("subscription_guide_title", "订阅清单使用指南"))
-                .font(.headline)
-            Label(t("subscription_guide_tip_sources", "在一个清单中自由混搭多个 Tag 与创作者，支持插画与小说双模式"), systemImage: "tag.fill")
-            Label(t("subscription_guide_tip_filters", "支持屏蔽词、必须包含关键词、人气标签与 AI 筛选条件"), systemImage: "line.3.horizontal.decrease.circle.fill")
-            Label(t("subscription_guide_tip_mac_pin", "可将常用清单固定到侧边栏，或直接在「动态 → 订阅」一键切换浏览"), systemImage: "pin.fill")
-            Label(t("subscription_guide_tip_quick_add", "在作品/小说详情点击或右键任意 Tag，即可直接添加到清单或新建清单"), systemImage: "sparkles")
-        }
-        .font(.callout)
-        .padding(16)
-        .frame(width: 340, alignment: .leading)
     }
 
     // MARK: - Helpers
 
     private func sourceSummaryText(_ list: SubscriptionList) -> String {
         if list.isEmptySources {
-            return t("subscription_card_empty_sources", "暂无 Tag 或作者，点击编辑添加")
+            return t("subscription_section_empty", "空")
         }
-        let tagsPart = list.tags.prefix(3).map { "#\($0.rawName)" }
-        let creatorsPart = list.creators.prefix(2).map(\.name)
-        var parts = tagsPart + creatorsPart
-        let extra = list.sourceCount - parts.count
-        if extra > 0 {
-            parts.append("+\(extra)")
-        }
-        return parts.joined(separator: " · ")
+        let tagsPart = list.tags.prefix(3).map { "#\($0.displayName ?? $0.rawName)" }
+        let creatorsPart = list.creators.prefix(max(0, 4 - tagsPart.count)).map(\.name)
+        return (tagsPart + creatorsPart).joined(separator: " · ")
     }
 
     private func reloadLists() {
@@ -290,15 +257,16 @@ struct MacSubscriptionListsManagerView: View {
     private func createNewList() {
         let rt = appState.runtime
         do {
-            let created = try rt.subscriptionListStore.createList(
+            let draft = try rt.subscriptionListStore.makePendingNewList(
                 forAccountKey: rt.activeAccountKey,
                 name: nil,
                 untitledPrefix: t("subscription_untitled_prefix", "未命名清单"),
                 mode: .illust,
                 defaultListName: t("subscription_default_list_name", "默认清单")
             )
-            reloadLists()
-            appState.pushDestination(.subscriptionEditor(listId: created.id))
+            appState.pushDestination(.subscriptionNewEditor(draft: draft))
+        } catch let storeErr as SubscriptionListStoreError {
+            appState.showToast(storeErr.localizedMessage(language: lang), isError: true)
         } catch {
             appState.showToast(error.localizedDescription, isError: true)
         }
@@ -317,8 +285,10 @@ struct MacSubscriptionListsManagerView: View {
             appState.showToast(
                 target
                     ? t("subscription_pinned_toast", "已固定到侧边栏")
-                    : t("subscription_unpinned_toast", "已从侧边栏取消固定")
+                    : t("subscription_unpinned_toast", "已取消固定")
             )
+        } catch let storeErr as SubscriptionListStoreError {
+            appState.showToast(storeErr.localizedMessage(language: lang), isError: true)
         } catch {
             appState.showToast(error.localizedDescription, isError: true)
         }
@@ -337,6 +307,8 @@ struct MacSubscriptionListsManagerView: View {
             selectedIds.removeAll()
             isSelecting = false
             reloadLists()
+        } catch let storeErr as SubscriptionListStoreError {
+            appState.showToast(storeErr.localizedMessage(language: lang), isError: true)
         } catch {
             appState.showToast(error.localizedDescription, isError: true)
         }

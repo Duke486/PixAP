@@ -6,6 +6,7 @@ import SwiftUI
 
 struct MacModalSubscriptionEditorTarget: Identifiable, Equatable, Sendable {
     let id: UUID
+    var pendingNewList: SubscriptionList? = nil
 }
 
 /// Central `@MainActor` application state for native macOS 26 PixAP.
@@ -434,8 +435,11 @@ final class MacAppState: ObservableObject {
         }
     }
 
-    func presentModalSubscriptionEditor(listId: UUID) {
-        modalSubscriptionEditorTarget = MacModalSubscriptionEditorTarget(id: listId)
+    func presentModalSubscriptionEditor(listId: UUID, pendingNewList: SubscriptionList? = nil) {
+        modalSubscriptionEditorTarget = MacModalSubscriptionEditorTarget(
+            id: pendingNewList?.id ?? listId,
+            pendingNewList: pendingNewList
+        )
     }
 
     func pinnedSubscriptionLists() -> [SubscriptionList] {

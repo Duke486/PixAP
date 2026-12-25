@@ -326,6 +326,8 @@ struct MacNavigationDestinationView: View {
             MacSpotlightListView()
         case let .subscriptionEditor(listId):
             MacSubscriptionListEditorView(listId: listId)
+        case let .subscriptionNewEditor(draft):
+            MacSubscriptionListEditorView(listId: draft.id, pendingNewList: draft)
         case let .subscriptionPreview(listId):
             MacSubscriptionSingleListFeedView(listId: listId, isPreviewMode: true)
         }

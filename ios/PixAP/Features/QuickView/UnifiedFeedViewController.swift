@@ -709,8 +709,10 @@ final class UnifiedFeedViewController: UIViewController {
         let showFeed = isLoggedIn
         guestContainer.isHidden = showFeed
         illustCollectionView.isHidden = !showFeed || selectedTab != .illustManga
+        illustCollectionView.scrollsToTop = showFeed && selectedTab == .illustManga
         novelHostController?.view.isHidden = !showFeed || selectedTab != .novel
         watchlistCollectionView.isHidden = !showFeed || selectedTab != .watchlist
+        watchlistCollectionView.scrollsToTop = showFeed && selectedTab == .watchlist
         subscriptionFeedController.view.isHidden = !showFeed || selectedTab != .subscriptions
         subscriptionFeedController.setActive(showFeed && selectedTab == .subscriptions)
         filterBarContainer.isHidden = !showFeed || selectedTab == .subscriptions
@@ -1934,6 +1936,16 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
     func requestMoreArtworksForPager() {
         if selectedTab == .illustManga { fetchIllustFeed(reset: false) }
     }
+
+    #if targetEnvironment(simulator)
+    func selectSubscriptionsTabForDemo() {
+        guard let idx = availableTabs.firstIndex(of: .subscriptions) else { return }
+        selectedTab = .subscriptions
+        topTabBar.setSelectedIndex(idx, animated: false)
+        updateVisibleCanvas()
+        subscriptionFeedController.refreshFromParent(force: false)
+    }
+    #endif
 }
 
 extension UnifiedFeedViewController: UICollectionViewDelegateFlowLayout {
