@@ -291,18 +291,23 @@ struct MacMainWindowView: View {
         }
         .contextMenu {
             Button {
-                appState.selectPinnedSubscription(list.id)
+                appState.selectPinnedSubscription(list.id, allowRefresh: false)
                 appState.pushDestination(.subscriptionEditor(listId: list.id))
             } label: {
                 Label(appState.l10n("edit", fallback: "编辑"), systemImage: "slider.horizontal.3")
             }
             Button {
                 let rt = appState.runtime
-                _ = try? rt.subscriptionListStore.setPinnedToMacSidebar(
-                    false,
-                    listId: list.id,
-                    forAccountKey: rt.activeAccountKey
-                )
+                do {
+                    _ = try rt.subscriptionListStore.setPinnedToMacSidebar(
+                        false,
+                        listId: list.id,
+                        forAccountKey: rt.activeAccountKey
+                    )
+                    appState.showToast(appState.l10n("subscription_unpinned_toast", fallback: "已从侧边栏取消固定"))
+                } catch {
+                    appState.showToast(error.localizedDescription, isError: true)
+                }
             } label: {
                 Label(appState.l10n("subscription_unpin_sidebar", fallback: "取消固定"), systemImage: "pin.slash")
             }

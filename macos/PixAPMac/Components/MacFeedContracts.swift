@@ -3,6 +3,10 @@ import Foundation
 import PixAPCore
 import SwiftUI
 
+extension Notification.Name {
+    static let pixapMacNovelBookmarkDidChange = Notification.Name("com.duke486.pixap.macNovelBookmarkDidChange")
+}
+
 /// Typed navigation destinations pushed inside the main window's `NavigationStack`.
 enum MacNavigationDestination: Hashable, Sendable {
     case illust(id: Int, title: String?, initialPageIndex: Int = 0)
@@ -218,6 +222,11 @@ extension MacAppState {
                     )
                 }
             }
+            NotificationCenter.default.post(
+                name: .pixapMacNovelBookmarkDidChange,
+                object: nil,
+                userInfo: ["novelId": novel.id, "bookmarked": targetState]
+            )
             let message = targetState
                 ? PixAPL10n.text("bookmarked", language: lang, fallback: "已收藏")
                 : PixAPL10n.text("unbookmarked", language: lang, fallback: "已取消收藏")

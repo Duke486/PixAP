@@ -13,6 +13,7 @@ struct MacNovelCardGridView: View {
     let novels: [PixivNovel]
     let rankOffset: Int?
     let isLoadingMore: Bool
+    let showLoadingFooter: Bool
     let onReachEnd: (() -> Void)?
     let onItemAppear: ((Int) -> Void)?
     let onAction: (MacNovelCardAction) -> Void
@@ -27,6 +28,7 @@ struct MacNovelCardGridView: View {
         novels: [PixivNovel],
         rankOffset: Int? = nil,
         isLoadingMore: Bool = false,
+        showLoadingFooter: Bool = true,
         onReachEnd: (() -> Void)? = nil,
         onItemAppear: ((Int) -> Void)? = nil,
         onAction: @escaping (MacNovelCardAction) -> Void
@@ -34,6 +36,7 @@ struct MacNovelCardGridView: View {
         self.novels = novels
         self.rankOffset = rankOffset
         self.isLoadingMore = isLoadingMore
+        self.showLoadingFooter = showLoadingFooter
         self.onReachEnd = onReachEnd
         self.onItemAppear = onItemAppear
         self.onAction = onAction
@@ -54,13 +57,15 @@ struct MacNovelCardGridView: View {
                 }
             }
 
-            if !novels.isEmpty && (onReachEnd != nil || isLoadingMore) {
+            if !novels.isEmpty && (onReachEnd != nil || (isLoadingMore && showLoadingFooter)) {
                 HStack {
                     Spacer()
                     if isLoadingMore {
-                        ProgressView()
-                            .controlSize(.small)
-                            .padding(.vertical, 10)
+                        if showLoadingFooter {
+                            ProgressView()
+                                .controlSize(.small)
+                                .padding(.vertical, 10)
+                        }
                     } else {
                         Color.clear
                             .frame(height: 12)
@@ -72,6 +77,12 @@ struct MacNovelCardGridView: View {
                     }
                     Spacer()
                 }
+                .id("novel-sentinel-\(novels.count)-\(isLoadingMore)")
+            }
+        }
+        .onChange(of: isLoadingMore) { oldVal, newVal in
+            if oldVal && !newVal {
+                lastTriggeredEndCount = -1
             }
         }
         .onChange(of: novels.count) { _, newCount in

@@ -129,8 +129,15 @@ struct MacSubscriptionTagChipMenu<LabelContent: View>: View {
         PixAPL10n.text(key, language: lang, fallback: fallback)
     }
 
-    private var searchDisplayLabel: String {
+    private var resolvedDisplayName: String? {
         if let tr = displayName?.trimmingCharacters(in: .whitespacesAndNewlines), !tr.isEmpty {
+            return tr
+        }
+        return MacTranslatedText.cachedSync(rawTag)
+    }
+
+    private var searchDisplayLabel: String {
+        if let tr = resolvedDisplayName, !tr.isEmpty {
             return tr
         }
         return rawTag
@@ -161,7 +168,7 @@ struct MacSubscriptionTagChipMenu<LabelContent: View>: View {
 
     @ViewBuilder
     private var menuItems: some View {
-        let tagItem = SubscriptionTagItem(rawName: rawTag, displayName: displayName)
+        let tagItem = SubscriptionTagItem(rawName: rawTag, displayName: resolvedDisplayName)
         let lists = MacSubscriptionQuickAddActions.currentLists(appState: appState)
 
         Button {

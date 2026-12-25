@@ -16,8 +16,11 @@ final class MacAppState: ObservableObject {
     @Published var settingsRevision: Int = 0
     @Published var selectedSection: MacSidebarSection = .home {
         didSet {
-            if oldValue != selectedSection {
+            let wasPinned = (selectedPinnedSubscriptionId != nil)
+            if wasPinned {
                 selectedPinnedSubscriptionId = nil
+            }
+            if oldValue != selectedSection || wasPinned {
                 navigationPath = NavigationPath()
                 activeToolbarSharePayload = nil
                 activeToolbarSupportsInspector = false
@@ -26,6 +29,7 @@ final class MacAppState: ObservableObject {
         }
     }
     @Published var selectedPinnedSubscriptionId: UUID? = nil
+    @Published var pinnedSubscriptionRefreshRevision: Int = 0
     @Published var subscriptionListsRevision: Int = 0
     @Published var modalSubscriptionEditorTarget: MacModalSubscriptionEditorTarget? = nil
     @Published var navigationPath = NavigationPath()
@@ -173,6 +177,8 @@ final class MacAppState: ObservableObject {
         runtime = nextRuntime
         configureDownloadSaveHandler(for: nextRuntime)
         appLockManager.syncWithSettings(nextRuntime.settings)
+        resetAfterAccountMutation()
+        reconcileSubscriptionNavigationState()
         settingsRevision &+= 1
         refreshRevision &+= 1
         Task { [weak self] in
@@ -338,11 +344,17 @@ final class MacAppState: ObservableObject {
     }
 
     func requestFocusSearch() {
-        let needsMountDelay = selectedSection != .search || !navigationPath.isEmpty
+        let wasPinned = selectedPinnedSubscriptionId != nil
+        let needsMountDelay = wasPinned || selectedSection != .search || !navigationPath.isEmpty
+        if wasPinned {
+            selectedPinnedSubscriptionId = nil
+        }
         if selectedSection != .search {
             selectedSection = .search
-        } else if !navigationPath.isEmpty {
+        } else if wasPinned || !navigationPath.isEmpty {
             navigationPath = NavigationPath()
+            activeToolbarSharePayload = nil
+            activeToolbarSupportsInspector = false
         }
         searchFocusRevision &+= 1
         if needsMountDelay {
@@ -406,16 +418,17 @@ final class MacAppState: ObservableObject {
         sectionResetRevision &+= 1
     }
 
-    func selectPinnedSubscription(_ listId: UUID) {
+    func selectPinnedSubscription(_ listId: UUID, allowRefresh: Bool = true) {
         let same = selectedPinnedSubscriptionId == listId
+        let hadPushedViews = !navigationPath.isEmpty
         selectedPinnedSubscriptionId = listId
         navigationPath = NavigationPath()
         activeToolbarSharePayload = nil
         activeToolbarSupportsInspector = false
         // Leave history/stats lock scope immediately when switching to a pinned list.
         appLockManager.handleSectionChange(to: .subscriptions)
-        if same {
-            refreshRevision &+= 1
+        if same && !hadPushedViews && allowRefresh {
+            pinnedSubscriptionRefreshRevision &+= 1
         }
     }
 
@@ -438,6 +451,10 @@ final class MacAppState: ObservableObject {
         let enabled = runtime.settings.subscriptionListsEnabled
         if !enabled {
             selectedPinnedSubscriptionId = nil
+            modalSubscriptionEditorTarget = nil
+            navigationPath = NavigationPath()
+            activeToolbarSharePayload = nil
+            activeToolbarSupportsInspector = false
             if selectedSection == .subscriptions {
                 selectedSection = .home
             }
@@ -450,14 +467,21 @@ final class MacAppState: ObservableObject {
             let pinned = pinnedSubscriptionLists()
             if !pinned.contains(where: { $0.id == pinnedId }) {
                 selectedPinnedSubscriptionId = nil
+                // Avoid slamming the history/stats lock screen over an open editor/detail view
+                // if the user previously navigated here from History or Stats.
+                if selectedSection == .history || selectedSection == .stats {
+                    selectedSection = .subscriptions
+                }
             }
         }
     }
 
     private func resetAfterAccountMutation() {
         selectedPinnedSubscriptionId = nil
+        modalSubscriptionEditorTarget = nil
         navigationPath = NavigationPath()
         sessionIdentity = UUID()
+        subscriptionListsRevision &+= 1
         activeToolbarSharePayload = nil
         activeToolbarSupportsInspector = false
         MacImageLoaderCache.shared.clearMemoryCache()
@@ -466,6 +490,12 @@ final class MacAppState: ObservableObject {
     func submitSearch() {
         let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        if selectedPinnedSubscriptionId != nil {
+            selectedPinnedSubscriptionId = nil
+            navigationPath = NavigationPath()
+            activeToolbarSharePayload = nil
+            activeToolbarSupportsInspector = false
+        }
         if selectedSection != .search {
             selectedSection = .search
         }

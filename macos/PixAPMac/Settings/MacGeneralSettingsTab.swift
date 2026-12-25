@@ -59,9 +59,13 @@ struct MacGeneralSettingsTab: View {
             }
             Button(t("subscription_disable_hide_and_clear", "隐藏并清空订阅清单"), role: .destructive) {
                 let rt = appState.runtime
-                try? rt.subscriptionListStore.clearAllLists(forAccountKey: rt.activeAccountKey)
-                settings.subscriptionListsEnabled = false
-                bump()
+                do {
+                    try rt.subscriptionListStore.clearAllLists(forAccountKey: rt.activeAccountKey)
+                    settings.subscriptionListsEnabled = false
+                    bump()
+                } catch {
+                    appState.showToast(error.localizedDescription, isError: true)
+                }
             }
             Button(t("cancel", "取消"), role: .cancel) {}
         } message: {

@@ -14,7 +14,9 @@ struct MacSubscriptionListEditorView: View {
     var onDeleted: (() -> Void)? = nil
 
     @State private var list: SubscriptionList?
+    @State private var hasLoadedOnce = false
     @State private var nameDraft = ""
+    @FocusState private var isNameFieldFocused: Bool
     @State private var newBlockedKeyword = ""
     @State private var newMustIncludeKeyword = ""
     @State private var showTagPicker = false
@@ -86,6 +88,16 @@ struct MacSubscriptionListEditorView: View {
                 } message: {
                     Text(t("subscription_delete_confirm_message", "删除后无法撤销。如果所有清单都被删除，系统会自动重建一个空的默认清单。"))
                 }
+            } else if hasLoadedOnce {
+                VStack(spacing: 10) {
+                    Text("(・ω・)")
+                        .font(.system(size: 30, weight: .medium, design: .rounded))
+                        .foregroundStyle(.secondary)
+                    Text(t("subscription_list_not_found", "该订阅清单不存在或已被删除"))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -97,6 +109,11 @@ struct MacSubscriptionListEditorView: View {
         }
         .onChange(of: appState.subscriptionListsRevision) { _, _ in
             if !isDeleted { loadList() }
+        }
+        .onChange(of: appState.sessionIdentity) { _, _ in
+            nameSaveTask?.cancel()
+            nameSaveTask = nil
+            loadList(resetDraft: true)
         }
     }
 
@@ -113,6 +130,7 @@ struct MacSubscriptionListEditorView: View {
                         TextField(t("subscription_list_name_placeholder", "清单名称"), text: $nameDraft)
                             .textFieldStyle(.roundedBorder)
                             .font(.headline)
+                            .focused($isNameFieldFocused)
                             .onChange(of: nameDraft) { _, next in
                                 scheduleNameSave(next)
                             }
@@ -529,16 +547,23 @@ struct MacSubscriptionListEditorView: View {
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(subtleBorder, lineWidth: 0.75))
     }
 
-    private func loadList() {
+    private func loadList(resetDraft: Bool = false) {
         let rt = appState.runtime
         let all = (try? rt.subscriptionListStore.lists(
             forAccountKey: rt.activeAccountKey,
             defaultListName: t("subscription_default_list_name", "默认清单")
         )) ?? []
+        hasLoadedOnce = true
+        let previousList = list
         if let found = all.first(where: { $0.id == listId }) {
             list = found
-            if nameDraft.isEmpty || nameSaveTask == nil {
+            if previousList == nil || resetDraft || (!isNameFieldFocused && nameSaveTask == nil) {
                 nameDraft = found.name
+            }
+        } else {
+            list = nil
+            if isModalSheet {
+                dismiss()
             }
         }
     }

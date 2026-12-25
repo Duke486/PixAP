@@ -71,6 +71,7 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
     let illusts: [PixivIllust]
     let rankOffset: Int?
     let isLoadingMore: Bool
+    let showLoadingFooter: Bool
     let allowAI: Bool
     let headerView: AnyView?
     let onReachEnd: (() -> Void)?
@@ -81,6 +82,7 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
         illusts: [PixivIllust],
         rankOffset: Int? = nil,
         isLoadingMore: Bool = false,
+        showLoadingFooter: Bool = true,
         allowAI: Bool = false,
         headerView: AnyView? = nil,
         onReachEnd: (() -> Void)? = nil,
@@ -90,6 +92,7 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
         self.illusts = illusts
         self.rankOffset = rankOffset
         self.isLoadingMore = isLoadingMore
+        self.showLoadingFooter = showLoadingFooter
         self.allowAI = allowAI
         self.headerView = headerView
         self.onReachEnd = onReachEnd
@@ -148,6 +151,7 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
             illusts: illusts,
             rankOffset: rankOffset,
             isLoadingMore: isLoadingMore,
+            showLoadingFooter: showLoadingFooter,
             allowAI: allowAI,
             headerView: headerView,
             colorScheme: colorScheme,
@@ -163,6 +167,7 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
             illusts: illusts,
             rankOffset: rankOffset,
             isLoadingMore: isLoadingMore,
+            showLoadingFooter: showLoadingFooter,
             allowAI: allowAI,
             headerView: headerView,
             colorScheme: colorScheme,
@@ -199,6 +204,7 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
         private var entries: [VisibleEntry] = []
         private var rankOffset: Int?
         private var isLoadingMore: Bool = false
+        private var showLoadingFooter: Bool = true
         private var allowAI: Bool = false
         private var hasHeader: Bool = false
         private var headerHostingView: NSHostingView<AnyView>?
@@ -282,6 +288,7 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
             illusts: [PixivIllust],
             rankOffset: Int?,
             isLoadingMore: Bool,
+            showLoadingFooter: Bool,
             allowAI: Bool,
             headerView: AnyView?,
             colorScheme: ColorScheme,
@@ -289,9 +296,11 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
             onVisibleMaxIllustIDChanged: ((Int) -> Void)?,
             onAction: @escaping (MacArtworkCardAction) -> Void
         ) {
+            let loadingFinished = self.isLoadingMore && !isLoadingMore
             self.rawIllusts = illusts
             self.rankOffset = rankOffset
             self.isLoadingMore = isLoadingMore
+            self.showLoadingFooter = showLoadingFooter
             self.allowAI = allowAI
             self.onReachEnd = onReachEnd
             self.onVisibleMaxIllustIDChanged = onVisibleMaxIllustIDChanged
@@ -303,10 +312,17 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
 
             syncColumnSettingsFromRuntime()
             updateHeaderView(headerView)
-            updateFooterState(isLoadingMore: isLoadingMore)
+            updateFooterState(isLoadingMore: isLoadingMore && showLoadingFooter)
 
             let newEntries = buildVisibleEntries(from: illusts, rankOffset: rankOffset, allowAI: allowAI)
             applySmartDiff(to: newEntries)
+
+            if loadingFinished {
+                lastReachEndTriggeredCount = -1
+                Task { @MainActor [weak self] in
+                    self?.handleScrollBoundsChanged()
+                }
+            }
         }
 
         // MARK: - Smart Diffing
@@ -390,6 +406,50 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
                     let insertedPaths = Set((startIndex..<newEntries.count).map { IndexPath(item: $0, section: 0) })
                     layout.markNextUpdateAsPureTailAppend()
                     collectionView.insertItems(at: insertedPaths)
+                    schedulePrefetchForVisibleWindow()
+                    return
+                }
+            }
+
+            // Fast Path 3: Locked visible prefix + remixed unlocked tail (SubscriptionFeedEngine).
+            // Preserves visible locked cells untouched (zero flicker) while replacing only items >= firstDiff.
+            if !oldEntries.isEmpty && !newEntries.isEmpty {
+                let minLen = min(oldEntries.count, newEntries.count)
+                var firstDiff = 0
+                while firstDiff < minLen {
+                    let lhs = oldEntries[firstDiff]
+                    let rhs = newEntries[firstDiff]
+                    if lhs.illust.id != rhs.illust.id
+                        || lhs.illust.width != rhs.illust.width
+                        || lhs.illust.height != rhs.illust.height
+                        || lhs.rank != rhs.rank
+                        || lhs.decision != rhs.decision {
+                        break
+                    }
+                    firstDiff += 1
+                }
+                if firstDiff > 0 && firstDiff < max(oldEntries.count, newEntries.count) {
+                    let bookmarkChangedPrefix: [Int] = (0..<firstDiff).filter {
+                        oldEntries[$0].illust.isBookmarked != newEntries[$0].illust.isBookmarked
+                    }
+                    let oldCount = oldEntries.count
+                    let newCount = newEntries.count
+                    entries = newEntries
+                    lastReachEndTriggeredCount = -1
+                    lastPrefetchedRange = nil
+                    layout.invalidateFullLayout()
+                    let deleted = Set((firstDiff..<oldCount).map { IndexPath(item: $0, section: 0) })
+                    let inserted = Set((firstDiff..<newCount).map { IndexPath(item: $0, section: 0) })
+                    collectionView.performBatchUpdates({
+                        if !deleted.isEmpty { collectionView.deleteItems(at: deleted) }
+                        if !inserted.isEmpty { collectionView.insertItems(at: inserted) }
+                    }, completionHandler: nil)
+                    for idx in bookmarkChangedPrefix {
+                        let ip = IndexPath(item: idx, section: 0)
+                        if let item = collectionView.item(at: ip) as? MacArtworkCollectionItem {
+                            item.updateBookmarkState(newEntries[idx].illust.isBookmarked, animated: false)
+                        }
+                    }
                     schedulePrefetchForVisibleWindow()
                     return
                 }
@@ -613,7 +673,7 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
                 for: indexPath
             )
             if let footerView = view as? MacWaterfallFooterSupplementaryView {
-                footerView.setLoading(isLoadingMore)
+                footerView.setLoading(isLoadingMore && showLoadingFooter)
             }
             return view
         }

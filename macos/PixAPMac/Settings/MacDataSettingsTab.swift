@@ -1,4 +1,5 @@
 import AppKit
+import LocalAuthentication
 import PixAPCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -132,10 +133,11 @@ struct MacDataSettingsTab: View {
                 }
             }
 
-            // 用户决策：将插画浏览历史与小说浏览历史合并为统一的「历史记录」导出/导入，100% 向下兼容旧版独立 JSON 与完整备份。
+            // 用户决策：将插画浏览历史与小说浏览历史合并为统一的「历史记录」导出/导入，100% 向下兼容旧版独立 JSON 与完整备份，并保持隐私屏锁前置鉴权。
             standaloneBackupRow(
                 title: t("browsing_history_data", "历史记录"),
                 defaultFileName: "pixap_browsing_history.json",
+                requiresPrivacyUnlockOnExport: true,
                 exportAction: {
                     try BrowsingHistoryBackupCodec.exportCombinedJSON(
                         illustStore: rt.historyStore,
@@ -154,6 +156,7 @@ struct MacDataSettingsTab: View {
             standaloneBackupRow(
                 title: t("browsing_stats_data", "统计数据"),
                 defaultFileName: "browsing_stats.json",
+                requiresPrivacyUnlockOnExport: true,
                 exportAction: { try rt.browsingStatsStore.exportJSON() },
                 importAction: { data in
                     try rt.browsingStatsStore.importJSON(data)
@@ -166,6 +169,7 @@ struct MacDataSettingsTab: View {
     private func standaloneBackupRow(
         title: String,
         defaultFileName: String,
+        requiresPrivacyUnlockOnExport: Bool = false,
         exportAction: @escaping @Sendable () throws -> Data,
         importAction: @escaping @Sendable (Data) throws -> Void
     ) -> some View {
@@ -184,7 +188,15 @@ struct MacDataSettingsTab: View {
                 .disabled(isTransferringBackup)
 
                 Button(t("export", "导出")) {
-                    exportJSONData(defaultFileName: defaultFileName, producer: exportAction)
+                    if requiresPrivacyUnlockOnExport {
+                        authenticateForProtectedExportIfNeeded(
+                            reason: t("history_stats_lock_export_reason", "验证身份以导出受保护的历史或统计数据")
+                        ) {
+                            exportJSONData(defaultFileName: defaultFileName, producer: exportAction)
+                        }
+                    } else {
+                        exportJSONData(defaultFileName: defaultFileName, producer: exportAction)
+                    }
                 }
                 .controlSize(.small)
                 .disabled(isTransferringBackup)
@@ -330,32 +342,66 @@ struct MacDataSettingsTab: View {
 
     // MARK: - Backup File Operations (`NSSavePanel` / `NSOpenPanel`)
 
-    private func exportFullBackup(options: AppSettingsStore.FullBackupExportOptions) {
-        let iso = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
-        let rt = runtime
-        exportJSONData(defaultFileName: "pixap_full_backup_\(iso).json") {
-            var payload = try rt.settings.exportFullBackupJSON(
-                muteStore: rt.muteStore,
-                tagHistoryStore: rt.tagHistoryStore,
-                illustHistoryStore: rt.historyStore,
-                novelHistoryStore: rt.novelHistoryStore,
-                browsingStatsStore: rt.browsingStatsStore,
-                bookmarkTagIndexStore: rt.bookmarkTagIndexStore,
-                subscriptionListStore: rt.subscriptionListStore,
-                options: options
-            )
-            if options.includeNovelHistory {
-                payload = NovelSeriesResumeStore.shared.attachToFullBackupJSON(
-                    payload,
-                    scope: rt.auth.activeScopeSnapshot
-                )
+    private func authenticateForProtectedExportIfNeeded(
+        reason: String,
+        onAuthorized: @escaping @MainActor () -> Void
+    ) {
+        guard !settings.isDemoMode,
+              settings.historyStatsLockEnabled,
+              MacAppLockManager.canEvaluateDeviceOwnerAuth() else {
+            onAuthorized()
+            return
+        }
+        let context = LAContext()
+        var authError: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError) else {
+            onAuthorized()
+            return
+        }
+        Task { @MainActor in
+            if let ok = try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason), ok {
+                onAuthorized()
             }
-            payload = TranslationSettingsStore.attachToFullBackupJSON(
-                payload,
-                defaults: rt.settings.defaults,
-                demoMode: rt.settings.isDemoMode
+        }
+    }
+
+    private func exportFullBackup(options: AppSettingsStore.FullBackupExportOptions) {
+        let performExport: @MainActor () -> Void = {
+            let iso = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+            let rt = runtime
+            exportJSONData(defaultFileName: "pixap_full_backup_\(iso).json") {
+                var payload = try rt.settings.exportFullBackupJSON(
+                    muteStore: rt.muteStore,
+                    tagHistoryStore: rt.tagHistoryStore,
+                    illustHistoryStore: rt.historyStore,
+                    novelHistoryStore: rt.novelHistoryStore,
+                    browsingStatsStore: rt.browsingStatsStore,
+                    bookmarkTagIndexStore: rt.bookmarkTagIndexStore,
+                    subscriptionListStore: rt.subscriptionListStore,
+                    options: options
+                )
+                if options.includeNovelHistory {
+                    payload = NovelSeriesResumeStore.shared.attachToFullBackupJSON(
+                        payload,
+                        scope: rt.auth.activeScopeSnapshot
+                    )
+                }
+                payload = TranslationSettingsStore.attachToFullBackupJSON(
+                    payload,
+                    defaults: rt.settings.defaults,
+                    demoMode: rt.settings.isDemoMode
+                )
+                return payload
+            }
+        }
+
+        if options.includeIllustHistory || options.includeNovelHistory || options.includeBrowsingStats {
+            authenticateForProtectedExportIfNeeded(
+                reason: t("history_stats_lock_export_reason", "验证身份以导出受保护的历史或统计数据"),
+                onAuthorized: performExport
             )
-            return payload
+        } else {
+            performExport()
         }
     }
 

@@ -132,7 +132,6 @@ struct MacSubscriptionTagPickerSheet: View {
                 dismiss()
             }
             .buttonStyle(.borderedProminent)
-            .keyboardShortcut(.defaultAction)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
@@ -201,7 +200,11 @@ struct MacSubscriptionTagPickerSheet: View {
 
     private var recommendationsSection: some View {
         // 用户决策：推荐第一位永远固定为用户键入的原样内容（自定义词条），随后展示官方双语联想；添加后存日语原名。
-        let rawItem = SubscriptionTagItem(rawName: trimmedSearch, displayName: nil)
+        let rawKey = SubscriptionTagItem.canonicalKey(trimmedSearch)
+        let exactMatchTranslation = autocompleteTags
+            .first(where: { SubscriptionTagItem.canonicalKey($0.name) == rawKey })?
+            .translatedName
+        let rawItem = SubscriptionTagItem(rawName: trimmedSearch, displayName: exactMatchTranslation)
         let suggestions = autocompleteTags
             .map { SubscriptionTagItem(rawName: $0.name, displayName: $0.translatedName) }
             .filter { $0.id != rawItem.id }
@@ -418,6 +421,7 @@ struct MacSubscriptionCreatorPickerSheet: View {
     @State private var privateNextURL: String?
     @State private var isLoadingFollowed = false
     @State private var isLoadingMoreFollowed = false
+    @State private var loadMoreTask: Task<Void, Never>?
     @State private var limitNotice: String?
 
     init(
@@ -492,6 +496,7 @@ struct MacSubscriptionCreatorPickerSheet: View {
         }
         .onDisappear {
             searchTask?.cancel()
+            loadMoreTask?.cancel()
         }
     }
 
@@ -510,7 +515,6 @@ struct MacSubscriptionCreatorPickerSheet: View {
                 dismiss()
             }
             .buttonStyle(.borderedProminent)
-            .keyboardShortcut(.defaultAction)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
@@ -652,7 +656,8 @@ struct MacSubscriptionCreatorPickerSheet: View {
                     HStack {
                         Spacer()
                         Button {
-                            Task { await loadMoreFollowed() }
+                            loadMoreTask?.cancel()
+                            loadMoreTask = Task { await loadMoreFollowed() }
                         } label: {
                             if isLoadingMoreFollowed {
                                 ProgressView().controlSize(.small)

@@ -273,13 +273,17 @@ final class MacSubscriptionFeedModel: ObservableObject {
     }
 
     func cancel() {
+        // When content is already loaded and idle, preserve `engine` & `lastLoadedSignature`
+        // so switching back to `动态 -> 订阅` keeps the loaded feed, scroll position & pagination.
+        if !isPreparingContent && (!illusts.isEmpty || !novels.isEmpty) {
+            cancellationBox.setStartTask(nil)
+            return
+        }
         sessionGeneration &+= 1
         engine = nil
         cancellationBox.cancelAll()
-        if isPreparingContent || (illusts.isEmpty && novels.isEmpty) {
-            lastLoadedSignature = nil
-            isPreparingContent = false
-        }
+        lastLoadedSignature = nil
+        isPreparingContent = false
     }
 
     func invalidateSignature() {
@@ -389,10 +393,12 @@ final class MacSubscriptionFeedModel: ObservableObject {
 
     func removeMutedIllusts(using runtime: PixAPRuntime, allowAI: Bool) {
         let current = illusts
+        let expectedGen = sessionGeneration
         Task {
             let filtered = await runtime.filterMuted(current, allowAI: allowAI)
             await MainActor.run { [weak self] in
-                self?.illusts = filtered
+                guard let self, self.sessionGeneration == expectedGen else { return }
+                self.illusts = filtered
             }
         }
     }
@@ -488,6 +494,7 @@ struct MacSubscriptionFeedSessionView: View {
 
     let list: SubscriptionList
     let isActive: Bool
+    var refreshToken: Int = 0
     var headerView: AnyView? = nil
     var onEditList: (() -> Void)? = nil
 
@@ -523,7 +530,8 @@ struct MacSubscriptionFeedSessionView: View {
                     MacWaterfallCollectionView(
                         illusts: model.illusts,
                         rankOffset: nil,
-                        isLoadingMore: false,
+                        isLoadingMore: model.isPreparingContent || model.isRateLimited,
+                        showLoadingFooter: false,
                         allowAI: allowAI,
                         headerView: headerView,
                         onReachEnd: { model.loadMore() },
@@ -547,7 +555,8 @@ struct MacSubscriptionFeedSessionView: View {
                             MacNovelCardGridView(
                                 novels: model.novels,
                                 rankOffset: nil,
-                                isLoadingMore: false,
+                                isLoadingMore: model.isPreparingContent || model.isRateLimited,
+                                showLoadingFooter: false,
                                 onReachEnd: { model.loadMore() },
                                 onItemAppear: { idx in model.markVisibleNovel(at: idx) },
                                 onAction: { action in
@@ -590,7 +599,11 @@ struct MacSubscriptionFeedSessionView: View {
             }
         }
         .onChange(of: appState.refreshRevision) { _, _ in
-            guard isActive else { return }
+            guard isActive && appState.navigationPath.isEmpty else { return }
+            model.startIfNeeded(for: list, runtime: appState.runtime, force: true)
+        }
+        .onChange(of: refreshToken) { _, _ in
+            guard isActive && appState.navigationPath.isEmpty else { return }
             model.startIfNeeded(for: list, runtime: appState.runtime, force: true)
         }
         .onChange(of: appState.sessionIdentity) { _, _ in
@@ -598,6 +611,16 @@ struct MacSubscriptionFeedSessionView: View {
             if isActive {
                 model.startIfNeeded(for: list, runtime: appState.runtime, force: true)
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapIllustBookmarkDidChange)) { note in
+            guard let id = note.userInfo?["illustId"] as? Int,
+                  let isBookmarked = note.userInfo?["isBookmarked"] as? Bool else { return }
+            model.setIllustBookmark(id: id, isBookmarked: isBookmarked)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapMacNovelBookmarkDidChange)) { note in
+            guard let id = note.userInfo?["novelId"] as? Int,
+                  let isBookmarked = note.userInfo?["bookmarked"] as? Bool else { return }
+            model.setNovelBookmark(id: id, isBookmarked: isBookmarked)
         }
         .onReceive(NotificationCenter.default.publisher(for: .pixapMuteDidChange)) { _ in
             model.invalidateSignature()
@@ -799,9 +822,11 @@ struct MacSubscriptionSingleListFeedView: View {
         let _ = appState.subscriptionListsRevision
         Group {
             if let list {
+                let effectiveActive = isPreviewMode || appState.navigationPath.isEmpty
                 MacSubscriptionFeedSessionView(
                     list: list,
-                    isActive: true,
+                    isActive: effectiveActive,
+                    refreshToken: isPreviewMode ? 0 : appState.pinnedSubscriptionRefreshRevision,
                     headerView: AnyView(headerStrip(for: list)),
                     onEditList: {
                         appState.pushDestination(.subscriptionEditor(listId: list.id))
