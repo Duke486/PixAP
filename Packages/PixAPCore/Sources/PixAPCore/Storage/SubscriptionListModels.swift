@@ -6,19 +6,19 @@ public extension Notification.Name {
     static let pixapSubscriptionListsDidChange = Notification.Name("com.duke486.pixap.subscriptionListsDidChange")
 }
 
-/// Hard & soft safety limits preventing excessive Pixiv API load or 429 storms.
+/// Sampling, throttling & visual warning thresholds for Subscription Lists.
 public enum SubscriptionListLimits {
-    /// Show an elevated slow-loading warning once a list exceeds this many sources.
-    public static let softWarningSourceCount = 8
-    /// Absolute maximum combined tags + creators allowed in a single subscription list.
-    public static let maxSourcesPerList = 25
-    /// Absolute maximum subscription lists per account.
-    public static let maxListsPerAccount = 50
+    /// Show a subtle triangle notice once a list exceeds this many sources (browsing variety degrades, not network safety).
+    public static let softWarningSourceCount = 12
+    /// Only used as a runaway sanity ceiling for corrupted backups (never restricts normal user lists).
+    public static let maxSourcesPerList = 10_000
+    /// Only used as a runaway sanity ceiling for corrupted backups.
+    public static let maxListsPerAccount = 10_000
     /// Minimum interval between automatic cover refreshes for an already-populated 4-grid cover.
     public static let coverRefreshCooldownSeconds: TimeInterval = 6 * 3600
-    /// Initial first-screen fast-start randomly samples 2–3 sources.
-    public static let initialWaveMinSources = 2
-    public static let initialWaveMaxSources = 3
+    /// Initial first-screen fast-start randomly samples 3–4 sources regardless of total pool size.
+    public static let initialWaveMinSources = 3
+    public static let initialWaveMaxSources = 4
     /// Global concurrency ceiling inside the feed engine.
     public static let maxConcurrentSourceRequests = 2
     /// Minimum spacing between consecutive source requests (200 ms).
@@ -373,8 +373,11 @@ public enum SubscriptionListStoreError: Error, LocalizedError, Equatable, Sendab
                 format: PixAPL10n.text("subscription_list_limit_error_format", language: language, fallback: "最多创建 %d 个订阅清单"),
                 max
             )
-        case .sourceLimitReached:
-            return PixAPL10n.text("subscription_source_limit_reached", language: language, fallback: "单个清单最多添加 25 个标签或作者")
+        case .sourceLimitReached(let max):
+            return String(
+                format: PixAPL10n.text("subscription_source_limit_reached", language: language, fallback: "单个清单最多添加 %d 个标签或作者"),
+                max
+            )
         case .emptyTagName, .invalidCreatorId, .corruptedStoredData, .unsupportedBackupVersion, .invalidBackupData:
             return PixAPL10n.text("failed", language: language, fallback: "操作失败")
         }

@@ -619,7 +619,38 @@ extension PhoneTabShellController {
                     _ = try? rt.subscriptionListStore.lists(forAccountKey: acc, defaultListName: "默认清单")
                 } else {
                     try? rt.subscriptionListStore.clearAllLists(forAccountKey: acc)
-                    rt.subscriptionListStore.seedDemoListsIfNeeded(accountKey: acc)
+                    let sampleIllustCovers = (0..<4).map { DemoAssetBundle.canonicalAssetPath(index: $0) }
+                    let sampleNovelCover = DemoAssetBundle.canonicalAssetPath(index: 5)
+                    let base = (try? rt.subscriptionListStore.lists(forAccountKey: acc, defaultListName: "默认清单"))?.first
+                    if var first = base {
+                        first.name = "风景与日常"
+                        first.mode = .illust
+                        first.tags = [
+                            SubscriptionTagItem(rawName: "風景", displayName: "风景"),
+                            SubscriptionTagItem(rawName: "青空", displayName: "蓝天"),
+                        ]
+                        first.creators = [SubscriptionCreatorItem(userId: 2, name: "小鳥遊みお")]
+                        _ = try? rt.subscriptionListStore.updateList(first, forAccountKey: acc)
+                        _ = try? rt.subscriptionListStore.updateCoverURLsIfEligible(
+                            listId: first.id,
+                            forAccountKey: acc,
+                            candidateURLs: sampleIllustCovers,
+                            force: true
+                        )
+                    }
+                    if let created = try? rt.subscriptionListStore.createList(
+                        forAccountKey: acc,
+                        name: "轻小说精选",
+                        mode: .novel,
+                        initialTags: [SubscriptionTagItem(rawName: "ファンタジー", displayName: "奇幻")]
+                    ) {
+                        _ = try? rt.subscriptionListStore.updateCoverURLsIfEligible(
+                            listId: created.id,
+                            forAccountKey: acc,
+                            candidateURLs: [sampleNovelCover],
+                            force: true
+                        )
+                    }
                 }
                 let lists = (try? rt.subscriptionListStore.lists(forAccountKey: acc, defaultListName: "默认清单")) ?? []
                 let sampleList = lists.first ?? SubscriptionList(name: "默认清单")
@@ -637,7 +668,7 @@ extension PhoneTabShellController {
                         let hc = UIHostingController(rootView: SubscriptionGuideSheetView(language: lang, preferredColorScheme: scheme))
                         hc.modalPresentationStyle = .pageSheet
                         if let sheet = hc.sheetPresentationController {
-                            sheet.detents = [.medium()]
+                            sheet.detents = [.large()]
                             sheet.prefersGrabberVisible = true
                         }
                         self.topMostPresenter().present(hc, animated: false)

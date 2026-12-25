@@ -61,16 +61,9 @@ struct SubscriptionListsManagerView: View {
                 .padding(.top, 12)
 
                 if isSingleEmptyDefault && !isMultiSelecting {
-                    SubscriptionEmptyOnboardingCard(
-                        language: language,
-                        onPrimaryAction: {
-                            if let first = lists.first {
-                                editingListId = first.id
-                            }
-                        }
-                    )
-                    .padding(.horizontal, 12)
-                    .padding(.top, 4)
+                    SubscriptionEmptyOnboardingCard(language: language)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 2)
                 }
             }
             .padding(.bottom, 28)
@@ -150,7 +143,7 @@ struct SubscriptionListsManagerView: View {
                 language: language,
                 preferredColorScheme: model.preferredColorScheme
             )
-            .presentationDetents([.medium])
+            .presentationDetents([.large])
             .presentationDragIndicator(.visible)
         }
         .alert(
@@ -337,7 +330,7 @@ private struct SubscriptionListCardView: View {
     }
 }
 
-// MARK: - Minimalist Guide Sheet (Visual Diagrams + Brief 2-Line Footnote)
+// MARK: - Detailed Yet Concise Guide Sheet (3 Landscape Cards + Structured Logic Rules)
 
 struct SubscriptionGuideSheetView: View {
     let language: AppLanguage
@@ -350,37 +343,103 @@ struct SubscriptionGuideSheetView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 22) {
-                SubscriptionMinimalGuideDiagramsView(language: language, compact: false)
-                    .padding(.top, 12)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    SubscriptionMinimalGuideDiagramsView(language: language, compact: true)
 
-                VStack(alignment: .leading, spacing: 8) {
-                    Label(
-                        t("subscription_guide_short_1", "同一清单内标签与作者为并集，上限 25 项"),
-                        systemImage: "circle.grid.2x2"
-                    )
-                    Label(
-                        t("subscription_guide_short_2", "可在设置中随时关闭订阅清单"),
-                        systemImage: "gearshape"
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(t("subscription_guide_section_logic", "功能逻辑说明"))
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 14)
+                            .padding(.top, 12)
+                            .padding(.bottom, 8)
+
+                        Divider().padding(.leading, 14)
+
+                        guideRow(
+                            icon: "circle.grid.2x2",
+                            tint: .blue,
+                            title: t("subscription_guide_or_title", "并集匹配与交集筛选"),
+                            detail: t("subscription_guide_or_body", "同一清单内的标签与作者为「或（OR）」关系，任一来源的作品都会汇入；如需交集筛选，可在「筛选 → 必须包含」中指定关键词。")
+                        )
+                        Divider().padding(.leading, 48)
+
+                        guideRow(
+                            icon: "bolt.horizontal",
+                            tint: .orange,
+                            title: t("subscription_guide_engine_title", "懒加载与防跳动混排"),
+                            detail: t("subscription_guide_engine_body", "优先拉取 2–3 个来源极速呈现首屏，并在未浏览区域按时间权重动态混排，已看过的区域不会跳动；添加过多来源会显著减慢速度。")
+                        )
+                        Divider().padding(.leading, 48)
+
+                        guideRow(
+                            icon: "square.split.2x1",
+                            tint: .indigo,
+                            title: t("subscription_guide_mode_title", "插画与小说独立模式"),
+                            detail: t("subscription_guide_mode_body", "每个清单可独立设为「插画」或「小说」类型，动态页自动匹配对应瀑布流或小说视图；跨类型添加标签时会弹窗二次确认。")
+                        )
+                        Divider().padding(.leading, 48)
+
+                        guideRow(
+                            icon: "square.grid.2x2",
+                            tint: .teal,
+                            title: t("subscription_guide_cover_title", "封面拼图与过滤规则"),
+                            detail: t("subscription_guide_cover_body", "清单封面会谨慎缓存最多 4 张安全作品拼图（不足 4 张显示单张，空清单显示颜文字）；屏蔽词同时过滤标题与标签，作者来源同样生效。")
+                        )
+                        Divider().padding(.leading, 48)
+
+                        guideRow(
+                            icon: "gearshape",
+                            tint: .secondary,
+                            title: t("subscription_guide_toggle_title", "实验性功能开关"),
+                            detail: t("subscription_guide_toggle_body", "订阅清单当前为实验性功能，可随时在「偏好设置」中关闭，关闭时可选择仅隐藏入口或同时清空清单数据。")
+                        )
+                    }
+                    .background(Color.pixapCardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(Color(uiColor: .separator).opacity(0.18), lineWidth: 0.5)
                     )
                 }
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 4)
-
-                Spacer(minLength: 0)
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+                .padding(.bottom, 28)
             }
-            .padding(.horizontal, 18)
             .background(Color.pixapGroupedBackground.ignoresSafeArea())
             .navigationTitle(t("subscription_lists", "订阅清单"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(t("done", "完成")) { dismiss() }
+                        .fontWeight(.semibold)
                 }
             }
         }
         .preferredColorScheme(preferredColorScheme)
+    }
+
+    private func guideRow(icon: String, tint: Color, title: String, detail: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 24, height: 24)
+                .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .padding(.top, 1)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Text(detail)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
     }
 }

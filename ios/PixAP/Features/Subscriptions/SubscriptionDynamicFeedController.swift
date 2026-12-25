@@ -193,6 +193,7 @@ final class SubscriptionDynamicFeedController: UIViewController,
     @MainActor
     final class OnboardingHostStateModel: ObservableObject {
         @Published var language: AppLanguage = PixAPRuntime.shared.settings.language
+        @Published var defaultListName: String = "默认清单"
         @Published var topInset: CGFloat = 96
         @Published var bottomInset: CGFloat = 12
         @Published var horizontalLeadingInset: CGFloat = PixAPLayoutTokens.pageSideInsetPhone
@@ -248,6 +249,11 @@ final class SubscriptionDynamicFeedController: UIViewController,
             updateVisibleContainers()
             startFeed(for: list, loadMode: .restoreOrLoad)
         }
+    }
+
+    func triggerPreviewRefresh() {
+        guard isPreviewMode, let list = activeList, !list.isEmptySources else { return }
+        startFeed(for: list, loadMode: .explicitRefresh)
     }
 
     // Callbacks provided by parent UnifiedFeedViewController (or handled internally in preview mode)
@@ -397,6 +403,14 @@ final class SubscriptionDynamicFeedController: UIViewController,
         applyInsets()
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // Re-trigger AI title translation on visible cells after push/pop or initial layout transition.
+        for cell in illustCollectionView.visibleCells {
+            (cell as? ArtworkGridCell)?.ensureTranslationIfNeeded()
+        }
+    }
+
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         saveCurrentListToSessionCache()
@@ -496,6 +510,9 @@ final class SubscriptionDynamicFeedController: UIViewController,
         illustRefreshControl.addTarget(self, action: #selector(handlePullToRefresh), for: .valueChanged)
         illustCollectionView.refreshControl = illustRefreshControl
         view.addSubview(illustCollectionView)
+        if isPreviewMode {
+            setContentScrollView(illustCollectionView, for: .all)
+        }
 
         let pf = ArtworkFeedPrefetcher(
             itemProvider: { [weak self] ip in
@@ -825,6 +842,9 @@ final class SubscriptionDynamicFeedController: UIViewController,
             defaultListName: l10n("subscription_default_list_name", fallback: "默认清单")
         )) ?? []
         lists = loaded
+        if let firstName = loaded.first?.name, !firstName.isEmpty {
+            onboardingState.defaultListName = firstName
+        }
 
         if let sel = selectedListId, !lists.contains(where: { $0.id == sel }) {
             selectedListId = lists.first?.id
@@ -1415,11 +1435,33 @@ final class SubscriptionDynamicFeedController: UIViewController,
             if !mapped.isEmpty || !snap.isPreparingContent {
                 isShowingCachedSnapshot = false
             }
+            let oldArtworks = artworks
+            let oldFooterVisible = shouldShowIllustFooter
             displayedToEngineIndex = indexMap
             artworks = mapped
             rawLoadedIllusts = keptRaw
             displayedCount = mapped.count
-            illustCollectionView.reloadData()
+            let newFooterVisible = shouldShowIllustFooter
+
+            // Prefix-preserving incremental append keeps already-displayed cells intact so their
+            // images and in-flight AI title translations are never cancelled by subsequent waves.
+            let isPureAppend = !oldArtworks.isEmpty
+                && mapped.count > oldArtworks.count
+                && oldFooterVisible == newFooterVisible
+                && zip(oldArtworks, mapped).allSatisfy {
+                    $0.id == $1.id && $0.isBookmarked == $1.isBookmarked && $0.maskMode == $1.maskMode
+                }
+            if isPureAppend {
+                let inserted = (oldArtworks.count..<mapped.count).map { IndexPath(item: $0, section: 0) }
+                illustCollectionView.performBatchUpdates {
+                    illustCollectionView.insertItems(at: inserted)
+                }
+            } else {
+                illustCollectionView.reloadData()
+            }
+            for cell in illustCollectionView.visibleCells {
+                (cell as? ArtworkGridCell)?.ensureTranslationIfNeeded()
+            }
             activePager?.updateItems(mapped)
             if !mapped.isEmpty {
                 NativeFeedDiskCache.save(
@@ -1940,12 +1982,17 @@ private struct SubscriptionDynamicOnboardingHostView: View {
 
     var body: some View {
         let _ = state.revision
+        let btnTitle = String(
+            format: PixAPL10n.text("subscription_edit_named_format", language: state.language, fallback: "编辑「%@」"),
+            state.defaultListName
+        )
         ScrollView {
             SubscriptionEmptyOnboardingCard(
                 language: state.language,
+                primaryActionTitle: btnTitle,
                 onPrimaryAction: onEditDefault
             )
-            .padding(.top, state.topInset + 16)
+            .padding(.top, state.topInset + 12)
             .padding(.bottom, state.bottomInset + 20)
             .padding(.leading, state.horizontalLeadingInset)
             .padding(.trailing, state.horizontalTrailingInset)

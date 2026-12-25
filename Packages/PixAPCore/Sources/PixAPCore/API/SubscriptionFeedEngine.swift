@@ -792,9 +792,6 @@ public actor SubscriptionFeedEngine {
         let cleanCreators = SubscriptionList.deduplicatedCreators(list.creators)
         var sources: [SubscriptionFeedSource] =
             cleanTags.map { .tag($0) } + cleanCreators.map { .creator($0) }
-        if sources.count > SubscriptionListLimits.maxSourcesPerList {
-            sources = Array(sources.prefix(SubscriptionListLimits.maxSourcesPerList))
-        }
         if shuffleSources && sources.count > 1 {
             sources.shuffle()
         }
@@ -884,9 +881,6 @@ public actor SubscriptionFeedEngine {
         let cleanCreators = SubscriptionList.deduplicatedCreators(list.creators)
         var sources: [SubscriptionFeedSource] =
             cleanTags.map { .tag($0) } + cleanCreators.map { .creator($0) }
-        if sources.count > SubscriptionListLimits.maxSourcesPerList {
-            sources = Array(sources.prefix(SubscriptionListLimits.maxSourcesPerList))
-        }
         if shuffleSources && sources.count > 1 {
             sources.shuffle()
         }

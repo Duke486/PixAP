@@ -80,14 +80,13 @@ struct MacSubscriptionTagPickerSheet: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    if !selectedTags.isEmpty {
-                        selectedTagsCard
-                    }
+                    selectedTagsCard
+
                     if !trimmedSearch.isEmpty {
                         recommendationsCard
                     }
                     tagPoolCard(
-                        title: t("subscription_section_other_lists", "其他清单"),
+                        title: t("subscription_section_other_lists", "来自其他清单"),
                         symbol: "square.stack.3d.up",
                         tint: .blue,
                         items: filteredPool(otherListTags),
@@ -111,6 +110,7 @@ struct MacSubscriptionTagPickerSheet: View {
                     )
                 }
                 .padding(16)
+                .transaction { $0.animation = nil }
             }
         }
         .frame(width: 540, height: 580)
@@ -177,38 +177,51 @@ struct MacSubscriptionTagPickerSheet: View {
                     .foregroundStyle(Color.accentColor)
                 Text(t("subscription_selected_section", "已选"))
                     .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
                 Spacer()
-                Text("\(selectedTags.count)/\(maxAllowedTags)")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(selectedTags.count >= maxAllowedTags ? .red : .secondary)
+                if !selectedTags.isEmpty {
+                    Text("\(selectedTags.count)")
+                        .font(.caption2.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Color.accentColor.opacity(0.15), in: Capsule())
+                }
             }
 
-            MacFlowLayout(horizontalSpacing: 7, verticalSpacing: 7) {
-                ForEach(selectedTags) { tag in
-                    HStack(spacing: 5) {
-                        Text(tagDisplayLabel(tag))
-                            .font(.caption.weight(.medium))
-                            .lineLimit(1)
-                        Button {
-                            selectedTags.removeAll { $0.id == tag.id }
-                            limitNotice = nil
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.caption)
+            if selectedTags.isEmpty {
+                Text(t("subscription_selected_empty", "暂未选择"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                MacFlowLayout(horizontalSpacing: 7, verticalSpacing: 7) {
+                    ForEach(selectedTags) { tag in
+                        HStack(spacing: 5) {
+                            Text(tagDisplayLabel(tag))
+                                .font(.caption.weight(.medium))
+                                .lineLimit(1)
+                            Button {
+                                selectedTags.removeAll { $0.id == tag.id }
+                                limitNotice = nil
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.caption)
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color.accentColor, in: Capsule())
                     }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Color.accentColor, in: Capsule())
                 }
+                .transaction { $0.animation = nil }
             }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(subtleBorder, lineWidth: 0.75))
+        .background(Color.accentColor.opacity(colorScheme == .dark ? 0.14 : 0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.accentColor.opacity(0.32), lineWidth: 1))
     }
 
     private var recommendationsCard: some View {
@@ -354,7 +367,10 @@ struct MacSubscriptionTagPickerSheet: View {
             return
         }
         guard selectedTags.count < maxAllowedTags else {
-            limitNotice = t("subscription_source_limit_reached", "单个清单最多添加 25 个标签或作者")
+            limitNotice = String(
+                format: t("subscription_source_limit_reached", "单个清单最多添加 %d 个标签或作者"),
+                SubscriptionListLimits.maxSourcesPerList
+            )
             return
         }
         limitNotice = nil
@@ -541,15 +557,15 @@ struct MacSubscriptionCreatorPickerSheet: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    if !selectedCreators.isEmpty {
-                        selectedCreatorsCard
-                    }
+                    selectedCreatorsCard
+
                     if !trimmedSearch.isEmpty {
                         searchResultsCard
                     }
                     followedCard
                 }
                 .padding(16)
+                .transaction { $0.animation = nil }
             }
         }
         .frame(width: 540, height: 580)
@@ -616,38 +632,51 @@ struct MacSubscriptionCreatorPickerSheet: View {
                     .foregroundStyle(Color.accentColor)
                 Text(t("subscription_selected_section", "已选"))
                     .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
                 Spacer()
-                Text("\(selectedCreators.count)/\(maxAllowedCreators)")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(selectedCreators.count >= maxAllowedCreators ? .red : .secondary)
+                if !selectedCreators.isEmpty {
+                    Text("\(selectedCreators.count)")
+                        .font(.caption2.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Color.accentColor.opacity(0.15), in: Capsule())
+                }
             }
 
-            MacFlowLayout(horizontalSpacing: 7, verticalSpacing: 7) {
-                ForEach(selectedCreators) { creator in
-                    HStack(spacing: 5) {
-                        Text(creator.name)
-                            .font(.caption.weight(.medium))
-                            .lineLimit(1)
-                        Button {
-                            selectedCreators.removeAll { $0.userId == creator.userId }
-                            limitNotice = nil
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.caption)
+            if selectedCreators.isEmpty {
+                Text(t("subscription_selected_empty", "暂未选择"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                MacFlowLayout(horizontalSpacing: 7, verticalSpacing: 7) {
+                    ForEach(selectedCreators) { creator in
+                        HStack(spacing: 5) {
+                            Text(creator.name)
+                                .font(.caption.weight(.medium))
+                                .lineLimit(1)
+                            Button {
+                                selectedCreators.removeAll { $0.userId == creator.userId }
+                                limitNotice = nil
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.caption)
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color.accentColor, in: Capsule())
                     }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Color.accentColor, in: Capsule())
                 }
+                .transaction { $0.animation = nil }
             }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(subtleBorder, lineWidth: 0.75))
+        .background(Color.accentColor.opacity(colorScheme == .dark ? 0.14 : 0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.accentColor.opacity(0.32), lineWidth: 1))
     }
 
     private var searchResultsCard: some View {
@@ -822,7 +851,10 @@ struct MacSubscriptionCreatorPickerSheet: View {
             return
         }
         guard selectedCreators.count < maxAllowedCreators else {
-            limitNotice = t("subscription_source_limit_reached", "单个清单最多添加 25 个标签或作者")
+            limitNotice = String(
+                format: t("subscription_source_limit_reached", "单个清单最多添加 %d 个标签或作者"),
+                SubscriptionListLimits.maxSourcesPerList
+            )
             return
         }
         limitNotice = nil

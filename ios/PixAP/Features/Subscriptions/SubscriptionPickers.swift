@@ -85,7 +85,12 @@ struct SubscriptionTagPickerSheet: View {
             return
         }
         guard selectedTags.count < maxSelectableTags else {
-            NativeHUD.showError(t("subscription_source_limit_reached", "单个清单最多添加 25 个标签或作者"))
+            NativeHUD.showError(
+                String(
+                    format: t("subscription_source_limit_reached", "单个清单最多添加 %d 个标签或作者"),
+                    SubscriptionListLimits.maxSourcesPerList
+                )
+            )
             return
         }
         selectedTags.append(tag)
@@ -155,19 +160,17 @@ struct SubscriptionTagPickerSheet: View {
                 .padding(.top, 10)
                 .padding(.bottom, 8)
 
-                // Distinct grouped cards for Selected, Recommendations & 3 Tag Categories
+                // Distinct grouped cards for Selected (ALWAYS visible with clear visual distinction) & 3 Tag Categories
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        if !selectedTags.isEmpty {
-                            selectedTagsCard
-                        }
+                    VStack(alignment: .leading, spacing: 14) {
+                        selectedTagsCard
 
                         if !trimmedQuery.isEmpty {
                             recommendationsCard
                         }
 
                         tagCategoryCard(
-                            title: t("subscription_section_other_lists", "其他清单"),
+                            title: t("subscription_section_other_lists", "来自其他清单"),
                             symbol: "square.stack.3d.up",
                             tint: .blue,
                             items: filterLocally(otherListTags),
@@ -193,6 +196,8 @@ struct SubscriptionTagPickerSheet: View {
                         )
                     }
                     .padding(16)
+                    // Disable implicit SwiftUI layout/frame drift animations when chips wrap or async pools hydrate.
+                    .transaction { $0.animation = nil }
                 }
             }
             .background(Color.pixapGroupedBackground.ignoresSafeArea())
@@ -228,34 +233,52 @@ struct SubscriptionTagPickerSheet: View {
                     .foregroundStyle(Color.accentColor)
                 Text(t("subscription_selected_section", "已选"))
                     .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
                 Spacer()
-                Text("\(selectedTags.count)/\(maxSelectableTags)")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(selectedTags.count >= maxSelectableTags ? .red : .secondary)
+                if !selectedTags.isEmpty {
+                    Text("\(selectedTags.count)")
+                        .font(.caption2.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Color.accentColor.opacity(0.14), in: Capsule())
+                }
             }
 
-            PixAPFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
-                ForEach(selectedTags) { tag in
-                    Button { toggleTag(tag) } label: {
-                        HStack(spacing: 4) {
-                            Text(chipDisplayLabel(for: tag))
-                                .font(.footnote.weight(.medium))
-                                .lineLimit(1)
-                            Image(systemName: "xmark")
-                                .font(.system(size: 9, weight: .bold))
+            if selectedTags.isEmpty {
+                Text(t("subscription_selected_empty", "暂未选择"))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 2)
+            } else {
+                PixAPFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+                    ForEach(selectedTags) { tag in
+                        Button { toggleTag(tag) } label: {
+                            HStack(spacing: 4) {
+                                Text(chipDisplayLabel(for: tag))
+                                    .font(.footnote.weight(.medium))
+                                    .lineLimit(1)
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 9, weight: .bold))
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .foregroundStyle(.white)
+                            .background(Color.accentColor, in: Capsule())
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .foregroundStyle(.white)
-                        .background(Color.accentColor, in: Capsule())
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
+                .transaction { $0.animation = nil }
             }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.pixapCardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.accentColor.opacity(0.30), lineWidth: 1)
+        )
     }
 
     private var recommendationsCard: some View {
@@ -365,6 +388,7 @@ struct SubscriptionTagPickerSheet: View {
                         .buttonStyle(.plain)
                     }
                 }
+                .transaction { $0.animation = nil }
             }
         }
         .padding(14)
@@ -533,7 +557,12 @@ struct SubscriptionCreatorPickerSheet: View {
             return
         }
         guard selectedCreators.count < maxSelectableCreators else {
-            NativeHUD.showError(t("subscription_source_limit_reached", "单个清单最多添加 25 个标签或作者"))
+            NativeHUD.showError(
+                String(
+                    format: t("subscription_source_limit_reached", "单个清单最多添加 %d 个标签或作者"),
+                    SubscriptionListLimits.maxSourcesPerList
+                )
+            )
             return
         }
         selectedCreators.append(creator)
@@ -572,16 +601,16 @@ struct SubscriptionCreatorPickerSheet: View {
                 .padding(.bottom, 8)
 
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        if !selectedCreators.isEmpty {
-                            selectedCreatorsCard
-                        }
+                    VStack(alignment: .leading, spacing: 14) {
+                        selectedCreatorsCard
+
                         if !trimmedQuery.isEmpty {
                             searchResultsCard
                         }
                         followedCreatorsCard
                     }
                     .padding(16)
+                    .transaction { $0.animation = nil }
                 }
             }
             .background(Color.pixapGroupedBackground.ignoresSafeArea())
@@ -620,34 +649,52 @@ struct SubscriptionCreatorPickerSheet: View {
                     .foregroundStyle(Color.accentColor)
                 Text(t("subscription_selected_section", "已选"))
                     .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
                 Spacer()
-                Text("\(selectedCreators.count)/\(maxSelectableCreators)")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(selectedCreators.count >= maxSelectableCreators ? .red : .secondary)
+                if !selectedCreators.isEmpty {
+                    Text("\(selectedCreators.count)")
+                        .font(.caption2.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Color.accentColor.opacity(0.14), in: Capsule())
+                }
             }
 
-            PixAPFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
-                ForEach(selectedCreators) { creator in
-                    Button { toggleCreator(creator) } label: {
-                        HStack(spacing: 4) {
-                            Text(creator.name)
-                                .font(.footnote.weight(.medium))
-                                .lineLimit(1)
-                            Image(systemName: "xmark")
-                                .font(.system(size: 9, weight: .bold))
+            if selectedCreators.isEmpty {
+                Text(t("subscription_selected_empty", "暂未选择"))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 2)
+            } else {
+                PixAPFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+                    ForEach(selectedCreators) { creator in
+                        Button { toggleCreator(creator) } label: {
+                            HStack(spacing: 4) {
+                                Text(creator.name)
+                                    .font(.footnote.weight(.medium))
+                                    .lineLimit(1)
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 9, weight: .bold))
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .foregroundStyle(.white)
+                            .background(Color.accentColor, in: Capsule())
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .foregroundStyle(.white)
-                        .background(Color.accentColor, in: Capsule())
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
+                .transaction { $0.animation = nil }
             }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.pixapCardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.accentColor.opacity(0.30), lineWidth: 1)
+        )
     }
 
     private var searchResultsCard: some View {

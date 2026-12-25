@@ -137,11 +137,11 @@ final class SubscriptionListTests: XCTestCase {
         defer { store.close() }
 
         let acc = "user:42"
-        let base = try store.lists(forAccountKey: acc)[0]
-        for i in 1...SubscriptionListLimits.maxSourcesPerList {
-            _ = try store.addTag(SubscriptionTagItem(rawName: "tag_\(i)", displayName: "标签\(i)"), toListId: base.id, forAccountKey: acc)
+        let batchTags = (1...SubscriptionListLimits.maxSourcesPerList).map {
+            SubscriptionTagItem(rawName: "tag_\($0)", displayName: "标签\($0)")
         }
-        // Adding the 26th source MUST fail with .sourceLimitReached
+        let base = try store.createList(forAccountKey: acc, name: "FullCap", initialTags: batchTags)
+        // Exceeding runaway sanity ceiling MUST still throw .sourceLimitReached
         XCTAssertThrowsError(
             try store.addTag(SubscriptionTagItem(rawName: "overflow_tag"), toListId: base.id, forAccountKey: acc)
         ) { error in
@@ -924,7 +924,8 @@ final class SubscriptionListTests: XCTestCase {
             XCTAssertEqual(snap1.illusts.map(\.id), [1001, 1002], "Cached prefix must stay locked at index 0 while new item appends")
             XCTAssertTrue(snap1.hasMore)
 
-            // Now actually invoke loadMore() on the resumed engine to verify page 2 pagination!
+            // Lock viewed item 1002 before loading page 2 so prefix [1001, 1002] stays strictly frozen.
+            await engine.markVisibleMaxIndex(1)
             _ = await engine.loadMore()
             await engine.waitForIdle()
             let snap2 = await engine.currentSnapshot()
@@ -1030,8 +1031,8 @@ final class SubscriptionListTests: XCTestCase {
         XCTAssertThrowsError(try store.importJSON(futureVersionJSON))
         XCTAssertEqual(try store.lists(forAccountKey: "user:1").first(where: { $0.id == existing.id })?.name, "KeepMe")
 
-        // 2. Over-limit sources (>25) must throw instead of silently truncating & wiping DB
-        let tooManyTags = (1...26).map { SubscriptionTagItem(rawName: "tag\($0)") }
+        // 2. Over-limit sources (>maxSourcesPerList) must throw instead of silently truncating & wiping DB
+        let tooManyTags = (1...(SubscriptionListLimits.maxSourcesPerList + 1)).map { SubscriptionTagItem(rawName: "tag\($0)") }
         let oversizedList = SubscriptionList(name: "TooBig", tags: tooManyTags)
         let oversizedSnap = SubscriptionListsBackupSnapshot(
             accounts: [.init(accountKey: "user:1", lists: [oversizedList])]

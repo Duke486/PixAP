@@ -223,36 +223,8 @@ struct SubscriptionListEditorView: View {
 
     @ViewBuilder
     private func editorList(_ list: SubscriptionList) -> some View {
-        let modeIndexBinding = Binding<Int>(
-            get: { list.mode == .novel ? 1 : 0 },
-            set: { idx in
-                let target: SubscriptionListMode = idx == 1 ? .novel : .illust
-                guard target != list.mode else { return }
-                PixAPHaptics.selection()
-                draft?.mode = target
-            }
-        )
-
         List {
-            // Mode Switcher (Standalone single-layer Liquid Glass bar)
-            Section {
-                LiquidGlassSegmentedBar(
-                    titles: [
-                        t("tab_illust", "插画"),
-                        t("home_tab_novel", "小说"),
-                    ],
-                    selectedIndex: modeIndexBinding,
-                    height: 36,
-                    apportionsByContent: false,
-                    fillsProposedWidth: true
-                )
-                .frame(maxWidth: .infinity)
-                .frame(height: 36)
-                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                .listRowBackground(Color.clear)
-            }
-
-            // Dedicated standalone Name input field
+            // Dedicated standalone Name input field FIRST
             Section {
                 HStack(spacing: 8) {
                     TextField(
@@ -279,6 +251,36 @@ struct SubscriptionListEditorView: View {
                 Text(t("subscription_list_name", "清单名称"))
             }
 
+            // List Type choice block right below Name: two distinct buttons, only the active one lights up in theme accent color
+            Section {
+                HStack(spacing: 10) {
+                    listTypeChoiceButton(
+                        title: t("tab_illust", "插画"),
+                        symbol: "photo",
+                        isSelected: list.mode == .illust
+                    ) {
+                        guard list.mode != .illust else { return }
+                        PixAPHaptics.selection()
+                        draft?.mode = .illust
+                    }
+
+                    listTypeChoiceButton(
+                        title: t("home_tab_novel", "小说"),
+                        symbol: "book.closed",
+                        isSelected: list.mode == .novel
+                    ) {
+                        guard list.mode != .novel else { return }
+                        PixAPHaptics.selection()
+                        draft?.mode = .novel
+                    }
+                }
+                .padding(.vertical, 2)
+                .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
+                .listRowBackground(Color.pixapCardBackground)
+            } header: {
+                Text(t("subscription_list_type", "清单类型"))
+            }
+
             // Tags
             Section {
                 if !list.tags.isEmpty {
@@ -289,6 +291,7 @@ struct SubscriptionListEditorView: View {
                             }
                         }
                     }
+                    .transaction { $0.animation = nil }
                     .padding(.vertical, 4)
                     .listRowBackground(Color.pixapCardBackground)
                 }
@@ -299,7 +302,6 @@ struct SubscriptionListEditorView: View {
                     Label(t("add", "添加"), systemImage: "plus")
                         .font(.subheadline.weight(.medium))
                 }
-                .disabled(list.isAtHardLimit)
                 .listRowBackground(Color.pixapCardBackground)
             } header: {
                 Text(t("tags", "标签"))
@@ -343,7 +345,6 @@ struct SubscriptionListEditorView: View {
                     Label(t("add", "添加"), systemImage: "plus")
                         .font(.subheadline.weight(.medium))
                 }
-                .disabled(list.isAtHardLimit)
                 .listRowBackground(Color.pixapCardBackground)
             } header: {
                 Text(t("subscription_creators_label", "作者"))
@@ -499,15 +500,38 @@ struct SubscriptionListEditorView: View {
         .background(Color.pixapGroupedBackground.ignoresSafeArea())
     }
 
+    private func listTypeChoiceButton(
+        title: String,
+        symbol: String,
+        isSelected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol)
+                    .font(.subheadline.weight(.semibold))
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .foregroundStyle(isSelected ? Color.white : Color.primary)
+            .background(
+                isSelected ? Color.accentColor : Color(uiColor: .tertiarySystemFill),
+                in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
     @ViewBuilder
     private func performanceFooter(for list: SubscriptionList) -> some View {
-        let count = list.sourceCount
-        let maxCount = SubscriptionListLimits.maxSourcesPerList
-        if list.isAtHardLimit {
-            Text(String(format: t("subscription_limit_hard_footer", "已达上限（%d/%d）"), count, maxCount))
-                .foregroundStyle(.red)
-        } else {
-            Text(String(format: t("subscription_limit_soft_footer", "来源过多会减慢加载（%d/%d）"), count, maxCount))
+        HStack(spacing: 5) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.caption2)
+                .foregroundStyle(list.isOverSoftWarningLimit ? .orange : .secondary)
+            Text(t("subscription_limit_soft_footer", "添加过多标签或作者可能会降低浏览体验"))
                 .foregroundStyle(list.isOverSoftWarningLimit ? .orange : .secondary)
         }
     }

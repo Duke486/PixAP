@@ -41,15 +41,10 @@ struct MacSubscriptionListsManagerView: View {
                         }
                     }
 
-                    if isSingleEmptyDefaultList, let first = lists.first {
-                        HStack {
-                            Spacer(minLength: 0)
-                            MacSubscriptionEmptyOnboardingCard(language: lang) {
-                                appState.pushDestination(.subscriptionEditor(listId: first.id))
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.top, 8)
+                    if isSingleEmptyDefaultList {
+                        MacSubscriptionEmptyOnboardingCard(language: lang)
+                            .frame(maxWidth: 640, alignment: .leading)
+                            .padding(.top, 4)
                     }
                 }
                 .padding(20)

@@ -161,12 +161,10 @@ struct SpotlightEndlessProgressBarView: UIViewRepresentable {
     }
 }
 
-// MARK: - Minimalist Language-Neutral Guide Diagrams (3 Subtle Schematic Illustrations)
+// MARK: - Designed Landscape Guide Cards (3 Full-Width, Low-Height Schematic Cards)
 
-/// Subtle, airy, language-neutral visual diagrams explaining Subscription Lists in 3 clear steps:
-/// 1. Combine Tags & Creators into a list
-/// 2. Tap any Tag to quick-add
-/// 3. Browse in Feed -> Subscriptions
+/// Three sleek, full-width, low-height landscape schematic cards explaining Subscription Lists
+/// with clean vector UI miniatures on the left and crisp title + 1-line summary on the right.
 struct SubscriptionMinimalGuideDiagramsView: View {
     let language: AppLanguage
     var compact: Bool = false
@@ -176,129 +174,144 @@ struct SubscriptionMinimalGuideDiagramsView: View {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: compact ? 10 : 12) {
-            diagramTile(caption: t("subscription_diagram_combine", "组合标签与作者")) {
-                combineIllustration
+        VStack(spacing: compact ? 8 : 10) {
+            landscapeCard(
+                step: "1",
+                tint: .blue,
+                title: t("subscription_diagram_combine", "组合标签与作者"),
+                subtitle: t("subscription_diagram_combine_desc", "自由组合感兴趣的标签与作者，打造专属信息流")
+            ) {
+                combineLandscapeSchematic
             }
-            diagramTile(caption: t("subscription_diagram_quick_add", "点按标签加入")) {
-                quickAddIllustration
+
+            landscapeCard(
+                step: "2",
+                tint: .indigo,
+                title: t("subscription_diagram_quick_add", "点按标签加入"),
+                subtitle: t("subscription_diagram_quick_add_desc", "点按作品标签或作者菜单，一键加入清单或新建")
+            ) {
+                quickAddLandscapeSchematic
             }
-            diagramTile(caption: t("subscription_diagram_browse", "在动态中浏览")) {
-                browseFeedIllustration
+
+            landscapeCard(
+                step: "3",
+                tint: .teal,
+                title: t("subscription_diagram_browse", "在动态中浏览"),
+                subtitle: t("subscription_diagram_browse_desc", "在「动态 → 订阅」中随时切换多个清单流畅浏览")
+            ) {
+                browseFeedLandscapeSchematic
             }
         }
     }
 
-    private func diagramTile<Content: View>(
-        caption: String,
-        @ViewBuilder illustration: () -> Content
+    private func landscapeCard<Illustration: View>(
+        step: String,
+        tint: Color,
+        title: String,
+        subtitle: String,
+        @ViewBuilder illustration: () -> Illustration
     ) -> some View {
-        VStack(spacing: 8) {
+        HStack(spacing: 14) {
             ZStack {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color.primary.opacity(0.035))
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [tint.opacity(0.11), tint.opacity(0.04)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5)
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(tint.opacity(0.14), lineWidth: 0.6)
                     )
                 illustration()
-                    .padding(10)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
             }
-            .frame(height: compact ? 84 : 96)
+            .frame(width: compact ? 104 : 114, height: compact ? 58 : 64)
 
-            Text(caption)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(step)
+                        .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(tint)
+                        .frame(width: 18, height: 18)
+                        .background(tint.opacity(0.14), in: Circle())
+
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                }
+
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 12)
+        .padding(.vertical, compact ? 10 : 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.pixapCardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Color(uiColor: .separator).opacity(0.18), lineWidth: 0.5)
+        )
     }
 
-    // Schematic 1: [#] + [Avatar] -> [2x2 List Tile]
-    private var combineIllustration: some View {
-        VStack(spacing: 7) {
-            HStack(spacing: 6) {
-                HStack(spacing: 2) {
+    // Landscape Schematic 1: [# Tag] + [Creator Avatar] -> [2x2 Collage Card]
+    private var combineLandscapeSchematic: some View {
+        HStack(spacing: 5) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 3) {
                     Text("#")
-                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(.blue)
+                        .fixedSize()
                     RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(Color.accentColor.opacity(0.32))
-                        .frame(width: 14, height: 4)
+                        .fill(Color.blue.opacity(0.32))
+                        .frame(width: 15, height: 4)
                 }
-                .foregroundStyle(Color.accentColor.opacity(0.85))
                 .padding(.horizontal, 6)
-                .padding(.vertical, 4)
-                .background(Color.accentColor.opacity(0.10), in: Capsule())
+                .padding(.vertical, 3.5)
+                .background(Color.blue.opacity(0.12), in: Capsule())
 
-                Circle()
-                    .fill(Color.primary.opacity(0.08))
-                    .frame(width: 18, height: 18)
-                    .overlay(
-                        Image(systemName: "person.fill")
-                            .font(.system(size: 8.5, weight: .semibold))
-                            .foregroundStyle(.secondary.opacity(0.75))
-                    )
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(Color.primary.opacity(0.10))
+                        .frame(width: 15, height: 15)
+                        .overlay(
+                            Image(systemName: "person.fill")
+                                .font(.system(size: 7.5, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                        )
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(Color.primary.opacity(0.15))
+                        .frame(width: 16, height: 4)
+                }
             }
 
-            Image(systemName: "arrow.down")
-                .font(.system(size: 8, weight: .semibold))
-                .foregroundStyle(.tertiary)
+            Image(systemName: "arrow.right")
+                .font(.system(size: 8.5, weight: .semibold))
+                .foregroundStyle(.blue.opacity(0.65))
+                .fixedSize()
 
-            // Mini 2x2 collage card
             VStack(spacing: 2) {
                 HStack(spacing: 2) {
-                    RoundedRectangle(cornerRadius: 2.5, style: .continuous).fill(Color.accentColor.opacity(0.24))
-                    RoundedRectangle(cornerRadius: 2.5, style: .continuous).fill(Color.primary.opacity(0.10))
+                    RoundedRectangle(cornerRadius: 3, style: .continuous).fill(Color.blue.opacity(0.30))
+                    RoundedRectangle(cornerRadius: 3, style: .continuous).fill(Color.primary.opacity(0.11))
                 }
                 HStack(spacing: 2) {
-                    RoundedRectangle(cornerRadius: 2.5, style: .continuous).fill(Color.primary.opacity(0.08))
-                    RoundedRectangle(cornerRadius: 2.5, style: .continuous).fill(Color.accentColor.opacity(0.16))
+                    RoundedRectangle(cornerRadius: 3, style: .continuous).fill(Color.primary.opacity(0.09))
+                    RoundedRectangle(cornerRadius: 3, style: .continuous).fill(Color.blue.opacity(0.20))
                 }
             }
             .frame(width: 28, height: 28)
             .padding(3)
-            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-        }
-    }
-
-    // Schematic 2: [#Tag] pill tapping to pop a subtle floating menu with +
-    private var quickAddIllustration: some View {
-        VStack(spacing: 5) {
-            HStack(spacing: 3) {
-                Text("#")
-                    .font(.system(size: 10, weight: .bold, design: .rounded))
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(Color.accentColor.opacity(0.38))
-                    .frame(width: 22, height: 4)
-            }
-            .foregroundStyle(Color.accentColor)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(Color.accentColor.opacity(0.12), in: Capsule())
-
-            // Mini popover menu
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 4) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 7.5, weight: .semibold))
-                        .foregroundStyle(.secondary.opacity(0.7))
-                    RoundedRectangle(cornerRadius: 1.5)
-                        .fill(Color.primary.opacity(0.14))
-                        .frame(width: 24, height: 3.5)
-                }
-                HStack(spacing: 4) {
-                    Image(systemName: "plus.circle.fill")
-                        .font(.system(size: 8, weight: .semibold))
-                        .foregroundStyle(Color.accentColor.opacity(0.85))
-                    RoundedRectangle(cornerRadius: 1.5)
-                        .fill(Color.accentColor.opacity(0.32))
-                        .frame(width: 28, height: 3.5)
-                }
-            }
-            .padding(.horizontal, 7)
-            .padding(.vertical, 6)
             .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -307,99 +320,223 @@ struct SubscriptionMinimalGuideDiagramsView: View {
         }
     }
 
-    // Schematic 3: 4-tab bar with 4th tab active + 2-column mini waterfall
-    private var browseFeedIllustration: some View {
-        VStack(spacing: 6) {
-            // Mini 4-pill bar (4th highlighted)
+    // Landscape Schematic 2: [#Tag] pill -> sleek floating action popover
+    private var quickAddLandscapeSchematic: some View {
+        HStack(spacing: 6) {
             HStack(spacing: 3) {
-                Capsule().fill(Color.primary.opacity(0.10)).frame(width: 11, height: 5)
-                Capsule().fill(Color.primary.opacity(0.10)).frame(width: 11, height: 5)
-                Capsule().fill(Color.primary.opacity(0.10)).frame(width: 11, height: 5)
-                Capsule().fill(Color.accentColor.opacity(0.75)).frame(width: 15, height: 5)
+                Text("#")
+                    .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(.indigo)
+                    .fixedSize()
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(Color.indigo.opacity(0.36))
+                    .frame(width: 12, height: 4)
             }
-            .padding(.horizontal, 5)
-            .padding(.vertical, 3)
-            .background(Color.primary.opacity(0.04), in: Capsule())
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .background(Color.indigo.opacity(0.13), in: Capsule())
 
-            // Mini 2-column staggered waterfall
-            HStack(alignment: .top, spacing: 4) {
-                VStack(spacing: 4) {
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(Color.accentColor.opacity(0.20))
-                        .frame(width: 24, height: 22)
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(Color.primary.opacity(0.09))
-                        .frame(width: 24, height: 14)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 4) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 7.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(Color.primary.opacity(0.15))
+                        .frame(width: 22, height: 3.5)
                 }
-                VStack(spacing: 4) {
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(Color.primary.opacity(0.10))
-                        .frame(width: 24, height: 14)
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(Color.accentColor.opacity(0.14))
-                        .frame(width: 24, height: 22)
+                HStack(spacing: 4) {
+                    Image(systemName: "plus.circle.fill")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(.indigo)
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(Color.indigo.opacity(0.36))
+                        .frame(width: 25, height: 3.5)
+                }
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 5)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+            )
+        }
+    }
+
+    // Landscape Schematic 3: 4-tab top strip (4th active) + clean 3-column mini waterfall
+    private var browseFeedLandscapeSchematic: some View {
+        VStack(spacing: 5) {
+            HStack(spacing: 4) {
+                Capsule().fill(Color.primary.opacity(0.11)).frame(width: 14, height: 5)
+                Capsule().fill(Color.primary.opacity(0.11)).frame(width: 14, height: 5)
+                Capsule().fill(Color.primary.opacity(0.11)).frame(width: 14, height: 5)
+                Capsule().fill(Color.teal.opacity(0.82)).frame(width: 20, height: 5)
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+
+            HStack(alignment: .top, spacing: 4) {
+                VStack(spacing: 3) {
+                    RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(Color.teal.opacity(0.28)).frame(width: 24, height: 18)
+                    RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(Color.primary.opacity(0.09)).frame(width: 24, height: 11)
+                }
+                VStack(spacing: 3) {
+                    RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(Color.primary.opacity(0.11)).frame(width: 24, height: 11)
+                    RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(Color.teal.opacity(0.20)).frame(width: 24, height: 18)
+                }
+                VStack(spacing: 3) {
+                    RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(Color.teal.opacity(0.18)).frame(width: 24, height: 15)
+                    RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(Color.primary.opacity(0.10)).frame(width: 24, height: 14)
                 }
             }
         }
     }
 }
 
-// MARK: - Minimalist Empty Onboarding Block (Diagrams + Single CTA)
+// MARK: - Empty Onboarding Block (Landscape Cards + Optional Explicit CTA for Dynamic Tab Only)
 
 struct SubscriptionEmptyOnboardingCard: View {
     let language: AppLanguage
-    let onPrimaryAction: () -> Void
+    var primaryActionTitle: String? = nil
+    var onPrimaryAction: (() -> Void)? = nil
+
+    var body: some View {
+        VStack(spacing: 16) {
+            SubscriptionMinimalGuideDiagramsView(language: language, compact: false)
+
+            if let primaryActionTitle, let onPrimaryAction {
+                Button(action: onPrimaryAction) {
+                    Text(primaryActionTitle)
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minWidth: 160)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                }
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.capsule)
+            }
+        }
+        .padding(.vertical, 8)
+    }
+}
+
+// MARK: - Native Preview Container (Full Waterfall/Novel + AI Translation + Zoom + Toolbar + Safe Top Inset)
+
+struct SubscriptionPreviewContainerView: View {
+    let initialList: SubscriptionList
+    let language: AppLanguage
+    let preferredColorScheme: ColorScheme?
+
+    @State private var currentList: SubscriptionList
+    @State private var refreshTrigger: Int = 0
+    @State private var showEditorSheet = false
+
+    init(list: SubscriptionList, language: AppLanguage, preferredColorScheme: ColorScheme?) {
+        self.initialList = list
+        self._currentList = State(initialValue: list)
+        self.language = language
+        self.preferredColorScheme = preferredColorScheme
+    }
 
     private func t(_ key: String, _ fallback: String) -> String {
         PixAPL10n.text(key, language: language, fallback: fallback)
     }
 
     var body: some View {
-        VStack(spacing: 18) {
-            SubscriptionMinimalGuideDiagramsView(language: language, compact: false)
-
-            Button(action: onPrimaryAction) {
-                Text(t("subscription_onboarding_cta", "编辑清单"))
-                    .font(.subheadline.weight(.semibold))
-                    .frame(minWidth: 140)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Image(systemName: "eye")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Text(t("subscription_preview_banner", "预览 · 日常浏览请前往「动态 → 订阅」"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
             }
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.capsule)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 7)
+            .background(Color.pixapCardBackground.opacity(0.85))
+            .overlay(alignment: .bottom) {
+                Divider().opacity(0.45)
+            }
+
+            SubscriptionSingleListFeedRepresentable(
+                list: currentList,
+                refreshTrigger: refreshTrigger
+            )
+            .ignoresSafeArea(edges: .bottom)
         }
-        .padding(.vertical, 16)
-        .padding(.horizontal, 12)
+        .background(Color.pixapGroupedBackground.ignoresSafeArea())
+        .navigationTitle(currentList.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    PixAPHaptics.impact(.light)
+                    refreshTrigger &+= 1
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .accessibilityLabel(t("refresh", "刷新"))
+
+                Button {
+                    PixAPHaptics.impact(.light)
+                    showEditorSheet = true
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                }
+                .accessibilityLabel(t("edit", "编辑"))
+            }
+        }
+        .sheet(isPresented: $showEditorSheet) {
+            SubscriptionModalEditorHost(
+                listId: currentList.id,
+                language: language,
+                preferredColorScheme: preferredColorScheme
+            )
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapSubscriptionListsDidChange)) { _ in
+            reloadListFromStore()
+        }
+        .pixapDisableInteractiveContentPop()
+        .pixapEnableRightEdgePop()
+        .preferredColorScheme(preferredColorScheme)
     }
-}
 
-// MARK: - Native Preview Container (Reuses Full SubscriptionDynamicFeedController: Zoom, Translation, Edge Back, Scroll-to-Top & Cache)
-
-struct SubscriptionPreviewContainerView: View {
-    let list: SubscriptionList
-    let language: AppLanguage
-    let preferredColorScheme: ColorScheme?
-
-    var body: some View {
-        SubscriptionSingleListFeedRepresentable(list: list)
-            .ignoresSafeArea(edges: [.top, .bottom])
-            .navigationTitle(list.name)
-            .navigationBarTitleDisplayMode(.inline)
-            .pixapDisableInteractiveContentPop()
-            .pixapEnableRightEdgePop()
-            .preferredColorScheme(preferredColorScheme)
+    private func reloadListFromStore() {
+        let rt = PixAPRuntime.shared
+        if let updated = try? rt.subscriptionListStore.list(id: initialList.id, forAccountKey: rt.activeAccountKey) {
+            currentList = updated
+        }
     }
 }
 
 private struct SubscriptionSingleListFeedRepresentable: UIViewControllerRepresentable {
     let list: SubscriptionList
+    let refreshTrigger: Int
+
+    final class Coordinator {
+        var lastRefreshTrigger: Int = 0
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIViewController(context: Context) -> SubscriptionDynamicFeedController {
-        SubscriptionDynamicFeedController(previewList: list)
+        context.coordinator.lastRefreshTrigger = refreshTrigger
+        return SubscriptionDynamicFeedController(previewList: list)
     }
 
     func updateUIViewController(_ uiViewController: SubscriptionDynamicFeedController, context: Context) {
         uiViewController.updatePreviewList(list)
+        if context.coordinator.lastRefreshTrigger != refreshTrigger {
+            context.coordinator.lastRefreshTrigger = refreshTrigger
+            uiViewController.triggerPreviewRefresh()
+        }
     }
 }
 

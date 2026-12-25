@@ -140,44 +140,27 @@ struct MacSubscriptionListEditorView: View {
     private func editorBody(_ list: SubscriptionList) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                // Mode switcher (clean standalone bar)
-                HStack(spacing: 12) {
-                    MacGlassSegmentedCapsule(
-                        options: SubscriptionListMode.allCases,
-                        selection: Binding(
-                            get: { list.mode },
-                            set: { draft?.mode = $0 }
-                        ),
-                        spacing: 4,
-                        font: .subheadline,
-                        horizontalPadding: 18,
-                        verticalPadding: 6,
-                        title: { mode in
-                            mode == .illust
-                                ? t("tab_illust", "插画")
-                                : t("home_tab_novel", "小说")
+                // Standalone List Name field FIRST
+                editorCard(
+                    title: t("subscription_list_name", "清单名称"),
+                    trailing: {
+                        if !isNewUnsavedList {
+                            Button {
+                                togglePin(list)
+                            } label: {
+                                Label(
+                                    list.isPinnedToMacSidebar
+                                        ? t("subscription_unpin_short", "取消固定")
+                                        : t("subscription_pin_short", "固定"),
+                                    systemImage: list.isPinnedToMacSidebar ? "pin.slash" : "pin"
+                                )
+                                .font(.caption.weight(.medium))
+                            }
+                            .buttonStyle(.glass)
+                            .controlSize(.small)
                         }
-                    )
-                    Spacer()
-                    if !isNewUnsavedList {
-                        Button {
-                            togglePin(list)
-                        } label: {
-                            Label(
-                                list.isPinnedToMacSidebar
-                                    ? t("subscription_unpin_short", "取消固定")
-                                    : t("subscription_pin_short", "固定"),
-                                systemImage: list.isPinnedToMacSidebar ? "pin.slash" : "pin"
-                            )
-                            .font(.caption.weight(.medium))
-                        }
-                        .buttonStyle(.glass)
-                        .controlSize(.small)
                     }
-                }
-
-                // Standalone List Name field
-                editorCard(title: t("subscription_list_name", "清单名称"), trailing: { EmptyView() }) {
+                ) {
                     TextField(
                         t("subscription_list_name_placeholder", "输入清单名称"),
                         text: Binding(
@@ -186,6 +169,26 @@ struct MacSubscriptionListEditorView: View {
                         )
                     )
                     .textFieldStyle(.roundedBorder)
+                }
+
+                // List Type choice block right below Name: two distinct buttons, only the active one lights up in theme accent color
+                editorCard(title: t("subscription_list_type", "清单类型"), trailing: { EmptyView() }) {
+                    HStack(spacing: 10) {
+                        macListTypeChoiceButton(
+                            title: t("tab_illust", "插画"),
+                            symbol: "photo",
+                            isSelected: list.mode == .illust
+                        ) {
+                            draft?.mode = .illust
+                        }
+                        macListTypeChoiceButton(
+                            title: t("home_tab_novel", "小说"),
+                            symbol: "book.closed",
+                            isSelected: list.mode == .novel
+                        ) {
+                            draft?.mode = .novel
+                        }
+                    }
                 }
 
                 // Tags
@@ -197,7 +200,6 @@ struct MacSubscriptionListEditorView: View {
                         }
                         .buttonStyle(.glass)
                         .controlSize(.small)
-                        .disabled(list.sourceCount >= SubscriptionListLimits.maxSourcesPerList)
                     }
                 ) {
                     if list.tags.isEmpty {
@@ -526,16 +528,40 @@ struct MacSubscriptionListEditorView: View {
         }
     }
 
+    private func macListTypeChoiceButton(
+        title: String,
+        symbol: String,
+        isSelected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol)
+                    .font(.subheadline.weight(.semibold))
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 9)
+            .foregroundStyle(isSelected ? Color.white : Color.primary)
+            .background(
+                isSelected
+                    ? Color.accentColor
+                    : Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.06),
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
     @ViewBuilder
     private func performanceFooter(_ list: SubscriptionList) -> some View {
-        let count = list.sourceCount
-        let maxCount = SubscriptionListLimits.maxSourcesPerList
-        if list.isAtHardLimit {
-            Text(String(format: t("subscription_limit_hard_footer", "已达上限（%d/%d）"), count, maxCount))
-                .font(.caption)
-                .foregroundStyle(.red)
-        } else {
-            Text(String(format: t("subscription_limit_soft_footer", "来源过多会减慢加载（%d/%d）"), count, maxCount))
+        HStack(spacing: 5) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.caption2)
+                .foregroundStyle(list.isOverSoftWarningLimit ? .orange : .secondary)
+            Text(t("subscription_limit_soft_footer", "添加过多标签或作者可能会降低浏览体验"))
                 .font(.caption)
                 .foregroundStyle(list.isOverSoftWarningLimit ? .orange : .secondary)
         }
