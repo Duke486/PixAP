@@ -179,13 +179,57 @@ struct SpotlightEndlessProgressBarView: UIViewRepresentable {
 
 @MainActor
 final class SubscriptionPreviewFeedViewModel: ObservableObject {
+    /// Thread-safe handle allowing `deinit` to cancel in-flight tasks and actor sessions cleanly
+    /// when the preview sheet is dismissed (including swipe-down), while keeping the engine alive
+    /// when `.fullScreen` artwork/novel modals temporarily cover the sheet.
+    private final class CancellationBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var startTask: Task<Void, Never>?
+        private var engine: SubscriptionFeedEngine?
+
+        func replace(startTask: Task<Void, Never>?, engine: SubscriptionFeedEngine?) {
+            let (oldTask, oldEngine): (Task<Void, Never>?, SubscriptionFeedEngine?) = lock.withLock {
+                let prev = (self.startTask, self.engine)
+                self.startTask = startTask
+                self.engine = engine
+                return prev
+            }
+            oldTask?.cancel()
+            if let oldEngine, oldEngine !== engine {
+                Task { await oldEngine.cancel() }
+            }
+        }
+
+        func setStartTask(_ task: Task<Void, Never>?) {
+            let old: Task<Void, Never>? = lock.withLock {
+                let prev = self.startTask
+                self.startTask = task
+                return prev
+            }
+            old?.cancel()
+        }
+
+        func cancelAll() {
+            let (oldTask, oldEngine): (Task<Void, Never>?, SubscriptionFeedEngine?) = lock.withLock {
+                let prev = (self.startTask, self.engine)
+                self.startTask = nil
+                self.engine = nil
+                return prev
+            }
+            oldTask?.cancel()
+            if let oldEngine {
+                Task { await oldEngine.cancel() }
+            }
+        }
+    }
+
     @Published var snapshot: SubscriptionFeedSnapshot?
     @Published var isInitialLoading = false
 
     private let list: SubscriptionList
     private let accountKey: String
     private var engine: SubscriptionFeedEngine?
-    private var startTask: Task<Void, Never>?
+    private let cancellationBox = CancellationBox()
     private var generation: UInt64 = 0
 
     init(list: SubscriptionList, accountKey: String) {
@@ -193,16 +237,16 @@ final class SubscriptionPreviewFeedViewModel: ObservableObject {
         self.accountKey = accountKey
     }
 
+    deinit {
+        cancellationBox.cancelAll()
+    }
+
     func start(force: Bool = false) {
-        if !force, snapshot != nil { return }
+        if !force, snapshot != nil, engine != nil { return }
         generation &+= 1
         let expectedGen = generation
-        startTask?.cancel()
-        startTask = nil
-        if let previous = engine {
-            engine = nil
-            Task { await previous.cancel() }
-        }
+        engine = nil
+        cancellationBox.cancelAll()
 
         guard !list.isEmptySources else {
             snapshot = SubscriptionFeedSnapshot(
@@ -228,8 +272,9 @@ final class SubscriptionPreviewFeedViewModel: ObservableObject {
         let dataSource = PixivSubscriptionFeedDataSource(api: rt.api)
         let newEngine = SubscriptionFeedEngine(dataSource: dataSource)
         engine = newEngine
+        cancellationBox.replace(startTask: nil, engine: newEngine)
 
-        startTask = Task { [weak self] in
+        let task = Task { [weak self] in
             guard let self else { return }
             let muteSnapshot = await rt.makeMuteFilterSnapshot()
             guard !Task.isCancelled, self.generation == expectedGen, self.engine === newEngine else {
@@ -256,6 +301,7 @@ final class SubscriptionPreviewFeedViewModel: ObservableObject {
             self.snapshot = initial
             self.isInitialLoading = initial.isPreparingContent && initial.itemCount == 0
         }
+        cancellationBox.setStartTask(task)
     }
 
     func markVisible(index: Int) {
@@ -275,13 +321,8 @@ final class SubscriptionPreviewFeedViewModel: ObservableObject {
 
     func cancel() {
         generation &+= 1
-        startTask?.cancel()
-        startTask = nil
-        let current = engine
         engine = nil
-        Task {
-            await current?.cancel()
-        }
+        cancellationBox.cancelAll()
     }
 
     private func cacheCoversIfEligible(from snap: SubscriptionFeedSnapshot) {
@@ -379,7 +420,10 @@ struct SubscriptionQuickPreviewView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(t("close", "关闭")) { dismiss() }
+                    Button(t("close", "关闭")) {
+                        vm.cancel()
+                        dismiss()
+                    }
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
@@ -393,7 +437,6 @@ struct SubscriptionQuickPreviewView: View {
         }
         .preferredColorScheme(preferredColorScheme)
         .onAppear { vm.start() }
-        .onDisappear { vm.cancel() }
     }
 
     private var preparingBanner: some View {

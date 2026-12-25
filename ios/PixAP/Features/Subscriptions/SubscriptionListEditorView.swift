@@ -587,9 +587,9 @@ struct SubscriptionListEditorView: View {
                         name: detail.user.name,
                         avatarURL: detail.user.profileImageUrls.medium
                     )
-                    _ = try? rt.subscriptionListStore.addCreator(
+                    _ = try? rt.subscriptionListStore.updateCreatorMetadataIfPresent(
                         resolved,
-                        toListId: targetListId,
+                        inListId: targetListId,
                         forAccountKey: targetAcc
                     )
                 }

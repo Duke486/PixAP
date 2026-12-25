@@ -516,6 +516,52 @@ public final class SubscriptionListStore: @unchecked Sendable {
         return (outcome.list, outcome.added)
     }
 
+    /// Atomically enriches an existing creator's display name / avatar ONLY if the creator is still
+    /// present in `listId` (never resurrects a creator the user removed while network enrichment was in flight).
+    @discardableResult
+    public func updateCreatorMetadataIfPresent(
+        _ creator: SubscriptionCreatorItem,
+        inListId listId: UUID,
+        forAccountKey accountKey: String
+    ) throws -> Bool {
+        guard creator.userId > 0 else { return false }
+        let cleanCreator = SubscriptionCreatorItem(userId: creator.userId, name: creator.name, avatarURL: creator.avatarURL)
+        let key = Self.normalizedAccountKey(accountKey)
+
+        let didMutate: Bool = try lock.withLock {
+            let db = try openDatabaseLocked()
+            return try db.transaction {
+                let rows = try db.query(
+                    "SELECT payload_json FROM subscription_lists WHERE account_key = ? AND list_id = ? LIMIT 1;",
+                    params: [.text(key), .text(listId.uuidString)]
+                )
+                guard let json = rows.first?.string("payload_json"),
+                      var list = Self.decodeList(json),
+                      let idx = list.creators.firstIndex(where: { $0.userId == cleanCreator.userId }) else {
+                    return false
+                }
+                var changed = false
+                if !cleanCreator.name.isEmpty && cleanCreator.name != "ID \(cleanCreator.userId)" && list.creators[idx].name != cleanCreator.name {
+                    list.creators[idx].name = cleanCreator.name
+                    changed = true
+                }
+                if let avatar = cleanCreator.avatarURL, list.creators[idx].avatarURL != avatar {
+                    list.creators[idx].avatarURL = avatar
+                    changed = true
+                }
+                if changed {
+                    list.updatedAtMs = Self.nowMs()
+                    try upsertListLocked(db: db, accountKey: key, list: list)
+                }
+                return changed
+            }
+        }
+        if didMutate {
+            NotificationCenter.default.postOnMain(name: .pixapSubscriptionListsDidChange, object: self)
+        }
+        return didMutate
+    }
+
     /// Deletes one or more lists (default list included). If the account becomes empty,
     /// atomically recreates a fresh empty default list inside the same transaction.
     @discardableResult

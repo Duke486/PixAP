@@ -818,6 +818,32 @@ final class SubscriptionListTests: XCTestCase {
         XCTAssertEqual(guestLists[0].filter.searchTarget, "partial_match_for_tags")
         XCTAssertEqual(guestLists[0].coverURLs, ["https://i.pximg.net/good.jpg"])
         XCTAssertTrue(guestLists[1].coverURLs.isEmpty, "Empty-source list must not keep covers")
+
+        // 4. `updateCreatorMetadataIfPresent` enriches existing creator but NEVER resurrects a removed creator
+        let enrichList = try store.createList(
+            forAccountKey: "user:88",
+            name: "Enrich",
+            initialCreators: [SubscriptionCreatorItem(userId: 555, name: "ID 555")]
+        )
+        let updatedExisting = try store.updateCreatorMetadataIfPresent(
+            SubscriptionCreatorItem(userId: 555, name: "Real Author", avatarURL: "https://i.pximg.net/a555.jpg"),
+            inListId: enrichList.id,
+            forAccountKey: "user:88"
+        )
+        XCTAssertTrue(updatedExisting)
+        let afterEnrich = try XCTUnwrap(try store.list(id: enrichList.id, forAccountKey: "user:88"))
+        XCTAssertEqual(afterEnrich.creators.first?.name, "Real Author")
+
+        var removed = afterEnrich
+        removed.creators = []
+        _ = try store.updateList(removed, forAccountKey: "user:88")
+        let resurrected = try store.updateCreatorMetadataIfPresent(
+            SubscriptionCreatorItem(userId: 555, name: "Zombie Author", avatarURL: "https://i.pximg.net/z555.jpg"),
+            inListId: enrichList.id,
+            forAccountKey: "user:88"
+        )
+        XCTAssertFalse(resurrected, "Late background enrichment must NEVER resurrect a deleted creator")
+        XCTAssertTrue(try XCTUnwrap(try store.list(id: enrichList.id, forAccountKey: "user:88")).creators.isEmpty)
     }
 
     func testHistoryBackupCodecSupportsFullSettingsBackupEmptyAndInvalidJSON() throws {

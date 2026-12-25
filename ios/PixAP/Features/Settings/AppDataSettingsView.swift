@@ -205,7 +205,7 @@ private struct FullBackupExportOptionsSheet: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(model.l10n("full_settings_backup", fallback: "完整设置与数据备份"))
                                 .font(.body.weight(.medium))
-                            Text(model.l10n("full_settings_backup_detail", fallback: "偏好、标签、屏蔽与搜索历史"))
+                            Text(model.l10n("full_settings_backup_detail", fallback: "偏好、订阅清单、屏蔽与搜索历史"))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
