@@ -259,18 +259,13 @@ struct MacMainWindowView: View {
         return Button {
             appState.selectPinnedSubscription(list.id)
         } label: {
-            HStack(spacing: 9) {
-                Image(systemName: list.mode == .novel ? "text.book.closed" : "pin")
-                    .font(.system(size: 13.5, weight: .medium))
-                    .frame(width: 22, alignment: .center)
-                Text(list.name)
-                    .font(.system(size: 13.5, weight: isSelected ? .semibold : .regular))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(isSelected ? Color.white : Color.primary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6.5)
+            Text(list.name)
+                .font(.system(size: 13.5, weight: isSelected ? .semibold : .regular))
+                .lineLimit(1)
+                .foregroundStyle(isSelected ? Color.white : Color.primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6.5)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(

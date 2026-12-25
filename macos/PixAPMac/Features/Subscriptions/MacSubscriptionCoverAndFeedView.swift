@@ -2,7 +2,7 @@ import AppKit
 import PixAPCore
 import SwiftUI
 
-// MARK: - Spotlight-Style Endless Horizontal Progress Bar (Native macOS)
+// MARK: - Spotlight-Style Endless Horizontal Progress Bar (Pure CoreAnimation GPU Layer)
 
 struct MacSpotlightEndlessProgressBar: View {
     var isAnimating: Bool = true
@@ -10,52 +10,132 @@ struct MacSpotlightEndlessProgressBar: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        GeometryReader { geo in
-            let width = max(1, geo.size.width)
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10))
-
-                if isAnimating {
-                    if reduceMotion {
-                        Capsule()
-                            .fill(Color.accentColor.opacity(0.65))
-                            .frame(width: width * 0.42)
-                    } else {
-                        TimelineView(.animation) { timeline in
-                            let t = timeline.date.timeIntervalSinceReferenceDate
-                            let period: Double = 1.45
-                            let phase = (t.truncatingRemainder(dividingBy: period)) / period
-                            // Non-linear ease-in-out sweep matching iOS NonLinearHorizontalProgressBar(.spotlight)
-                            let eased = phase < 0.5
-                                ? 2 * phase * phase
-                                : 1 - pow(-2 * phase + 2, 2) / 2
-                            let barFrac = 0.22 + 0.24 * sin(phase * .pi)
-                            let barWidth = max(28, width * barFrac)
-                            let travel = width + barWidth
-                            let x = -barWidth + travel * eased
-                            Capsule()
-                                .fill(
-                                    LinearGradient(
-                                        colors: [
-                                            Color.accentColor.opacity(0.55),
-                                            Color.accentColor,
-                                            Color.accentColor.opacity(0.75),
-                                        ],
-                                        startPoint: .leading,
-                                        endPoint: .trailing
-                                    )
-                                )
-                                .frame(width: barWidth)
-                                .offset(x: x)
-                        }
-                    }
-                }
-            }
-            .clipShape(Capsule())
-        }
+        MacSpotlightProgressNSViewRepresentable(
+            isAnimating: isAnimating,
+            reduceMotion: reduceMotion,
+            isDark: colorScheme == .dark
+        )
         .frame(height: 4)
         .accessibilityHidden(true)
+    }
+}
+
+private struct MacSpotlightProgressNSViewRepresentable: NSViewRepresentable {
+    let isAnimating: Bool
+    let reduceMotion: Bool
+    let isDark: Bool
+
+    func makeNSView(context: Context) -> MacSpotlightProgressNSView {
+        MacSpotlightProgressNSView()
+    }
+
+    func updateNSView(_ nsView: MacSpotlightProgressNSView, context: Context) {
+        nsView.configure(isAnimating: isAnimating, reduceMotion: reduceMotion, isDark: isDark)
+    }
+}
+
+private final class MacSpotlightProgressNSView: NSView {
+    private let trackLayer = CALayer()
+    private let barLayer = CAGradientLayer()
+    private var isAnimating = false
+    private var reduceMotion = false
+    private var isDark = false
+    private var lastAnimatedWidth: CGFloat = 0
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        guard let root = layer else { return }
+        root.masksToBounds = true
+        trackLayer.masksToBounds = true
+        barLayer.startPoint = CGPoint(x: 0, y: 0.5)
+        barLayer.endPoint = CGPoint(x: 1, y: 0.5)
+        trackLayer.addSublayer(barLayer)
+        root.addSublayer(trackLayer)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layout() {
+        super.layout()
+        let w = max(1, bounds.width)
+        let h = max(1, bounds.height)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        trackLayer.frame = bounds
+        trackLayer.cornerRadius = h * 0.5
+        barLayer.cornerRadius = h * 0.5
+        if abs(w - lastAnimatedWidth) > 0.5 {
+            syncAnimation(width: w, height: h)
+        }
+        CATransaction.commit()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            barLayer.removeAllAnimations()
+            lastAnimatedWidth = 0
+        } else {
+            syncAnimation(width: max(1, bounds.width), height: max(1, bounds.height))
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyColors()
+    }
+
+    func configure(isAnimating: Bool, reduceMotion: Bool, isDark: Bool) {
+        let changedState = (self.isAnimating != isAnimating || self.reduceMotion != reduceMotion)
+        self.isAnimating = isAnimating
+        self.reduceMotion = reduceMotion
+        self.isDark = isDark
+        applyColors()
+        if changedState || lastAnimatedWidth == 0 {
+            syncAnimation(width: max(1, bounds.width), height: max(1, bounds.height))
+        }
+    }
+
+    private func applyColors() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let accent = NSColor.controlAccentColor
+            let trackAlpha: CGFloat = isDark ? 0.14 : 0.10
+            trackLayer.backgroundColor = NSColor.labelColor.withAlphaComponent(trackAlpha).cgColor
+            barLayer.colors = [
+                accent.withAlphaComponent(0.55).cgColor,
+                accent.cgColor,
+                accent.withAlphaComponent(0.75).cgColor,
+            ]
+        }
+    }
+
+    private func syncAnimation(width w: CGFloat, height h: CGFloat) {
+        barLayer.removeAllAnimations()
+        lastAnimatedWidth = w
+        guard isAnimating, window != nil, w > 2 else {
+            barLayer.isHidden = true
+            return
+        }
+        barLayer.isHidden = false
+        if reduceMotion {
+            barLayer.frame = CGRect(x: 0, y: 0, width: w * 0.42, height: h)
+            return
+        }
+        let barW = max(36, w * 0.34)
+        barLayer.bounds = CGRect(x: 0, y: 0, width: barW, height: h)
+        barLayer.position = CGPoint(x: -barW * 0.5, y: h * 0.5)
+
+        let posAnim = CABasicAnimation(keyPath: "position.x")
+        posAnim.fromValue = -barW * 0.5
+        posAnim.toValue = w + barW * 0.5
+        posAnim.duration = 1.45
+        posAnim.repeatCount = .infinity
+        posAnim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        posAnim.isRemovedOnCompletion = false
+        barLayer.add(posAnim, forKey: "spotlightSweep")
     }
 }
 
@@ -76,47 +156,54 @@ struct MacSubscriptionSquareCoverView: View {
     }
 
     var body: some View {
-        ZStack {
-            placeholderSurface
-            switch coverDisplay {
-            case let .emptyKaomoji(face):
-                Text(face)
-                    .font(.system(size: 22, weight: .medium, design: .rounded))
-                    .foregroundStyle(.secondary)
-                    .minimumScaleFactor(0.6)
-                    .lineLimit(1)
-                    .padding(8)
+        Color.clear
+            .aspectRatio(1, contentMode: .fit)
+            .overlay {
+                ZStack {
+                    placeholderSurface
+                    switch coverDisplay {
+                    case let .emptyKaomoji(face):
+                        Text(face)
+                            .font(.system(size: 22, weight: .medium, design: .rounded))
+                            .foregroundStyle(.secondary)
+                            .minimumScaleFactor(0.6)
+                            .lineLimit(1)
+                            .padding(8)
 
-            case let .single(url):
-                MacAsyncImageView(urlString: url, maxPixelSize: 480, contentMode: .fill)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipped()
+                    case let .single(url):
+                        Color.clear
+                            .overlay {
+                                MacAsyncImageView(urlString: url, maxPixelSize: 480, contentMode: .fill)
+                            }
+                            .clipped()
 
-            case let .quad(urls):
-                let safe = Array(urls.prefix(4))
-                VStack(spacing: 1.5) {
-                    HStack(spacing: 1.5) {
-                        quadCell(safe[0])
-                        quadCell(safe[1])
-                    }
-                    HStack(spacing: 1.5) {
-                        quadCell(safe[2])
-                        quadCell(safe[3])
+                    case let .quad(urls):
+                        let safe = Array(urls.prefix(4))
+                        VStack(spacing: 1.5) {
+                            HStack(spacing: 1.5) {
+                                quadCell(safe[0])
+                                quadCell(safe[1])
+                            }
+                            HStack(spacing: 1.5) {
+                                quadCell(safe[2])
+                                quadCell(safe[3])
+                            }
+                        }
                     }
                 }
             }
-        }
-        .aspectRatio(1, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08), lineWidth: 0.75)
-        )
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08), lineWidth: 0.75)
+            )
     }
 
     private func quadCell(_ url: String) -> some View {
-        MacAsyncImageView(urlString: url, maxPixelSize: 280, contentMode: .fill)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        Color.clear
+            .overlay {
+                MacAsyncImageView(urlString: url, maxPixelSize: 280, contentMode: .fill)
+            }
             .clipped()
     }
 }
@@ -720,6 +807,7 @@ final class MacSubscriptionFeedModel: ObservableObject {
     private var illustBookmarkOverrides: [Int: Bool] = [:]
     private var novelBookmarkOverrides: [Int: Bool] = [:]
     private var emptyFilterBackfillRemaining = 0
+    private var isLoadingMoreInFlight = false
 
     deinit {
         cancellationBox.cancelAll()
@@ -735,7 +823,8 @@ final class MacSubscriptionFeedModel: ObservableObject {
         engine = nil
         cancellationBox.cancelAll()
         lastLoadedSignature = nil
-        isPreparingContent = false
+        isLoadingMoreInFlight = false
+        if isPreparingContent { isPreparingContent = false }
     }
 
     func invalidateSignature() {
@@ -861,6 +950,7 @@ final class MacSubscriptionFeedModel: ObservableObject {
         illustBookmarkOverrides = [:]
         novelBookmarkOverrides = [:]
         emptyFilterBackfillRemaining = 3
+        isLoadingMoreInFlight = false
         isRateLimited = false
         hasMore = false
         isExplicitRefreshSession = force
@@ -1005,7 +1095,9 @@ final class MacSubscriptionFeedModel: ObservableObject {
                 Task { [weak engine] in await engine?.markVisibleMaxIndex(engineIdx) }
             }
         }
-        if displayedIndex >= max(0, novels.count - 6) {
+        // Only prefetch from item appearance when the feed already exceeds one viewport,
+        // avoiding immediate cascading multi-page fetches on small initial single-tag pages.
+        if novels.count >= 12 && displayedIndex >= novels.count - 4 {
             loadMore()
         }
     }
@@ -1018,12 +1110,16 @@ final class MacSubscriptionFeedModel: ObservableObject {
             isRateLimited = false
             rateLimitedUntil = nil
         }
-        guard hasMore, !isPreparingContent else { return }
+        guard hasMore, !isPreparingContent, !isLoadingMoreInFlight else { return }
+        isLoadingMoreInFlight = true
         if let activeEngine = engine {
             let expectedGen = sessionGeneration
             Task { [weak self, weak activeEngine] in
                 guard let self, let activeEngine, self.sessionGeneration == expectedGen, self.engine === activeEngine else { return }
-                _ = await activeEngine.loadMore()
+                let snap = await activeEngine.loadMore()
+                if !snap.isPreparingContent, self.sessionGeneration == expectedGen {
+                    self.isLoadingMoreInFlight = false
+                }
             }
         } else {
             // Cache-restored list reached bottom: lazily spawn a dedicated owned engine seeded with cached items.
@@ -1077,13 +1173,22 @@ final class MacSubscriptionFeedModel: ObservableObject {
         coverEpoch: UInt64,
         expectedGen: UInt64
     ) {
-        isPreparingContent = snap.isPreparingContent
-        isRateLimited = snap.isRateLimited
+        if !snap.isPreparingContent {
+            isLoadingMoreInFlight = false
+        }
+        if isPreparingContent != snap.isPreparingContent {
+            isPreparingContent = snap.isPreparingContent
+        }
+        if isRateLimited != snap.isRateLimited {
+            isRateLimited = snap.isRateLimited
+        }
         rateLimitedUntil = snap.rateLimitedUntil
         rateLimitWakeTask?.cancel()
         rateLimitWakeTask = nil
-        hasMore = snap.hasMore
-        if !snap.isPreparingContent || snap.itemCount > 0 {
+        if hasMore != snap.hasMore {
+            hasMore = snap.hasMore
+        }
+        if (!snap.isPreparingContent || snap.itemCount > 0) && !hasLoadedAtLeastOnce {
             hasLoadedAtLeastOnce = true
         }
 
@@ -1364,7 +1469,7 @@ struct MacSubscriptionFeedSessionView: View {
 
     private var initialPreparingView: some View {
         VStack(spacing: 12) {
-            MacSpotlightEndlessProgressBar(isAnimating: true)
+            MacSpotlightEndlessProgressBar(isAnimating: isActive)
                 .frame(maxWidth: 320)
             Text(t("subscription_preparing_content", "准备清单内容…"))
                 .font(.subheadline.weight(.medium))
@@ -1377,7 +1482,7 @@ struct MacSubscriptionFeedSessionView: View {
     private var bottomLoadingRibbon: some View {
         VStack(spacing: 6) {
             if model.isPreparingContent {
-                MacSpotlightEndlessProgressBar(isAnimating: true)
+                MacSpotlightEndlessProgressBar(isAnimating: isActive)
                     .frame(width: 240)
                 Text(t("subscription_preparing_content", "准备清单内容…"))
                     .font(.caption.weight(.medium))
@@ -1393,9 +1498,12 @@ struct MacSubscriptionFeedSessionView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(.regularMaterial, in: Capsule())
+        .background {
+            Capsule()
+                .fill(.regularMaterial)
+                .shadow(color: .black.opacity(0.16), radius: 10, y: 4)
+        }
         .overlay(Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75))
-        .shadow(color: .black.opacity(0.16), radius: 10, y: 4)
         .padding(.bottom, 16)
     }
 

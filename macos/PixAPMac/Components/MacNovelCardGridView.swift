@@ -62,7 +62,7 @@ struct MacNovelCardGridView: View {
 
     var body: some View {
         let currentEntries = displayedEntries
-        LazyVStack(spacing: 16) {
+        VStack(spacing: 16) {
             LazyVGrid(columns: Self.gridColumns, spacing: MacLayoutTokens.gridSpacing) {
                 ForEach(currentEntries, id: \.novel.id) { entry in
                     MacNovelGridCard(
@@ -100,7 +100,7 @@ struct MacNovelCardGridView: View {
                     }
                     Spacer()
                 }
-                .id("novel-sentinel-\(novels.count)-\(isLoadingMore)")
+                .id("novel-sentinel-\(novels.count)")
             }
         }
         .onAppear {
@@ -109,9 +109,6 @@ struct MacNovelCardGridView: View {
         }
         .onDisappear {
             cancelPendingAIFilterTasks(releaseUnfinishedSubmissions: true)
-        }
-        .onChange(of: isLoadingMore) { _, _ in
-            lastTriggeredEndCount = -1
         }
         .onChange(of: novels.map(\.id)) { _, newIDs in
             if newIDs.count != lastTriggeredEndCount {
@@ -372,18 +369,20 @@ private struct MacNovelGridCard: View {
         }
         .padding(14)
         .frame(height: 168)
-        .background(cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: MacLayoutTokens.cardCornerRadius, style: .continuous))
+        .background {
+            RoundedRectangle(cornerRadius: MacLayoutTokens.cardCornerRadius, style: .continuous)
+                .fill(cardBackground)
+                .shadow(
+                    color: Color.black.opacity(colorScheme == .dark
+                        ? (isHovered ? MacLayoutTokens.cardHoverShadowOpacityDark : MacLayoutTokens.cardShadowOpacityDark)
+                        : (isHovered ? MacLayoutTokens.cardHoverShadowOpacityLight : MacLayoutTokens.cardShadowOpacityLight)),
+                    radius: isHovered ? MacLayoutTokens.cardHoverShadowRadius : MacLayoutTokens.cardShadowRadius,
+                    y: isHovered ? MacLayoutTokens.cardHoverShadowYOffset : MacLayoutTokens.cardShadowYOffset
+                )
+        }
         .overlay(
             RoundedRectangle(cornerRadius: MacLayoutTokens.cardCornerRadius, style: .continuous)
                 .strokeBorder(borderColor, lineWidth: 1)
-        )
-        .shadow(
-            color: Color.black.opacity(colorScheme == .dark
-                ? (isHovered ? MacLayoutTokens.cardHoverShadowOpacityDark : MacLayoutTokens.cardShadowOpacityDark)
-                : (isHovered ? MacLayoutTokens.cardHoverShadowOpacityLight : MacLayoutTokens.cardShadowOpacityLight)),
-            radius: isHovered ? MacLayoutTokens.cardHoverShadowRadius : MacLayoutTokens.cardShadowRadius,
-            y: isHovered ? MacLayoutTokens.cardHoverShadowYOffset : MacLayoutTokens.cardShadowYOffset
         )
         .animation(.easeOut(duration: 0.16), value: isHovered)
         .contentShape(RoundedRectangle(cornerRadius: MacLayoutTokens.cardCornerRadius, style: .continuous))
@@ -411,13 +410,13 @@ private struct MacNovelGridCard: View {
                             .foregroundStyle(.secondary)
                     }
             } else {
-                MacAsyncImageView(urlString: coverURL, maxPixelSize: 360, contentMode: .fill)
+                MacAsyncImageView(urlString: coverURL, maxPixelSize: coverFilterDecision == .mask ? 160 : 360, contentMode: .fill)
                     .frame(width: 92, height: 136)
+                    .blur(radius: coverFilterDecision == .mask ? 14 : 0, opaque: true)
 
                 if coverFilterDecision == .mask {
                     Rectangle()
-                        .fill(.ultraThinMaterial)
-                        .environment(\.colorScheme, .dark)
+                        .fill(Color.black.opacity(0.32))
                         .overlay {
                             Image(systemName: "sparkles")
                                 .font(.system(size: 18, weight: .medium))

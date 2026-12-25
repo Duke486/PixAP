@@ -291,18 +291,17 @@ struct MacAsyncImageView: View {
         let displayedImage = resolvedImage
         let isSyncHit = (loadedKey != currentKey && displayedImage != nil)
 
-        ZStack {
-            Rectangle()
-                .fill(colorScheme == .dark ? Color(white: 0.11) : Color(nsColor: .quaternaryLabelColor).opacity(0.18))
-
-            if let displayedImage {
-                Image(nsImage: displayedImage)
-                    .resizable()
-                    .aspectRatio(contentMode: contentMode)
-                    .opacity((isVisible || isSyncHit) ? 1.0 : 0.0)
+        Rectangle()
+            .fill(colorScheme == .dark ? Color(white: 0.11) : Color(nsColor: .quaternaryLabelColor).opacity(0.18))
+            .overlay {
+                if let displayedImage {
+                    Image(nsImage: displayedImage)
+                        .resizable()
+                        .aspectRatio(contentMode: contentMode)
+                        .opacity((isVisible || isSyncHit) ? 1.0 : 0.0)
+                }
             }
-        }
-        .clipped()
+            .clipped()
         .task(id: currentKey) {
             let key = currentKey
             if let cached = MacImageLoaderCache.shared.cachedImage(
