@@ -1006,10 +1006,28 @@ enum ViewportSafeCollectionRemoval {
         let deleteIndexPaths = allToDelete.map { IndexPath(item: $0, section: section) }
         let hasVisibleDeletes = !visibleIndices.isEmpty
 
+        let sectionCount = collectionView.numberOfSections
+        let priorOtherSectionCounts: [Int: Int] = (0..<sectionCount).reduce(into: [:]) { acc, s in
+            if s != section {
+                acc[s] = collectionView.numberOfItems(inSection: s)
+            }
+        }
+
         // Mutate backing array atomically on MainActor immediately before synchronous `deleteItems`
         // so `inout items` is never captured by `@escaping` `UIView.animate` closures.
         for idx in allToDelete.reversed() {
             items.remove(at: idx)
+        }
+
+        // Guard against sibling sections whose item count depends on `items.isEmpty`
+        // (e.g. HomeFeedViewController's Section 0 `.feedHeader` disappearing when artworks becomes empty).
+        let otherSectionChanged = priorOtherSectionCounts.contains { sec, oldCount in
+            collectionView.dataSource?.collectionView(collectionView, numberOfItemsInSection: sec) != oldCount
+        }
+        if otherSectionChanged {
+            waterfallLayout?.invalidateLayout()
+            collectionView.reloadData()
+            return removedIDs
         }
 
         let performDelete: () -> Void = {
@@ -1041,6 +1059,39 @@ enum ViewportSafeCollectionRemoval {
             }
         }
         return removedIDs
+    }
+}
+
+/// Tracks in-flight `SmartWorkAIFilterRunner` tasks per controller, auto-pruning completed
+/// handles and cancelling all active work on reset, switch, or controller deallocation.
+final class SmartWorkAIFilterTaskBag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var tasks: [UUID: Task<Void, Never>] = [:]
+
+    deinit {
+        cancelAll()
+    }
+
+    func track(_ task: Task<Void, Never>?) {
+        guard let task else { return }
+        let id = UUID()
+        lock.withLock { tasks[id] = task }
+        Task { [weak self] in
+            _ = await task.value
+            guard let self else { return }
+            self.lock.withLock { _ = self.tasks.removeValue(forKey: id) }
+        }
+    }
+
+    func cancelAll() {
+        let snapshot = lock.withLock { () -> [Task<Void, Never>] in
+            let all = Array(tasks.values)
+            tasks.removeAll()
+            return all
+        }
+        for task in snapshot {
+            task.cancel()
+        }
     }
 }
 

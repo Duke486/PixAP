@@ -86,6 +86,7 @@ struct MacSubscriptionListEditorView: View {
         }
         .navigationTitle(t("subscription_edit_title", "编辑清单"))
         .navigationBarBackButtonHidden(hasUnsavedChanges || isModalSheet)
+        .interactiveDismissDisabled(hasUnsavedChanges)
         .toolbar {
             if hasUnsavedChanges || isModalSheet {
                 ToolbarItem(placement: .navigation) {

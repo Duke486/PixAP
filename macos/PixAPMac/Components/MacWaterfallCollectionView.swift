@@ -73,6 +73,7 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
     let isLoadingMore: Bool
     let showLoadingFooter: Bool
     let allowAI: Bool
+    let enableAIFilter: Bool
     let headerView: AnyView?
     let onReachEnd: (() -> Void)?
     let onVisibleMaxIllustIDChanged: ((Int) -> Void)?
@@ -84,6 +85,7 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
         isLoadingMore: Bool = false,
         showLoadingFooter: Bool = true,
         allowAI: Bool = false,
+        enableAIFilter: Bool = true,
         headerView: AnyView? = nil,
         onReachEnd: (() -> Void)? = nil,
         onVisibleMaxIllustIDChanged: ((Int) -> Void)? = nil,
@@ -94,6 +96,7 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
         self.isLoadingMore = isLoadingMore
         self.showLoadingFooter = showLoadingFooter
         self.allowAI = allowAI
+        self.enableAIFilter = enableAIFilter
         self.headerView = headerView
         self.onReachEnd = onReachEnd
         self.onVisibleMaxIllustIDChanged = onVisibleMaxIllustIDChanged
@@ -153,6 +156,7 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
             isLoadingMore: isLoadingMore,
             showLoadingFooter: showLoadingFooter,
             allowAI: allowAI,
+            enableAIFilter: enableAIFilter,
             headerView: headerView,
             colorScheme: colorScheme,
             onReachEnd: onReachEnd,
@@ -169,6 +173,7 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
             isLoadingMore: isLoadingMore,
             showLoadingFooter: showLoadingFooter,
             allowAI: allowAI,
+            enableAIFilter: enableAIFilter,
             headerView: headerView,
             colorScheme: colorScheme,
             onReachEnd: onReachEnd,
@@ -205,11 +210,14 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
         private var aiBlockedIDs: Set<Int> = []
         private var aiSubmittedIDs: Set<Int> = []
         private var aiFilterGeneration: UInt64 = 0
-        private var aiFilterTasks: [Task<Void, Never>] = []
+        private var aiFilterTasks: [UUID: Task<Void, Never>] = [:]
+        private var isAnimatingAIRemoval: Bool = false
+        private var userScrolledDuringAIRemoval: Bool = false
         private var rankOffset: Int?
         private var isLoadingMore: Bool = false
         private var showLoadingFooter: Bool = true
         private var allowAI: Bool = false
+        private var enableAIFilter: Bool = true
         private var hasHeader: Bool = false
         private var headerHostingView: NSHostingView<AnyView>?
         private var lastMeasuredHeaderWidth: CGFloat = -1
@@ -225,7 +233,7 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
             for obs in notificationObservers {
                 NotificationCenter.default.removeObserver(obs)
             }
-            for task in aiFilterTasks {
+            for (_, task) in aiFilterTasks {
                 task.cancel()
             }
             Task { @MainActor in
@@ -289,6 +297,17 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
                 }
             }
             notificationObservers.append(accountObs)
+
+            let muteObs = center.addObserver(
+                forName: .pixapMuteDidChange,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.handleSettingsOrAccountDidChange()
+                }
+            }
+            notificationObservers.append(muteObs)
         }
 
         func applyUpdate(
@@ -297,6 +316,7 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
             isLoadingMore: Bool,
             showLoadingFooter: Bool,
             allowAI: Bool,
+            enableAIFilter: Bool,
             headerView: AnyView?,
             colorScheme: ColorScheme,
             onReachEnd: (() -> Void)?,
@@ -308,6 +328,8 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
             self.rankOffset = rankOffset
             self.isLoadingMore = isLoadingMore
             self.showLoadingFooter = showLoadingFooter
+            self.allowAI = allowAI
+            self.enableAIFilter = enableAIFilter
             self.allowAI = allowAI
             self.onReachEnd = onReachEnd
             self.onVisibleMaxIllustIDChanged = onVisibleMaxIllustIDChanged
@@ -354,6 +376,7 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
         }
 
         private func scheduleAIFilterForEntries(_ visibleEntries: [VisibleEntry]) {
+            guard enableAIFilter else { return }
             let settings = PixAPRuntime.shared.settings
             guard settings.filterJunkContentEnabled else { return }
             let transSnap = TranslationSettingsStore.shared.snapshot
@@ -366,8 +389,14 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
             let candidates = fresh.map { AIFilterWorkCandidate(illust: $0.illust) }
             let wantTitleTrans = TranslationService.shared.canTranslate
             let gen = aiFilterGeneration
+            let taskId = UUID()
 
             let task = Task { [weak self] in
+                defer {
+                    Task { @MainActor [weak self] in
+                        self?.aiFilterTasks.removeValue(forKey: taskId)
+                    }
+                }
                 let outcome = await AIContentFilterEngine.shared.evaluateWorks(
                     candidates,
                     wantTitleTranslation: wantTitleTrans,
@@ -381,7 +410,7 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
                     self.applyViewportSafeAIRemoval(blockedIDs: blocked)
                 }
             }
-            aiFilterTasks.append(task)
+            aiFilterTasks[taskId] = task
         }
 
         /// Enforces 3-zone viewport-safe removal on macOS `NSCollectionView`:
@@ -430,7 +459,13 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
             layout.invalidateFullLayout()
 
             let restoreScrollOrigin: () -> Void = { [weak self] in
-                guard let self, let clipView = self.scrollView?.contentView, let docView = self.scrollView?.documentView else { return }
+                guard let self else { return }
+                let userScrolled = self.userScrolledDuringAIRemoval
+                self.isAnimatingAIRemoval = false
+                self.userScrolledDuringAIRemoval = false
+                guard !userScrolled,
+                      let clipView = self.scrollView?.contentView,
+                      let docView = self.scrollView?.documentView else { return }
                 let maxY = max(0, docView.frame.height - clipView.bounds.height)
                 let clampedY = min(max(0, savedOrigin.y), maxY)
                 if abs(clipView.bounds.origin.y - clampedY) > 1.0 {
@@ -439,6 +474,8 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
                 }
             }
 
+            isAnimatingAIRemoval = true
+            userScrolledDuringAIRemoval = false
             if hasVisible {
                 NSAnimationContext.runAnimationGroup({ ctx in
                     ctx.duration = 0.25
@@ -660,7 +697,7 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
         private func handleSettingsOrAccountDidChange() {
             syncColumnSettingsFromRuntime()
             aiFilterGeneration &+= 1
-            for task in aiFilterTasks { task.cancel() }
+            for (_, task) in aiFilterTasks { task.cancel() }
             aiFilterTasks.removeAll()
             aiBlockedIDs.removeAll()
             aiSubmittedIDs.removeAll()
@@ -684,6 +721,11 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
         }
 
         private func handleScrollBoundsChanged() {
+            if isAnimatingAIRemoval,
+               let eventType = NSApp.currentEvent?.type,
+               eventType == .scrollWheel || eventType == .leftMouseDragged || eventType == .keyDown {
+                userScrolledDuringAIRemoval = true
+            }
             guard let scrollView, let collectionView else { return }
             let visibleRect = scrollView.contentView.bounds
             let contentHeight = collectionView.collectionViewLayout?.collectionViewContentSize.height ?? 0

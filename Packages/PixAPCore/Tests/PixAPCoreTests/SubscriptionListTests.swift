@@ -491,7 +491,8 @@ final class SubscriptionListTests: XCTestCase {
         let backup = try settingsA.exportFullBackupJSON(subscriptionListStore: subA)
         _ = try settingsB.importFullBackupJSON(backup, subscriptionListStore: subB)
 
-        XCTAssertFalse(settingsB.subscriptionListsEnabled)
+        // Subscription Lists is now a permanent built-in feature and always remains enabled.
+        XCTAssertTrue(settingsB.subscriptionListsEnabled)
         let restored = try subB.lists(forAccountKey: "user:99")
         let match = try XCTUnwrap(restored.first(where: { $0.id == created.id }))
         XCTAssertEqual(match.name, "Pinned Mac List")

@@ -914,20 +914,31 @@ public enum PixivisionClient {
         }()
 
         // BUGFIX #1: Pixivision's real HTML puts `src="..."` BEFORE `class="am__work__illust"`,
-        // and puts the author's avatar `<img src=".../user-profile/..." class="am__work__uesr-icon">`
-        // FIRST in the DOM inside `.am__work__info`.
-        // Always resolve artwork image from `img.am__work__illust` / `.am__work__main img` and NEVER
-        // allow a `/user-profile/` avatar URL to be used as the artwork image!
-        let illustImg = workRoot.firstDescendant { $0.tag == "img" && $0.hasClass("am__work__illust") }
-            ?? workRoot.firstByClass("am__work__main")?.firstByTag("img")
-            ?? workRoot.allByTag("img").first(where: { img in
-                let isIconClass = img.hasClass("am__work__uesr-icon")
-                    || img.hasClass("am__work__user-icon")
-                    || img.hasAncestor(where: { $0.hasClass("am__work__user-icon-container") || $0.hasClass("am__work__info") })
-                if isIconClass { return false }
-                guard let src = imageSource(from: img) else { return false }
-                return !isUserProfileAvatarURL(src)
-            })
+        // puts the author's avatar `<img src=".../user-profile/..." class="am__work__uesr-icon">`
+        // FIRST in the DOM inside `.am__work__info`, and in seasonal articles (e.g. winter snow
+        // specials like `/zh/a/12341`) prepends a decorative animation overlay
+        // `<img src="https://source.pixiv.net/special/seasonal-effect-tag/.../effect.png"
+        //       class="am__work__illust am__work__illust--seasonal-effect-animation" />`
+        // BEFORE the actual `i.pximg.net` artwork `<img>`.
+        // Always skip seasonal-effect overlay images and `/user-profile/` avatars!
+        let isArtworkCandidate: (HTMLNode) -> Bool = { img in
+            guard img.tag == "img" else { return false }
+            let isIconClass = img.hasClass("am__work__uesr-icon")
+                || img.hasClass("am__work__user-icon")
+                || img.hasAncestor(where: { $0.hasClass("am__work__user-icon-container") || $0.hasClass("am__work__info") })
+            if isIconClass { return false }
+            guard let src = imageSource(from: img) else { return false }
+            if isUserProfileAvatarURL(src) || isDecorativeEffectImage(img, src: src) {
+                return false
+            }
+            return true
+        }
+
+        let illustImg = workRoot.firstDescendant {
+            $0.hasClass("am__work__illust") && isArtworkCandidate($0)
+        }
+            ?? workRoot.firstByClass("am__work__main")?.firstDescendant(where: isArtworkCandidate)
+            ?? workRoot.allByTag("img").first(where: isArtworkCandidate)
 
         let avatarImg = workRoot.firstDescendant {
             $0.tag == "img" && ($0.hasClass("am__work__uesr-icon") || $0.hasClass("am__work__user-icon"))
@@ -939,7 +950,12 @@ public enum PixivisionClient {
                 return isUserProfileAvatarURL(src)
             })
 
-        let rawImageUrl = illustImg.flatMap(imageSource).flatMap { isUserProfileAvatarURL($0) ? nil : resolvePixivisionURL($0) }
+        let rawImageUrl = illustImg.flatMap { img -> String? in
+            guard let src = imageSource(from: img),
+                  !isUserProfileAvatarURL(src),
+                  !isDecorativeEffectImage(img, src: src) else { return nil }
+            return resolvePixivisionURL(src)
+        }
         let rawAvatarUrl = avatarImg.flatMap(imageSource).map(resolvePixivisionURL)
 
         return PixivisionWork(
@@ -959,6 +975,16 @@ public enum PixivisionClient {
     private static func isUserProfileAvatarURL(_ url: String) -> Bool {
         let lower = url.lowercased()
         return lower.contains("/user-profile/") || lower.contains("no_profile")
+    }
+
+    private static func isDecorativeEffectImage(_ img: HTMLNode, src: String) -> Bool {
+        let classAttr = (img.attributes["class"] ?? "").lowercased()
+        if classAttr.contains("seasonal-effect") {
+            return true
+        }
+        let lower = src.lowercased()
+        return lower.contains("/seasonal-effect-tag/")
+            || lower.contains("source.pixiv.net/special/")
     }
 
     // MARK: - Collection Card Helpers

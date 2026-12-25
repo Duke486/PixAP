@@ -101,10 +101,28 @@ public enum JunkContentScorer {
     )
 
     /// Matches obfuscated multi-label domains such as `a.b6v[.]cn`, `a . b6v . cn`, `foo点com`, `bar。cn`, `x【.】cc`.
+    /// Uses horizontal whitespace only and explicitly avoids matching normal English sentence punctuation (`art. me`).
     private static let obfuscatedDomainRegex = try! NSRegularExpression(
-        pattern: #"(?<![a-z0-9])((?:[a-z0-9][a-z0-9\-]{0,24}\s*(?:\.|．|。|点|點|\[\.\]|\(\.\)|【\.】|\{\.\}|\(dot\)|\(点\))\s*)+(?:\#(commonTLDs)))(?![a-z0-9])"#,
+        pattern: #"(?<![a-z0-9])((?:[a-z0-9][a-z0-9\-]{0,24}(?:[ \t]+\.[ \t]*|[ \t]*(?:．|。|点|點|\[\.\]|\(\.\)|【\.】|\{\.\}|\(dot\)|\(点\))[ \t]*|\.))+(?:\#(commonTLDs)))(?![a-z0-9])"#,
         options: [.caseInsensitive]
     )
+
+    private static let explicitObfuscatedDotRegex = try! NSRegularExpression(
+        pattern: #"[ \t]+\.[ \t]*|．|。|点|點|\[\.\]|\(\.\)|【\.】|\{\.\}|\(dot\)|\(点\)"#,
+        options: [.caseInsensitive]
+    )
+
+    /// Normal novel series auxiliary / bonus / epilogue chapter title cues (naturally short, never spam placeholders).
+    private static let auxiliaryChapterCues: [String] = [
+        "插画", "插图", "插畫", "插圖", "桌布", "壁纸", "壁紙", "封面", "人设", "人設", "设定", "設定",
+        "结语", "結語", "后记", "後記", "尾声", "尾聲", "完结", "完結", "感言", "番外", "外传", "外傳",
+        "通知", "公告", "请假", "請假", "停更", "休载", "休載", "目录", "目錄", "序言", "序章", "楔子",
+        "致谢", "致謝", "作者的话", "作者的話", "彩蛋", "赠图", "贈圖", "贺图", "賀圖", "角色介绍", "角色介紹",
+        "イラスト", "壁紙", "表紙", "設定", "あとがき", "お礼", "お知らせ", "告知", "番外編", "番外", "目次",
+        "プロローグ", "エピローグ", "キャラ紹介", "休載",
+        "epilogue", "afterword", "postscript", "prologue", "interlude", "omake",
+        "illustration", "wallpaper", "cover", "author's note", "author note", "character sheet", "notice"
+    ]
 
     private static let contactIDRegex = try! NSRegularExpression(
         pattern: #"(?:qq|q群|微信号?|v信|vx|wx|tg|电报|line)[\s:：\-_]*[a-z0-9_@\-]{5,24}"#,
@@ -138,7 +156,8 @@ public enum JunkContentScorer {
         aiEngineEnabled: Bool = false,
         canUseRemoteAI: Bool = false
     ) -> JunkContentEvaluation {
-        evaluateWork(
+        let hasSeries = (novel.series.id ?? 0) > 0
+        return evaluateWork(
             title: novel.title,
             caption: novel.caption,
             tags: novel.tags.map(\.name),
@@ -146,6 +165,8 @@ public enum JunkContentScorer {
             textLength: novel.textLength,
             totalBookmarks: novel.totalBookmarks,
             isFollowed: novel.user.isFollowed == true,
+            hasSeries: hasSeries,
+            seriesTitle: hasSeries ? novel.series.title : nil,
             aiEngineEnabled: aiEngineEnabled,
             canUseRemoteAI: canUseRemoteAI
         )
@@ -159,6 +180,8 @@ public enum JunkContentScorer {
         textLength: Int?,
         totalBookmarks: Int,
         isFollowed: Bool,
+        hasSeries: Bool = false,
+        seriesTitle: String? = nil,
         aiEngineEnabled: Bool = false,
         canUseRemoteAI: Bool = false
     ) -> JunkContentEvaluation {
@@ -295,16 +318,32 @@ public enum JunkContentScorer {
             reasons.append("tool_tag_boost")
         }
 
-        // 4) Short novel ad stub boost (covers 50..650 char SEO/storefront spam novels)
+        let isNovelSeries = hasSeries || !(seriesTitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let isAuxiliaryChapter = isBenignAuxiliaryChapterTitle(title)
+        let hasHardSpamSignal = storefrontHits > 0
+            || blackMarketHits > 0
+            || urlSignals.hasSuspiciousShortRandomDomain
+            || urlSignals.hasObfuscatedDomain
+            || tagAnalysis.severeMultiSegmentCount > 0
+
+        // 4) Short novel ad stub boost (covers 50..650 char SEO/storefront spam novels).
+        // Never penalize legitimate novel series auxiliary/bonus/epilogue chapters for being short.
         if let textLength, textLength > 0, textLength <= 650,
+           !(isNovelSeries && !hasHardSpamSignal),
            (hasExternalLink || storefrontHits > 0 || blackMarketHits > 0 || promoHits > 0
             || privateHits > 0 || scamHits > 0 || tagAnalysis.severeMultiSegmentCount > 0) {
             score += textLength <= 350 ? 26 : 16
             reasons.append("short_novel_promo")
         }
 
+        // 4b) Novel series & auxiliary chapter protection (illustration/wallpaper/epilogue/afterword chapters)
+        if isNovelSeries && !hasHardSpamSignal {
+            score -= isAuxiliaryChapter ? 35 : 20
+            reasons.append(isAuxiliaryChapter ? "novel_series_auxiliary_chapter" : "novel_series_protection")
+        }
+
         // 5) Low-engagement boost when suspicious signals already exist; high-bookmark protection otherwise
-        if score > 0 && totalBookmarks <= 3 {
+        if score > 0 && totalBookmarks <= 3 && !(isNovelSeries && !hasHardSpamSignal) {
             score += 8
             reasons.append("low_bookmark_boost")
         } else if totalBookmarks >= 150 && storefrontHits == 0 && blackMarketHits == 0 {
@@ -321,6 +360,9 @@ public enum JunkContentScorer {
         if aiEngineEnabled && canUseRemoteAI {
             if clamped >= aiAssistedDirectKillThreshold {
                 return JunkContentEvaluation(score: clamped, disposition: .blockLocal, reasons: reasons)
+            }
+            if isNovelSeries && isAuxiliaryChapter && !hasHardSpamSignal && !hasExternalLink && clamped == 0 {
+                return JunkContentEvaluation(score: 0, disposition: .allow, reasons: reasons)
             }
             if totalBookmarks >= 200 && clamped < 20 {
                 return JunkContentEvaluation(score: clamped, disposition: .allow, reasons: reasons)
@@ -450,20 +492,12 @@ public enum JunkContentScorer {
         }
 
         // Detect obfuscated domains (e.g. `a.b6v[.]cn`, `xxx . com`, `xxx点com`, `a。b6v。cn`)
+        // Explicitly ignores normal English sentence periods like `art. me` / `work. to`.
         for match in obfuscatedDomainRegex.matches(in: cleaned, range: fullRange) {
             guard match.numberOfRanges > 1, let r = Range(match.range(at: 1), in: cleaned) else { continue }
             let token = String(cleaned[r]).lowercased()
-            let isActuallyObfuscated = token.contains(" ")
-                || token.contains("点")
-                || token.contains("點")
-                || token.contains("。")
-                || token.contains("．")
-                || token.contains("[.]")
-                || token.contains("(.)")
-                || token.contains("【.】")
-                || token.contains("{.}")
-                || token.contains("(dot)")
-                || token.contains("(点)")
+            let tokenRange = NSRange(location: 0, length: (token as NSString).length)
+            let isActuallyObfuscated = explicitObfuscatedDotRegex.firstMatch(in: token, range: tokenRange) != nil
             if isActuallyObfuscated {
                 let normalizedDomain = token
                     .replacingOccurrences(of: "点", with: ".")
@@ -477,6 +511,7 @@ public enum JunkContentScorer {
                     .replacingOccurrences(of: "(dot)", with: ".")
                     .replacingOccurrences(of: "(点)", with: ".")
                     .replacingOccurrences(of: " ", with: "")
+                    .replacingOccurrences(of: "\t", with: "")
                 if !isWhitelistedDomain(normalizedDomain) {
                     signals.hasObfuscatedDomain = true
                     if isSuspiciousShortRandomDomain(normalizedDomain) {
@@ -486,6 +521,12 @@ public enum JunkContentScorer {
             }
         }
         return signals
+    }
+
+    private static func isBenignAuxiliaryChapterTitle(_ title: String) -> Bool {
+        let normalizedTitle = normalize(title)
+        guard !normalizedTitle.isEmpty else { return false }
+        return auxiliaryChapterCues.contains { normalizedTitle.contains($0) }
     }
 
     /// Detects disposable black-market jump domains like `a.b6v.cn`, `m.k9x.cc`, `v1.8a2.xyz`:

@@ -1067,6 +1067,15 @@ public enum BrowsingHistoryBackupCodec {
         // 1. Unified combined history backup (`pixap_browsing_history_v1`)
         if let combined = try? dec.decode(CombinedBrowsingHistoryPayload.self, from: data),
            combined.backupFormat == CombinedBrowsingHistoryPayload.formatIdentifier {
+            guard combined.schemaVersion == 1 else {
+                throw NSError(
+                    domain: "BrowsingHistoryBackupCodec",
+                    code: 2,
+                    userInfo: [
+                        NSLocalizedDescriptionKey: "Unsupported browsing history backup schemaVersion: \(combined.schemaVersion)"
+                    ]
+                )
+            }
             let illustData: Data? = combined.illustHistory.isEmpty ? nil : try JSONEncoder().encode(combined.illustHistory)
             let novelData: Data? = combined.novelHistory.isEmpty ? nil : try JSONEncoder().encode(combined.novelHistory)
             try commitBothWithRollback(

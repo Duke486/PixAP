@@ -4,6 +4,9 @@ import Foundation
 
 public extension TranslationSettingsStore {
     private func notifySensitiveRoutingDidChange() {
+        if self === TranslationSettingsStore.shared {
+            _ = self.snapshot
+        }
         objectWillChange.send()
         Task {
             await TranslationCacheStore.shared.clearNegativeEntries()

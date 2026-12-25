@@ -593,7 +593,7 @@ public actor PixivAPIClient {
         if settings.isDemoMode {
             await demo.setFollow(userId: userId, follow: true)
             updateCachedFollow(userId: userId, followed: true)
-            await SubscriptionPickerCache.shared.invalidateFollowedCreators(accountKey: "demo", isDemo: true)
+            await SubscriptionPickerCache.shared.invalidateAllFollowedCreators(isDemo: true)
             return
         }
         _ = try await postForm(path: "/v1/user/follow/add", form: ["user_id": String(userId), "restrict": restrict])
@@ -605,7 +605,7 @@ public actor PixivAPIClient {
         if settings.isDemoMode {
             await demo.setFollow(userId: userId, follow: false)
             updateCachedFollow(userId: userId, followed: false)
-            await SubscriptionPickerCache.shared.invalidateFollowedCreators(accountKey: "demo", isDemo: true)
+            await SubscriptionPickerCache.shared.invalidateAllFollowedCreators(isDemo: true)
             return
         }
         _ = try await postForm(path: "/v1/user/follow/delete", form: ["user_id": String(userId)])

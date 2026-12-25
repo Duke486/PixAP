@@ -259,7 +259,10 @@ public struct CommentBlockSnapshot: Sendable {
                     return true
                 }
             }
+            let needsLocalReviewCount = !aiFilterEngineActive || !canUseRemoteAI
+            var didEvaluateSmartFilter = false
             if filterJunkContent {
+                didEvaluateSmartFilter = true
                 let eval = JunkContentScorer.evaluateComment(
                     text: commentText,
                     aiEngineEnabled: aiFilterEngineActive,
@@ -274,11 +277,9 @@ public struct CommentBlockSnapshot: Sendable {
                     )
                     return true
                 }
-                if !aiFilterEngineActive || !canUseRemoteAI {
-                    SmartFilterStatsStore.shared.record(reviewed: 1)
-                }
             }
             if filterOffensiveContent {
+                didEvaluateSmartFilter = true
                 let eval = OffensiveCommentFilter.evaluate(
                     commentText: commentText,
                     aiEngineEnabled: aiFilterEngineActive,
@@ -293,9 +294,9 @@ public struct CommentBlockSnapshot: Sendable {
                     )
                     return true
                 }
-                if !filterJunkContent && (!aiFilterEngineActive || !canUseRemoteAI) {
-                    SmartFilterStatsStore.shared.record(reviewed: 1)
-                }
+            }
+            if didEvaluateSmartFilter && needsLocalReviewCount {
+                SmartFilterStatsStore.shared.record(reviewed: 1)
             }
         }
         return false

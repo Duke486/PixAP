@@ -280,6 +280,7 @@ struct MacHistoryView: View {
                 rankOffset: nil,
                 isLoadingMore: false,
                 allowAI: !filterHistoryEnabled,
+                enableAIFilter: false,
                 headerView: nil,
                 onReachEnd: nil,
                 onAction: { action in
@@ -307,6 +308,7 @@ struct MacHistoryView: View {
                 MacNovelCardGridView(
                     novels: items,
                     isLoadingMore: false,
+                    enableAIFilter: false,
                     onReachEnd: nil,
                     onAction: { action in
                         appState.handleNovelAction(action)

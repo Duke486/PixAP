@@ -14,7 +14,6 @@ struct MacGeneralSettingsTab: View {
     @State private var showAppLockUnavailableAlert = false
     @State private var isAuthenticatingLock = false
     @State private var showAnonymousCountPopover = false
-    @State private var showDisableSubscriptionsAlert = false
 
     private var settings: AppSettingsStore { appState.runtime.settings }
     private var language: AppLanguage { settings.language }
@@ -48,28 +47,6 @@ struct MacGeneralSettingsTab: View {
             Button(t("ok", "好"), role: .cancel) {}
         } message: {
             Text(t("app_lock_unavailable_mac", "请先在系统设置中启用触控 ID 或登录密码"))
-        }
-        .alert(
-            t("subscription_disable_confirm_title", "关闭订阅清单？"),
-            isPresented: $showDisableSubscriptionsAlert
-        ) {
-            Button(t("subscription_disable_hide_only", "仅隐藏")) {
-                settings.subscriptionListsEnabled = false
-                bump()
-            }
-            Button(t("subscription_disable_hide_and_clear", "隐藏并清空"), role: .destructive) {
-                let rt = appState.runtime
-                do {
-                    try rt.subscriptionListStore.clearAllLists(forAccountKey: rt.activeAccountKey)
-                    settings.subscriptionListsEnabled = false
-                    bump()
-                } catch {
-                    appState.showToast(error.localizedDescription, isError: true)
-                }
-            }
-            Button(t("cancel", "取消"), role: .cancel) {}
-        } message: {
-            Text(t("subscription_disable_confirm_message", "仅隐藏会保留现有清单；隐藏并清空将删除全部订阅清单且无法恢复。"))
         }
     }
 
@@ -524,27 +501,6 @@ struct MacGeneralSettingsTab: View {
                     .popover(isPresented: $showAnonymousCountPopover, arrowEdge: .trailing) {
                         anonymousCountInfoPopover
                     }
-                }
-            }
-
-            Toggle(
-                isOn: Binding(
-                    get: { settings.subscriptionListsEnabled },
-                    set: { enabled in
-                        if enabled {
-                            settings.subscriptionListsEnabled = true
-                            bump()
-                        } else {
-                            showDisableSubscriptionsAlert = true
-                        }
-                    }
-                )
-            ) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(t("subscription_lists", "订阅清单"))
-                    Text(t("experimental_badge", "实验性"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 }
             }
 

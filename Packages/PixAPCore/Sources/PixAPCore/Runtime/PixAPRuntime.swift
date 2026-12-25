@@ -68,11 +68,12 @@ public struct MuteFilterSnapshot: Sendable {
     }
 
     public func isMuted(_ illust: PixivIllust, allowAI: Bool = false) -> Bool {
+        if illust.isMuted { return true }
         if evaluateContentFilter(for: illust, allowAI: allowAI) == .hide {
             return true
         }
         if filterJunkContent {
-            let canRemote = canUseRemoteAI(isSensitive: illust.xRestrict > 0)
+            let canRemote = canUseRemoteAI(isSensitive: illust.isNsfw)
             let eval = JunkContentScorer.evaluate(
                 illust: illust,
                 aiEngineEnabled: aiFilterEngineActive,
@@ -121,7 +122,7 @@ public struct MuteFilterSnapshot: Sendable {
             return true
         }
         if filterJunkContent {
-            let canRemote = canUseRemoteAI(isSensitive: novel.xRestrict > 0)
+            let canRemote = canUseRemoteAI(isSensitive: novel.isR18)
             let eval = JunkContentScorer.evaluate(
                 novel: novel,
                 aiEngineEnabled: aiFilterEngineActive,

@@ -328,6 +328,11 @@ final class SubscriptionDynamicFeedController: UIViewController,
     private var bookmarkSync = FeedBookmarkSyncTracker()
     private var engine: SubscriptionFeedEngine?
     private let cancellationBox = CancellationBox()
+    private let aiFilterTasks = SmartWorkAIFilterTaskBag()
+    private var aiSubmittedIllustIDs: Set<Int> = []
+    private var aiSubmittedNovelIDs: Set<Int> = []
+    private var aiBlockedIllustIDs: Set<Int> = []
+    private var aiBlockedNovelIDs: Set<Int> = []
     private var sessionGeneration: UInt64 = 0
     private var lastLoadedSignature: SubscriptionListContentSignature?
     /// True while cached items (from disk or pre-refresh state) are displayed on screen waiting for fresh wave.
@@ -788,6 +793,7 @@ final class SubscriptionDynamicFeedController: UIViewController,
                     for idx in self.novelState.novels.indices where self.novelState.novels[idx].id == nid {
                         self.novelState.novels[idx].isBookmarked = bookmarked
                     }
+                    self.saveCurrentListToSessionCache()
                 }
             }
         )
@@ -1034,6 +1040,11 @@ final class SubscriptionDynamicFeedController: UIViewController,
         sessionGeneration &+= 1
         engine = nil
         cancellationBox.cancelAll()
+        aiFilterTasks.cancelAll()
+        aiSubmittedIllustIDs.removeAll()
+        aiSubmittedNovelIDs.removeAll()
+        aiBlockedIllustIDs.removeAll()
+        aiBlockedNovelIDs.removeAll()
         resumePendingRefreshContinuations()
         if currentSnapshot?.isPreparingContent == true || (currentSnapshot?.itemCount ?? 0) == 0 {
             currentSnapshot = nil
@@ -1105,8 +1116,15 @@ final class SubscriptionDynamicFeedController: UIViewController,
                               self.novelState.novels.isEmpty,
                               self.currentSnapshot == nil || self.currentSnapshot?.isPreparingContent == true,
                               !filtered.isEmpty else { return }
+                        let synced = NovelBookmarkSyncRegistry.shared.overlay(filtered, since: 0).map { item -> PixivNovel in
+                            var patched = item
+                            if let override = self.novelBookmarkOverrides[item.id] {
+                                patched.isBookmarked = override
+                            }
+                            return patched
+                        }
                         self.isShowingCachedSnapshot = true
-                        self.novelState.novels = filtered
+                        self.novelState.novels = synced
                         self.novelState.isPreparingContent = false
                     }
                 }
@@ -1195,6 +1213,11 @@ final class SubscriptionDynamicFeedController: UIViewController,
                     sessionGeneration &+= 1
                     engine = nil
                     cancellationBox.cancelAll()
+                    aiFilterTasks.cancelAll()
+                    aiSubmittedIllustIDs.removeAll()
+                    aiSubmittedNovelIDs.removeAll()
+                    aiBlockedIllustIDs.removeAll()
+                    aiBlockedNovelIDs.removeAll()
                     resumePendingRefreshContinuations()
                     isShowingCachedSnapshot = false
                     artworks = IllustBookmarkSyncCoordinator.shared.overlayConfirmedStates(on: cached.artworks)
@@ -1208,7 +1231,13 @@ final class SubscriptionDynamicFeedController: UIViewController,
                         illustCollectionView.layoutIfNeeded()
                         illustCollectionView.setContentOffset(CGPoint(x: 0, y: savedOffset), animated: false)
                     }
-                    novelState.novels = cached.novels
+                    novelState.novels = NovelBookmarkSyncRegistry.shared.overlay(cached.novels, since: 0).map { item -> PixivNovel in
+                        var patched = item
+                        if let override = novelBookmarkOverrides[item.id] {
+                            patched.isBookmarked = override
+                        }
+                        return patched
+                    }
                     novelState.allowAI = list.filter.aiFilterType == 2
                     novelState.emptyKaomoji = list.emptyKaomoji
                     novelState.isEmptySources = list.isEmptySources
@@ -1438,6 +1467,7 @@ final class SubscriptionDynamicFeedController: UIViewController,
             keptRaw.reserveCapacity(snap.illusts.count)
             indexMap.reserveCapacity(snap.illusts.count)
             for (engineIdx, item) in snap.illusts.enumerated() {
+                guard !aiBlockedIllustIDs.contains(item.id) else { continue }
                 let decision = rt.evaluateContentFilter(for: item, allowAI: allowAI)
                 guard decision != .hide else { continue }
                 let previewURL = item.feedPreviewURL(quality: rt.settings.feedPreviewQuality)
@@ -1465,7 +1495,9 @@ final class SubscriptionDynamicFeedController: UIViewController,
                         totalBookmarks: item.totalBookmarks,
                         isManga: item.type == "manga",
                         isR18G: item.isR18G,
-                        isSpoiler: item.isSpoiler
+                        isSpoiler: item.isSpoiler,
+                        caption: item.caption,
+                        authorFollowed: item.user.isFollowed
                     )
                 )
                 keptRaw.append(item)
@@ -1523,6 +1555,34 @@ final class SubscriptionDynamicFeedController: UIViewController,
                     slot: illustDiskSlot(for: list.id)
                 )
                 saveCurrentListToSessionCache()
+                let freshForAI = mapped.filter { !aiSubmittedIllustIDs.contains($0.id) && !aiBlockedIllustIDs.contains($0.id) }
+                if !freshForAI.isEmpty {
+                    for item in freshForAI { aiSubmittedIllustIDs.insert(item.id) }
+                    let expectedGen = sessionGeneration
+                    aiFilterTasks.track(
+                        SmartWorkAIFilterRunner.schedule(artworks: freshForAI) { [weak self] blockedIDs in
+                            guard let self, self.sessionGeneration == expectedGen else { return }
+                            let removed = ViewportSafeCollectionRemoval.apply(
+                                blockedIDs: blockedIDs,
+                                idOf: \.id,
+                                section: 0,
+                                items: &self.artworks,
+                                collectionView: self.illustCollectionView,
+                                waterfallLayout: self.waterfallLayout
+                            )
+                            if !removed.isEmpty {
+                                self.aiBlockedIllustIDs.formUnion(removed)
+                                self.rawLoadedIllusts.removeAll { removed.contains($0.id) }
+                                if self.displayedToEngineIndex.count != self.artworks.count {
+                                    self.displayedToEngineIndex = Array(0..<self.artworks.count)
+                                }
+                                self.activePager?.updateItems(self.artworks)
+                                self.updateEmptyOrPreparingViews()
+                                self.saveCurrentListToSessionCache()
+                            }
+                        }
+                    )
+                }
             }
         } else {
             let allowAI = list.filter.aiFilterType == 2
@@ -1530,6 +1590,7 @@ final class SubscriptionDynamicFeedController: UIViewController,
             mappedNovels.reserveCapacity(snap.novels.count)
             indexMap.reserveCapacity(snap.novels.count)
             for (engineIdx, novel) in snap.novels.enumerated() {
+                guard !aiBlockedNovelIDs.contains(novel.id) else { continue }
                 guard NovelContentFilter.decision(for: novel, allowAI: allowAI) != .hide else { continue }
                 var patched = novel
                 if let override = novelBookmarkOverrides[novel.id] {
@@ -1557,6 +1618,23 @@ final class SubscriptionDynamicFeedController: UIViewController,
                     slot: novelDiskSlot(for: list.id)
                 )
                 saveCurrentListToSessionCache()
+                let freshNovels = mappedNovels.filter { !aiSubmittedNovelIDs.contains($0.id) && !aiBlockedNovelIDs.contains($0.id) }
+                if !freshNovels.isEmpty {
+                    for n in freshNovels { aiSubmittedNovelIDs.insert(n.id) }
+                    let expectedGen = sessionGeneration
+                    aiFilterTasks.track(
+                        SmartWorkAIFilterRunner.schedule(novels: freshNovels) { [weak self] blockedIDs in
+                            guard let self, self.sessionGeneration == expectedGen else { return }
+                            self.aiBlockedNovelIDs.formUnion(blockedIDs)
+                            self.novelState.novels.removeAll { blockedIDs.contains($0.id) }
+                            if self.displayedToEngineIndex.count != self.novelState.novels.count {
+                                self.displayedToEngineIndex = Array(0..<self.novelState.novels.count)
+                            }
+                            self.updateEmptyOrPreparingViews()
+                            self.saveCurrentListToSessionCache()
+                        }
+                    )
+                }
             }
         }
 

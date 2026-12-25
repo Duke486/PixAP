@@ -199,7 +199,6 @@ struct MacShieldSettingsTab: View {
                     set: {
                         settings.filterJunkContentEnabled = $0
                         bump()
-                        NotificationCenter.default.postOnMain(name: .pixapMuteDidChange)
                     }
                 )
             ) {
@@ -218,7 +217,6 @@ struct MacShieldSettingsTab: View {
                     set: {
                         settings.filterOffensiveContentEnabled = $0
                         bump()
-                        NotificationCenter.default.postOnMain(name: .pixapMuteDidChange)
                     }
                 )
             )
@@ -230,7 +228,6 @@ struct MacShieldSettingsTab: View {
                         guard isAIFilterAvailable else { return }
                         settings.aiFilterEngineEnabled = $0
                         bump()
-                        NotificationCenter.default.postOnMain(name: .pixapMuteDidChange)
                     }
                 )
             ) {
@@ -973,7 +970,12 @@ private struct MacSmartFilteredRecordsSheet: View {
     }
 
     private func reloadFromDisk() {
-        records = SmartFilterStatsStore.shared.loadRecentBlockedRecordsFromDisk()
+        Task {
+            let loaded = await SmartFilterStatsStore.shared.loadRecentBlockedRecordsAsync()
+            await MainActor.run {
+                records = loaded
+            }
+        }
     }
 
     private func openWork(_ record: SmartFilterBlockedRecord) {

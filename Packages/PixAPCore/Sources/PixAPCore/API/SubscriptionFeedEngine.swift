@@ -143,10 +143,15 @@ public actor SubscriptionSourcePageCache {
 
     public func invalidate(accountKey: String) {
         invalidationEpoch &+= 1
-        let prefix = "\(accountKey)|"
-        keyVersions = keyVersions.filter { !$0.key.hasPrefix(prefix) }
-        illustPages = illustPages.filter { !$0.key.hasPrefix(prefix) }
-        novelPages = novelPages.filter { !$0.key.hasPrefix(prefix) }
+        let livePrefix = "live|\(accountKey)|"
+        let demoPrefix = "demo|\(accountKey)|"
+        let legacyPrefix = "\(accountKey)|"
+        let shouldDrop: (String) -> Bool = { key in
+            key.hasPrefix(livePrefix) || key.hasPrefix(demoPrefix) || key.hasPrefix(legacyPrefix)
+        }
+        keyVersions = keyVersions.filter { !shouldDrop($0.key) }
+        illustPages = illustPages.filter { !shouldDrop($0.key) }
+        novelPages = novelPages.filter { !shouldDrop($0.key) }
     }
 }
 
@@ -506,8 +511,16 @@ public enum SubscriptionFeedFilterAndMixer {
         }
     }
 
-    private static func normalizedSearchableTokens(title: String, tags: [PixivTag]) -> (title: String, tags: [String]) {
+    private static func normalizedSearchableTokens(
+        title: String,
+        caption: String,
+        tags: [PixivTag],
+        includeCaption: Bool
+    ) -> (title: String, caption: String, tags: [String]) {
         let normTitle = SubscriptionTagItem.canonicalKey(title)
+        let normCaption = includeCaption
+            ? SubscriptionTagItem.canonicalKey(NovelCaptionPlainText.stripHTML(caption))
+            : ""
         var normTags: [String] = []
         normTags.reserveCapacity(tags.count * 2)
         for tag in tags {
@@ -518,17 +531,24 @@ public enum SubscriptionFeedFilterAndMixer {
                 if !nt.isEmpty { normTags.append(nt) }
             }
         }
-        return (normTitle, normTags)
+        return (normTitle, normCaption, normTags)
     }
 
-    private static func matchesKeyword(_ keyword: String, in searchable: (title: String, tags: [String])) -> Bool {
+    private static func matchesKeyword(
+        _ keyword: String,
+        in searchable: (title: String, caption: String, tags: [String])
+    ) -> Bool {
         let needle = SubscriptionTagItem.canonicalKey(keyword)
         guard !needle.isEmpty else { return false }
         if searchable.title.contains(needle) { return true }
+        if !searchable.caption.isEmpty && searchable.caption.contains(needle) { return true }
         return searchable.tags.contains { $0.contains(needle) }
     }
 
-    private static func matchesTag(_ tag: SubscriptionTagItem, in searchable: (title: String, tags: [String])) -> Bool {
+    private static func matchesTag(
+        _ tag: SubscriptionTagItem,
+        in searchable: (title: String, caption: String, tags: [String])
+    ) -> Bool {
         if matchesKeyword(tag.rawName, in: searchable) { return true }
         if let display = tag.displayName, !display.isEmpty, matchesKeyword(display, in: searchable) {
             return true
@@ -555,8 +575,10 @@ public enum SubscriptionFeedFilterAndMixer {
         _ illust: PixivIllust,
         list: SubscriptionList,
         muteSnapshot: MuteFilterSnapshot?,
+        isTagSource: Bool = true,
         now: Date = Date()
     ) -> Bool {
+        if illust.isMuted { return false }
         let allowAI = list.filter.aiFilterType == 2
         if let muteSnapshot, muteSnapshot.isMuted(illust, allowAI: allowAI) {
             return false
@@ -571,11 +593,17 @@ public enum SubscriptionFeedFilterAndMixer {
            created < cutoff {
             return false
         }
-        let searchable = normalizedSearchableTokens(title: illust.title, tags: illust.tags)
+        let includeCaption = (list.filter.searchTarget == "title_and_caption")
+        let searchable = normalizedSearchableTokens(
+            title: illust.title,
+            caption: illust.caption,
+            tags: illust.tags,
+            includeCaption: includeCaption
+        )
         for blocked in list.blockedKeywords where matchesKeyword(blocked, in: searchable) {
             return false
         }
-        if list.filter.tagMatchMode == .all {
+        if isTagSource && list.filter.tagMatchMode == .all {
             for tag in list.tags where !matchesTag(tag, in: searchable) {
                 return false
             }
@@ -590,6 +618,7 @@ public enum SubscriptionFeedFilterAndMixer {
         _ novel: PixivNovel,
         list: SubscriptionList,
         muteSnapshot: MuteFilterSnapshot?,
+        isTagSource: Bool = true,
         now: Date = Date()
     ) -> Bool {
         let allowAI = list.filter.aiFilterType == 2
@@ -607,11 +636,17 @@ public enum SubscriptionFeedFilterAndMixer {
            created < cutoff {
             return false
         }
-        let searchable = normalizedSearchableTokens(title: novel.title, tags: novel.tags)
+        let includeCaption = (list.filter.searchTarget == "title_and_caption")
+        let searchable = normalizedSearchableTokens(
+            title: novel.title,
+            caption: novel.caption,
+            tags: novel.tags,
+            includeCaption: includeCaption
+        )
         for blocked in list.blockedKeywords where matchesKeyword(blocked, in: searchable) {
             return false
         }
-        if list.filter.tagMatchMode == .all {
+        if isTagSource && list.filter.tagMatchMode == .all {
             for tag in list.tags where !matchesTag(tag, in: searchable) {
                 return false
             }
@@ -1242,6 +1277,10 @@ public actor SubscriptionFeedEngine {
             emit(buildSnapshot())
         } catch {
             if Self.isCancellationError(error) {
+                finishTaskBookkeeping(taskId: taskId, sourceIndex: sourceIndex, expectedEpoch: expectedEpoch)
+                if expectedEpoch == sessionEpoch && !Task.isCancelled {
+                    emit(buildSnapshot())
+                }
                 return
             }
             guard expectedEpoch == sessionEpoch, !Task.isCancelled else { return }
@@ -1298,6 +1337,8 @@ public actor SubscriptionFeedEngine {
             sourceStates[sourceIndex].isExhausted = true
         }
 
+        let isTagSource: Bool
+        if case .tag = source { isTagSource = true } else { isTagSource = false }
         let now = Date()
         var incoming: [SubscriptionFeedFilterAndMixer.MixEntry<PixivIllust>] = []
         for illust in page.items {
@@ -1306,6 +1347,7 @@ public actor SubscriptionFeedEngine {
                 illust,
                 list: list,
                 muteSnapshot: muteSnapshot,
+                isTagSource: isTagSource,
                 now: now
             ) else { continue }
             seenWorkIds.insert(illust.id)
@@ -1346,6 +1388,8 @@ public actor SubscriptionFeedEngine {
             sourceStates[sourceIndex].isExhausted = true
         }
 
+        let isTagSource: Bool
+        if case .tag = source { isTagSource = true } else { isTagSource = false }
         let now = Date()
         var incoming: [SubscriptionFeedFilterAndMixer.MixEntry<PixivNovel>] = []
         for novel in page.items {
@@ -1354,6 +1398,7 @@ public actor SubscriptionFeedEngine {
                 novel,
                 list: list,
                 muteSnapshot: muteSnapshot,
+                isTagSource: isTagSource,
                 now: now
             ) else { continue }
             seenWorkIds.insert(novel.id)

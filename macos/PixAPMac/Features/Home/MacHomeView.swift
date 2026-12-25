@@ -340,7 +340,7 @@ enum MacHomeNovelFilter {
             if filterJunk {
                 let canRemote: Bool
                 if aiActive {
-                    switch transSnap.routeDecision(isSensitive: novel.xRestrict > 0) {
+                    switch transSnap.routeDecision(isSensitive: novel.isR18) {
                     case .usePrimary, .useSecondary: canRemote = true
                     case .blockedByPolicy, .secondaryNotConfigured: canRemote = false
                     }

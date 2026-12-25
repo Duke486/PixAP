@@ -359,7 +359,8 @@ struct MacNovelInspectorView: View {
                 MacNovelCommentsSection(
                     novelId: novel.id,
                     novelTitle: novel.title,
-                    cardBackground: theme.cardSurfaceColor
+                    cardBackground: theme.cardSurfaceColor,
+                    isSensitive: novel.isR18
                 )
             }
             .padding(14)
@@ -564,11 +565,16 @@ struct MacNovelInspectorView: View {
         return MacFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
             ForEach(Array(novel.tags.enumerated()), id: \.offset) { _, tag in
                 let pixivTranslated = tag.translatedName?.trimmingCharacters(in: .whitespacesAndNewlines)
-                Button {
-                    appState.searchQuery = tag.name
-                    appState.selectedSection = .search
-                    appState.submitSearch()
-                } label: {
+                MacSubscriptionTagChipMenu(
+                    rawTag: tag.name,
+                    displayName: pixivTranslated,
+                    sourceMode: .novel,
+                    onSearch: {
+                        appState.searchQuery = tag.name
+                        appState.selectedSection = .search
+                        appState.submitSearch()
+                    }
+                ) {
                     HStack(spacing: 3) {
                         if let tr = pixivTranslated, !tr.isEmpty {
                             Text("#\(tag.name)").font(.caption2.weight(.medium)).foregroundStyle(Color.accentColor)
@@ -585,7 +591,6 @@ struct MacNovelInspectorView: View {
                     .padding(.horizontal, 8).padding(.vertical, 4)
                     .background(theme.cardSurfaceColor, in: Capsule())
                 }
-                .buttonStyle(.plain)
                 .help("#\(tag.name)")
             }
         }

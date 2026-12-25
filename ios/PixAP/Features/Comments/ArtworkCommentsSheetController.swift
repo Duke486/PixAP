@@ -87,7 +87,7 @@ final class ArtworkCommentsSheetController: UIViewController,
     private var replyGenerationByParentID: [Int: Int] = [:]
     private var replyTasksByParentID: [Int: Task<Void, Never>] = [:]
     private var aiFilterPendingIDs: Set<Int> = []
-    private var aiFilterTasks: [Task<Void, Never>] = []
+    private let aiFilterTasks = SmartWorkAIFilterTaskBag()
     private var keyboardObservers: [NSObjectProtocol] = []
     private var muteObserver: NSObjectProtocol?
     /// Guards against server cursor cycles and runaway pagination when entire pages are filtered out.
@@ -120,7 +120,7 @@ final class ArtworkCommentsSheetController: UIViewController,
         fetchCommentsTask?.cancel()
         loadMoreCommentsTask?.cancel()
         replyTasksByParentID.values.forEach { $0.cancel() }
-        aiFilterTasks.forEach { $0.cancel() }
+        aiFilterTasks.cancelAll()
         activeTranslationHandles.values.forEach { $0.cancel() }
     }
 
@@ -686,8 +686,7 @@ final class ArtworkCommentsSheetController: UIViewController,
             errorStateView.hide()
             pendingTableHeightUpdateWorkItem?.cancel()
             pendingTableHeightUpdateWorkItem = nil
-            aiFilterTasks.forEach { $0.cancel() }
-            aiFilterTasks.removeAll()
+            aiFilterTasks.cancelAll()
             aiFilterPendingIDs.removeAll()
             activeTranslationHandles.values.forEach { $0.cancel() }
             activeTranslationHandles.removeAll()
@@ -1523,7 +1522,7 @@ final class ArtworkCommentsSheetController: UIViewController,
                 self.resumeVisibleCommentTranslations()
             }
         }
-        aiFilterTasks.append(task)
+        aiFilterTasks.track(task)
     }
 
     private func applyFusedAITranslations(_ translations: [Int: String]) {
@@ -1561,22 +1560,39 @@ final class ArtworkCommentsSheetController: UIViewController,
     /// 3. Below viewport -> silent direct removal without animation.
     private func applyViewportSafeAICommentRemoval(blockedIDs: Set<Int>) {
         guard isViewLoaded, !blockedIDs.isEmpty, !displayRows.isEmpty else { return }
-        let visibleTopY = tableView.contentOffset.y + tableView.adjustedContentInset.top
-        let visibleBottomY = tableView.contentOffset.y + tableView.bounds.height
+        let oldRowCount = displayRows.count
+        let canBatch = tableView.window != nil
+            && tableView.bounds.height > 1
+            && tableView.numberOfSections > 0
+            && tableView.numberOfRows(inSection: 0) == oldRowCount
 
         var visibleBlockedIDs: Set<Int> = []
         var belowBlockedIDs: Set<Int> = []
 
-        for (rowIdx, row) in displayRows.enumerated() {
-            guard case .comment(let item, _, _) = row, blockedIDs.contains(item.id) else { continue }
-            let rect = tableView.rectForRow(at: IndexPath(row: rowIdx, section: 0))
-            if rect.maxY <= visibleTopY + 1.0 {
-                // Already scrolled past above top edge -> do not kill.
-                continue
-            } else if rect.minY < visibleBottomY {
-                visibleBlockedIDs.insert(item.id)
-            } else {
-                belowBlockedIDs.insert(item.id)
+        if canBatch {
+            let visibleTopY = tableView.contentOffset.y + tableView.adjustedContentInset.top
+            let visibleBottomY = tableView.contentOffset.y + tableView.bounds.height
+
+            for (rowIdx, row) in displayRows.enumerated() {
+                guard case .comment(let item, _, _) = row, blockedIDs.contains(item.id) else { continue }
+                let rect = tableView.rectForRow(at: IndexPath(row: rowIdx, section: 0))
+                if rect.height <= 0.5 {
+                    belowBlockedIDs.insert(item.id)
+                } else if rect.maxY <= visibleTopY + 1.0 {
+                    // Already scrolled past above top edge -> do not kill.
+                    continue
+                } else if rect.minY < visibleBottomY {
+                    visibleBlockedIDs.insert(item.id)
+                } else {
+                    belowBlockedIDs.insert(item.id)
+                }
+            }
+        } else {
+            // Off-window or unlaid-out table -> safely remove all blocked entries and reloadData.
+            for row in displayRows {
+                if case .comment(let item, _, _) = row, blockedIDs.contains(item.id) {
+                    belowBlockedIDs.insert(item.id)
+                }
             }
         }
 
@@ -1633,27 +1649,31 @@ final class ArtworkCommentsSheetController: UIViewController,
         rebuildDisplayRows()
         emptyLabel.isHidden = !parentComments.isEmpty || isLoadingInitial
 
-        let deleteIndexPaths = deleteRowIndices.map { IndexPath(row: $0, section: 0) }
-        let savedOffset = tableView.contentOffset
-        let hasVisible = !visibleBlockedIDs.isEmpty
-
-        if hasVisible && !UIAccessibility.isReduceMotionEnabled {
-            tableView.performBatchUpdates({
-                tableView.deleteRows(at: deleteIndexPaths, with: .fade)
-            }, completion: { [weak self] _ in
-                guard let self else { return }
-                let minY = -self.tableView.adjustedContentInset.top
-                let maxY = max(minY, self.tableView.contentSize.height + self.tableView.adjustedContentInset.bottom - self.tableView.bounds.height)
-                let clampedY = min(max(savedOffset.y, minY), maxY)
-                if abs(self.tableView.contentOffset.y - clampedY) > 1.0 && !self.tableView.isDragging && !self.tableView.isDecelerating {
-                    self.tableView.setContentOffset(CGPoint(x: savedOffset.x, y: clampedY), animated: false)
-                }
-            })
+        if !canBatch || (oldRowCount - deleteRowIndices.count != displayRows.count) {
+            tableView.reloadData()
         } else {
-            UIView.performWithoutAnimation {
+            let deleteIndexPaths = deleteRowIndices.map { IndexPath(row: $0, section: 0) }
+            let savedOffset = tableView.contentOffset
+            let hasVisible = !visibleBlockedIDs.isEmpty
+
+            if hasVisible && !UIAccessibility.isReduceMotionEnabled {
                 tableView.performBatchUpdates({
-                    tableView.deleteRows(at: deleteIndexPaths, with: .none)
-                }, completion: nil)
+                    tableView.deleteRows(at: deleteIndexPaths, with: .fade)
+                }, completion: { [weak self] _ in
+                    guard let self else { return }
+                    let minY = -self.tableView.adjustedContentInset.top
+                    let maxY = max(minY, self.tableView.contentSize.height + self.tableView.adjustedContentInset.bottom - self.tableView.bounds.height)
+                    let clampedY = min(max(savedOffset.y, minY), maxY)
+                    if abs(self.tableView.contentOffset.y - clampedY) > 1.0 && !self.tableView.isDragging && !self.tableView.isDecelerating {
+                        self.tableView.setContentOffset(CGPoint(x: savedOffset.x, y: clampedY), animated: false)
+                    }
+                })
+            } else {
+                UIView.performWithoutAnimation {
+                    tableView.performBatchUpdates({
+                        tableView.deleteRows(at: deleteIndexPaths, with: .none)
+                    }, completion: nil)
+                }
             }
         }
 

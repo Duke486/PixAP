@@ -391,4 +391,202 @@ final class SmartContentFilterTests: XCTestCase {
         XCTAssertTrue(store.loadRecentBlockedRecordsFromDisk().isEmpty)
         XCTAssertFalse(FileManager.default.fileExists(atPath: recordsURL.path))
     }
+
+    func testNormalEnglishSentencesDoNotTriggerObfuscatedDomainFalsePositives() {
+        let samples = [
+            "Loved the art. Me too!",
+            "Great work. To be continued.",
+            "Chapter 1. Run away!",
+            "Drawn on iPad. Fun piece!",
+            "See you next time. One more thing to share.",
+        ]
+        for sample in samples {
+            let workEval = JunkContentScorer.evaluateWork(
+                title: sample,
+                caption: sample,
+                tags: ["original"],
+                textLength: 180,
+                totalBookmarks: 0,
+                isFollowed: false,
+                aiEngineEnabled: false,
+                canUseRemoteAI: false
+            )
+            XCTAssertEqual(workEval.disposition, .allow, "False positive on work English prose: \(sample)")
+            XCTAssertEqual(workEval.score, 0, "Unexpected score on English prose: \(sample) -> \(workEval.reasons)")
+
+            let commentEval = JunkContentScorer.evaluateComment(
+                text: sample,
+                aiEngineEnabled: false,
+                canUseRemoteAI: false
+            )
+            XCTAssertEqual(commentEval.disposition, .allow, "False positive on comment English prose: \(sample)")
+            XCTAssertEqual(commentEval.score, 0)
+        }
+    }
+
+    func testNovelSeriesAuxiliaryIllustrationAndEpilogueChaptersAreAllowed() {
+        let wallpaperEvalLocal = JunkContentScorer.evaluateWork(
+            title: "插画桌布",
+            caption: "本章为完结纪念插画桌布，喜欢可以保存做壁纸，感谢一路支持！",
+            tags: ["原创", "插画"],
+            textLength: 60,
+            totalBookmarks: 2,
+            isFollowed: false,
+            hasSeries: true,
+            seriesTitle: "星海物语",
+            aiEngineEnabled: false,
+            canUseRemoteAI: false
+        )
+        XCTAssertEqual(wallpaperEvalLocal.disposition, .allow)
+        XCTAssertEqual(wallpaperEvalLocal.score, 0)
+
+        let epilogueEvalAI = JunkContentScorer.evaluateWork(
+            title: "结语",
+            caption: "全篇完结啦，感谢各位读者陪伴！下一部作品敬请期待。",
+            tags: ["原创", "完结"],
+            textLength: 120,
+            totalBookmarks: 1,
+            isFollowed: false,
+            hasSeries: true,
+            seriesTitle: "星海物语",
+            aiEngineEnabled: true,
+            canUseRemoteAI: true
+        )
+        XCTAssertEqual(epilogueEvalAI.disposition, .allow)
+        XCTAssertEqual(epilogueEvalAI.score, 0)
+    }
+
+    func testSmartFilterStatsStoreIsolatesDemoModeFromLiveDiskAndDefaults() {
+        let suiteName = "SmartFilterDemoIsolationTests.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suiteName) else {
+            XCTFail("Failed to create isolated defaults")
+            return
+        }
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pixap_smart_filter_demo_test_\(UUID().uuidString)", isDirectory: true)
+        let recordsURL = tempDir.appendingPathComponent("records.json")
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let modeLock = NSLock()
+        nonisolated(unsafe) var isDemo = false
+        let store = SmartFilterStatsStore(
+            defaults: defaults,
+            recordsFileURL: recordsURL,
+            demoModeProvider: { modeLock.withLock { isDemo } }
+        )
+
+        // Write live data
+        store.record(reviewed: 12, junkBlocked: 3, offensiveBlocked: 1, tokens: 500)
+        store.recordBlockedWork(kind: .illust, id: 777, title: "Live Blocked Work", caption: "Live caption")
+        XCTAssertEqual(store.loadRecentBlockedRecordsFromDisk().map(\.id), ["illust:777"])
+
+        // Switch to DemoMode -> must see zero live data & writes stay strictly in memory
+        modeLock.withLock { isDemo = true }
+        XCTAssertEqual(store.snapshot, SmartFilterStatsStore.Snapshot(junkBlocked: 0, offensiveBlocked: 0, totalReviewed: 0, tokensUsed: 0))
+        XCTAssertTrue(store.loadRecentBlockedRecordsFromDisk().isEmpty)
+
+        store.record(reviewed: 5, junkBlocked: 1, offensiveBlocked: 0, tokens: 90)
+        store.recordBlockedWork(kind: .novel, id: 888, title: "Demo Work", caption: "")
+        XCTAssertEqual(store.snapshot.junkBlocked, 1)
+        XCTAssertEqual(store.loadRecentBlockedRecordsFromDisk().map(\.id), ["novel:888"])
+
+        // Switch back to Live -> live counters and live disk file are completely untouched by DemoMode
+        modeLock.withLock { isDemo = false }
+        XCTAssertEqual(store.snapshot.junkBlocked, 3)
+        XCTAssertEqual(store.loadRecentBlockedRecordsFromDisk().map(\.id), ["illust:777"])
+    }
+
+    func testPixivisionSkipsSeasonalEffectOverlayImageForArtwork() {
+        let html = """
+        <article>
+          <div class="am__work">
+            <div class="am__work__info">
+              <img src="https://i.pximg.net/user-profile/img/2025/08/11/avatar_170.png" class="am__work__uesr-icon" />
+              <p class="am__work__user-name"><a href="https://www.pixiv.net/users/27736112">ArtistName</a></p>
+              <h3 class="am__work__title"><a href="https://www.pixiv.net/artworks/138704692">Winter Scene</a></h3>
+            </div>
+            <div class="am__work__main">
+              <a href="https://www.pixiv.net/artworks/138704692">
+                <img src="https://source.pixiv.net/special/seasonal-effect-tag/pixiv-snow-2024/effect.png" class="am__work__illust am__work__illust--seasonal-effect-animation" />
+                <img src="https://i.pximg.net/c/768x1200_80/img-master/img/2025/12/17/15/10/54/138704692_p0_master1200.jpg" class="am__work__illust " />
+              </a>
+            </div>
+          </div>
+        </article>
+        """
+        let detail = PixivisionClient.parseHTML(html, url: "https://www.pixivision.net/zh/a/12341", nsfwMode: "mask")
+        XCTAssertEqual(detail.works.count, 1)
+        XCTAssertEqual(detail.works.first?.id, 138704692)
+        XCTAssertEqual(
+            detail.works.first?.imageUrl,
+            "https://i.pximg.net/c/768x1200_80/img-master/img/2025/12/17/15/10/54/138704692_p0_master1200.jpg"
+        )
+    }
+
+    func testSubscriptionTagMatchAllDoesNotDropCreatorWorksAndRejectsMutedIllust() {
+        let list = SubscriptionList(
+            name: "Mixed",
+            mode: .illust,
+            tags: [SubscriptionTagItem(rawName: "TagA"), SubscriptionTagItem(rawName: "TagB")],
+            creators: [SubscriptionCreatorItem(userId: 42, name: "Creator")],
+            filter: SubscriptionFilterConfig(tagMatchMode: .all)
+        )
+        let creatorWork = PixivIllust(
+            id: 1,
+            title: "Creator Original",
+            type: "illust",
+            imageUrls: PixivImageUrls(squareMedium: "", medium: "", large: ""),
+            caption: "",
+            restrict: 0,
+            user: PixivUser(id: 42, name: "Creator", account: "c", profileImageUrls: PixivProfileImageUrls(medium: "")),
+            tags: [PixivTag(name: "UnrelatedTag")],
+            tools: [],
+            createDate: "2026-12-20T00:00:00+09:00",
+            pageCount: 1,
+            width: 800,
+            height: 800,
+            sanityLevel: 2,
+            xRestrict: 0,
+            metaSinglePage: PixivMetaSinglePage(originalImageUrl: nil),
+            metaPages: [],
+            totalView: 10,
+            totalBookmarks: 5,
+            isBookmarked: false,
+            visible: true,
+            isMuted: false,
+            illustAIType: 1
+        )
+        // Creator source work should NOT be dropped by tagMatchMode == .all
+        XCTAssertTrue(
+            SubscriptionFeedFilterAndMixer.shouldIncludeIllust(
+                creatorWork,
+                list: list,
+                muteSnapshot: nil,
+                isTagSource: false
+            )
+        )
+        // Tag source work lacking TagA & TagB IS dropped by tagMatchMode == .all
+        XCTAssertFalse(
+            SubscriptionFeedFilterAndMixer.shouldIncludeIllust(
+                creatorWork,
+                list: list,
+                muteSnapshot: nil,
+                isTagSource: true
+            )
+        )
+        // Server-muted illust must always be rejected
+        var mutedWork = creatorWork
+        mutedWork.isMuted = true
+        XCTAssertFalse(
+            SubscriptionFeedFilterAndMixer.shouldIncludeIllust(
+                mutedWork,
+                list: list,
+                muteSnapshot: nil,
+                isTagSource: false
+            )
+        )
+    }
 }

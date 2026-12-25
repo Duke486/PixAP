@@ -360,20 +360,31 @@ public final class SubscriptionListStore: @unchecked Sendable {
                 guard existing.count < SubscriptionListLimits.maxListsPerAccount else {
                     throw SubscriptionListStoreError.listLimitReached(max: SubscriptionListLimits.maxListsPerAccount)
                 }
+                let existingIds = Set(existing.map(\.id))
+                let resolvedId = existingIds.contains(draft.id) ? UUID() : draft.id
                 let nextOrder = (existing.map(\.sortOrder).max() ?? -1) + 1
                 let now = Self.nowMs()
                 let trimmedName = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
                 let fallback = defaultListName.trimmingCharacters(in: .whitespacesAndNewlines)
+                let cleanFilter = SubscriptionFilterConfig(
+                    tagMatchMode: draft.filter.tagMatchMode,
+                    mustIncludeKeywords: draft.filter.mustIncludeKeywords,
+                    minBookmarks: draft.filter.minBookmarks,
+                    aiFilterType: draft.filter.aiFilterType,
+                    dateRange: draft.filter.dateRange,
+                    searchTarget: draft.filter.searchTarget
+                )
+                let isEmptySources = cleanTags.isEmpty && cleanCreators.isEmpty
                 let list = SubscriptionList(
-                    id: draft.id,
+                    id: resolvedId,
                     name: trimmedName.isEmpty ? (fallback.isEmpty ? "默认清单" : fallback) : trimmedName,
                     mode: draft.mode,
                     tags: cleanTags,
                     creators: cleanCreators,
                     blockedKeywords: SubscriptionFilterConfig.sanitizedKeywords(draft.blockedKeywords),
-                    filter: draft.filter,
-                    coverURLs: SubscriptionList.sanitizedCoverURLs(draft.coverURLs),
-                    coverUpdatedAtMs: draft.coverUpdatedAtMs,
+                    filter: cleanFilter,
+                    coverURLs: isEmptySources ? [] : SubscriptionList.sanitizedCoverURLs(draft.coverURLs),
+                    coverUpdatedAtMs: isEmptySources ? 0 : draft.coverUpdatedAtMs,
                     isPinnedToMacSidebar: draft.isPinnedToMacSidebar,
                     sortOrder: nextOrder,
                     isDefaultSeed: false,
@@ -502,8 +513,9 @@ public final class SubscriptionListStore: @unchecked Sendable {
                 // mode changes, sources are removed, or filters/blocked words change so muted/removed works never linger.
                 let removedTag = !Set(old.tags.map(\.id)).isSubset(of: Set(sanitized.tags.map(\.id)))
                 let removedCreator = !Set(old.creators.map(\.userId)).isSubset(of: Set(sanitized.creators.map(\.userId)))
+                let tightenedAllTags = sanitized.filter.tagMatchMode == .all && sanitized.tags != old.tags
                 let filterOrBlockChanged = old.filter != sanitized.filter || old.blockedKeywords != sanitized.blockedKeywords
-                if sanitized.isEmptySources || old.mode != sanitized.mode || removedTag || removedCreator || filterOrBlockChanged {
+                if sanitized.isEmptySources || old.mode != sanitized.mode || removedTag || removedCreator || tightenedAllTags || filterOrBlockChanged {
                     sanitized.coverURLs = []
                     sanitized.coverUpdatedAtMs = 0
                 } else if old.tags != sanitized.tags || old.creators != sanitized.creators {
@@ -556,7 +568,11 @@ public final class SubscriptionListStore: @unchecked Sendable {
                 guard list.sourceCount < SubscriptionListLimits.maxSourcesPerList else {
                     throw SubscriptionListStoreError.sourceLimitReached(max: SubscriptionListLimits.maxSourcesPerList)
                 }
+                let hadTagsBefore = !list.tags.isEmpty
                 list.tags.append(cleanTag)
+                if list.filter.tagMatchMode == .all && hadTagsBefore {
+                    list.coverURLs = []
+                }
                 list.coverUpdatedAtMs = 0
                 list.updatedAtMs = Self.nowMs()
                 try upsertListLocked(db: db, accountKey: key, list: list)
@@ -785,7 +801,7 @@ public final class SubscriptionListStore: @unchecked Sendable {
     }
 
     /// Clears cached cover thumbnails across an account (e.g. when global mute/NSFW rules tighten)
-    /// so previously cached covers never bypass updated content filters.
+    /// so previously cached covers never skip updated content filters.
     public func invalidateCachedCovers(forAccountKey accountKey: String) throws {
         let key = Self.normalizedAccountKey(accountKey)
         let didMutate: Bool = try lock.withLock {

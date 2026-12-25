@@ -87,9 +87,10 @@ public enum OffensiveCommentFilter {
 
         // Tokenize using Apple's native word segmenter (handles zh / ja / ko / en word boundaries).
         // `学习平板` -> ["学习", "平板"] so cross-word substring collisions never occur.
-        let tokens = tokenizeWords(masked)
+        let locatedTokens = tokenizeWordsWithRanges(masked)
+        let tokens = locatedTokens.map(\.text)
         let tokenSet = Set(tokens)
-        let contiguousSpans = buildContiguousTokenSpans(tokens, maxWindow: 4)
+        let contiguousSpans = buildContiguousTokenSpans(locatedTokens, in: masked, maxWindow: 4)
 
         // 1) Tier A: Unmistakable severe attacks / slurs / threats (direct local kill even when AI is ON)
         if matchesTierA(maskedText: masked, tokens: tokens, tokenSet: tokenSet, contiguousSpans: contiguousSpans) {
@@ -173,36 +174,50 @@ public enum OffensiveCommentFilter {
         return false
     }
 
-    private static func tokenizeWords(_ text: String) -> [String] {
+    private struct LocatedToken {
+        let text: String
+        let range: Range<String.Index>
+    }
+
+    private static func tokenizeWordsWithRanges(_ text: String) -> [LocatedToken] {
         let tokenizer = NLTokenizer(unit: .word)
         tokenizer.string = text
-        var tokens: [String] = []
+        var tokens: [LocatedToken] = []
         tokenizer.enumerateTokens(in: text.startIndex..<text.endIndex) { range, _ in
             let token = String(text[range]).trimmingCharacters(in: .whitespacesAndNewlines)
             if !token.isEmpty {
-                tokens.append(token)
+                tokens.append(LocatedToken(text: token, range: range))
             }
             return true
         }
         return tokens
     }
 
-    /// Concatenates adjacent whole tokens (`2...maxWindow`) WITHOUT ever splitting inside a token.
+    /// Concatenates truly adjacent whole tokens (`2...maxWindow`) WITHOUT splitting inside a token
+    /// or bridging across punctuation, whitespace, newlines, or masked protected compounds.
     /// Thus `["学习", "平板"]` yields `"学习平板"` (never `"习平"`), while `["你", "妈", "死", "了"]`
     /// properly reconstructs `"妈死了"`.
-    private static func buildContiguousTokenSpans(_ tokens: [String], maxWindow: Int) -> Set<String> {
+    private static func buildContiguousTokenSpans(
+        _ tokens: [LocatedToken],
+        in source: String,
+        maxWindow: Int
+    ) -> Set<String> {
         guard tokens.count >= 2 else { return [] }
         var spans: Set<String> = []
         let upper = tokens.count
         for i in 0..<(upper - 1) {
-            var acc = tokens[i]
+            var acc = tokens[i].text
             let end = min(upper, i + maxWindow)
             for j in (i + 1)..<end {
+                let prev = tokens[j - 1]
+                let cur = tokens[j]
+                // Break immediately if any gap (punctuation, space, newline, masked compound) separates tokens.
+                if prev.range.upperBound != cur.range.lowerBound { break }
                 // Never fuse two ASCII words together without spaces
-                let prevIsASCII = tokens[j - 1].unicodeScalars.allSatisfy(\.isASCII)
-                let nextIsASCII = tokens[j].unicodeScalars.allSatisfy(\.isASCII)
+                let prevIsASCII = prev.text.unicodeScalars.allSatisfy(\.isASCII)
+                let nextIsASCII = cur.text.unicodeScalars.allSatisfy(\.isASCII)
                 if prevIsASCII && nextIsASCII { break }
-                acc += tokens[j]
+                acc += cur.text
                 spans.insert(acc)
             }
         }

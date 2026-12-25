@@ -338,38 +338,6 @@ enum NovelContentFilter {
                 return true
             }
         }
-        if rt.settings.filterJunkContentEnabled {
-            let transSnap = TranslationSnapshotBridge.current
-            let aiActive = transSnap.map { rt.settings.isAIFilterEngineEffectivelyEnabled(translationSnapshot: $0) } ?? false
-            let canRemote: Bool
-            if aiActive, let transSnap {
-                switch transSnap.routeDecision(isSensitive: novel.xRestrict > 0) {
-                case .usePrimary, .useSecondary: canRemote = true
-                case .blockedByPolicy, .secondaryNotConfigured: canRemote = false
-                }
-            } else {
-                canRemote = false
-            }
-            let eval = JunkContentScorer.evaluate(
-                novel: novel,
-                aiEngineEnabled: aiActive,
-                canUseRemoteAI: canRemote
-            )
-            if eval.disposition == .blockLocal {
-                SmartFilterStatsStore.shared.record(reviewed: 1, junkBlocked: 1)
-                SmartFilterStatsStore.shared.recordBlockedWork(
-                    kind: .novel,
-                    id: novel.id,
-                    title: novel.title,
-                    caption: novel.caption,
-                    category: .junk
-                )
-                return true
-            }
-            if eval.disposition == .allow {
-                SmartFilterStatsStore.shared.record(reviewed: 1)
-            }
-        }
         return false
     }
 
@@ -380,6 +348,49 @@ enum NovelContentFilter {
 
     static func filterNovels(_ novels: [PixivNovel], allowAI: Bool = false) -> [PixivNovel] {
         novels.filter { shouldDisplay($0, allowAI: allowAI) }
+    }
+
+    /// Discovery-feed novel filter: applies standard `shouldDisplay` PLUS local Smart Junk filtering
+    /// & statistics recording (never invoked inside Novel Reader, Series TOC, or Profile views).
+    static func filterDiscoveryNovels(_ novels: [PixivNovel], allowAI: Bool = false) -> [PixivNovel] {
+        let rt = PixAPRuntime.shared
+        let filterJunk = rt.settings.filterJunkContentEnabled
+        let transSnap = filterJunk ? TranslationSnapshotBridge.current : nil
+        let aiActive = filterJunk && (transSnap.map { rt.settings.isAIFilterEngineEffectivelyEnabled(translationSnapshot: $0) } ?? false)
+        return novels.filter { novel in
+            guard shouldDisplay(novel, allowAI: allowAI) else { return false }
+            if filterJunk {
+                let canRemote: Bool
+                if aiActive, let transSnap {
+                    switch transSnap.routeDecision(isSensitive: novel.isR18) {
+                    case .usePrimary, .useSecondary: canRemote = true
+                    case .blockedByPolicy, .secondaryNotConfigured: canRemote = false
+                    }
+                } else {
+                    canRemote = false
+                }
+                let eval = JunkContentScorer.evaluate(
+                    novel: novel,
+                    aiEngineEnabled: aiActive,
+                    canUseRemoteAI: canRemote
+                )
+                if eval.disposition == .blockLocal {
+                    SmartFilterStatsStore.shared.record(reviewed: 1, junkBlocked: 1)
+                    SmartFilterStatsStore.shared.recordBlockedWork(
+                        kind: .novel,
+                        id: novel.id,
+                        title: novel.title,
+                        caption: novel.caption,
+                        category: .junk
+                    )
+                    return false
+                }
+                if eval.disposition == .allow {
+                    SmartFilterStatsStore.shared.record(reviewed: 1)
+                }
+            }
+            return true
+        }
     }
 }
 
@@ -743,24 +754,35 @@ final class NovelPresenter {
     private init() {}
 
     /// Routes a novel URL directly to the native Novel Reader or Series view, or switches to 3.0 Home → 小说.
-    func present(from presenter: UIViewController, initialNovelURL: String? = nil) {
+    func present(from presenter: UIViewController, initialNovelURL: String? = nil, bypassContentFilter: Bool = false) {
         if let urlStr = initialNovelURL, !urlStr.isEmpty {
             if let seriesId = extractInt(from: urlStr, pattern: #"/novel/series/(\d+)"#) {
                 presentSeries(seriesId: seriesId, from: presenter)
                 return
             }
             if let novelId = extractInt(from: urlStr, pattern: #"(?:/novel/show\.php\?[^#]*\bid=|/novels/)(\d+)"#) {
-                presentReader(novelId: novelId, preloadedNovel: nil, from: presenter)
+                presentReader(
+                    novelId: novelId,
+                    preloadedNovel: nil,
+                    from: presenter,
+                    bypassContentFilter: bypassContentFilter
+                )
                 return
             }
         }
         PixAPNavigationBus.navigate(.novel(url: nil))
     }
 
-    func presentReader(novelId: Int, preloadedNovel: PixivNovel?, from presenter: UIViewController) {
+    func presentReader(
+        novelId: Int,
+        preloadedNovel: PixivNovel?,
+        from presenter: UIViewController,
+        bypassContentFilter: Bool = false
+    ) {
         PixAPNovelZoomPresenter.present(
             novelId: novelId,
             preloadedNovel: preloadedNovel,
+            bypassContentFilter: bypassContentFilter,
             from: presenter,
             preferNavigationPush: presenter.navigationController != nil
         )

@@ -343,9 +343,15 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
         case .login:
             presentNativeLogin()
 
-        case .novel(let novelUrl):
+        case .novel(let novelUrl, let bypassContentFilter):
             if let url = novelUrl, !url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                presentWhenReady { NovelPresenter.shared.present(from: $0, initialNovelURL: url) }
+                presentWhenReady {
+                    NovelPresenter.shared.present(
+                        from: $0,
+                        initialNovelURL: url,
+                        bypassContentFilter: bypassContentFilter
+                    )
+                }
             } else {
                 dismissPresentedIfNeededThen { [weak self] in
                     guard let self else { return }

@@ -887,7 +887,7 @@ struct SubscriptionCreatorPickerSheet: View {
                     }
                 }
 
-                if publicNextURL != nil || privateNextURL != nil {
+                if (publicNextURL?.isEmpty == false) || (privateNextURL?.isEmpty == false) {
                     Divider().padding(.leading, 14)
                     Button {
                         loadMoreFollowedCreators()
@@ -1105,7 +1105,7 @@ struct SubscriptionCreatorPickerSheet: View {
                     appended.append(contentsOf: resp.userPreviews.map {
                         SubscriptionCreatorItem(userId: $0.user.id, name: $0.user.name, avatarURL: $0.user.profileImageUrls.medium)
                     })
-                    newPub = resp.nextUrl
+                    newPub = (resp.nextUrl?.isEmpty == false) ? resp.nextUrl : nil
                     anySucceeded = true
                 } catch {
                     // Keep `newPub` intact on transient error so the user can retry.
@@ -1117,7 +1117,7 @@ struct SubscriptionCreatorPickerSheet: View {
                     appended.append(contentsOf: resp.userPreviews.map {
                         SubscriptionCreatorItem(userId: $0.user.id, name: $0.user.name, avatarURL: $0.user.profileImageUrls.medium)
                     })
-                    newPriv = resp.nextUrl
+                    newPriv = (resp.nextUrl?.isEmpty == false) ? resp.nextUrl : nil
                     anySucceeded = true
                 } catch {
                     // Keep `newPriv` intact on transient error so the user can retry.

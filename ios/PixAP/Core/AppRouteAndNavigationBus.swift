@@ -12,7 +12,7 @@ enum AppRoute: Sendable {
     case jobs
     case subscriptionLists
     case login
-    case novel(url: String?)
+    case novel(url: String?, bypassContentFilter: Bool = false)
 }
 
 /// Notification-based pure-Swift navigation bus for shell-level routing and appearance/account refreshes.

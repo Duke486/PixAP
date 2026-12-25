@@ -321,6 +321,7 @@ final class UserProfileViewController: UIViewController,
             }
             if category.contains(.other) || category.contains(.language) {
                 rebuildMoreMenu()
+                reconfigureVisibleHeaderCell()
             }
             if category.requiresLayoutRefresh && !category.requiresFeedRefetch {
                 config = NativeCoreService.shared.currentDisplayConfig()

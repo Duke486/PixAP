@@ -168,6 +168,7 @@ struct MacBookmarksView: View {
                 rankOffset: nil,
                 isLoadingMore: isLoadingMoreIllust,
                 allowAI: true,
+                enableAIFilter: false,
                 headerView: nil,
                 onReachEnd: { fetchIllustBookmarks(reset: false) },
                 onAction: { action in
@@ -306,6 +307,7 @@ struct MacBookmarksView: View {
                 MacNovelCardGridView(
                     novels: displayed,
                     isLoadingMore: isLoadingMoreNovel,
+                    enableAIFilter: false,
                     onReachEnd: { fetchNovelBookmarks(reset: false) },
                     onAction: { action in
                         appState.handleNovelAction(action) { id, state in

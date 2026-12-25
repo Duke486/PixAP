@@ -42,6 +42,7 @@ final class HomeNovelFeedViewController: UIViewController {
     private var cachedNovelsByMode: [FeedMode: [PixivNovel]] = [:]
     private var fetchGeneration = 0
     private var activeFetchTask: Task<Void, Never>?
+    private let aiFilterTasks = SmartWorkAIFilterTaskBag()
     private var pendingRefetch = false
     private var hasLoadedContinueSession = false
     private var hasPendingContinueRefresh = false
@@ -327,9 +328,11 @@ final class HomeNovelFeedViewController: UIViewController {
             return
         }
         activeFetchTask?.cancel()
+        aiFilterTasks.cancelAll()
         cachedNovelsByMode[mode] = model.novels
         mode = next
         floatingModeSwitcher?.setSelectedIndex(next.rawValue, animated: true)
+        model.viewportTracker.reset()
         if let cached = cachedNovelsByMode[next], !cached.isEmpty {
             model.novels = cached
             model.hasMore = (nextURLByMode[next] ?? nil)?.isEmpty == false
@@ -379,6 +382,7 @@ final class HomeNovelFeedViewController: UIViewController {
     private func fetchNovels(reset: Bool) {
         if reset {
             activeFetchTask?.cancel()
+            aiFilterTasks.cancelAll()
             fetchGeneration += 1
             model.isLoading = true
             model.errorMessage = nil
@@ -397,7 +401,7 @@ final class HomeNovelFeedViewController: UIViewController {
                     ? try await api.getNovelRecommended(nextURL: cursor)
                     : try await api.getNewNovels(nextURL: cursor)
                 guard !Task.isCancelled else { return }
-                let visible = NovelContentFilter.filterNovels(resp.novels, allowAI: false)
+                let visible = NovelContentFilter.filterDiscoveryNovels(resp.novels, allowAI: false)
                 await MainActor.run {
                     guard self.fetchGeneration == gen else { return }
                     self.model.isLoading = false
@@ -416,27 +420,29 @@ final class HomeNovelFeedViewController: UIViewController {
                     }
                     self.cachedNovelsByMode[activeMode] = self.model.novels
                     if !newlyAdded.isEmpty {
-                        SmartWorkAIFilterRunner.schedule(novels: newlyAdded) { [weak self] blockedIDs in
-                            guard let self, self.fetchGeneration == gen, self.mode == activeMode else { return }
-                            let plan = self.model.viewportTracker.planRemoval(
-                                blockedIDs: blockedIDs,
-                                orderedIDs: self.model.novels.map(\.id)
-                            )
-                            let removable = plan.allRemovable
-                            guard !removable.isEmpty else { return }
-                            if plan.shouldAnimate && !UIAccessibility.isReduceMotionEnabled {
-                                withAnimation(.easeInOut(duration: 0.25)) {
-                                    self.model.novels.removeAll { removable.contains($0.id) }
+                        self.aiFilterTasks.track(
+                            SmartWorkAIFilterRunner.schedule(novels: newlyAdded) { [weak self] blockedIDs in
+                                guard let self, self.fetchGeneration == gen, self.mode == activeMode else { return }
+                                let plan = self.model.viewportTracker.planRemoval(
+                                    blockedIDs: blockedIDs,
+                                    orderedIDs: self.model.novels.map(\.id)
+                                )
+                                let removable = plan.allRemovable
+                                guard !removable.isEmpty else { return }
+                                if plan.shouldAnimate && !UIAccessibility.isReduceMotionEnabled {
+                                    withAnimation(.easeInOut(duration: 0.25)) {
+                                        self.model.novels.removeAll { removable.contains($0.id) }
+                                    }
+                                } else {
+                                    var tx = Transaction()
+                                    tx.disablesAnimations = true
+                                    withTransaction(tx) {
+                                        self.model.novels.removeAll { removable.contains($0.id) }
+                                    }
                                 }
-                            } else {
-                                var tx = Transaction()
-                                tx.disablesAnimations = true
-                                withTransaction(tx) {
-                                    self.model.novels.removeAll { removable.contains($0.id) }
-                                }
+                                self.cachedNovelsByMode[activeMode] = self.model.novels
                             }
-                            self.cachedNovelsByMode[activeMode] = self.model.novels
-                        }
+                        )
                     }
                 }
             } catch {

@@ -122,6 +122,8 @@ final class SearchResultViewController: UIViewController,
     private var hasLoadedManga = false
     private var mangaError: String?
     private var mangaRequestToken = 0
+    private var illustDatasetResetGeneration = 0
+    private var mangaDatasetResetGeneration = 0
     private var mangaAutoFillRemaining = 1
 
     var novels: [PixivNovel] = []
@@ -133,6 +135,7 @@ final class SearchResultViewController: UIViewController,
     private var novelRequestToken = 0
     private var novelDatasetResetGeneration = 0
     private var novelAutoFillRemaining = 1
+    private let aiFilterTasks = SmartWorkAIFilterTaskBag()
 
     var artists: [UserPreviewItem] = []
     private var artistsNextUrl: String?
@@ -1368,7 +1371,9 @@ final class SearchResultViewController: UIViewController,
 
     private func invalidateFilterDependentTabsAndFetchCurrent(persistPreferences: Bool = false) {
         artworkPrefetcher?.cancelAll()
-        illustRequestToken += 1; mangaRequestToken += 1; novelRequestToken += 1; novelDatasetResetGeneration += 1
+        aiFilterTasks.cancelAll()
+        illustRequestToken += 1; mangaRequestToken += 1; novelRequestToken += 1
+        illustDatasetResetGeneration += 1; mangaDatasetResetGeneration += 1; novelDatasetResetGeneration += 1
         isLoadingIllusts = false; isLoadingManga = false; isLoadingNovels = false
         illustArtworks = []
         illustNextUrl = nil
@@ -1855,8 +1860,15 @@ final class SearchResultViewController: UIViewController,
 
         if reset {
             artworkPrefetcher?.cancelAll()
+            aiFilterTasks.cancelAll()
+            if isManga {
+                mangaDatasetResetGeneration += 1
+            } else {
+                illustDatasetResetGeneration += 1
+            }
             resetAutoFillBudget(forTab: tab)
         }
+        let expectedDatasetGen = isManga ? mangaDatasetResetGeneration : illustDatasetResetGeneration
 
         let token: Int
         if isManga {
@@ -2022,44 +2034,48 @@ final class SearchResultViewController: UIViewController,
                 }
             }
             if !aiCandidates.isEmpty {
-                SmartWorkAIFilterRunner.schedule(artworks: aiCandidates) { [weak self] blockedIDs in
-                    guard let self else { return }
-                    if isManga {
-                        if self.selectedTab == 1 {
-                            let removed = ViewportSafeCollectionRemoval.apply(
-                                blockedIDs: blockedIDs,
-                                idOf: \.id,
-                                section: 0,
-                                items: &self.mangaArtworks,
-                                collectionView: self.illustCollectionView,
-                                waterfallLayout: self.waterfallLayout
-                            )
-                            if !removed.isEmpty {
-                                if self.activeArtistZoomID == nil { self.activePager?.updateItems(self.mangaArtworks) }
-                                self.updateStatusViews()
+                self.aiFilterTasks.track(
+                    SmartWorkAIFilterRunner.schedule(artworks: aiCandidates) { [weak self] blockedIDs in
+                        guard let self else { return }
+                        if isManga {
+                            guard self.mangaDatasetResetGeneration == expectedDatasetGen else { return }
+                            if self.selectedTab == 1 {
+                                let removed = ViewportSafeCollectionRemoval.apply(
+                                    blockedIDs: blockedIDs,
+                                    idOf: \.id,
+                                    section: 0,
+                                    items: &self.mangaArtworks,
+                                    collectionView: self.illustCollectionView,
+                                    waterfallLayout: self.waterfallLayout
+                                )
+                                if !removed.isEmpty {
+                                    if self.activeArtistZoomID == nil { self.activePager?.updateItems(self.mangaArtworks) }
+                                    self.updateStatusViews()
+                                }
+                            } else {
+                                self.mangaArtworks.removeAll { blockedIDs.contains($0.id) }
                             }
                         } else {
-                            self.mangaArtworks.removeAll { blockedIDs.contains($0.id) }
-                        }
-                    } else {
-                        if self.selectedTab == 0 {
-                            let removed = ViewportSafeCollectionRemoval.apply(
-                                blockedIDs: blockedIDs,
-                                idOf: \.id,
-                                section: 0,
-                                items: &self.illustArtworks,
-                                collectionView: self.illustCollectionView,
-                                waterfallLayout: self.waterfallLayout
-                            )
-                            if !removed.isEmpty {
-                                if self.activeArtistZoomID == nil { self.activePager?.updateItems(self.illustArtworks) }
-                                self.updateStatusViews()
+                            guard self.illustDatasetResetGeneration == expectedDatasetGen else { return }
+                            if self.selectedTab == 0 {
+                                let removed = ViewportSafeCollectionRemoval.apply(
+                                    blockedIDs: blockedIDs,
+                                    idOf: \.id,
+                                    section: 0,
+                                    items: &self.illustArtworks,
+                                    collectionView: self.illustCollectionView,
+                                    waterfallLayout: self.waterfallLayout
+                                )
+                                if !removed.isEmpty {
+                                    if self.activeArtistZoomID == nil { self.activePager?.updateItems(self.illustArtworks) }
+                                    self.updateStatusViews()
+                                }
+                            } else {
+                                self.illustArtworks.removeAll { blockedIDs.contains($0.id) }
                             }
-                        } else {
-                            self.illustArtworks.removeAll { blockedIDs.contains($0.id) }
                         }
                     }
-                }
+                )
             }
             self.updateStatusViews()
             self.scheduleShortContentAutoFillIfNeeded(forTab: tab)
@@ -2069,9 +2085,11 @@ final class SearchResultViewController: UIViewController,
     private func fetchNovels(reset: Bool) {
         if !reset && (isLoadingNovels || novelsNextUrl == nil) { return }
         if reset {
+            aiFilterTasks.cancelAll()
             novelDatasetResetGeneration += 1
             resetAutoFillBudget(forTab: 2)
         }
+        let expectedNovelResetGen = novelDatasetResetGeneration
         isLoadingNovels = true
         hasLoadedNovels = true
         novelsError = nil
@@ -2154,7 +2172,7 @@ final class SearchResultViewController: UIViewController,
 
                     // Enforce full NovelContentFilter (R-18/R-18G/Spoiler/mute) while letting Search's explicit 3-state AI dropdown
                     // (`0 = 全部（含AI）`, `1 = 只看手绘`, `2 = 只看AI`) govern AI inclusion identically to `NativeCoreService.searchIllusts`.
-                    var filtered = NovelContentFilter.filterNovels(resp.novels, allowAI: true)
+                    var filtered = NovelContentFilter.filterDiscoveryNovels(resp.novels, allowAI: true)
                     if aiFilter == 1 {
                         filtered = filtered.filter { !$0.isAI }
                     } else if aiFilter == 2 {
@@ -2196,23 +2214,25 @@ final class SearchResultViewController: UIViewController,
                 }
                 self.novelCollectionView.reloadData()
                 if !newlyAddedNovels.isEmpty {
-                    SmartWorkAIFilterRunner.schedule(novels: newlyAddedNovels) { [weak self] blockedIDs in
-                        guard let self, self.novelRequestToken == token else { return }
-                        if self.selectedTab == 2 {
-                            let removed = ViewportSafeCollectionRemoval.apply(
-                                blockedIDs: blockedIDs,
-                                idOf: \.id,
-                                section: 0,
-                                items: &self.novels,
-                                collectionView: self.novelCollectionView
-                            )
-                            if !removed.isEmpty {
-                                self.updateStatusViews()
+                    self.aiFilterTasks.track(
+                        SmartWorkAIFilterRunner.schedule(novels: newlyAddedNovels) { [weak self] blockedIDs in
+                            guard let self, self.novelDatasetResetGeneration == expectedNovelResetGen else { return }
+                            if self.selectedTab == 2 {
+                                let removed = ViewportSafeCollectionRemoval.apply(
+                                    blockedIDs: blockedIDs,
+                                    idOf: \.id,
+                                    section: 0,
+                                    items: &self.novels,
+                                    collectionView: self.novelCollectionView
+                                )
+                                if !removed.isEmpty {
+                                    self.updateStatusViews()
+                                }
+                            } else {
+                                self.novels.removeAll { blockedIDs.contains($0.id) }
                             }
-                        } else {
-                            self.novels.removeAll { blockedIDs.contains($0.id) }
                         }
-                    }
+                    )
                 }
                 if reset && self.selectedTab == 2 {
                     self.updateFloatingChromeForActiveScrollView(animated: false)

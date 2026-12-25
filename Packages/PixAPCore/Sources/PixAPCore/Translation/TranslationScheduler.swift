@@ -400,7 +400,7 @@ public actor TranslationScheduler {
                 let batch = readyQueue.remove(at: bestIndex)
                 guard batch.hasActiveSubscribers else { continue }
                 launch(batch: batch)
-            } else if !externalSlotWaiters.isEmpty {
+            } else if !externalSlotWaiters.isEmpty && !circuitBreaker.isBroken {
                 let waiter = externalSlotWaiters.removeFirst()
                 externalActiveSlots += 1
                 waiter.continuation.resume()
@@ -766,7 +766,7 @@ public actor TranslationScheduler {
     ) async {
         let shouldNotify = circuitBreaker.trip(message: message)
 
-        // Drain all queued & staged batches immediately so no further 401/402 API calls launch.
+        // Drain all queued & staged batches and external AI slot waiters immediately so no further 401/402 API calls launch.
         let drainedReady = readyQueue
         readyQueue.removeAll()
         for (_, flushTask) in stagingFlushTasks {
@@ -775,6 +775,7 @@ public actor TranslationScheduler {
         stagingFlushTasks.removeAll()
         let drainedStaging = Array(stagingByKey.values)
         stagingByKey.removeAll()
+        drainExternalSlotWaitersForCircuitBreak(message: message)
 
         if shouldNotify {
             onCircuitBroken(message)
@@ -1171,12 +1172,25 @@ public actor TranslationScheduler {
         recordAIMDSuccess()
     }
 
-    public func recordExternalAIError(_ error: Error) {
+    private func drainExternalSlotWaitersForCircuitBreak(message: String) {
+        guard !externalSlotWaiters.isEmpty else { return }
+        let drained = externalSlotWaiters
+        externalSlotWaiters.removeAll()
+        let err = TranslationClientError.unauthorized(statusCode: 401, message: message)
+        for waiter in drained {
+            waiter.continuation.resume(throwing: err)
+        }
+    }
+
+    public func recordExternalAIError(_ error: Error, isSecondary: Bool = false) {
         if case TranslationClientError.rateLimited(let retryAfter) = error {
             recordAIMDThrottle(retryAfter: retryAfter)
-        } else if case TranslationClientError.unauthorized(let status, let msg) = error,
+        } else if !isSecondary,
+                  case TranslationClientError.unauthorized(let status, let msg) = error,
                   status == 401 || status == 402 {
-            if circuitBreaker.trip(message: msg) {
+            let shouldNotify = circuitBreaker.trip(message: msg)
+            drainExternalSlotWaitersForCircuitBreak(message: msg)
+            if shouldNotify {
                 onCircuitBroken(msg)
             }
         }

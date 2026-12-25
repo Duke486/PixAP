@@ -68,6 +68,7 @@ final class HomeMangaTabViewController: UIViewController,
     private var isLoading = false
     private var fetchGeneration = 0
     private var activeFetchTask: Task<Void, Never>?
+    private let aiFilterTasks = SmartWorkAIFilterTaskBag()
     private var bookmarkSync = FeedBookmarkSyncTracker()
     private var tabCache = FeedPageSessionCache()
     private var lastSyncedBoundsSize: CGSize = .zero
@@ -576,6 +577,7 @@ final class HomeMangaTabViewController: UIViewController,
         }
         activeFetchTask?.cancel()
         activeFetchTask = nil
+        aiFilterTasks.cancelAll()
         fetchGeneration += 1
         isLoading = false
         loadingIndicator.stopAnimating()
@@ -602,6 +604,7 @@ final class HomeMangaTabViewController: UIViewController,
     private func fetchFeed(reset: Bool) {
         if reset {
             activeFetchTask?.cancel()
+            aiFilterTasks.cancelAll()
             fetchGeneration += 1
             isLoading = true
             errorStateView.hide()
@@ -651,22 +654,24 @@ final class HomeMangaTabViewController: UIViewController,
                     self.activePager?.updateItems(self.artworks)
                     self.updateEmptyState()
                     if !newlyAdded.isEmpty {
-                        SmartWorkAIFilterRunner.schedule(artworks: newlyAdded) { [weak self] blockedIDs in
-                            guard let self, self.fetchGeneration == gen, self.mode == activeMode else { return }
-                            let removed = ViewportSafeCollectionRemoval.apply(
-                                blockedIDs: blockedIDs,
-                                idOf: \.id,
-                                section: Section.artworks.rawValue,
-                                items: &self.artworks,
-                                collectionView: self.collectionView,
-                                waterfallLayout: self.waterfall
-                            )
-                            if !removed.isEmpty {
-                                self.tabCache.store(key: "\(activeMode.rawValue)", items: self.artworks, nextUrl: self.nextURL, sourceEpoch: epoch)
-                                self.activePager?.updateItems(self.artworks)
-                                self.updateEmptyState()
+                        self.aiFilterTasks.track(
+                            SmartWorkAIFilterRunner.schedule(artworks: newlyAdded) { [weak self] blockedIDs in
+                                guard let self, self.fetchGeneration == gen, self.mode == activeMode else { return }
+                                let removed = ViewportSafeCollectionRemoval.apply(
+                                    blockedIDs: blockedIDs,
+                                    idOf: \.id,
+                                    section: Section.artworks.rawValue,
+                                    items: &self.artworks,
+                                    collectionView: self.collectionView,
+                                    waterfallLayout: self.waterfall
+                                )
+                                if !removed.isEmpty {
+                                    self.tabCache.store(key: "\(activeMode.rawValue)", items: self.artworks, nextUrl: self.nextURL, sourceEpoch: epoch)
+                                    self.activePager?.updateItems(self.artworks)
+                                    self.updateEmptyState()
+                                }
                             }
-                        }
+                        )
                     }
                 }
             } catch {

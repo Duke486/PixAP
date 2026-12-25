@@ -2140,20 +2140,10 @@ extension AppSettingsStore {
         }
     }
 
-    // 用户决策：订阅清单（实验性功能）默认开启；偏好设置允许禁用（仅隐藏入口 或 隐藏并清空订阅清单）。
+    // 用户决策：订阅清单已成为应用核心内置功能，不再允许关闭（始终返回 true；保留属性供备份兼容）。
     public var subscriptionListsEnabled: Bool {
-        get {
-            let key = k("subscription_lists_enabled")
-            if defaults.object(forKey: key) != nil {
-                return defaults.bool(forKey: key)
-            }
-            return true
-        }
-        set {
-            guard newValue != subscriptionListsEnabled else { return }
-            defaults.set(newValue, forKey: k("subscription_lists_enabled"))
-            notifyChange(.other)
-        }
+        get { true }
+        set { _ = newValue }
     }
 
     /// Optional Infuse-style "Continue Reading" shelf on the 3.0 Manga Home tab.

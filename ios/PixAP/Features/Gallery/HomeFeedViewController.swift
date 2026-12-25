@@ -80,6 +80,7 @@ final class HomeFeedViewController: UIViewController,
     private var feedMode: HomeFeedMode = .recommended
     private var isLoggedIn = true
     private var fetchGeneration = 0
+    private let aiFilterTasks = SmartWorkAIFilterTaskBag()
     private var spotlights: [SpotlightItem] = []
     private var artworks: [ArtworkCardItem] = []
     private var nextUrl: String?
@@ -561,6 +562,7 @@ final class HomeFeedViewController: UIViewController,
         if reset {
             artworkPrefetcher?.cancelAll()
             activeResetFetchTask?.cancel()
+            aiFilterTasks.cancelAll()
             fetchGeneration += 1
             isFetching = true
             isWaitingForLoadMore = false
@@ -832,23 +834,36 @@ final class HomeFeedViewController: UIViewController,
             onContentReady?()
         }
         if !fromCache && !nextArtworks.isEmpty {
-            let newlyAdded: [ArtworkCardItem] = isPaginationAppend
-                ? Array(nextArtworks.dropFirst(oldArtworks.count))
-                : nextArtworks
-            let expectedMode = feedMode
-            SmartWorkAIFilterRunner.schedule(artworks: newlyAdded) { [weak self] blockedIDs in
-                guard let self, self.feedMode == expectedMode else { return }
-                let removed = ViewportSafeCollectionRemoval.apply(
-                    blockedIDs: blockedIDs,
-                    idOf: \.id,
-                    section: FeedSection.artworks.rawValue,
-                    items: &self.artworks,
-                    collectionView: self.collectionView,
-                    waterfallLayout: self.waterfallLayout
+            let newlyAdded: [ArtworkCardItem]
+            if isAppendOnly {
+                newlyAdded = isPaginationAppend ? Array(nextArtworks.dropFirst(oldArtworks.count)) : []
+            } else {
+                newlyAdded = nextArtworks
+            }
+            if !newlyAdded.isEmpty {
+                let expectedMode = feedMode
+                let expectedGen = fetchGeneration
+                let expectedScope = PixAPRuntime.shared.auth.activeScopeSnapshot
+                aiFilterTasks.track(
+                    SmartWorkAIFilterRunner.schedule(artworks: newlyAdded) { [weak self] blockedIDs in
+                        guard let self,
+                              self.feedMode == expectedMode,
+                              self.fetchGeneration == expectedGen,
+                              PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(expectedScope) else { return }
+                        let removed = ViewportSafeCollectionRemoval.apply(
+                            blockedIDs: blockedIDs,
+                            idOf: \.id,
+                            section: FeedSection.artworks.rawValue,
+                            items: &self.artworks,
+                            collectionView: self.collectionView,
+                            waterfallLayout: self.waterfallLayout
+                        )
+                        if !removed.isEmpty {
+                            self.activePager?.updateItems(self.artworks)
+                            self.updateEmptyState()
+                        }
+                    }
                 )
-                if !removed.isEmpty {
-                    self.activePager?.updateItems(self.artworks)
-                }
             }
         }
     }

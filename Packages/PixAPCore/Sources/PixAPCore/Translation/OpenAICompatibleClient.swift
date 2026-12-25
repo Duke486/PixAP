@@ -1929,7 +1929,16 @@ public final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendab
         request.timeoutInterval = 20
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
-        let (data, response) = try await session.data(for: request)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch let urlErr as URLError where urlErr.code == .cancelled {
+            throw CancellationError()
+        } catch {
+            if Task.isCancelled { throw CancellationError() }
+            throw TranslationClientError.transientNetwork(error.localizedDescription)
+        }
         guard let http = response as? HTTPURLResponse else {
             throw TranslationClientError.invalidResponse("Non-HTTP response")
         }
@@ -1955,6 +1964,12 @@ public final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendab
             throw TranslationClientError.transientNetwork(msg)
         }
         let parsed = try parseCompletionResponse(data: data)
+        if parsed.finishReason == "content_filter" {
+            throw TranslationClientError.contentFiltered("Filter response rejected by provider")
+        }
+        if parsed.finishReason == "length" {
+            throw TranslationClientError.invalidResponse("Filter JSON response truncated")
+        }
         return (parsed.content, parsed.usage)
     }
 }

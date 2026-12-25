@@ -386,6 +386,7 @@ struct MacUserProfileView: View {
                         profileHeaderSection
                         MacNovelCardGridView(
                             novels: novels, rankOffset: nil, isLoadingMore: isLoadingMoreTab,
+                            enableAIFilter: false,
                             onReachEnd: { fetchTab(.novel, reset: false) },
                             onAction: { action in
                                 appState.handleNovelAction(action) { id, state in
@@ -411,7 +412,7 @@ struct MacUserProfileView: View {
         } else {
             MacWaterfallCollectionView(
                 illusts: items.wrappedValue, rankOffset: nil, isLoadingMore: isLoadingMoreTab,
-                allowAI: true, headerView: AnyView(profileHeaderSection),
+                allowAI: true, enableAIFilter: false, headerView: AnyView(profileHeaderSection),
                 onReachEnd: { fetchTab(tab, reset: false) },
                 onAction: { action in
                     appState.handleArtworkAction(action, onBookmarkChanged: { id, state in

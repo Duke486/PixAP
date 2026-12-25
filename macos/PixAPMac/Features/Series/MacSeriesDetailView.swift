@@ -142,6 +142,7 @@ struct MacSeriesDetailView: View {
                 illusts: mangaIllusts,
                 isLoadingMore: isLoadingMore,
                 allowAI: true,
+                enableAIFilter: false,
                 headerView: AnyView(
                     seriesHeaderCard
                         .padding(.horizontal, 18)
@@ -169,6 +170,7 @@ struct MacSeriesDetailView: View {
                         MacNovelCardGridView(
                             novels: novels,
                             isLoadingMore: isLoadingMore,
+                            enableAIFilter: false,
                             onReachEnd: nextURL != nil ? { Task { await loadSeries(reset: false) } } : nil,
                             onAction: handleNovelAction
                         )

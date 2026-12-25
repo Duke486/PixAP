@@ -814,7 +814,10 @@ async function probeReleaseAssetStatus(url) {
 }
 
 async function probeFallbackAssetsIfMissing(releases) {
-  const candidates = releases.filter((r) => r && r.tag_name && !r.has_assets_list).slice(0, 2);
+  const candidates = releases
+    .filter((r) => r && r.tag_name && !r.has_assets_list)
+    .sort(compareReleaseCandidatesDesc)
+    .slice(0, 8);
   if (!candidates.length) return;
   await Promise.all(
     candidates.map(async (rel) => {
@@ -914,15 +917,31 @@ async function refreshReleaseCache(env) {
 
   const hasNotes = hasUsableReleaseNotes(payloadObj);
   const relByTag = new Map(releases.map((r) => [r.tag_name, r]));
-  const latestRel = relByTag.get(latestTag) || releases[0];
   const iosRel = iosLatestTag ? relByTag.get(iosLatestTag) : null;
   const macRel = macLatestTag ? relByTag.get(macLatestTag) : null;
+  const latestRel = iosRel || macRel || relByTag.get(latestTag) || releases[0];
+  const latestExpectsLocalized = Boolean(
+    latestRel?.localized_notes_url ||
+      latestRel?.ios_notes_url ||
+      latestRel?.mac_notes_url ||
+      (latestRel && latestRel.has_assets_list === false)
+  );
+  const iosExpectsLocalized = Boolean(
+    iosRel?.localized_notes_url ||
+      iosRel?.ios_notes_url ||
+      (iosRel && iosRel.has_assets_list === false)
+  );
+  const macExpectsLocalized = Boolean(
+    macRel?.localized_notes_url ||
+      macRel?.mac_notes_url ||
+      (macRel && macRel.has_assets_list === false)
+  );
   const rootLocalizedMissing =
-    Boolean(latestRel?.localized_notes_url) && !hasLocalizedTextMap(payloadObj.localized_bodies);
+    latestExpectsLocalized && !hasLocalizedTextMap(payloadObj.localized_bodies);
   const iosLocalizedMissing =
-    Boolean(iosRel?.localized_notes_url) && !hasLocalizedTextMap(payloadObj.platforms?.ios?.localized_bodies);
+    iosExpectsLocalized && !hasLocalizedTextMap(payloadObj.platforms?.ios?.localized_bodies);
   const macLocalizedMissing =
-    Boolean(macRel?.localized_notes_url) && !hasLocalizedTextMap(payloadObj.platforms?.macos?.localized_bodies);
+    macExpectsLocalized && !hasLocalizedTextMap(payloadObj.platforms?.macos?.localized_bodies);
   const expectedLocalizedMissing = rootLocalizedMissing || iosLocalizedMissing || macLocalizedMissing;
   const isCompletePayload = hasNotes && !expectedLocalizedMissing;
   const nowSec = Math.floor(Date.now() / 1000);
@@ -973,7 +992,7 @@ async function refreshReleaseCache(env) {
     }
   }
 
-  return { payload, etag, hasNotes };
+  return { payload, etag, hasNotes: isCompletePayload };
 }
 
 async function computePayloadETag(tagName, payload) {

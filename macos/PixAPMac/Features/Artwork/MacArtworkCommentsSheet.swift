@@ -270,7 +270,7 @@ final class MacCommentsStore: ObservableObject {
         let handle = TranslationService.shared.translate(
             text: trimmed,
             priority: .high,
-            context: TranslationContext(artworkTitle: target.title),
+            context: TranslationContext(artworkTitle: target.title, isR18: target.isSensitive),
             debounceMs: 30
         ) { [weak self] result in
             guard let self, expectedGen == self.fetchGeneration else { return }
@@ -288,6 +288,11 @@ final class MacCommentsStore: ObservableObject {
     func requestMissingTranslationsForAllLoaded(canTranslate: Bool) {
         comments.forEach { requestTranslationIfNeeded(for: $0, canTranslate: canTranslate) }
         repliesByParent.values.forEach { $0.forEach { requestTranslationIfNeeded(for: $0, canTranslate: canTranslate) } }
+    }
+
+    func cancelTranslationHandles() {
+        translationHandles.values.forEach { $0.cancel() }
+        translationHandles.removeAll()
     }
 
     func cancelAllTranslations() {
@@ -600,7 +605,7 @@ struct MacArtworkCommentsSheet: View {
             if enabled {
                 store.requestMissingTranslationsForAllLoaded(canTranslate: true)
             } else {
-                store.cancelAllTranslations()
+                store.cancelTranslationHandles()
             }
         }
         .onDisappear { store.cancelAllTranslations() }

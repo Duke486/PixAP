@@ -490,8 +490,10 @@ struct MacNovelDetailView: View {
     private func commentsCard(_ novel: PixivNovel) -> some View {
         editorialCard {
             MacNovelCommentsSection(
-                novelId: novel.id, novelTitle: resolvedTitle,
-                cardBackground: colorScheme == .dark ? Color.white.opacity(0.05) : Color.primary.opacity(0.04)
+                novelId: novel.id,
+                novelTitle: resolvedTitle,
+                cardBackground: colorScheme == .dark ? Color.white.opacity(0.05) : Color.primary.opacity(0.04),
+                isSensitive: novel.isR18
             )
         }
     }

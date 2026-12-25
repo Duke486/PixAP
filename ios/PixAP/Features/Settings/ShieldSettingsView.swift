@@ -202,7 +202,6 @@ struct ShieldSettingsView: View {
                             model.triggerHaptic()
                             s.filterJunkContentEnabled = $0
                             model.bumpRevision()
-                            NotificationCenter.default.postOnMain(name: .pixapMuteDidChange)
                         }
                     )
                 ) {
@@ -222,7 +221,6 @@ struct ShieldSettingsView: View {
                             model.triggerHaptic()
                             s.filterOffensiveContentEnabled = $0
                             model.bumpRevision()
-                            NotificationCenter.default.postOnMain(name: .pixapMuteDidChange)
                         }
                     )
                 ) {
@@ -242,7 +240,6 @@ struct ShieldSettingsView: View {
                             model.triggerHaptic()
                             s.aiFilterEngineEnabled = $0
                             model.bumpRevision()
-                            NotificationCenter.default.postOnMain(name: .pixapMuteDidChange)
                         }
                     )
                 ) {
@@ -1022,7 +1019,12 @@ private struct SmartFilteredRecordsView: View {
     @State private var records: [SmartFilterBlockedRecord] = []
 
     private func reloadFromDisk() {
-        records = SmartFilterStatsStore.shared.loadRecentBlockedRecordsFromDisk()
+        Task {
+            let loaded = await SmartFilterStatsStore.shared.loadRecentBlockedRecordsAsync()
+            await MainActor.run {
+                records = loaded
+            }
+        }
     }
 
     private func openWork(_ record: SmartFilterBlockedRecord) {
@@ -1032,7 +1034,12 @@ private struct SmartFilteredRecordsView: View {
         case .illust:
             PixAPNavigationBus.navigate(.artwork(id: record.targetId, title: record.primaryText))
         case .novel:
-            PixAPNavigationBus.navigate(.novel(url: "https://www.pixiv.net/novel/show.php?id=\(record.targetId)"))
+            PixAPNavigationBus.navigate(
+                .novel(
+                    url: "https://www.pixiv.net/novel/show.php?id=\(record.targetId)",
+                    bypassContentFilter: true
+                )
+            )
         case .comment:
             break
         }

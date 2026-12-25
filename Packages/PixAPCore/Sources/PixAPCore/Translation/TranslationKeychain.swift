@@ -599,7 +599,9 @@ public final class TranslationSettingsStore: ObservableObject {
             secondaryModel: secondaryModel,
             secondaryAPIKey: loadSecondaryAPIKey()
         )
-        TranslationSnapshotBridge.update(snap)
+        if self === TranslationSettingsStore.shared {
+            TranslationSnapshotBridge.update(snap)
+        }
         return snap
     }
 
@@ -973,6 +975,9 @@ public final class TranslationSettingsStore: ObservableObject {
     }
 
     private func broadcastStateChange() {
+        if self === TranslationSettingsStore.shared {
+            _ = self.snapshot
+        }
         NotificationCenter.default.post(name: .pixapTranslationStateDidChange, object: self)
     }
 }

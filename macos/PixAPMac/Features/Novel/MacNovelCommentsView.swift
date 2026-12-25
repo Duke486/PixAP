@@ -115,7 +115,7 @@ struct MacNovelCommentsSection: View {
             if enabled {
                 store.requestMissingTranslationsForAllLoaded(canTranslate: true)
             } else {
-                store.cancelAllTranslations()
+                store.cancelTranslationHandles()
             }
         }
         .onDisappear { store.cancelAllTranslations() }

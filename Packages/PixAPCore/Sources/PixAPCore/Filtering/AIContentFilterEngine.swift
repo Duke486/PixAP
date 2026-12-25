@@ -17,6 +17,7 @@ public struct AIFilterWorkCandidate: Sendable {
     public let authorName: String
     public let pageCount: Int?
     public let textLength: Int?
+    public let seriesTitle: String?
     public let totalBookmarks: Int
     public let isFollowed: Bool
     public let isSensitive: Bool
@@ -30,6 +31,7 @@ public struct AIFilterWorkCandidate: Sendable {
         authorName: String,
         pageCount: Int? = nil,
         textLength: Int? = nil,
+        seriesTitle: String? = nil,
         totalBookmarks: Int = 0,
         isFollowed: Bool = false,
         isSensitive: Bool = false
@@ -42,6 +44,7 @@ public struct AIFilterWorkCandidate: Sendable {
         self.authorName = authorName
         self.pageCount = pageCount
         self.textLength = textLength
+        self.seriesTitle = seriesTitle
         self.totalBookmarks = totalBookmarks
         self.isFollowed = isFollowed
         self.isSensitive = isSensitive
@@ -57,13 +60,15 @@ public struct AIFilterWorkCandidate: Sendable {
             authorName: illust.user.name,
             pageCount: illust.pageCount,
             textLength: nil,
+            seriesTitle: nil,
             totalBookmarks: illust.totalBookmarks,
             isFollowed: illust.user.isFollowed == true,
-            isSensitive: illust.xRestrict > 0
+            isSensitive: illust.isNsfw
         )
     }
 
     public init(novel: PixivNovel) {
+        let hasSeries = (novel.series.id ?? 0) > 0
         self.init(
             id: novel.id,
             kind: .novel,
@@ -73,9 +78,10 @@ public struct AIFilterWorkCandidate: Sendable {
             authorName: novel.user.name,
             pageCount: nil,
             textLength: novel.textLength,
+            seriesTitle: hasSeries ? novel.series.title : nil,
             totalBookmarks: novel.totalBookmarks,
             isFollowed: novel.user.isFollowed == true,
-            isSensitive: novel.xRestrict > 0
+            isSensitive: novel.isR18
         )
     }
 }
@@ -148,7 +154,7 @@ public struct AIFilterBatchOutcome: Equatable, Sendable {
 public actor AIContentFilterEngine {
     public static let shared = AIContentFilterEngine()
 
-    public static let promptVersion = "v1"
+    public static let promptVersion = "v2"
     public static let maxBatchSize = 14
     private static let cacheCapacity = 4096
 
@@ -161,10 +167,11 @@ public actor AIContentFilterEngine {
     1. 站外商业引流与软广（promo）：推广 AI 生成/聊天/去衣/换脸网站、VPN/加速器、网赚/副业、视频站、博彩/棋牌，常见套路如「xx挺不错，可以试试：URL」「免费试用/邀请码/直达入口」「复制浏览器打开/最新地址」或拆字混淆/短随机域名（如 a.b6v.cn）。
     2. 黑产发卡站、违禁视频与私域卖资源诈骗（scam）：以「24H自助下单/自动发货/发卡网/在线看/下载保存/暗网/稀缺资源/三次元视频/全集/高清无修/100G/图包/福利资源」以及利用同音字谐音规避审查的违禁资源引流，或引导加微、加 QQ 群、Telegram、LINE、网盘提取码付费/扫码。
     3. 恶意 SEO 标签污染（tag_spam）：单标签塞满斜杠/竖线拼接关键词（如 #AA/BB/CCC/DD）或打满无关热门 IP 标签只为导流。
-    4. 极低质广告占位或纯水贴刷屏（spam/flood）：正文极短（数十至数百字）只为挂外链或广告话术的引流小说/插画，或纯复制粘贴广告/无意义重复刷屏评论。
+    4. 极低质广告占位或纯水贴刷屏（spam/flood）：正文极短（数十至数百字）且明确包含广告话术或商业外链的引流小说/插画，或纯复制粘贴广告/无意义重复刷屏评论。
 
     明确保留边界（verdict="allow"）：
     - 正规画师/作者在简介或评论中附带创作主页、约稿、赞助、社交或发布平台链接（如 Pixiv、FANBOX、BOOTH、Skeb、Fantia、DLsite、Patreon、X/Twitter、爱发电、LOFTER、微博、B站、AO3、成为小说家吧、Poipiku、Privatter、Marshmallow、Lit.link、YouTube 等）属于正常创作生态，必须保留。
+    - 小说系列的正常附属/短篇章节（如带有 seriesTitle，或标题为插画/插图/桌布/壁纸/封面/人设/设定/结语/后记/尾声/完结感言/番外/目录/通知/公告/请假条/作者的话等）天然字数极短，只要没有明确的商业引流/黑产发卡诈骗，必须保留（allow）。
     - 同人常见 CP 标签（如 A/B 或 A/B/C）、二次元题材、成人/虚构设定本身不是垃圾，不得仅因题材或标签风格屏蔽。
     - 信息不足且无明显引流/广告/刷屏特征时，一律保留（allow）。
 
@@ -212,8 +219,8 @@ public actor AIContentFilterEngine {
     public static func fusedWorkSystemPrompt(targetLanguage: AppLanguagePolicy) -> String {
         """
         你是 Pixiv 用户的【垃圾内容过滤 + ACGN 标题翻译】融合引擎。一次请求完成两件事：
-        1. 判断每条作品是否属于纯垃圾引流、广告推广（AI网站/VPN/博彩/副业软广）、黑产发卡站/违禁视频引流（24H自助下单/自动发货/在线看/下载保存/暗网/稀缺资源/三次元视频/谐音规避词/短随机域名如 a.xxx.cn）、私域卖资源诈骗、恶意 SEO 标签堆砌（如 #AA/BB/CCC/DD）或极短广告占位帖。
-           - 保留边界：正规画师/作者的 FANBOX/BOOTH/Skeb/Fantia/DLsite/Patreon/X/爱发电/LOFTER/AO3/小说家吧等创作链接、正常同人 CP 标签（A/B、A/B/C）、虚构/成人创作题材本身一律 allow。
+        1. 判断每条作品是否属于纯垃圾引流、广告推广（AI网站/VPN/博彩/副业软广）、黑产发卡站/违禁视频引流（24H自助下单/自动发货/在线看/下载保存/暗网/稀缺资源/三次元视频/谐音规避词/短随机域名如 a.xxx.cn）、私域卖资源诈骗、恶意 SEO 标签堆砌（如 #AA/BB/CCC/DD）或明确含商业广告/外链的极短引流占位帖。
+           - 保留边界：正规画师/作者的 FANBOX/BOOTH/Skeb/Fantia/DLsite/Patreon/X/爱发电/LOFTER/AO3/小说家吧等创作链接、小说系列的正常附属短章节（带有 seriesTitle 或标题为插画/插图/桌布/壁纸/封面/人设/设定/结语/后记/尾声/完结感言/番外/目录/通知/请假/作者的话等）、正常同人 CP 标签（A/B、A/B/C）、虚构/成人创作题材本身一律 allow。
            - 信息不足且无明显引流特征一律 allow。
         2. 翻译与免翻规则（目标语言：\(targetLanguage.promptTargetName)）：
            - 若 verdict="block"：严禁翻译，省略 t 字段（免翻省 Token）。
@@ -261,11 +268,17 @@ public actor AIContentFilterEngine {
 
     // MARK: - State
 
+    private struct CachedDecision: Sendable {
+        let blocked: Bool
+        let category: SmartFilterBlockedRecord.Category?
+    }
+
     private let client: OpenAICompatibleClient
     private let scheduler: TranslationScheduler
     private let translationCache: TranslationCacheStore
-    private var cache: [String: Bool] = [:]
+    private var cache: [String: CachedDecision] = [:]
     private var cacheOrder: [String] = []
+    private var cacheGeneration: UInt64 = 0
 
     public init(
         client: OpenAICompatibleClient = .shared,
@@ -278,6 +291,7 @@ public actor AIContentFilterEngine {
     }
 
     public func clearCache() {
+        cacheGeneration &+= 1
         cache.removeAll()
         cacheOrder.removeAll()
     }
@@ -316,6 +330,7 @@ public actor AIContentFilterEngine {
                 secondaryEndpoint = nil
             }
 
+            let hasSeries = !(item.seriesTitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
             let localEval = JunkContentScorer.evaluateWork(
                 title: item.title,
                 caption: item.caption,
@@ -324,6 +339,8 @@ public actor AIContentFilterEngine {
                 textLength: item.textLength,
                 totalBookmarks: item.totalBookmarks,
                 isFollowed: item.isFollowed,
+                hasSeries: hasSeries,
+                seriesTitle: item.seriesTitle,
                 aiEngineEnabled: true,
                 canUseRemoteAI: canRemote
             )
@@ -332,6 +349,7 @@ public actor AIContentFilterEngine {
                 blockedByID[item.id] = false
             case .blockLocal:
                 blockedByID[item.id] = true
+                SmartFilterStatsStore.shared.record(reviewed: 1, junkBlocked: 1)
                 SmartFilterStatsStore.shared.recordBlockedWork(
                     kind: item.kind == .novel ? .novel : .illust,
                     id: item.id,
@@ -342,16 +360,7 @@ public actor AIContentFilterEngine {
             case .needsAI:
                 let key = Self.workCacheKey(item)
                 if let cached = cache[key] {
-                    blockedByID[item.id] = cached
-                    if cached {
-                        SmartFilterStatsStore.shared.recordBlockedWork(
-                            kind: item.kind == .novel ? .novel : .illust,
-                            id: item.id,
-                            title: item.title,
-                            caption: item.caption,
-                            category: .junk
-                        )
-                    }
+                    blockedByID[item.id] = cached.blocked
                 } else {
                     let (needTrans, transKey) = await resolveNeedTranslation(
                         rawText: item.title,
@@ -368,14 +377,14 @@ public actor AIContentFilterEngine {
         }
 
         if !primaryQueue.isEmpty {
-            let res = await dispatchWorkBatches(primaryQueue, config: config)
+            let res = await dispatchWorkBatches(primaryQueue, config: config, isSecondary: false)
             for (id, blocked) in res.blockedByID { blockedByID[id] = blocked }
             for (id, tr) in res.translationsByID { translationsByID[id] = tr }
         }
         if !secondaryQueue.isEmpty, let firstEndpoint = secondaryQueue.first?.endpoint {
             let secondaryConfig = Self.configWithEndpoint(config, endpoint: firstEndpoint)
             let pairs = secondaryQueue.map { ($0.item, $0.cacheKey, $0.needTrans, $0.transCacheKey) }
-            let res = await dispatchWorkBatches(pairs, config: secondaryConfig)
+            let res = await dispatchWorkBatches(pairs, config: secondaryConfig, isSecondary: true)
             for (id, blocked) in res.blockedByID { blockedByID[id] = blocked }
             for (id, tr) in res.translationsByID { translationsByID[id] = tr }
         }
@@ -419,7 +428,7 @@ public actor AIContentFilterEngine {
                 secondaryEndpoint = nil
             }
 
-            var blockedLocally = false
+            var localBlockCategory: SmartFilterBlockedRecord.Category?
             var needsAI = false
 
             if filterJunk {
@@ -428,34 +437,33 @@ public actor AIContentFilterEngine {
                     aiEngineEnabled: true,
                     canUseRemoteAI: canRemote
                 )
-                if eval.disposition == .blockLocal { blockedLocally = true }
+                if eval.disposition == .blockLocal { localBlockCategory = .junk }
                 else if eval.disposition == .needsAI { needsAI = true }
             }
-            if !blockedLocally && filterOffensive {
+            if localBlockCategory == nil && filterOffensive {
                 let eval = OffensiveCommentFilter.evaluate(
                     commentText: item.text,
                     aiEngineEnabled: true,
                     canUseRemoteAI: canRemote
                 )
-                if eval.disposition == .blockLocal { blockedLocally = true }
+                if eval.disposition == .blockLocal { localBlockCategory = .offensive }
                 else if eval.disposition == .needsAI { needsAI = true }
             }
 
-            if blockedLocally {
+            if let cat = localBlockCategory {
                 blockedByID[item.id] = true
+                SmartFilterStatsStore.shared.record(
+                    reviewed: 1,
+                    junkBlocked: cat == .junk ? 1 : 0,
+                    offensiveBlocked: cat == .offensive ? 1 : 0
+                )
+                SmartFilterStatsStore.shared.recordBlockedComment(id: item.id, text: item.text, category: cat)
             } else if !needsAI {
                 blockedByID[item.id] = false
             } else {
                 let key = Self.commentCacheKey(item, modeTag: modeTag)
                 if let cached = cache[key] {
-                    blockedByID[item.id] = cached
-                    if cached {
-                        SmartFilterStatsStore.shared.recordBlockedComment(
-                            id: item.id,
-                            text: item.text,
-                            category: (!filterJunk && filterOffensive) ? .offensive : .junk
-                        )
-                    }
+                    blockedByID[item.id] = cached.blocked
                 } else {
                     let (needTrans, transKey) = await resolveNeedTranslation(
                         rawText: item.text,
@@ -476,7 +484,8 @@ public actor AIContentFilterEngine {
                 primaryQueue,
                 filterJunk: filterJunk,
                 filterOffensive: filterOffensive,
-                config: config
+                config: config,
+                isSecondary: false
             )
             for (id, blocked) in res.blockedByID { blockedByID[id] = blocked }
             for (id, tr) in res.translationsByID { translationsByID[id] = tr }
@@ -488,7 +497,8 @@ public actor AIContentFilterEngine {
                 pairs,
                 filterJunk: filterJunk,
                 filterOffensive: filterOffensive,
-                config: secondaryConfig
+                config: secondaryConfig,
+                isSecondary: true
             )
             for (id, blocked) in res.blockedByID { blockedByID[id] = blocked }
             for (id, tr) in res.translationsByID { translationsByID[id] = tr }
@@ -500,7 +510,8 @@ public actor AIContentFilterEngine {
 
     private func dispatchWorkBatches(
         _ entries: [(item: AIFilterWorkCandidate, cacheKey: String, needTrans: Bool, transCacheKey: String?)],
-        config: TranslationConfigSnapshot
+        config: TranslationConfigSnapshot,
+        isSecondary: Bool
     ) async -> AIFilterBatchOutcome {
         var blockedByID: [Int: Bool] = [:]
         var translationsByID: [Int: String] = [:]
@@ -531,6 +542,9 @@ public actor AIContentFilterEngine {
                 if anyNeedsTrans { obj["needTrans"] = entry.needTrans }
                 if let textLength = w.textLength { obj["textLength"] = textLength }
                 if let pageCount = w.pageCount { obj["pages"] = pageCount }
+                if let seriesTitle = w.seriesTitle, !seriesTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    obj["seriesTitle"] = String(seriesTitle.prefix(80))
+                }
                 return obj
             }
             guard let jsonData = try? JSONSerialization.data(withJSONObject: ["items": payloadItems]),
@@ -538,6 +552,7 @@ public actor AIContentFilterEngine {
                 continue
             }
 
+            let expectedGeneration = cacheGeneration
             do {
                 try await scheduler.acquireExternalAISlot(maxConcurrency: config.maxConcurrency)
                 let completion: (content: String, usage: TranslationUsageMetrics)
@@ -551,64 +566,113 @@ public actor AIContentFilterEngine {
                     await scheduler.recordExternalAISuccess(usage: completion.usage)
                     await scheduler.releaseExternalAISlot()
                 } catch {
-                    await scheduler.recordExternalAIError(error)
+                    await scheduler.recordExternalAIError(error, isSecondary: isSecondary)
                     await scheduler.releaseExternalAISlot()
                     throw error
                 }
 
                 let decisions = Self.decodeDecisions(from: completion.content, expectedCount: batch.count)
                 var junkBlocks = 0
+                var reviewedCount = 0
                 var blockedRecords: [SmartFilterBlockedRecord] = []
-                for (offset, entry) in batch.enumerated() {
-                    guard let itemDecision = decisions[offset + 1] else { continue }
-                    storeCache(key: entry.cacheKey, blocked: itemDecision.blocked)
-                    blockedByID[entry.item.id] = itemDecision.blocked
-                    if itemDecision.blocked {
-                        junkBlocks += 1
-                        blockedRecords.append(
-                            SmartFilterBlockedRecord.work(
-                                kind: entry.item.kind == .novel ? .novel : .illust,
-                                id: entry.item.id,
-                                title: entry.item.title,
-                                caption: entry.item.caption,
-                                category: .junk
-                            )
-                        )
-                    }
+                let canPersistState = (self.cacheGeneration == expectedGeneration)
 
-                    if !itemDecision.blocked,
-                       entry.needTrans,
-                       let rawT = itemDecision.translation,
-                       !rawT.isEmpty {
-                        let orig = entry.item.title.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let sanitized = OpenAICompatibleClient.sanitizeTranslatedOutput(rawT, original: orig)
-                        if !sanitized.isEmpty && sanitized != orig {
-                            translationsByID[entry.item.id] = sanitized
-                            if let transKey = entry.transCacheKey {
-                                await translationCache.storePositive(
-                                    key: transKey,
-                                    translatedText: sanitized,
-                                    persistToDisk: !config.usesDemoMock
+                for (offset, entry) in batch.enumerated() {
+                    if let itemDecision = decisions[offset + 1] {
+                        reviewedCount += 1
+                        if canPersistState {
+                            storeCache(
+                                key: entry.cacheKey,
+                                decision: CachedDecision(
+                                    blocked: itemDecision.blocked,
+                                    category: itemDecision.blocked ? .junk : nil
                                 )
+                            )
+                        }
+                        blockedByID[entry.item.id] = itemDecision.blocked
+                        if itemDecision.blocked {
+                            junkBlocks += 1
+                            blockedRecords.append(
+                                SmartFilterBlockedRecord.work(
+                                    kind: entry.item.kind == .novel ? .novel : .illust,
+                                    id: entry.item.id,
+                                    title: entry.item.title,
+                                    caption: entry.item.caption,
+                                    category: .junk
+                                )
+                            )
+                        }
+
+                        if !itemDecision.blocked,
+                           entry.needTrans,
+                           let rawT = itemDecision.translation,
+                           !rawT.isEmpty {
+                            let orig = entry.item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                            let sanitized = OpenAICompatibleClient.sanitizeTranslatedOutput(rawT, original: orig)
+                            if !sanitized.isEmpty && sanitized != orig,
+                               !TranslationRefusalDetector.looksLikeRefusal(original: orig, output: sanitized) {
+                                translationsByID[entry.item.id] = sanitized
+                                if let transKey = entry.transCacheKey {
+                                    await translationCache.storePositive(
+                                        key: transKey,
+                                        translatedText: sanitized,
+                                        persistToDisk: !config.usesDemoMock
+                                    )
+                                }
                             }
+                        }
+                    } else {
+                        // Missing decision from truncated/partial JSON -> fall back to standard local threshold.
+                        let hasSeries = !(entry.item.seriesTitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                        let fallback = JunkContentScorer.evaluateWork(
+                            title: entry.item.title,
+                            caption: entry.item.caption,
+                            tags: entry.item.tags,
+                            authorName: entry.item.authorName,
+                            textLength: entry.item.textLength,
+                            totalBookmarks: entry.item.totalBookmarks,
+                            isFollowed: entry.item.isFollowed,
+                            hasSeries: hasSeries,
+                            seriesTitle: entry.item.seriesTitle,
+                            aiEngineEnabled: false,
+                            canUseRemoteAI: false
+                        )
+                        let isBlocked = (fallback.disposition == .blockLocal)
+                        blockedByID[entry.item.id] = isBlocked
+                        reviewedCount += 1
+                        if isBlocked {
+                            junkBlocks += 1
+                            blockedRecords.append(
+                                SmartFilterBlockedRecord.work(
+                                    kind: entry.item.kind == .novel ? .novel : .illust,
+                                    id: entry.item.id,
+                                    title: entry.item.title,
+                                    caption: entry.item.caption,
+                                    category: .junk
+                                )
+                            )
                         }
                     }
                 }
-                if !blockedRecords.isEmpty {
-                    SmartFilterStatsStore.shared.recordBlocked(blockedRecords)
+                if canPersistState {
+                    if !blockedRecords.isEmpty {
+                        SmartFilterStatsStore.shared.recordBlocked(blockedRecords)
+                    }
+                    SmartFilterStatsStore.shared.record(
+                        reviewed: reviewedCount,
+                        junkBlocked: junkBlocks,
+                        offensiveBlocked: 0,
+                        tokens: completion.usage.promptTokens + completion.usage.completionTokens
+                    )
                 }
-                SmartFilterStatsStore.shared.record(
-                    reviewed: batch.count,
-                    junkBlocked: junkBlocks,
-                    offensiveBlocked: 0,
-                    tokens: completion.usage.promptTokens + completion.usage.completionTokens
-                )
             } catch is CancellationError {
                 break
             } catch {
+                if Task.isCancelled { break }
                 // Silent fallback to standard local threshold on transient errors
                 var fallbackBlocked: [SmartFilterBlockedRecord] = []
                 for entry in batch {
+                    let hasSeries = !(entry.item.seriesTitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
                     let fallback = JunkContentScorer.evaluateWork(
                         title: entry.item.title,
                         caption: entry.item.caption,
@@ -617,6 +681,8 @@ public actor AIContentFilterEngine {
                         textLength: entry.item.textLength,
                         totalBookmarks: entry.item.totalBookmarks,
                         isFollowed: entry.item.isFollowed,
+                        hasSeries: hasSeries,
+                        seriesTitle: entry.item.seriesTitle,
                         aiEngineEnabled: false,
                         canUseRemoteAI: false
                     )
@@ -634,8 +700,10 @@ public actor AIContentFilterEngine {
                         )
                     }
                 }
-                if !fallbackBlocked.isEmpty {
-                    SmartFilterStatsStore.shared.recordBlocked(fallbackBlocked)
+                if self.cacheGeneration == expectedGeneration {
+                    if !fallbackBlocked.isEmpty {
+                        SmartFilterStatsStore.shared.recordBlocked(fallbackBlocked)
+                    }
                     SmartFilterStatsStore.shared.record(reviewed: batch.count, junkBlocked: fallbackBlocked.count)
                 }
             }
@@ -647,7 +715,8 @@ public actor AIContentFilterEngine {
         _ entries: [(item: AIFilterCommentCandidate, cacheKey: String, needTrans: Bool, transCacheKey: String?)],
         filterJunk: Bool,
         filterOffensive: Bool,
-        config: TranslationConfigSnapshot
+        config: TranslationConfigSnapshot,
+        isSecondary: Bool
     ) async -> AIFilterBatchOutcome {
         var blockedByID: [Int: Bool] = [:]
         var translationsByID: [Int: String] = [:]
@@ -675,13 +744,14 @@ public actor AIContentFilterEngine {
                 systemPrompt = Self.junkSystemPrompt
             }
 
-            let protectedList = batch.map { LocalTextFilter.protectLinks(in: $0.item.text) }
+            // Send raw unmasked comment text so the LLM can inspect real URLs/domains
+            // (distinguishing creator FANBOX/BOOTH/X links from promo/scam links).
             let payloadItems: [[String: Any]] = batch.enumerated().map { offset, entry in
                 let c = entry.item
                 var obj: [String: Any] = [
                     "n": offset + 1,
                     "author": String(c.authorName.prefix(40)),
-                    "text": String(protectedList[offset].masked.prefix(420)),
+                    "text": String(c.text.prefix(420)),
                 ]
                 if anyNeedsTrans { obj["needTrans"] = entry.needTrans }
                 if let parent = c.parentText, !parent.isEmpty {
@@ -698,6 +768,7 @@ public actor AIContentFilterEngine {
                 continue
             }
 
+            let expectedGeneration = cacheGeneration
             do {
                 try await scheduler.acquireExternalAISlot(maxConcurrency: config.maxConcurrency)
                 let completion: (content: String, usage: TranslationUsageMetrics)
@@ -711,7 +782,7 @@ public actor AIContentFilterEngine {
                     await scheduler.recordExternalAISuccess(usage: completion.usage)
                     await scheduler.releaseExternalAISlot()
                 } catch {
-                    await scheduler.recordExternalAIError(error)
+                    await scheduler.recordExternalAIError(error, isSecondary: isSecondary)
                     await scheduler.releaseExternalAISlot()
                     throw error
                 }
@@ -719,64 +790,153 @@ public actor AIContentFilterEngine {
                 let decisions = Self.decodeDecisions(from: completion.content, expectedCount: batch.count)
                 var junkBlocks = 0
                 var offensiveBlocks = 0
+                var reviewedCount = 0
                 var blockedRecords: [SmartFilterBlockedRecord] = []
+                let canPersistState = (self.cacheGeneration == expectedGeneration)
+
                 for (offset, entry) in batch.enumerated() {
-                    guard let itemDecision = decisions[offset + 1] else { continue }
-                    storeCache(key: entry.cacheKey, blocked: itemDecision.blocked)
-                    blockedByID[entry.item.id] = itemDecision.blocked
-                    if itemDecision.blocked {
+                    if let itemDecision = decisions[offset + 1] {
+                        reviewedCount += 1
                         let r = itemDecision.rule
                         let isOffensive = (r == "attack" || r == "harassment" || r == "hate" || (!filterJunk && filterOffensive))
-                        if isOffensive {
-                            offensiveBlocks += 1
-                        } else {
-                            junkBlocks += 1
+                        let cat: SmartFilterBlockedRecord.Category? = itemDecision.blocked
+                            ? (isOffensive ? .offensive : .junk)
+                            : nil
+                        if canPersistState {
+                            storeCache(
+                                key: entry.cacheKey,
+                                decision: CachedDecision(blocked: itemDecision.blocked, category: cat)
+                            )
                         }
-                        if let rec = SmartFilterBlockedRecord.comment(
-                            id: entry.item.id,
-                            text: entry.item.text,
-                            category: isOffensive ? .offensive : .junk
-                        ) {
-                            blockedRecords.append(rec)
+                        blockedByID[entry.item.id] = itemDecision.blocked
+                        if let cat {
+                            if cat == .offensive {
+                                offensiveBlocks += 1
+                            } else {
+                                junkBlocks += 1
+                            }
+                            if let rec = SmartFilterBlockedRecord.comment(
+                                id: entry.item.id,
+                                text: entry.item.text,
+                                category: cat
+                            ) {
+                                blockedRecords.append(rec)
+                            }
                         }
-                    }
 
-                    if !itemDecision.blocked,
-                       entry.needTrans,
-                       let rawT = itemDecision.translation,
-                       !rawT.isEmpty {
-                        let restored = protectedList[offset].restore(rawT)
-                        let orig = entry.item.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let sanitized = OpenAICompatibleClient.sanitizeTranslatedOutput(restored, original: orig)
-                        if !sanitized.isEmpty && sanitized != orig {
-                            translationsByID[entry.item.id] = sanitized
-                            if let transKey = entry.transCacheKey {
-                                await translationCache.storePositive(
-                                    key: transKey,
-                                    translatedText: sanitized,
-                                    persistToDisk: !config.usesDemoMock
-                                )
+                        if !itemDecision.blocked,
+                           entry.needTrans,
+                           let rawT = itemDecision.translation,
+                           !rawT.isEmpty {
+                            let orig = entry.item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                            let sanitized = OpenAICompatibleClient.sanitizeTranslatedOutput(rawT, original: orig)
+                            if !sanitized.isEmpty && sanitized != orig,
+                               !TranslationRefusalDetector.looksLikeRefusal(original: orig, output: sanitized) {
+                                translationsByID[entry.item.id] = sanitized
+                                if let transKey = entry.transCacheKey {
+                                    await translationCache.storePositive(
+                                        key: transKey,
+                                        translatedText: sanitized,
+                                        persistToDisk: !config.usesDemoMock
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        // Missing decision -> fall back to standard local thresholds
+                        reviewedCount += 1
+                        let fallbackCat = Self.localFallbackCommentCategory(
+                            text: entry.item.text,
+                            filterJunk: filterJunk,
+                            filterOffensive: filterOffensive
+                        )
+                        blockedByID[entry.item.id] = (fallbackCat != nil)
+                        if let cat = fallbackCat {
+                            if cat == .offensive { offensiveBlocks += 1 } else { junkBlocks += 1 }
+                            if let rec = SmartFilterBlockedRecord.comment(
+                                id: entry.item.id,
+                                text: entry.item.text,
+                                category: cat
+                            ) {
+                                blockedRecords.append(rec)
                             }
                         }
                     }
                 }
-                if !blockedRecords.isEmpty {
-                    SmartFilterStatsStore.shared.recordBlocked(blockedRecords)
+                if canPersistState {
+                    if !blockedRecords.isEmpty {
+                        SmartFilterStatsStore.shared.recordBlocked(blockedRecords)
+                    }
+                    SmartFilterStatsStore.shared.record(
+                        reviewed: reviewedCount,
+                        junkBlocked: junkBlocks,
+                        offensiveBlocked: offensiveBlocks,
+                        tokens: completion.usage.promptTokens + completion.usage.completionTokens
+                    )
                 }
-                SmartFilterStatsStore.shared.record(
-                    reviewed: batch.count,
-                    junkBlocked: junkBlocks,
-                    offensiveBlocked: offensiveBlocks,
-                    tokens: completion.usage.promptTokens + completion.usage.completionTokens
-                )
             } catch is CancellationError {
                 break
             } catch {
-                // Fail-open on transient errors so normal comments are never wrongly hidden
-                continue
+                if Task.isCancelled { break }
+                // Fall back to standard local thresholds so locally detectable spam & Tier-B attacks do not leak.
+                var fallbackJunk = 0
+                var fallbackOffensive = 0
+                var fallbackBlocked: [SmartFilterBlockedRecord] = []
+                for entry in batch {
+                    let cat = Self.localFallbackCommentCategory(
+                        text: entry.item.text,
+                        filterJunk: filterJunk,
+                        filterOffensive: filterOffensive
+                    )
+                    blockedByID[entry.item.id] = (cat != nil)
+                    if let cat {
+                        if cat == .offensive { fallbackOffensive += 1 } else { fallbackJunk += 1 }
+                        if let rec = SmartFilterBlockedRecord.comment(
+                            id: entry.item.id,
+                            text: entry.item.text,
+                            category: cat
+                        ) {
+                            fallbackBlocked.append(rec)
+                        }
+                    }
+                }
+                if self.cacheGeneration == expectedGeneration {
+                    if !fallbackBlocked.isEmpty {
+                        SmartFilterStatsStore.shared.recordBlocked(fallbackBlocked)
+                    }
+                    SmartFilterStatsStore.shared.record(
+                        reviewed: batch.count,
+                        junkBlocked: fallbackJunk,
+                        offensiveBlocked: fallbackOffensive
+                    )
+                }
             }
         }
         return AIFilterBatchOutcome(blockedByID: blockedByID, translationsByID: translationsByID)
+    }
+
+    private static func localFallbackCommentCategory(
+        text: String,
+        filterJunk: Bool,
+        filterOffensive: Bool
+    ) -> SmartFilterBlockedRecord.Category? {
+        if filterJunk {
+            let eval = JunkContentScorer.evaluateComment(
+                text: text,
+                aiEngineEnabled: false,
+                canUseRemoteAI: false
+            )
+            if eval.disposition == .blockLocal { return .junk }
+        }
+        if filterOffensive {
+            let eval = OffensiveCommentFilter.evaluate(
+                commentText: text,
+                aiEngineEnabled: false,
+                canUseRemoteAI: false
+            )
+            if eval.disposition == .blockLocal { return .offensive }
+        }
+        return nil
     }
 
     // MARK: - Strict JSON Verdict Decoder (Supports Filter-Only & Fused Translation `t`)
@@ -845,7 +1005,7 @@ public actor AIContentFilterEngine {
         return (true, key)
     }
 
-    private func storeCache(key: String, blocked: Bool) {
+    private func storeCache(key: String, decision: CachedDecision) {
         if cache[key] == nil {
             cacheOrder.append(key)
             if cacheOrder.count > Self.cacheCapacity {
@@ -853,11 +1013,11 @@ public actor AIContentFilterEngine {
                 cache.removeValue(forKey: evicted)
             }
         }
-        cache[key] = blocked
+        cache[key] = decision
     }
 
     private static func workCacheKey(_ item: AIFilterWorkCandidate) -> String {
-        let material = "\(item.kind.rawValue)|\(item.id)|\(item.title)|\(item.caption.prefix(400))|\(item.tags.joined(separator: ","))|\(item.textLength ?? -1)"
+        let material = "\(item.kind.rawValue)|\(item.id)|\(item.title)|\(item.seriesTitle ?? "")|\(item.caption.prefix(400))|\(item.tags.joined(separator: ","))|\(item.textLength ?? -1)"
         return "w|\(promptVersion)|\(shortHash(material))"
     }
 
@@ -1085,8 +1245,9 @@ public struct SmartFilterBlockedRecord: Codable, Equatable, Identifiable, Sendab
 /// Compact persisted counters and recent-100 blocked entry log for Smart Filtering
 /// (Junk blocked, Offensive blocked, Total reviewed, AI filter tokens used), safe to
 /// update from any thread/actor and directly observable in iOS/macOS SwiftUI Shield Settings.
+/// Strictly isolates DemoMode (in-memory only) from Live mode (persisted to UserDefaults + disk).
 public final class SmartFilterStatsStore: ObservableObject, @unchecked Sendable {
-    public static let shared = SmartFilterStatsStore()
+    public static let shared = SmartFilterStatsStore(observeDemoModeSwitch: true)
     public static let maxRecentRecords = 100
 
     public struct Snapshot: Equatable, Sendable {
@@ -1114,17 +1275,35 @@ public final class SmartFilterStatsStore: ObservableObject, @unchecked Sendable 
     private let ioQueue = DispatchQueue(label: "com.pixap.smart_filter.records_io", qos: .utility)
     private let defaults: UserDefaults
     private let recordsFileURL: URL
-    private var _junkBlocked: Int
-    private var _offensiveBlocked: Int
-    private var _totalReviewed: Int
-    private var _tokensUsed: Int
-    private var _recentRecords: [SmartFilterBlockedRecord] = []
-    private var _recordsLoaded = false
-    private var _recordsVersion: UInt64 = 0
+    private let demoModeProvider: (@Sendable () -> Bool)?
+    private var demoObserver: NSObjectProtocol?
+
+    // Live-mode state (persisted)
+    private var _liveJunkBlocked: Int
+    private var _liveOffensiveBlocked: Int
+    private var _liveTotalReviewed: Int
+    private var _liveTokensUsed: Int
+    private var _liveRecentRecords: [SmartFilterBlockedRecord] = []
+    private var _liveRecordsLoaded = false
+    private var _liveRecordsVersion: UInt64 = 0
     private var pendingDiskWrite = false
+    private var pendingStatsFlush = false
+
+    // Demo-mode state (strictly in-memory, never touches live UserDefaults or live disk file)
+    private var _demoJunkBlocked = 0
+    private var _demoOffensiveBlocked = 0
+    private var _demoTotalReviewed = 0
+    private var _demoTokensUsed = 0
+    private var _demoRecentRecords: [SmartFilterBlockedRecord] = []
+
     private var pendingPublish = false
 
-    public init(defaults: UserDefaults = .standard, recordsFileURL: URL? = nil) {
+    public init(
+        defaults: UserDefaults = .standard,
+        recordsFileURL: URL? = nil,
+        demoModeProvider: (@Sendable () -> Bool)? = nil,
+        observeDemoModeSwitch: Bool = false
+    ) {
         self.defaults = defaults
         if let recordsFileURL {
             self.recordsFileURL = recordsFileURL
@@ -1133,35 +1312,95 @@ public final class SmartFilterStatsStore: ObservableObject, @unchecked Sendable 
                 ?? FileManager.default.temporaryDirectory
             self.recordsFileURL = caches.appendingPathComponent("pixap_smart_filter_records.json")
         }
-        self._junkBlocked = max(0, defaults.integer(forKey: Keys.junk))
-        self._offensiveBlocked = max(0, defaults.integer(forKey: Keys.offensive))
-        self._totalReviewed = max(0, defaults.integer(forKey: Keys.reviewed))
-        self._tokensUsed = max(0, defaults.integer(forKey: Keys.tokens))
+        self.demoModeProvider = demoModeProvider
+        self._liveJunkBlocked = max(0, defaults.integer(forKey: Keys.junk))
+        self._liveOffensiveBlocked = max(0, defaults.integer(forKey: Keys.offensive))
+        self._liveTotalReviewed = max(0, defaults.integer(forKey: Keys.reviewed))
+        self._liveTokensUsed = max(0, defaults.integer(forKey: Keys.tokens))
+
+        if observeDemoModeSwitch {
+            self.demoObserver = NotificationCenter.default.addObserver(
+                forName: .pixapDemoModeRestartRequested,
+                object: nil,
+                queue: nil
+            ) { [weak self] _ in
+                self?.handleDemoModeSwitched()
+            }
+        }
+    }
+
+    deinit {
+        if let demoObserver {
+            NotificationCenter.default.removeObserver(demoObserver)
+        }
+    }
+
+    private func handleDemoModeSwitched() {
+        lock.withLock {
+            _demoJunkBlocked = 0
+            _demoOffensiveBlocked = 0
+            _demoTotalReviewed = 0
+            _demoTokensUsed = 0
+            _demoRecentRecords.removeAll()
+        }
+        Task {
+            await AIContentFilterEngine.shared.clearCache()
+        }
+        DispatchQueue.main.async { [weak self] in
+            self?.objectWillChange.send()
+        }
+    }
+
+    private func isDemoModeActive() -> Bool {
+        if let demoModeProvider { return demoModeProvider() }
+        return AppSettingsStore.isDemoModeEnabled(defaults: defaults)
     }
 
     public var snapshot: Snapshot {
+        let isDemo = isDemoModeActive()
         lock.lock()
         defer { lock.unlock() }
+        if isDemo {
+            return Snapshot(
+                junkBlocked: _demoJunkBlocked,
+                offensiveBlocked: _demoOffensiveBlocked,
+                totalReviewed: _demoTotalReviewed,
+                tokensUsed: _demoTokensUsed
+            )
+        }
         return Snapshot(
-            junkBlocked: _junkBlocked,
-            offensiveBlocked: _offensiveBlocked,
-            totalReviewed: _totalReviewed,
-            tokensUsed: _tokensUsed
+            junkBlocked: _liveJunkBlocked,
+            offensiveBlocked: _liveOffensiveBlocked,
+            totalReviewed: _liveTotalReviewed,
+            tokensUsed: _liveTokensUsed
         )
     }
 
     public func record(reviewed: Int = 0, junkBlocked: Int = 0, offensiveBlocked: Int = 0, tokens: Int = 0) {
         guard reviewed > 0 || junkBlocked > 0 || offensiveBlocked > 0 || tokens > 0 else { return }
-        let shouldSchedulePublish: Bool = lock.withLock {
-            _totalReviewed += max(0, reviewed)
-            _junkBlocked += max(0, junkBlocked)
-            _offensiveBlocked += max(0, offensiveBlocked)
-            _tokensUsed += max(0, tokens)
-            defaults.set(_totalReviewed, forKey: Keys.reviewed)
-            defaults.set(_junkBlocked, forKey: Keys.junk)
-            defaults.set(_offensiveBlocked, forKey: Keys.offensive)
-            defaults.set(_tokensUsed, forKey: Keys.tokens)
-            return markNeedsPublishLocked()
+        let isDemo = isDemoModeActive()
+        let (shouldScheduleStatsFlush, shouldSchedulePublish): (Bool, Bool) = lock.withLock {
+            if isDemo {
+                _demoTotalReviewed += max(0, reviewed)
+                _demoJunkBlocked += max(0, junkBlocked)
+                _demoOffensiveBlocked += max(0, offensiveBlocked)
+                _demoTokensUsed += max(0, tokens)
+                return (false, markNeedsPublishLocked())
+            }
+            _liveTotalReviewed += max(0, reviewed)
+            _liveJunkBlocked += max(0, junkBlocked)
+            _liveOffensiveBlocked += max(0, offensiveBlocked)
+            _liveTokensUsed += max(0, tokens)
+            let scheduleFlush = !pendingStatsFlush
+            if scheduleFlush {
+                pendingStatsFlush = true
+            }
+            return (scheduleFlush, markNeedsPublishLocked())
+        }
+        if shouldScheduleStatsFlush {
+            ioQueue.async { [weak self] in
+                self?.flushStatsToDefaults()
+            }
         }
         if shouldSchedulePublish {
             dispatchPublish()
@@ -1200,18 +1439,32 @@ public final class SmartFilterStatsStore: ObservableObject, @unchecked Sendable 
 
     public func recordBlocked(_ items: [SmartFilterBlockedRecord]) {
         guard !items.isEmpty else { return }
+        let isDemo = isDemoModeActive()
+        if isDemo {
+            let shouldPublish: Bool = lock.withLock {
+                Self.mergeBlockedItems(items, into: &_demoRecentRecords)
+                return markNeedsPublishLocked()
+            }
+            if shouldPublish { dispatchPublish() }
+            return
+        }
+
+        // Load prior live disk records off-lock if needed so we never do disk I/O while holding `lock`.
+        let needsPreload = lock.withLock { !_liveRecordsLoaded }
+        var preloadedFromDisk: [SmartFilterBlockedRecord]?
+        if needsPreload {
+            preloadedFromDisk = Self.readRecordsFileSync(from: recordsFileURL)
+        }
+
         let (shouldScheduleWrite, shouldSchedulePublish): (Bool, Bool) = lock.withLock {
-            ensureRecordsLoadedLocked()
-            for item in items {
-                if let existingIdx = _recentRecords.firstIndex(where: { $0.id == item.id }) {
-                    _recentRecords.remove(at: existingIdx)
+            if !_liveRecordsLoaded {
+                _liveRecordsLoaded = true
+                if let preloadedFromDisk {
+                    _liveRecentRecords = preloadedFromDisk
                 }
-                _recentRecords.insert(item, at: 0)
             }
-            if _recentRecords.count > Self.maxRecentRecords {
-                _recentRecords.removeSubrange(Self.maxRecentRecords...)
-            }
-            _recordsVersion &+= 1
+            Self.mergeBlockedItems(items, into: &_liveRecentRecords)
+            _liveRecordsVersion &+= 1
             let scheduleWrite = !pendingDiskWrite
             if scheduleWrite {
                 pendingDiskWrite = true
@@ -1228,38 +1481,68 @@ public final class SmartFilterStatsStore: ObservableObject, @unchecked Sendable 
         }
     }
 
-    /// Reads the recent filtered records (up to 100, newest first) directly from disk with zero network calls.
+    /// Reads the recent filtered records (up to 100, newest first) directly from disk in Live mode
+    /// (zero network calls), or from isolated in-memory storage in DemoMode (never leaking live data).
     public func loadRecentBlockedRecordsFromDisk() -> [SmartFilterBlockedRecord] {
-        // Drain any pending background write so disk contents reflect the exact latest state.
-        ioQueue.sync {}
-        guard let data = try? Data(contentsOf: recordsFileURL),
-              let decoded = try? JSONDecoder().decode([SmartFilterBlockedRecord].self, from: data) else {
-            return []
+        if isDemoModeActive() {
+            return lock.withLock { _demoRecentRecords }
         }
-        return Array(decoded.prefix(Self.maxRecentRecords))
+        // Drain pending background disk writes so the file on disk reflects the exact latest state.
+        ioQueue.sync {}
+        return Self.readRecordsFileSync(from: recordsFileURL)
+    }
+
+    /// Async variant for UI callers that avoids blocking the main thread on disk I/O.
+    public func loadRecentBlockedRecordsAsync() async -> [SmartFilterBlockedRecord] {
+        if isDemoModeActive() {
+            return lock.withLock { _demoRecentRecords }
+        }
+        return await withCheckedContinuation { continuation in
+            ioQueue.async { [recordsFileURL] in
+                let records = Self.readRecordsFileSync(from: recordsFileURL)
+                continuation.resume(returning: records)
+            }
+        }
     }
 
     public func reset() {
+        let isDemo = isDemoModeActive()
+        if isDemo {
+            lock.withLock {
+                _demoJunkBlocked = 0
+                _demoOffensiveBlocked = 0
+                _demoTotalReviewed = 0
+                _demoTokensUsed = 0
+                _demoRecentRecords.removeAll()
+            }
+            DispatchQueue.main.async { [weak self] in
+                self?.objectWillChange.send()
+            }
+            return
+        }
+
         let targetVersion: UInt64 = lock.withLock {
-            _junkBlocked = 0
-            _offensiveBlocked = 0
-            _totalReviewed = 0
-            _tokensUsed = 0
-            defaults.set(0, forKey: Keys.junk)
-            defaults.set(0, forKey: Keys.offensive)
-            defaults.set(0, forKey: Keys.reviewed)
-            defaults.set(0, forKey: Keys.tokens)
-            _recentRecords.removeAll()
-            _recordsLoaded = true
-            _recordsVersion &+= 1
+            _liveJunkBlocked = 0
+            _liveOffensiveBlocked = 0
+            _liveTotalReviewed = 0
+            _liveTokensUsed = 0
+            pendingStatsFlush = false
+            _liveRecentRecords.removeAll()
+            _liveRecordsLoaded = true
+            _liveRecordsVersion &+= 1
             pendingDiskWrite = false
-            return _recordsVersion
+            return _liveRecordsVersion
         }
         let fileURL = recordsFileURL
+        let defaultsRef = defaults
         ioQueue.async { [weak self] in
             guard let self else { return }
-            let stillSame = self.lock.withLock { self._recordsVersion == targetVersion }
+            let stillSame = self.lock.withLock { self._liveRecordsVersion == targetVersion }
             guard stillSame else { return }
+            defaultsRef.set(0, forKey: Keys.junk)
+            defaultsRef.set(0, forKey: Keys.offensive)
+            defaultsRef.set(0, forKey: Keys.reviewed)
+            defaultsRef.set(0, forKey: Keys.tokens)
             try? FileManager.default.removeItem(at: fileURL)
         }
         DispatchQueue.main.async { [weak self] in
@@ -1267,22 +1550,52 @@ public final class SmartFilterStatsStore: ObservableObject, @unchecked Sendable 
         }
     }
 
-    private func ensureRecordsLoadedLocked() {
-        guard !_recordsLoaded else { return }
-        _recordsLoaded = true
-        if let data = try? Data(contentsOf: recordsFileURL),
-           let decoded = try? JSONDecoder().decode([SmartFilterBlockedRecord].self, from: data) {
-            _recentRecords = Array(decoded.prefix(Self.maxRecentRecords))
+    private static func mergeBlockedItems(
+        _ items: [SmartFilterBlockedRecord],
+        into storage: inout [SmartFilterBlockedRecord]
+    ) {
+        for item in items {
+            if let existingIdx = storage.firstIndex(where: { $0.id == item.id }) {
+                storage.remove(at: existingIdx)
+            }
+            storage.insert(item, at: 0)
         }
+        if storage.count > maxRecentRecords {
+            storage.removeSubrange(maxRecentRecords...)
+        }
+    }
+
+    private static func readRecordsFileSync(from url: URL) -> [SmartFilterBlockedRecord] {
+        guard let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode([SmartFilterBlockedRecord].self, from: data) else {
+            return []
+        }
+        return Array(decoded.prefix(maxRecentRecords))
+    }
+
+    private func flushStatsToDefaults() {
+        let snap: Snapshot = lock.withLock {
+            pendingStatsFlush = false
+            return Snapshot(
+                junkBlocked: _liveJunkBlocked,
+                offensiveBlocked: _liveOffensiveBlocked,
+                totalReviewed: _liveTotalReviewed,
+                tokensUsed: _liveTokensUsed
+            )
+        }
+        defaults.set(snap.totalReviewed, forKey: Keys.reviewed)
+        defaults.set(snap.junkBlocked, forKey: Keys.junk)
+        defaults.set(snap.offensiveBlocked, forKey: Keys.offensive)
+        defaults.set(snap.tokensUsed, forKey: Keys.tokens)
     }
 
     private func flushRecordsToDisk() {
         let (records, version): ([SmartFilterBlockedRecord], UInt64) = lock.withLock {
             pendingDiskWrite = false
-            return (_recentRecords, _recordsVersion)
+            return (_liveRecentRecords, _liveRecordsVersion)
         }
         if records.isEmpty {
-            let stillSame = lock.withLock { _recordsVersion == version }
+            let stillSame = lock.withLock { _liveRecordsVersion == version }
             if stillSame {
                 try? FileManager.default.removeItem(at: recordsFileURL)
             }
@@ -1291,7 +1604,7 @@ public final class SmartFilterStatsStore: ObservableObject, @unchecked Sendable 
         guard let data = try? JSONEncoder().encode(records) else { return }
         let parent = recordsFileURL.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
-        let stillSame = lock.withLock { _recordsVersion == version }
+        let stillSame = lock.withLock { _liveRecordsVersion == version }
         guard stillSame else { return }
         try? data.write(to: recordsFileURL, options: .atomic)
     }

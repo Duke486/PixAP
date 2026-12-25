@@ -63,6 +63,7 @@ final class RankingContainerViewController: UIViewController,
     private var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
     private var isFetching = false
     private var fetchGeneration = 0
+    private let aiFilterTasks = SmartWorkAIFilterTaskBag()
     private var fetchTask: Task<Void, Never>?
     private var artworkCache = FeedPageSessionCache()
     private var novelCache: [String: ([PixivNovel], String?)] = [:]
@@ -238,6 +239,7 @@ final class RankingContainerViewController: UIViewController,
 
         if reset {
             fetchTask?.cancel()
+            aiFilterTasks.cancelAll()
             fetchGeneration += 1
             isFetching = true
             errorStateView.hide()
@@ -266,7 +268,7 @@ final class RankingContainerViewController: UIViewController,
                 if media == .novel {
                     let resp = try await PixAPRuntime.shared.api.getNovelRanking(mode: modeKey, date: dateStr, nextURL: cursor)
                     guard !Task.isCancelled else { return }
-                    let visible = NovelContentFilter.filterNovels(resp.novels, allowAI: modeKey.contains("ai"))
+                    let visible = NovelContentFilter.filterDiscoveryNovels(resp.novels, allowAI: modeKey.contains("ai"))
                     await MainActor.run {
                         guard self.fetchGeneration == gen, self.activeSelectionCacheKey() == cacheKey else { return }
                         self.isFetching = false
@@ -287,28 +289,30 @@ final class RankingContainerViewController: UIViewController,
                         self.novelCache[cacheKey] = (self.novelRankModel.novels, self.novelNextURL)
                         self.updateEmptyState()
                         if !newlyAdded.isEmpty {
-                            SmartWorkAIFilterRunner.schedule(novels: newlyAdded) { [weak self] blockedIDs in
-                                guard let self, self.fetchGeneration == gen, self.activeSelectionCacheKey() == cacheKey else { return }
-                                let plan = self.novelRankModel.viewportTracker.planRemoval(
-                                    blockedIDs: blockedIDs,
-                                    orderedIDs: self.novelRankModel.novels.map(\.id)
-                                )
-                                let removable = plan.allRemovable
-                                guard !removable.isEmpty else { return }
-                                if plan.shouldAnimate && !UIAccessibility.isReduceMotionEnabled {
-                                    withAnimation(.easeInOut(duration: 0.25)) {
-                                        self.novelRankModel.novels.removeAll { removable.contains($0.id) }
+                            self.aiFilterTasks.track(
+                                SmartWorkAIFilterRunner.schedule(novels: newlyAdded) { [weak self] blockedIDs in
+                                    guard let self, self.fetchGeneration == gen, self.activeSelectionCacheKey() == cacheKey else { return }
+                                    let plan = self.novelRankModel.viewportTracker.planRemoval(
+                                        blockedIDs: blockedIDs,
+                                        orderedIDs: self.novelRankModel.novels.map(\.id)
+                                    )
+                                    let removable = plan.allRemovable
+                                    guard !removable.isEmpty else { return }
+                                    if plan.shouldAnimate && !UIAccessibility.isReduceMotionEnabled {
+                                        withAnimation(.easeInOut(duration: 0.25)) {
+                                            self.novelRankModel.novels.removeAll { removable.contains($0.id) }
+                                        }
+                                    } else {
+                                        var tx = Transaction()
+                                        tx.disablesAnimations = true
+                                        withTransaction(tx) {
+                                            self.novelRankModel.novels.removeAll { removable.contains($0.id) }
+                                        }
                                     }
-                                } else {
-                                    var tx = Transaction()
-                                    tx.disablesAnimations = true
-                                    withTransaction(tx) {
-                                        self.novelRankModel.novels.removeAll { removable.contains($0.id) }
-                                    }
+                                    self.novelCache[cacheKey] = (self.novelRankModel.novels, self.novelNextURL)
+                                    self.updateEmptyState()
                                 }
-                                self.novelCache[cacheKey] = (self.novelRankModel.novels, self.novelNextURL)
-                                self.updateEmptyState()
-                            }
+                            )
                         }
                     }
                 } else {
@@ -336,22 +340,24 @@ final class RankingContainerViewController: UIViewController,
                         self.activePager?.updateItems(self.artworks)
                         self.updateEmptyState()
                         if !newlyAdded.isEmpty {
-                            SmartWorkAIFilterRunner.schedule(artworks: newlyAdded) { [weak self] blockedIDs in
-                                guard let self, self.fetchGeneration == gen, self.activeSelectionCacheKey() == cacheKey else { return }
-                                let removed = ViewportSafeCollectionRemoval.apply(
-                                    blockedIDs: blockedIDs,
-                                    idOf: \.id,
-                                    section: 0,
-                                    items: &self.artworks,
-                                    collectionView: self.artworkCollectionView,
-                                    waterfallLayout: self.waterfallLayout
-                                )
-                                if !removed.isEmpty {
-                                    self.artworkCache.store(key: cacheKey, items: self.artworks, nextUrl: self.artworkNextURL, sourceEpoch: epoch)
-                                    self.activePager?.updateItems(self.artworks)
-                                    self.updateEmptyState()
+                            self.aiFilterTasks.track(
+                                SmartWorkAIFilterRunner.schedule(artworks: newlyAdded) { [weak self] blockedIDs in
+                                    guard let self, self.fetchGeneration == gen, self.activeSelectionCacheKey() == cacheKey else { return }
+                                    let removed = ViewportSafeCollectionRemoval.apply(
+                                        blockedIDs: blockedIDs,
+                                        idOf: \.id,
+                                        section: 0,
+                                        items: &self.artworks,
+                                        collectionView: self.artworkCollectionView,
+                                        waterfallLayout: self.waterfallLayout
+                                    )
+                                    if !removed.isEmpty {
+                                        self.artworkCache.store(key: cacheKey, items: self.artworks, nextUrl: self.artworkNextURL, sourceEpoch: epoch)
+                                        self.activePager?.updateItems(self.artworks)
+                                        self.updateEmptyState()
+                                    }
                                 }
-                            }
+                            )
                         }
                     }
                 }
@@ -709,8 +715,9 @@ final class RankingContainerViewController: UIViewController,
     }
 
     private func restoreOrFetchCurrentSelection() {
-        fetchTask?.cancel(); fetchTask = nil; fetchGeneration += 1; isFetching = false
+        fetchTask?.cancel(); fetchTask = nil; aiFilterTasks.cancelAll(); fetchGeneration += 1; isFetching = false
         loadingIndicator.stopAnimating(); artworkRefreshControl.endRefreshing(); novelRankModel.isLoading = false; errorStateView.hide()
+        novelRankModel.viewportTracker.reset()
 
         let modes = currentActiveModes()
         guard !modes.isEmpty else {
