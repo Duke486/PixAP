@@ -74,6 +74,7 @@ final class MacAppState: ObservableObject {
     private var lastPushedDestination: MacNavigationDestination?
     private var lastPushUptime: TimeInterval = 0
     private var lastPushPathCount: Int = 0
+    private var lastKnownSubscriptionsEnabled: Bool = true
 
     init(
         runtime: PixAPRuntime = .shared,
@@ -84,6 +85,7 @@ final class MacAppState: ObservableObject {
         self.finderSaveManager = resolvedFinderSaveManager
         self.selectedFolderDisplayName = resolvedFinderSaveManager.selectedFolderDisplayName
         self.appLockManager = MacAppLockManager(settingsProvider: { PixAPRuntime.shared.settings })
+        self.lastKnownSubscriptionsEnabled = runtime.settings.subscriptionListsEnabled
 
         runtime.bootstrapBackground()
         configureDownloadSaveHandler(for: runtime)
@@ -449,12 +451,19 @@ final class MacAppState: ObservableObject {
 
     private func reconcileSubscriptionNavigationState() {
         let enabled = runtime.settings.subscriptionListsEnabled
+        let justDisabled = lastKnownSubscriptionsEnabled && !enabled
+        lastKnownSubscriptionsEnabled = enabled
         if !enabled {
+            let hadSubscriptionUI = selectedPinnedSubscriptionId != nil
+                || selectedSection == .subscriptions
+                || modalSubscriptionEditorTarget != nil
             selectedPinnedSubscriptionId = nil
             modalSubscriptionEditorTarget = nil
-            navigationPath = NavigationPath()
-            activeToolbarSharePayload = nil
-            activeToolbarSupportsInspector = false
+            if justDisabled || hadSubscriptionUI {
+                navigationPath = NavigationPath()
+                activeToolbarSharePayload = nil
+                activeToolbarSupportsInspector = false
+            }
             if selectedSection == .subscriptions {
                 selectedSection = .home
             }

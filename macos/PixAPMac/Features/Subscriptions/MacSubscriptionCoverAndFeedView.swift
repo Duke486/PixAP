@@ -494,6 +494,7 @@ struct MacSubscriptionFeedSessionView: View {
 
     let list: SubscriptionList
     let isActive: Bool
+    var allowGlobalRefresh: Bool = true
     var refreshToken: Int = 0
     var headerView: AnyView? = nil
     var onEditList: (() -> Void)? = nil
@@ -599,11 +600,11 @@ struct MacSubscriptionFeedSessionView: View {
             }
         }
         .onChange(of: appState.refreshRevision) { _, _ in
-            guard isActive && appState.navigationPath.isEmpty else { return }
+            guard isActive && allowGlobalRefresh else { return }
             model.startIfNeeded(for: list, runtime: appState.runtime, force: true)
         }
         .onChange(of: refreshToken) { _, _ in
-            guard isActive && appState.navigationPath.isEmpty else { return }
+            guard isActive else { return }
             model.startIfNeeded(for: list, runtime: appState.runtime, force: true)
         }
         .onChange(of: appState.sessionIdentity) { _, _ in
@@ -742,6 +743,7 @@ struct MacSubscriptionDynamicTabView: View {
                 MacSubscriptionFeedSessionView(
                     list: list,
                     isActive: isActive,
+                    allowGlobalRefresh: appState.navigationPath.isEmpty,
                     headerView: AnyView(listSwitcherHeader(activeList: list)),
                     onEditList: {
                         appState.pushDestination(.subscriptionEditor(listId: list.id))
@@ -822,10 +824,10 @@ struct MacSubscriptionSingleListFeedView: View {
         let _ = appState.subscriptionListsRevision
         Group {
             if let list {
-                let effectiveActive = isPreviewMode || appState.navigationPath.isEmpty
                 MacSubscriptionFeedSessionView(
                     list: list,
-                    isActive: effectiveActive,
+                    isActive: true,
+                    allowGlobalRefresh: isPreviewMode || appState.navigationPath.isEmpty,
                     refreshToken: isPreviewMode ? 0 : appState.pinnedSubscriptionRefreshRevision,
                     headerView: AnyView(headerStrip(for: list)),
                     onEditList: {

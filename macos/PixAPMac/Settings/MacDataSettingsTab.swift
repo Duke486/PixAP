@@ -11,6 +11,7 @@ struct MacDataSettingsTab: View {
 
     @State private var localRevision = 0
     @State private var isTransferringBackup = false
+    @State private var isAuthenticatingExport = false
     @State private var showFullExportOptions = false
     @State private var includeBrowsingHistory = true
     @State private var includeBrowsingStats = true
@@ -83,7 +84,7 @@ struct MacDataSettingsTab: View {
                         showFullExportOptions = true
                     }
                     .controlSize(.small)
-                    .disabled(isTransferringBackup)
+                    .disabled(isTransferringBackup || isAuthenticatingExport)
                 }
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
@@ -199,7 +200,7 @@ struct MacDataSettingsTab: View {
                     }
                 }
                 .controlSize(.small)
-                .disabled(isTransferringBackup)
+                .disabled(isTransferringBackup || isAuthenticatingExport)
             }
         }
     }
@@ -346,6 +347,7 @@ struct MacDataSettingsTab: View {
         reason: String,
         onAuthorized: @escaping @MainActor () -> Void
     ) {
+        guard !isAuthenticatingExport else { return }
         guard !settings.isDemoMode,
               settings.historyStatsLockEnabled,
               MacAppLockManager.canEvaluateDeviceOwnerAuth() else {
@@ -358,7 +360,9 @@ struct MacDataSettingsTab: View {
             onAuthorized()
             return
         }
+        isAuthenticatingExport = true
         Task { @MainActor in
+            defer { isAuthenticatingExport = false }
             if let ok = try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason), ok {
                 onAuthorized()
             }

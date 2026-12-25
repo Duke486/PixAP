@@ -80,10 +80,8 @@ struct MacNovelCardGridView: View {
                 .id("novel-sentinel-\(novels.count)-\(isLoadingMore)")
             }
         }
-        .onChange(of: isLoadingMore) { oldVal, newVal in
-            if oldVal && !newVal {
-                lastTriggeredEndCount = -1
-            }
+        .onChange(of: isLoadingMore) { _, _ in
+            lastTriggeredEndCount = -1
         }
         .onChange(of: novels.count) { _, newCount in
             if newCount != lastTriggeredEndCount {
