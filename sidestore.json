@@ -103,15 +103,25 @@
           "NSFaceIDUsageDescription": "Protect your app, browsing history, and local statistics with Face ID."
         }
       },
-      "version": "3.0.1",
-      "buildVersion": "578",
-      "date": "2026-12-24T15:45:38Z",
-      "versionDate": "2026-12-24T15:45:38Z",
+      "version": "3.0.2",
+      "buildVersion": "579",
+      "date": "2026-12-25T17:39:00Z",
+      "versionDate": "2026-12-25T17:39:00Z",
       "minOSVersion": "26.0",
-      "versionDescription": "- Holiday Atmosphere: Added fun seasonal decorations you can enable during holidays.\n- Novel Translation: Upgraded batch paragraph translation with an auto-split option for long bilingual paragraphs.\n- Comment Blocking: Added blocking by author and keyword.\n- macOS: Rebuilt the three-mode novel reader and added borderless fullscreen viewing.\n- Fixed navigation transitions, ranking reorder, and UI issues.",
-      "downloadURL": "https://github.com/Duke486/PixAP/releases/download/v3.0.1/PixAP-iOS.ipa",
-      "size": 29896885,
+      "versionDescription": "- Subscription Lists: Combine favorite tags and creators into custom lists accessible right in the Feed tab, with filters, blocked keywords, preview, and macOS sidebar pinning (#12).\n- Smart Filtering: Added spam work/comment filtering and offensive comment filtering in Shield Settings, with an optional AI filter engine, a recent-100 filtered log, and one-tap clear.\n- Backup & History: Included Subscription Lists in full backups and unified illustration/novel browsing history import & export.\n- Fixes & Polish: Fixed Pixivision article images failing to load on seasonal-effect pages, improved macOS feed smoothness and cover aspect ratios, and cleaned up outdated settings.",
+      "downloadURL": "https://github.com/Duke486/PixAP/releases/download/v3.0.2/PixAP-iOS.ipa",
+      "size": 31478586,
       "versions": [
+        {
+          "version": "3.0.2",
+          "buildVersion": "579",
+          "date": "2026-12-25T17:39:00Z",
+          "versionDate": "2026-12-25T17:39:00Z",
+          "minOSVersion": "26.0",
+          "localizedDescription": "- Subscription Lists: Combine favorite tags and creators into custom lists accessible right in the Feed tab, with filters, blocked keywords, preview, and macOS sidebar pinning (#12).\n- Smart Filtering: Added spam work/comment filtering and offensive comment filtering in Shield Settings, with an optional AI filter engine, a recent-100 filtered log, and one-tap clear.\n- Backup & History: Included Subscription Lists in full backups and unified illustration/novel browsing history import & export.\n- Fixes & Polish: Fixed Pixivision article images failing to load on seasonal-effect pages, improved macOS feed smoothness and cover aspect ratios, and cleaned up outdated settings.",
+          "downloadURL": "https://github.com/Duke486/PixAP/releases/download/v3.0.2/PixAP-iOS.ipa",
+          "size": 31478586
+        },
         {
           "version": "3.0.1",
           "buildVersion": "578",
@@ -151,26 +161,16 @@
           "localizedDescription": "> Want to subscribe via SideStore, AltStore, or other sources? One-click subscribe from the [project homepage](https://github.com/Duke486/PixAP).\n\nUsability refinements and bug fixes.\n\n- Improved bookmark sync so changes stay consistent across detail views and all feeds.\n- Added a subtle top status-bar blur on Home and a new \"Avoid Status Bar\" layout toggle.\n- Added long-press heart for private bookmarking and an optional \"Long-Press to Download\" toggle.\n- Added horizontal swipe switching across primary sub-tabs (Quick View, Artist, Manga, History, Novels, and Ranking).\n- Saving images now embeds artwork info by default (customizable with drag-to-reorder tags) alongside a cleaner Preferences layout.\n- Improved text contrast on the Download Jobs screen.\n\n### Installation\n\n`PixAP-iOS.ipa` works on iPhone and iPad (requires iOS / iPadOS 26.0+). Sign and sideload with your preferred tool, and verify with `PixAP-iOS.sha256`.",
           "downloadURL": "https://github.com/Duke486/PixAP/releases/download/v2.4.3/PixAP-iOS.ipa",
           "size": 17129605
-        },
-        {
-          "version": "2.4.1",
-          "buildVersion": "573",
-          "date": "2026-12-14T13:43:36Z",
-          "versionDate": "2026-12-14T13:43:36Z",
-          "minOSVersion": "26.0",
-          "localizedDescription": "> Want to subscribe via SideStore, AltStore, or other sources? One-click subscribe from the [project homepage](https://github.com/Duke486/PixAP).\n\nSmall bug fixes and smoothness improvements.\n\n- Fixed history bookmark states occasionally going out of sync after restarts or refreshes, with stricter multi-account isolation.\n- Fixed artwork detail pages occasionally not starting at the top when opened from History and other feeds.\n- Improved stability and overall responsiveness across networking, animated artwork playback, and image loading.\n\n### Installation\n\n`PixAP-iOS.ipa` works on iPhone and iPad (requires iOS / iPadOS 26.0+). Sign and sideload with your preferred tool, and verify with `PixAP-iOS.sha256`.",
-          "downloadURL": "https://github.com/Duke486/PixAP/releases/download/v2.4.1/PixAP-iOS.ipa",
-          "size": 16942510
         }
       ]
     }
   ],
   "news": [
     {
-      "title": "PixAP 3.0.1",
-      "identifier": "pixap-release-3.0.1-578",
-      "caption": "PixAP 3.0.1 is out.",
-      "date": "2026-12-24T15:45:38Z",
+      "title": "PixAP 3.0.2",
+      "identifier": "pixap-release-3.0.2-579",
+      "caption": "PixAP 3.0.2 is out.",
+      "date": "2026-12-25T17:39:00Z",
       "tintColor": "#42A5F5",
       "imageURL": "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/posters/v3-01-hero-home.jpg",
       "notify": false,
