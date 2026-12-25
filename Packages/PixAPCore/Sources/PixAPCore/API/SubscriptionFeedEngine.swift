@@ -1101,7 +1101,16 @@ public actor SubscriptionFeedEngine {
     private func handleRateLimitCooldownElapsed(expectedEpoch: UInt64, expectedRateLimitGen: UInt64) {
         guard expectedEpoch == sessionEpoch, expectedRateLimitGen == rateLimitGeneration else { return }
         rateLimitWakeTask = nil
-        if let until = globalBackoffUntil, until <= Date() {
+        if let until = globalBackoffUntil {
+            let remaining = until.timeIntervalSince(Date())
+            if remaining > 0.01 {
+                scheduleRateLimitWakeup(
+                    after: remaining,
+                    expectedEpoch: expectedEpoch,
+                    expectedRateLimitGen: expectedRateLimitGen
+                )
+                return
+            }
             globalBackoffUntil = nil
         }
         // Emit fresh snapshot with `isRateLimited == false` so UI immediately unlocks pagination.

@@ -743,6 +743,9 @@ private final class PixAPEdgeSwipeBackCoordinator: NSObject,
            !controlling.allowsEdgeSwipeBack {
             return false
         }
+        if nav.topViewController?.navigationItem.hidesBackButton == true {
+            return false
+        }
         return true
     }
 

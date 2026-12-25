@@ -810,14 +810,15 @@ final class MacSubscriptionFeedModel: ObservableObject {
     private var isLoadingMoreInFlight = false
     private var lastLoadMoreItemCount = -1
     private var lastZeroGrowthEndedAt: Date = .distantPast
+    private var viewportShortfallFillRemaining = 3
 
     deinit {
         cancellationBox.cancelAll()
     }
 
     func cancel() {
-        // Preserve loaded content & signature when idle so returning to `动态 -> 订阅` is 0ms instant.
-        if !isPreparingContent && (!illusts.isEmpty || !novels.isEmpty) {
+        // Preserve loaded content & signature when truly idle so returning to `动态 -> 订阅` is 0ms instant.
+        if !isPreparingContent && !isLoadingMoreInFlight && (!illusts.isEmpty || !novels.isEmpty) {
             cancellationBox.setStartTask(nil)
             return
         }
@@ -828,6 +829,7 @@ final class MacSubscriptionFeedModel: ObservableObject {
         isLoadingMoreInFlight = false
         lastLoadMoreItemCount = -1
         lastZeroGrowthEndedAt = .distantPast
+        viewportShortfallFillRemaining = 3
         if isPreparingContent { isPreparingContent = false }
     }
 
@@ -871,6 +873,10 @@ final class MacSubscriptionFeedModel: ObservableObject {
                     sessionGeneration &+= 1
                     engine = nil
                     cancellationBox.cancelAll()
+                    isLoadingMoreInFlight = false
+                    lastLoadMoreItemCount = -1
+                    lastZeroGrowthEndedAt = .distantPast
+                    viewportShortfallFillRemaining = 3
                     isShowingCachedSnapshot = false
                     illusts = filteredIllusts
                     novels = filteredNovels
@@ -957,6 +963,7 @@ final class MacSubscriptionFeedModel: ObservableObject {
         isLoadingMoreInFlight = false
         lastLoadMoreItemCount = -1
         lastZeroGrowthEndedAt = .distantPast
+        viewportShortfallFillRemaining = 3
         isRateLimited = false
         hasMore = false
         isExplicitRefreshSession = force
@@ -1103,7 +1110,27 @@ final class MacSubscriptionFeedModel: ObservableObject {
         }
     }
 
-    func loadMore() {
+    /// Bounded auto-fill when local/AI filters shrink visible items below one viewport height
+    /// (preventing a missing scrollbar), strictly capped at 3 waves so it can never loop or cause 429.
+    func loadMoreForViewportShortfall() {
+        guard viewportShortfallFillRemaining > 0,
+              hasMore,
+              !isPreparingContent,
+              !isLoadingMoreInFlight else { return }
+        if isRateLimited {
+            if let until = rateLimitedUntil, until > Date() { return }
+            isRateLimited = false
+            rateLimitedUntil = nil
+        }
+        viewportShortfallFillRemaining -= 1
+        loadMore(bypassZeroGrowthCooldown: true)
+    }
+
+    func resetViewportShortfallBudget() {
+        viewportShortfallFillRemaining = 3
+    }
+
+    func loadMore(bypassZeroGrowthCooldown: Bool = false) {
         if isRateLimited {
             if let until = rateLimitedUntil, until > Date() {
                 return
@@ -1113,7 +1140,9 @@ final class MacSubscriptionFeedModel: ObservableObject {
         }
         guard hasMore, !isPreparingContent, !isLoadingMoreInFlight else { return }
         let currentCount = max(illusts.count, novels.count)
-        if currentCount == lastLoadMoreItemCount && Date().timeIntervalSince(lastZeroGrowthEndedAt) < 1.2 {
+        if !bypassZeroGrowthCooldown,
+           currentCount == lastLoadMoreItemCount,
+           Date().timeIntervalSince(lastZeroGrowthEndedAt) < 1.2 {
             return
         }
         isLoadingMoreInFlight = true
@@ -1338,6 +1367,12 @@ struct MacSubscriptionFeedSessionView: View {
         let viewportHeight: CGFloat
     }
 
+    private final class ScrollMetricsBox {
+        var latest = NovelScrollMetrics(contentOffsetY: 0, visibleMaxY: 0, contentHeight: 0, viewportHeight: 0)
+    }
+
+    @State private var scrollMetricsBox = ScrollMetricsBox()
+
     private var lang: AppLanguage { _ = appState.settingsRevision; return appState.language }
     private func t(_ key: String, _ fallback: String) -> String {
         PixAPL10n.text(key, language: lang, fallback: fallback)
@@ -1492,14 +1527,34 @@ struct MacSubscriptionFeedSessionView: View {
                     viewportHeight: geo.containerSize.height
                 )
             } action: { oldValue, newValue in
-                // Strictly user-scroll driven: only trigger loadMore when the user actually scrolls
-                // downward near the bottom (including rubber-band scroll on short lists), never on initial mount.
-                guard oldValue.contentHeight > 0, newValue.contentHeight > 0 else { return }
-                let scrolledDown = (newValue.contentOffsetY > oldValue.contentOffsetY + 2)
-                    || (newValue.visibleMaxY > oldValue.visibleMaxY + 2)
+                scrollMetricsBox.latest = newValue
+                guard newValue.contentHeight > 0, newValue.viewportHeight > 0 else { return }
+                // 1) If local/AI filters left fewer items than one full viewport (no scrollbar yet),
+                //    allow bounded auto-fill (max 3 waves) until a scrollable page is established.
+                if newValue.contentHeight < newValue.viewportHeight + 80 {
+                    model.loadMoreForViewportShortfall()
+                    return
+                }
+                // 2) Once the viewport is filled, NEVER auto-fetch at y = 0; only trigger when the user
+                //    genuinely scrolls downward (including gentle 120Hz trackpad deltas > 0.25pt/frame)
+                //    while contentHeight is stable and within 320pt of the bottom.
+                guard oldValue.contentHeight > 0,
+                      abs(newValue.contentHeight - oldValue.contentHeight) < 0.5 else { return }
+                let scrolledDown = (newValue.contentOffsetY > oldValue.contentOffsetY + 0.25)
+                    || (newValue.visibleMaxY > oldValue.visibleMaxY + 0.25)
                 let distanceToBottom = newValue.contentHeight - newValue.visibleMaxY
-                if scrolledDown && distanceToBottom <= 320 {
-                    model.loadMore()
+                if scrolledDown {
+                    model.resetViewportShortfallBudget()
+                    if distanceToBottom <= 320 {
+                        model.loadMore()
+                    }
+                }
+            }
+            .onChange(of: model.isPreparingContent) { wasPreparing, nowPreparing in
+                guard wasPreparing, !nowPreparing else { return }
+                let m = scrollMetricsBox.latest
+                if m.contentHeight > 0, m.viewportHeight > 0, m.contentHeight < m.viewportHeight + 80 {
+                    model.loadMoreForViewportShortfall()
                 }
             }
         }
@@ -1580,6 +1635,12 @@ struct MacSubscriptionDynamicTabView: View {
         let contentHeight: CGFloat
         let viewportHeight: CGFloat
     }
+
+    private final class ScrollMetricsBox {
+        var latest = NovelScrollMetrics(contentOffsetY: 0, visibleMaxY: 0, contentHeight: 0, viewportHeight: 0)
+    }
+
+    @State private var scrollMetricsBox = ScrollMetricsBox()
 
     private var lang: AppLanguage { _ = appState.settingsRevision; return appState.language }
     private func t(_ key: String, _ fallback: String) -> String {
@@ -1701,6 +1762,12 @@ struct MacSubscriptionSingleListFeedView: View {
         let contentHeight: CGFloat
         let viewportHeight: CGFloat
     }
+
+    private final class ScrollMetricsBox {
+        var latest = NovelScrollMetrics(contentOffsetY: 0, visibleMaxY: 0, contentHeight: 0, viewportHeight: 0)
+    }
+
+    @State private var scrollMetricsBox = ScrollMetricsBox()
 
     private var lang: AppLanguage { _ = appState.settingsRevision; return appState.language }
     private func t(_ key: String, _ fallback: String) -> String {

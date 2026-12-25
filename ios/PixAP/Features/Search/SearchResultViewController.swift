@@ -1663,6 +1663,7 @@ final class SearchResultViewController: UIViewController,
                 novelCollectionView.setContentOffset(CGPoint(x: 0, y: -novelCollectionView.adjustedContentInset.top), animated: false)
                 fetchNovels(reset: true)
             } else {
+                novelCollectionView.reloadData()
                 scheduleShortContentAutoFillIfNeeded(forTab: 2)
             }
         case 3:
@@ -2233,6 +2234,7 @@ final class SearchResultViewController: UIViewController,
                                 }
                             } else {
                                 self.novels.removeAll { blockedIDs.contains($0.id) }
+                                self.novelCollectionView.reloadData()
                             }
                         }
                     )

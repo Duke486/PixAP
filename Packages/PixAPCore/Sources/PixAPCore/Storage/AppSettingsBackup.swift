@@ -819,6 +819,26 @@ extension AppSettingsStore {
         if let combinedHistory = try? dec.decode(CombinedBrowsingHistoryPayload.self, from: data),
            combinedHistory.backupFormat == CombinedBrowsingHistoryPayload.formatIdentifier,
            (illustHistoryStore != nil || novelHistoryStore != nil) {
+            guard combinedHistory.schemaVersion == 1 else {
+                throw NSError(
+                    domain: "BrowsingHistoryBackupCodec",
+                    code: 2,
+                    userInfo: [
+                        NSLocalizedDescriptionKey: "Unsupported browsing history backup schemaVersion: \(combinedHistory.schemaVersion)"
+                    ]
+                )
+            }
+            if let illustHistoryStore, let novelHistoryStore {
+                let outcome = try BrowsingHistoryBackupCodec.importHistoryJSON(
+                    data,
+                    illustStore: illustHistoryStore,
+                    novelStore: novelHistoryStore
+                )
+                return FullBackupImportSummary(
+                    importedIllustHistory: outcome.importedIllust,
+                    importedNovelHistory: outcome.importedNovel
+                )
+            }
             var importedIllust = false
             var importedNovel = false
             if let illustHistoryStore {

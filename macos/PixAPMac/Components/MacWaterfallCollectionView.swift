@@ -222,6 +222,8 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
         private var headerHostingView: NSHostingView<AnyView>?
         private var lastMeasuredHeaderWidth: CGFloat = -1
         private var lastReachEndTriggeredCount: Int = -1
+        private var lastLoadMoreZeroGrowthAt: Date = .distantPast
+        private var viewportShortfallFillRemaining: Int = 3
         private var lastPrefetchedRange: Range<Int>?
 
         private var onReachEnd: (() -> Void)?
@@ -323,6 +325,9 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
             onVisibleMaxIllustIDChanged: ((Int) -> Void)?,
             onAction: @escaping (MacArtworkCardAction) -> Void
         ) {
+            let loadingFinished = self.isLoadingMore && !isLoadingMore
+            let previousCount = self.entries.count
+            let headChanged = self.entries.first?.illust.id != illusts.first?.id
             self.rawIllusts = illusts
             self.rankOffset = rankOffset
             self.isLoadingMore = isLoadingMore
@@ -332,6 +337,11 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
             self.onReachEnd = onReachEnd
             self.onVisibleMaxIllustIDChanged = onVisibleMaxIllustIDChanged
             self.onAction = onAction
+
+            if headChanged || illusts.isEmpty {
+                viewportShortfallFillRemaining = 3
+                lastLoadMoreZeroGrowthAt = .distantPast
+            }
 
             let bg = MacWaterfallCollectionView.resolvedCanvasColor(for: colorScheme)
             scrollView?.backgroundColor = bg
@@ -344,6 +354,26 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
             let newEntries = buildVisibleEntries(from: illusts, rankOffset: rankOffset, allowAI: allowAI)
             applySmartDiff(to: newEntries)
             scheduleAIFilterForEntries(newEntries)
+
+            if loadingFinished {
+                if entries.count <= previousCount {
+                    lastLoadMoreZeroGrowthAt = Date()
+                }
+                // Bounded shortfall fill if filters left less than one viewport (no scrollbar yet);
+                // never loops infinitely because `viewportShortfallFillRemaining` is capped at 3.
+                if let scrollView, let collectionView, !entries.isEmpty, viewportShortfallFillRemaining > 0 {
+                    let visibleHeight = scrollView.contentView.bounds.height
+                    let contentHeight = collectionView.collectionViewLayout?.collectionViewContentSize.height ?? 0
+                    if visibleHeight > 0, contentHeight > 0, contentHeight < visibleHeight + 80 {
+                        viewportShortfallFillRemaining -= 1
+                        lastReachEndTriggeredCount = entries.count
+                        Task { @MainActor [weak self] in
+                            guard let self, !self.isLoadingMore else { return }
+                            self.onReachEnd?()
+                        }
+                    }
+                }
+            }
         }
 
         // MARK: - Smart Diffing
@@ -720,13 +750,23 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
             guard let scrollView, let collectionView else { return }
             let visibleRect = scrollView.contentView.bounds
             let contentHeight = collectionView.collectionViewLayout?.collectionViewContentSize.height ?? 0
+            let distanceToBottom = contentHeight - visibleRect.maxY
 
+            // Reset reach-end latch when scrolled away from bottom so a prior 429/zero-growth wave never deadlocks.
+            if distanceToBottom > 700 {
+                lastReachEndTriggeredCount = -1
+                viewportShortfallFillRemaining = 3
+            }
+
+            let canRetryAfterZeroGrowth = lastLoadMoreZeroGrowthAt != .distantPast
+                && Date().timeIntervalSince(lastLoadMoreZeroGrowthAt) >= 1.5
             if !isLoadingMore,
                !entries.isEmpty,
                contentHeight > 0,
-               (contentHeight - visibleRect.maxY) <= 600,
-               lastReachEndTriggeredCount != entries.count {
+               distanceToBottom <= 600,
+               (lastReachEndTriggeredCount != entries.count || canRetryAfterZeroGrowth) {
                 lastReachEndTriggeredCount = entries.count
+                lastLoadMoreZeroGrowthAt = .distantPast
                 onReachEnd?()
             }
 

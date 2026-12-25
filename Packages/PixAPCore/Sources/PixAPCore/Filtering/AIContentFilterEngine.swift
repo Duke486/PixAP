@@ -330,10 +330,11 @@ public actor AIContentFilterEngine {
             return AIFilterBatchOutcome()
         }
 
-        let capturedScope = SmartFilterScope(
-            isDemo: config.isDemoMode,
-            accountKey: SmartFilterScopeBridge.currentAccountKey
-        )
+        let currentScope = SmartFilterStatsStore.shared.currentScope()
+        guard currentScope.isDemo == config.isDemoMode else {
+            return AIFilterBatchOutcome()
+        }
+        let capturedScope = currentScope
         syncScopeIfNeeded(capturedScope)
         let expectedGeneration = cacheGeneration
 
@@ -390,12 +391,14 @@ public actor AIContentFilterEngine {
                     )
                 }
             case .needsAI:
-                let key = Self.workCacheKey(item)
+                let routeFingerprint = secondaryEndpoint.map { "\($0.baseURL)|\($0.model)" } ?? "\(config.baseURL)|\(config.model)"
+                let key = Self.workCacheKey(item, routeFingerprint: routeFingerprint)
                 if let cached = cache[key] {
                     blockedByID[item.id] = cached.blocked
                 } else {
                     let (needTrans, transKey) = await resolveNeedTranslation(
                         rawText: item.title,
+                        maxChars: 120,
                         enabled: canTranslateTitles,
                         config: config
                     )
@@ -454,10 +457,11 @@ public actor AIContentFilterEngine {
             return AIFilterBatchOutcome()
         }
 
-        let capturedScope = SmartFilterScope(
-            isDemo: config.isDemoMode,
-            accountKey: SmartFilterScopeBridge.currentAccountKey
-        )
+        let currentScope = SmartFilterStatsStore.shared.currentScope()
+        guard currentScope.isDemo == config.isDemoMode else {
+            return AIFilterBatchOutcome()
+        }
+        let capturedScope = currentScope
         syncScopeIfNeeded(capturedScope)
         let expectedGeneration = cacheGeneration
 
@@ -526,12 +530,14 @@ public actor AIContentFilterEngine {
             } else if !needsAI {
                 blockedByID[item.id] = false
             } else {
-                let key = Self.commentCacheKey(item, modeTag: modeTag)
+                let routeFingerprint = secondaryEndpoint.map { "\($0.baseURL)|\($0.model)" } ?? "\(config.baseURL)|\(config.model)"
+                let key = Self.commentCacheKey(item, modeTag: modeTag, routeFingerprint: routeFingerprint)
                 if let cached = cache[key] {
                     blockedByID[item.id] = cached.blocked
                 } else {
                     let (needTrans, transKey) = await resolveNeedTranslation(
                         rawText: item.text,
+                        maxChars: 420,
                         enabled: canTranslateText,
                         config: config
                     )
@@ -1093,12 +1099,16 @@ public actor AIContentFilterEngine {
 
     private func resolveNeedTranslation(
         rawText: String,
+        maxChars: Int,
         enabled: Bool,
         config: TranslationConfigSnapshot
     ) async -> (Bool, String?) {
         guard enabled else { return (false, nil) }
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Skip fused translation if payload truncation would clip `rawText`, preventing truncated
+        // translations from being persisted into `TranslationCacheStore` under the full text's key.
         guard !trimmed.isEmpty,
+              trimmed.count <= maxChars,
               LocalTextFilter.shouldTranslate(trimmed, targetLanguage: config.targetLanguage) else {
             return (false, nil)
         }
@@ -1125,13 +1135,13 @@ public actor AIContentFilterEngine {
         cache[key] = decision
     }
 
-    private static func workCacheKey(_ item: AIFilterWorkCandidate) -> String {
-        let material = "\(item.kind.rawValue)|\(item.id)|\(item.title)|\(item.hasSeries ? "s1" : "s0")|\(item.seriesTitle ?? "")|\(item.caption.prefix(400))|\(item.tags.joined(separator: ","))|\(item.textLength ?? -1)"
+    private static func workCacheKey(_ item: AIFilterWorkCandidate, routeFingerprint: String) -> String {
+        let material = "\(routeFingerprint)|\(item.kind.rawValue)|\(item.id)|\(item.title)|\(item.hasSeries ? "s1" : "s0")|\(item.seriesTitle ?? "")|\(item.caption.prefix(400))|\(item.tags.joined(separator: ","))|\(item.textLength ?? -1)"
         return "w|\(promptVersion)|\(shortHash(material))"
     }
 
-    private static func commentCacheKey(_ item: AIFilterCommentCandidate, modeTag: String) -> String {
-        let material = "\(item.id)|\(item.userId)|\(item.text.prefix(420))|\(item.parentText?.prefix(120) ?? "")"
+    private static func commentCacheKey(_ item: AIFilterCommentCandidate, modeTag: String, routeFingerprint: String) -> String {
+        let material = "\(routeFingerprint)|\(item.id)|\(item.userId)|\(item.text.prefix(420))|\(item.parentText?.prefix(120) ?? "")"
         return "c|\(modeTag)|\(promptVersion)|\(shortHash(material))"
     }
 
@@ -1356,11 +1366,13 @@ public struct SmartFilterBlockedRecord: Codable, Equatable, Identifiable, Sendab
 public struct SmartFilterScope: Hashable, Sendable {
     public let isDemo: Bool
     public let accountKey: String
+    public let isReadable: Bool
 
-    public init(isDemo: Bool, accountKey: String) {
+    public init(isDemo: Bool, accountKey: String, isReadable: Bool = true) {
         self.isDemo = isDemo
         let trimmed = accountKey.trimmingCharacters(in: .whitespacesAndNewlines)
         self.accountKey = trimmed.isEmpty ? "guest" : trimmed
+        self.isReadable = isDemo ? true : isReadable
     }
 
     public var sanitizedFileToken: String {
@@ -1377,14 +1389,22 @@ public struct SmartFilterScope: Hashable, Sendable {
 public enum SmartFilterScopeBridge {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var _accountKey: String = "guest"
+    nonisolated(unsafe) private static var _isAccountReadable: Bool = true
 
-    public static func updateAccountKey(_ key: String) {
-        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolved = trimmed.isEmpty ? "guest" : trimmed
+    public static func updateAccountKey(_ key: String?) {
         let changed: Bool = lock.withLock {
-            guard _accountKey != resolved else { return false }
-            _accountKey = resolved
-            return true
+            if let key {
+                let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+                let resolved = trimmed.isEmpty ? "guest" : trimmed
+                guard _accountKey != resolved || !_isAccountReadable else { return false }
+                _accountKey = resolved
+                _isAccountReadable = true
+                return true
+            } else {
+                guard _isAccountReadable else { return false }
+                _isAccountReadable = false
+                return true
+            }
         }
         if changed {
             SmartFilterStatsStore.shared.notifyScopeChanged()
@@ -1393,6 +1413,10 @@ public enum SmartFilterScopeBridge {
 
     public static var currentAccountKey: String {
         lock.withLock { _accountKey }
+    }
+
+    public static var isAccountReadable: Bool {
+        lock.withLock { _isAccountReadable }
     }
 }
 
@@ -1499,8 +1523,14 @@ public final class SmartFilterStatsStore: ObservableObject, @unchecked Sendable 
 
     public func currentScope() -> SmartFilterScope {
         let isDemo = demoModeProvider?() ?? AppSettingsStore.isDemoModeEnabled(defaults: defaults)
-        let key = accountKeyProvider?() ?? SmartFilterScopeBridge.currentAccountKey
-        return SmartFilterScope(isDemo: isDemo, accountKey: key)
+        if let accountKeyProvider {
+            return SmartFilterScope(isDemo: isDemo, accountKey: accountKeyProvider(), isReadable: true)
+        }
+        return SmartFilterScope(
+            isDemo: isDemo,
+            accountKey: SmartFilterScopeBridge.currentAccountKey,
+            isReadable: SmartFilterScopeBridge.isAccountReadable
+        )
     }
 
     public func notifyScopeChanged(clearDemo: Bool = false) {
@@ -1547,6 +1577,9 @@ public final class SmartFilterStatsStore: ObservableObject, @unchecked Sendable 
 
     public var snapshot: Snapshot {
         let scope = currentScope()
+        guard scope.isReadable else {
+            return Snapshot(junkBlocked: 0, offensiveBlocked: 0, totalReviewed: 0, tokensUsed: 0)
+        }
         return lock.withLock {
             if scope.isDemo {
                 return demoBuckets[scope.accountKey]?.snapshot ?? Snapshot(junkBlocked: 0, offensiveBlocked: 0, totalReviewed: 0, tokensUsed: 0)
@@ -1564,6 +1597,7 @@ public final class SmartFilterStatsStore: ObservableObject, @unchecked Sendable 
     ) {
         guard reviewed > 0 || junkBlocked > 0 || offensiveBlocked > 0 || tokens > 0 else { return }
         let scope = explicitScope ?? currentScope()
+        guard scope.isReadable else { return }
         if let explicitScope, explicitScope != currentScope() {
             return
         }
@@ -1637,6 +1671,7 @@ public final class SmartFilterStatsStore: ObservableObject, @unchecked Sendable 
     ) {
         guard !items.isEmpty else { return }
         let scope = explicitScope ?? currentScope()
+        guard scope.isReadable else { return }
         if let explicitScope, explicitScope != currentScope() {
             return
         }
@@ -1689,6 +1724,7 @@ public final class SmartFilterStatsStore: ObservableObject, @unchecked Sendable 
     /// (zero network calls), or from isolated in-memory storage in DemoMode (never leaking live data).
     public func loadRecentBlockedRecordsFromDisk() -> [SmartFilterBlockedRecord] {
         let scope = currentScope()
+        guard scope.isReadable else { return [] }
         if scope.isDemo {
             return lock.withLock { demoBuckets[scope.accountKey]?.recentRecords ?? [] }
         }
@@ -1700,13 +1736,22 @@ public final class SmartFilterStatsStore: ObservableObject, @unchecked Sendable 
     /// and validates the active scope before returning.
     public func loadRecentBlockedRecordsAsync() async -> [SmartFilterBlockedRecord] {
         let scope = currentScope()
+        guard scope.isReadable else { return [] }
         if scope.isDemo {
             return lock.withLock { demoBuckets[scope.accountKey]?.recentRecords ?? [] }
         }
         let targetURL = fileURL(for: scope)
         return await withCheckedContinuation { continuation in
-            ioQueue.async {
+            ioQueue.async { [self] in
+                guard self.currentScope() == scope else {
+                    continuation.resume(returning: [])
+                    return
+                }
                 let records = Self.readRecordsFileSync(from: targetURL)
+                guard self.currentScope() == scope else {
+                    continuation.resume(returning: [])
+                    return
+                }
                 continuation.resume(returning: records)
             }
         }
@@ -1758,6 +1803,7 @@ public final class SmartFilterStatsStore: ObservableObject, @unchecked Sendable 
     /// for the active scope are deleted before returning (throwing on real filesystem errors).
     public func resetAndVerify() async throws {
         let scope = currentScope()
+        guard scope.isReadable else { return }
         if scope.isDemo {
             lock.withLock {
                 demoBuckets[scope.accountKey] = ScopeBucket()
@@ -1772,19 +1818,6 @@ public final class SmartFilterStatsStore: ObservableObject, @unchecked Sendable 
         let kJunk = defaultsKey("junk_blocked", for: scope)
         let kOffensive = defaultsKey("offensive_blocked", for: scope)
         let kTokens = defaultsKey("tokens_used", for: scope)
-        lock.withLock {
-            var b = liveBucketLocked(for: scope)
-            b.junkBlocked = 0
-            b.offensiveBlocked = 0
-            b.totalReviewed = 0
-            b.tokensUsed = 0
-            b.pendingStatsFlush = false
-            b.recentRecords.removeAll()
-            b.recordsLoaded = true
-            b.recordsVersion &+= 1
-            b.pendingDiskWrite = false
-            liveBuckets[scope.accountKey] = b
-        }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             ioQueue.async { [self] in
                 do {
@@ -1793,6 +1826,19 @@ public final class SmartFilterStatsStore: ObservableObject, @unchecked Sendable 
                     self.defaults.set(0, forKey: kJunk)
                     self.defaults.set(0, forKey: kOffensive)
                     self.defaults.set(0, forKey: kTokens)
+                    self.lock.withLock {
+                        var b = self.liveBucketLocked(for: scope)
+                        b.junkBlocked = 0
+                        b.offensiveBlocked = 0
+                        b.totalReviewed = 0
+                        b.tokensUsed = 0
+                        b.pendingStatsFlush = false
+                        b.recentRecords.removeAll()
+                        b.recordsLoaded = true
+                        b.recordsVersion &+= 1
+                        b.pendingDiskWrite = false
+                        self.liveBuckets[scope.accountKey] = b
+                    }
                     continuation.resume()
                 } catch {
                     continuation.resume(throwing: error)

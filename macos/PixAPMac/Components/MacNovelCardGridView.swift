@@ -85,6 +85,9 @@ struct MacNovelCardGridView: View {
                     }
                     .onDisappear {
                         viewportTracker.didDisappear(entry.novel.id)
+                        if !isLoadingMore, displayIndex >= max(0, totalCount - 3) {
+                            lastTriggeredEndCount = -1
+                        }
                     }
                 }
             }

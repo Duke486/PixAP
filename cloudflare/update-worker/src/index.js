@@ -929,25 +929,20 @@ async function refreshReleaseCache(env) {
   const relByTag = new Map(releases.map((r) => [r.tag_name, r]));
   const iosRel = iosLatestTag ? relByTag.get(iosLatestTag) : null;
   const macRel = macLatestTag ? relByTag.get(macLatestTag) : null;
-  const latestRel = iosRel || macRel || relByTag.get(latestTag) || releases[0];
-  const latestExpectsLocalized = Boolean(
-    latestRel?.localized_notes_url ||
-      latestRel?.ios_notes_url ||
-      latestRel?.mac_notes_url ||
-      (latestRel && latestRel.has_assets_list === false)
-  );
+  const iosNotesEntry = iosLatestTag ? notesByTag.get(iosLatestTag) : null;
+  const macNotesEntry = macLatestTag ? notesByTag.get(macLatestTag) : null;
   const iosExpectsLocalized = Boolean(
     iosRel?.localized_notes_url ||
       iosRel?.ios_notes_url ||
-      (iosRel && iosRel.has_assets_list === false)
+      (iosRel && iosRel.has_assets_list === false && iosNotesEntry?.sharedStatus === "unknown")
   );
   const macExpectsLocalized = Boolean(
     macRel?.localized_notes_url ||
       macRel?.mac_notes_url ||
-      (macRel && macRel.has_assets_list === false)
+      (macRel && macRel.has_assets_list === false && macNotesEntry?.sharedStatus === "unknown")
   );
   const rootLocalizedMissing =
-    latestExpectsLocalized && !hasLocalizedTextMap(payloadObj.localized_bodies);
+    Boolean(iosRel) && iosExpectsLocalized && !hasLocalizedTextMap(payloadObj.localized_bodies);
   const iosLocalizedMissing =
     iosExpectsLocalized && !hasLocalizedTextMap(payloadObj.platforms?.ios?.localized_bodies);
   const macLocalizedMissing =
@@ -1365,7 +1360,9 @@ function parseReleaseNotesDocument(rawObj) {
 }
 
 async function fetchReleaseNotesJSONAsset(candidateURL) {
-  if (!candidateURL || !isAllowedReleaseAssetURL(candidateURL)) return null;
+  if (!candidateURL || !isAllowedReleaseAssetURL(candidateURL)) {
+    return { status: "missing", data: null };
+  }
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const resp = await fetch(candidateURL, {
@@ -1376,18 +1373,24 @@ async function fetchReleaseNotesJSONAsset(candidateURL) {
         redirect: "follow",
         signal: AbortSignal.timeout(LOCALIZED_NOTES_TIMEOUT_MS),
       });
-      if (resp.status === 404 || resp.status === 410) return null;
+      if (resp.status === 404 || resp.status === 410) {
+        return { status: "missing", data: null };
+      }
       if (!resp.ok) continue;
       const contentLength = Number(resp.headers.get("content-length") || "0");
-      if (contentLength > MAX_LOCALIZED_NOTES_BYTES) return null;
+      if (contentLength > MAX_LOCALIZED_NOTES_BYTES) {
+        return { status: "missing", data: null };
+      }
       const text = await resp.text();
-      if (!text || text.length > MAX_LOCALIZED_NOTES_BYTES) return null;
-      return JSON.parse(text);
+      if (!text || text.length > MAX_LOCALIZED_NOTES_BYTES) {
+        return { status: "missing", data: null };
+      }
+      return { status: "ok", data: JSON.parse(text) };
     } catch {
-      if (attempt === 1) return null;
+      if (attempt === 1) return { status: "unknown", data: null };
     }
   }
-  return null;
+  return { status: "unknown", data: null };
 }
 
 async function fetchReleaseNotesBundle(releaseObj) {
@@ -1402,25 +1405,26 @@ async function fetchReleaseNotesBundle(releaseObj) {
   const iosNotesURL = releaseObj.ios_notes_url || null;
   const macNotesURL = releaseObj.mac_notes_url || null;
 
-  const [rawShared, rawIOS, rawMac] = await Promise.all([
+  const [sharedRes, iosRes, macRes] = await Promise.all([
     fetchReleaseNotesJSONAsset(sharedCandidateURL),
     fetchReleaseNotesJSONAsset(iosNotesURL),
     fetchReleaseNotesJSONAsset(macNotesURL),
   ]);
 
-  const sharedDoc = rawShared ? parseReleaseNotesDocument(rawShared) : null;
+  const sharedDoc = sharedRes.data ? parseReleaseNotesDocument(sharedRes.data) : null;
   const shared = sharedDoc?.shared || null;
   const iosFromShared = sharedDoc?.platforms?.ios || null;
   const macFromShared = sharedDoc?.platforms?.macos || null;
 
-  const iosAssetDoc = rawIOS ? parseReleaseNotesDocument(rawIOS) : null;
+  const iosAssetDoc = iosRes.data ? parseReleaseNotesDocument(iosRes.data) : null;
   const iosAssetMap = mergeLanguageMaps(iosAssetDoc?.shared, iosAssetDoc?.platforms?.ios);
 
-  const macAssetDoc = rawMac ? parseReleaseNotesDocument(rawMac) : null;
+  const macAssetDoc = macRes.data ? parseReleaseNotesDocument(macRes.data) : null;
   const macAssetMap = mergeLanguageMaps(macAssetDoc?.shared, macAssetDoc?.platforms?.macos);
 
   return {
     shared,
+    sharedStatus: sharedRes.status,
     ios: {
       localizedBodies: mergeLanguageMaps(shared, iosFromShared, iosAssetMap),
       hasPlatformNotes: Boolean(iosFromShared || iosAssetMap),

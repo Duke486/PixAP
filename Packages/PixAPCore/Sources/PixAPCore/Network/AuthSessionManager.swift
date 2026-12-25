@@ -217,14 +217,15 @@ public actor AuthSessionManager {
         } else {
             initialUid = nil
         }
-        self._activeScopeSnapshot = ActiveAccountScopeSnapshot(
+        let initialScope = ActiveAccountScopeSnapshot(
             isDemoMode: settings.isDemoMode,
             userId: initialUid,
             accountCount: initialAccounts.count,
             accountStoreReadable: readable,
             epoch: 0
         )
-        SmartFilterScopeBridge.updateAccountKey(BrowsingStatsAccountScope.key(forUserId: initialUid))
+        self._activeScopeSnapshot = initialScope
+        SmartFilterScopeBridge.updateAccountKey(initialScope.persistenceAccountKey)
         if !settings.isDemoMode {
             if readable {
                 GlanceIllustStore.syncSharedActiveOwner(
@@ -273,7 +274,7 @@ public actor AuthSessionManager {
         scopeLock.withLock {
             _activeScopeSnapshot = snap
         }
-        SmartFilterScopeBridge.updateAccountKey(BrowsingStatsAccountScope.key(forUserId: uid))
+        SmartFilterScopeBridge.updateAccountKey(snap.persistenceAccountKey)
         if !nextIsDemo {
             if accountStoreReadable {
                 GlanceIllustStore.syncSharedActiveOwner(

@@ -682,4 +682,58 @@ final class SmartContentFilterTests: XCTestCase {
         let snap = store.snapshot
         XCTAssertEqual(TranslationSnapshotBridge.current?.model, snap.model)
     }
+
+    func testEnglishProseMissingSpacesCJKPeriodsAndBenignPhrasesAreNotFalsePositives() {
+        let benignSamples = [
+            "Read Part1.One day the protagonist meets her friend.",
+            "This is ep2.Live stream recap and V2.Pro art notes.",
+            "Finished my OC。To everyone who supported Ch1。One day later we reached the finale!",
+            "今晚8点live画画，欢迎大家来聊聊天！",
+            "Thank you . Me too! Joining an online community for line drawing and mtg fanart.",
+        ]
+        for sample in benignSamples {
+            let workEval = JunkContentScorer.evaluateWork(
+                title: "Chapter Note",
+                caption: sample,
+                tags: ["原创"],
+                authorName: "Creator",
+                textLength: 450,
+                totalBookmarks: 2,
+                isFollowed: false,
+                hasSeries: true
+            )
+            XCTAssertEqual(workEval.disposition, .allow, "False positive on benign work caption: \(sample) (reasons: \(workEval.reasons))")
+
+            let commentEval = JunkContentScorer.evaluateComment(text: sample)
+            XCTAssertEqual(commentEval.disposition, .allow, "False positive on benign comment: \(sample) (reasons: \(commentEval.reasons))")
+        }
+    }
+
+    func testUnreadableSmartFilterScopeFailsClosedWithoutWritingGuest() {
+        let suite = "com.pixap.test.smartfilter.unreadable.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let tempFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("smart_filter_unreadable_\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tempFile) }
+
+        let store = SmartFilterStatsStore(
+            defaults: defaults,
+            recordsFileURL: tempFile,
+            demoModeProvider: { false }
+        )
+        SmartFilterScopeBridge.updateAccountKey(nil)
+        defer { SmartFilterScopeBridge.updateAccountKey("guest") }
+
+        XCTAssertFalse(store.currentScope().isReadable)
+        store.record(reviewed: 3, junkBlocked: 2)
+        store.recordBlockedWork(kind: .novel, id: 777, title: "Hidden", caption: "")
+        XCTAssertEqual(store.snapshot.totalReviewed, 0)
+        XCTAssertTrue(store.loadRecentBlockedRecordsFromDisk().isEmpty)
+
+        SmartFilterScopeBridge.updateAccountKey("guest")
+        XCTAssertEqual(store.snapshot.totalReviewed, 0)
+        XCTAssertTrue(store.loadRecentBlockedRecordsFromDisk().isEmpty)
+    }
 }

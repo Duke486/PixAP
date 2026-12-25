@@ -4,7 +4,7 @@ import Foundation
 
 public extension TranslationSettingsStore {
     private func notifySensitiveRoutingDidChange() {
-        if self === TranslationSettingsStore.shared {
+        if publishesToBridge {
             _ = self.snapshot
         }
         objectWillChange.send()

@@ -546,6 +546,7 @@ private struct PixAPRightEdgePopBridge: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var isEnabled = true
+        private weak var ownerVC: UIViewController?
         private weak var attachedNav: UINavigationController?
         private var rightEdgePan: UIScreenEdgePanGestureRecognizer?
 
@@ -553,6 +554,7 @@ private struct PixAPRightEdgePopBridge: UIViewRepresentable {
             var responder: UIResponder? = view
             while let r = responder {
                 if let vc = r as? UIViewController, let nav = vc.navigationController {
+                    ownerVC = vc
                     nav.enableSystemEdgeSwipeBack()
                     if attachedNav !== nav {
                         detach()
@@ -589,7 +591,10 @@ private struct PixAPRightEdgePopBridge: UIViewRepresentable {
         }
 
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            guard isEnabled, let nav = attachedNav else { return false }
+            guard isEnabled,
+                  let nav = attachedNav,
+                  let ownerVC,
+                  nav.topViewController === ownerVC else { return false }
             return nav.viewControllers.count > 1 && nav.presentedViewController == nil
         }
 
@@ -597,6 +602,8 @@ private struct PixAPRightEdgePopBridge: UIViewRepresentable {
             guard pan.state == .ended || pan.state == .recognized,
                   isEnabled,
                   let nav = attachedNav,
+                  let ownerVC,
+                  nav.topViewController === ownerVC,
                   nav.viewControllers.count > 1 else { return }
             let dx = pan.translation(in: nav.view).x
             let vx = pan.velocity(in: nav.view).x

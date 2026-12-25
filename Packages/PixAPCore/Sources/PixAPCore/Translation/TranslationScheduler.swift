@@ -1190,8 +1190,32 @@ public actor TranslationScheduler {
                   status == 401 || status == 402 {
             let shouldNotify = circuitBreaker.trip(message: msg)
             drainExternalSlotWaitersForCircuitBreak(message: msg)
+
+            // Also drain queued & staged translation batches so `pumpQueue()` cannot launch further 401/402 calls.
+            let drainedReady = readyQueue
+            readyQueue.removeAll()
+            for (_, flushTask) in stagingFlushTasks {
+                flushTask.cancel()
+            }
+            stagingFlushTasks.removeAll()
+            let drainedStaging = Array(stagingByKey.values)
+            stagingByKey.removeAll()
+
             if shouldNotify {
                 onCircuitBroken(msg)
+            }
+
+            var affected: [(item: PendingItem, subs: [Subscriber], targetLanguage: AppLanguagePolicy, config: TranslationConfigSnapshot, trackInFlight: Bool)] = []
+            for batch in drainedReady + drainedStaging {
+                for item in batch.items where !item.subscribers.isEmpty {
+                    affected.append((item, item.subscribers, batch.key.targetLanguage, batch.config, false))
+                }
+            }
+            if !affected.isEmpty {
+                let syntheticID = UUID()
+                Task { [weak self] in
+                    await self?.resolveCircuitBrokenItems(batchID: syntheticID, entries: affected)
+                }
             }
         }
     }

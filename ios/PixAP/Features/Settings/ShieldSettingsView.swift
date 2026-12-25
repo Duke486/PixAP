@@ -1028,6 +1028,9 @@ private struct SmartFilteredRecordsView: View {
     @State private var isUnlocked = false
     @State private var isAuthenticating = false
     @State private var authFailed = false
+    @State private var isVisible = false
+    @State private var authGeneration: UInt64 = 0
+    @State private var activeAuthContext: LAContext?
 
     private var requiresPrivacyLock: Bool {
         let rt = PixAPRuntime.shared
@@ -1050,16 +1053,38 @@ private struct SmartFilteredRecordsView: View {
         }
     }
 
+    private func invalidateLockAndClear() {
+        authGeneration &+= 1
+        activeAuthContext?.invalidate()
+        activeAuthContext = nil
+        isAuthenticating = false
+        if requiresPrivacyLock {
+            isUnlocked = false
+            records = []
+        }
+    }
+
     private func requestUnlock() {
-        guard requiresPrivacyLock, !isUnlocked, !isAuthenticating else { return }
+        guard requiresPrivacyLock, !isUnlocked, !isAuthenticating, isVisible else { return }
+        authGeneration &+= 1
+        let expectedGen = authGeneration
+        activeAuthContext?.invalidate()
         isAuthenticating = true
         authFailed = false
         let ctx = LAContext()
+        activeAuthContext = ctx
         var err: NSError?
         if ctx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &err) {
             let reason = model.l10n("lock_minimal_hint", fallback: "使用屏锁即可查看")
             ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { ok, _ in
                 DispatchQueue.main.async {
+                    if activeAuthContext === ctx {
+                        activeAuthContext = nil
+                    }
+                    guard authGeneration == expectedGen, isVisible else {
+                        isAuthenticating = false
+                        return
+                    }
                     isAuthenticating = false
                     if ok {
                         authFailed = false
@@ -1071,6 +1096,7 @@ private struct SmartFilteredRecordsView: View {
                 }
             }
         } else {
+            activeAuthContext = nil
             isAuthenticating = false
             authFailed = true
         }
@@ -1175,6 +1201,7 @@ private struct SmartFilteredRecordsView: View {
             }
         }
         .onAppear {
+            isVisible = true
             if requiresPrivacyLock {
                 if !isUnlocked {
                     requestUnlock()
@@ -1187,15 +1214,12 @@ private struct SmartFilteredRecordsView: View {
             }
         }
         .onDisappear {
-            if requiresPrivacyLock {
-                isUnlocked = false
-                records = []
-            }
+            isVisible = false
+            invalidateLockAndClear()
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active && requiresPrivacyLock {
-                isUnlocked = false
-                records = []
+            if phase == .background {
+                invalidateLockAndClear()
             }
         }
         .onReceive(filterStats.objectWillChange) { _ in

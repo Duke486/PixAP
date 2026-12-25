@@ -89,6 +89,23 @@ public enum JunkContentScorer {
     private static let commonTLDs =
         "com|cn|net|org|cc|vip|xyz|top|me|ai|app|site|fun|club|icu|live|pro|shop|online|link|click|gg|io|tv|to|gd|ly|pw|la|co|ws|bz|info|biz|win|work|buzz|cfd|sbs|cyou|store|ink|run|lol|ltd|pub|tw|hk|uk|su|ru|one|asia|moe|ac|vc|sh|fm|gs|ms|nu|kz|cx|sx|im"
 
+    /// English-word TLDs that can collide with normal prose when preceded by a missing space or CJK punctuation.
+    private static let wordLikeTLDSet: Set<String> = [
+        "top", "me", "ai", "app", "site", "fun", "club", "live", "pro", "shop",
+        "online", "link", "click", "to", "win", "work", "buzz", "store", "ink",
+        "run", "lol", "pub", "one", "moe", "im",
+    ]
+
+    private static let bracketObfuscationRegex = try! NSRegularExpression(
+        pattern: #"\[\.\]|\(\.\)|【\.】|\{\.\}|\(dot\)|\(点\)"#,
+        options: [.caseInsensitive]
+    )
+
+    private static let benignChapterTokenRegex = try! NSRegularExpression(
+        pattern: #"^(?:ch|ep|p|v|part|vol|no)\d+$"#,
+        options: [.caseInsensitive]
+    )
+
     private static let urlRegex = try! NSRegularExpression(
         pattern: #"(?:h[tx]{2}ps?://|www\.)([a-z0-9](?:[a-z0-9\-]{0,30}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9\-]{0,30}[a-z0-9])?)+)(?::\d+)?(?:/[^\s<>"']*)?"#,
         options: [.caseInsensitive]
@@ -125,7 +142,7 @@ public enum JunkContentScorer {
     ]
 
     private static let contactIDRegex = try! NSRegularExpression(
-        pattern: #"(?:qq|q群|微信号?|v信|vx|wx|tg|电报|line)[\s:：\-_]*[a-z0-9_@\-]{5,24}"#,
+        pattern: #"(?:(?<![a-z0-9])(?:qq|v信|vx|wx)|q群|微信号?|电报)[\s:：\-_]*[a-z0-9_@\-]{5,24}|(?<![a-z0-9])(?:tg|line)(?:[\s]*[:：@][\s]*[a-z0-9_@\-]{4,24}|[\s\-_]+(?=[a-z0-9_@\-]*\d)[a-z0-9_@\-]{5,24})"#,
         options: [.caseInsensitive]
     )
 
@@ -475,7 +492,18 @@ public enum JunkContentScorer {
         }
         for match in bareDomainRegex.matches(in: cleaned, range: fullRange) {
             if match.numberOfRanges > 1, let r = Range(match.range(at: 1), in: cleaned) {
-                seenDomains.insert(String(cleaned[r]).lowercased())
+                let rawDomain = String(cleaned[r])
+                let rawLabels = rawDomain.split(separator: ".").map(String.init)
+                if let rawTLD = rawLabels.last {
+                    let lowerTLD = rawTLD.lowercased()
+                    // Reject capitalized sentence-start words after missing-space periods (e.g. `Part1.One`, `ep2.Live`, `V2.Pro`).
+                    if wordLikeTLDSet.contains(lowerTLD),
+                       let firstScalar = rawTLD.unicodeScalars.first,
+                       CharacterSet.uppercaseLetters.contains(firstScalar) {
+                        continue
+                    }
+                }
+                seenDomains.insert(rawDomain.lowercased())
             }
         }
 
@@ -492,14 +520,15 @@ public enum JunkContentScorer {
         }
 
         // Detect obfuscated domains (e.g. `a.b6v[.]cn`, `xxx . com`, `xxx点com`, `a。b6v。cn`)
-        // Explicitly ignores normal English sentence periods like `art. me` / `work. to`.
+        // Explicitly ignores normal English sentence punctuation (`art. me`, `Thank you . Me`, `OC。To`, `8点live`).
         for match in obfuscatedDomainRegex.matches(in: cleaned, range: fullRange) {
             guard match.numberOfRanges > 1, let r = Range(match.range(at: 1), in: cleaned) else { continue }
-            let token = String(cleaned[r]).lowercased()
+            let rawToken = String(cleaned[r])
+            let token = rawToken.lowercased()
             let tokenRange = NSRange(location: 0, length: (token as NSString).length)
             let isActuallyObfuscated = explicitObfuscatedDotRegex.firstMatch(in: token, range: tokenRange) != nil
             if isActuallyObfuscated {
-                let normalizedDomain = token
+                let normalizedRaw = rawToken
                     .replacingOccurrences(of: "点", with: ".")
                     .replacingOccurrences(of: "點", with: ".")
                     .replacingOccurrences(of: "。", with: ".")
@@ -512,6 +541,30 @@ public enum JunkContentScorer {
                     .replacingOccurrences(of: "(点)", with: ".")
                     .replacingOccurrences(of: " ", with: "")
                     .replacingOccurrences(of: "\t", with: "")
+                let rawLabels = normalizedRaw.split(separator: ".").map(String.init)
+                let normalizedDomain = normalizedRaw.lowercased()
+                let hasBracketObfuscation = bracketObfuscationRegex.firstMatch(in: rawToken, range: NSRange(location: 0, length: (rawToken as NSString).length)) != nil
+                if let rawTLD = rawLabels.last {
+                    let lowerTLD = rawTLD.lowercased()
+                    if wordLikeTLDSet.contains(lowerTLD) {
+                        // Reject capitalized sentence-start words (`OC。To`, `Ch1。One`, `Thank you . Me`).
+                        if let firstScalar = rawTLD.unicodeScalars.first,
+                           CharacterSet.uppercaseLetters.contains(firstScalar) {
+                            continue
+                        }
+                        // For 2-label matches with English-word TLDs, require explicit bracket obfuscation (`[.]`/`(.)`),
+                        // rejecting CJK time phrases (`8点live`) and spaced sentence periods (`thank you . me`).
+                        if rawLabels.count < 3 && !hasBracketObfuscation {
+                            continue
+                        }
+                    }
+                }
+                // Reject Chinese time-of-day expressions (`8点com` / `12点live`) where the preceding label is pure digits.
+                if (rawToken.contains("点") || rawToken.contains("點")),
+                   rawLabels.count == 2,
+                   rawLabels[0].allSatisfy(\.isNumber) {
+                    continue
+                }
                 if !isWhitelistedDomain(normalizedDomain) {
                     signals.hasObfuscatedDomain = true
                     if isSuspiciousShortRandomDomain(normalizedDomain) {
@@ -534,8 +587,16 @@ public enum JunkContentScorer {
     private static func isSuspiciousShortRandomDomain(_ domain: String) -> Bool {
         let labels = domain.split(separator: ".").map(String.init)
         guard labels.count >= 2 else { return false }
+        let tld = labels[labels.count - 1]
+        if labels.count == 2 && wordLikeTLDSet.contains(tld) {
+            return false
+        }
         let rootLabel = labels[labels.count - 2]
         guard rootLabel.count >= 2 && rootLabel.count <= 5 else { return false }
+        let nsRoot = rootLabel as NSString
+        if benignChapterTokenRegex.firstMatch(in: rootLabel, range: NSRange(location: 0, length: nsRoot.length)) != nil {
+            return false
+        }
         let hasLetter = rootLabel.unicodeScalars.contains { ($0.value >= 97 && $0.value <= 122) }
         let hasDigit = rootLabel.unicodeScalars.contains { ($0.value >= 48 && $0.value <= 57) }
         return hasLetter && hasDigit

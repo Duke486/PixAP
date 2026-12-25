@@ -313,7 +313,7 @@ public final class TranslationSettingsStore: ObservableObject {
     public nonisolated static let maxImagePrefetchPages = 5
 
     private let defaults: UserDefaults
-    private let publishesToBridge: Bool
+    let publishesToBridge: Bool
     private nonisolated(unsafe) var observers: [NSObjectProtocol] = []
     /// Suppresses re-entrant `UserDefaults.didChangeNotification` handling during own writes.
     private var isWritingOwnDefaults = false
@@ -700,6 +700,9 @@ public final class TranslationSettingsStore: ObservableObject {
         }
         if changed {
             broadcastStateChange()
+        } else if publishesToBridge {
+            // Keep synchronous bridge current even when only sensitive-routing settings changed via AppSettingsStore.
+            _ = self.snapshot
         }
     }
 
@@ -906,6 +909,9 @@ public final class TranslationSettingsStore: ObservableObject {
         }
         if changed {
             broadcastStateChange()
+        } else if publishesToBridge {
+            // Keep synchronous bridge current even when only sensitive-routing settings changed via AppSettingsStore.
+            _ = self.snapshot
         }
     }
 
