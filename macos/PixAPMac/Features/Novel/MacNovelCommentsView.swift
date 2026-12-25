@@ -15,16 +15,18 @@ struct MacNovelCommentsSection: View {
     let novelId: Int
     let novelTitle: String
     let cardBackground: Color
+    var isSensitive: Bool = false
 
     @StateObject private var store: MacCommentsStore
     @State private var showStampPopover = false
     @State private var showBlockKeywordPrompt = false
 
-    init(novelId: Int, novelTitle: String, cardBackground: Color) {
+    init(novelId: Int, novelTitle: String, cardBackground: Color, isSensitive: Bool = false) {
         self.novelId = novelId
         self.novelTitle = novelTitle
         self.cardBackground = cardBackground
-        _store = StateObject(wrappedValue: MacCommentsStore(target: .novel(id: novelId, title: novelTitle)))
+        self.isSensitive = isSensitive
+        _store = StateObject(wrappedValue: MacCommentsStore(target: .novel(id: novelId, title: novelTitle, isSensitive: isSensitive)))
     }
 
     private var canTranslateComments: Bool {
@@ -84,6 +86,8 @@ struct MacNovelCommentsSection: View {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     ForEach(store.comments) { comment in
                         commentThread(comment)
+                            .onAppear { store.viewportTracker.didAppear(comment.id) }
+                            .onDisappear { store.viewportTracker.didDisappear(comment.id) }
                     }
                     if let next = store.nextURL, !next.isEmpty {
                         HStack {
@@ -104,7 +108,7 @@ struct MacNovelCommentsSection: View {
             }
         }
         .task(id: "\(appState.runtime.runtimeInstanceID)-\(novelId)") {
-            store.target = .novel(id: novelId, title: novelTitle)
+            store.target = .novel(id: novelId, title: novelTitle, isSensitive: isSensitive)
             await store.loadComments(reset: true, appState: appState)
         }
         .onChange(of: canTranslateComments) { _, enabled in
@@ -222,6 +226,8 @@ struct MacNovelCommentsSection: View {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(replies) { reply in
                         commentRow(reply, isReply: true, parentThreadId: comment.id)
+                            .onAppear { store.viewportTracker.didAppear(reply.id) }
+                            .onDisappear { store.viewportTracker.didDisappear(reply.id) }
                     }
                     if let nextRepliesURL = store.repliesNextURLByParent[comment.id], !nextRepliesURL.isEmpty {
                         let loadingMore = store.loadingReplyParentIDs.contains(comment.id)

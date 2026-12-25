@@ -559,6 +559,7 @@ public final class TranslationSettingsStore: ObservableObject {
             registeredObservers.append(defaultsObserver)
         }
         self.observers = registeredObservers
+        _ = self.snapshot
 
         Task { @MainActor [weak self] in
             await self?.refreshAppleOfflineAvailability()
@@ -576,7 +577,7 @@ public final class TranslationSettingsStore: ObservableObject {
     }
 
     public var snapshot: TranslationConfigSnapshot {
-        TranslationConfigSnapshot(
+        let snap = TranslationConfigSnapshot(
             isEnabled: isEnabled,
             translateComments: translateComments,
             translateImages: translateImages,
@@ -598,6 +599,8 @@ public final class TranslationSettingsStore: ObservableObject {
             secondaryModel: secondaryModel,
             secondaryAPIKey: loadSecondaryAPIKey()
         )
+        TranslationSnapshotBridge.update(snap)
+        return snap
     }
 
     public func applePackDownloadState(for pairID: String) -> ApplePackDownloadState {

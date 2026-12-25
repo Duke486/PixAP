@@ -6,6 +6,8 @@ import UIKit
 
 struct ShieldSettingsView: View {
     @ObservedObject var model: MoreSettingsModel
+    @ObservedObject private var translationSettings = TranslationSettingsStore.shared
+    @ObservedObject private var filterStats = SmartFilterStatsStore.shared
     @State private var showAddTagPrompt = false
     @State private var newTagInput = ""
     @State private var showAddNovelKeywordPrompt = false
@@ -15,6 +17,7 @@ struct ShieldSettingsView: View {
     @State private var pendingDeleteCommentUser: CommentBlockedUserRecord?
     @State private var pendingDeleteLegacyComment: BanCommentRecord?
     @State private var commentRuleErrorMessage: String?
+    @State private var showClearSmartFilterConfirm = false
 
     // 用户决策：移除「仅显示」选项，仅保留正常显示、星尘模糊、替换隐藏图与完全屏蔽四档。
     private static let orderedFilterRules: [ContentFilterRule] = [.show, .mask, .replace, .hide]
@@ -29,6 +32,45 @@ struct ShieldSettingsView: View {
         case .allowR18G:
             return model.l10n("widget_nsfw_policy_allow_r18g", fallback: "允许 R-18G")
         }
+    }
+
+    private func smartFilterStatsStrip(_ snap: SmartFilterStatsStore.Snapshot) -> some View {
+        HStack(spacing: 0) {
+            smartFilterStatItem(
+                label: model.l10n("smart_filter_stat_junk", fallback: "垃圾"),
+                value: SmartFilterStatsStore.formatCompact(snap.junkBlocked)
+            )
+            Divider().frame(height: 22)
+            smartFilterStatItem(
+                label: model.l10n("smart_filter_stat_offensive", fallback: "攻击"),
+                value: SmartFilterStatsStore.formatCompact(snap.offensiveBlocked)
+            )
+            Divider().frame(height: 22)
+            smartFilterStatItem(
+                label: model.l10n("smart_filter_stat_reviewed", fallback: "总审查"),
+                value: SmartFilterStatsStore.formatCompact(snap.totalReviewed)
+            )
+            Divider().frame(height: 22)
+            smartFilterStatItem(
+                label: model.l10n("smart_filter_stat_tokens", fallback: "Token"),
+                value: SmartFilterStatsStore.formatCompact(snap.tokensUsed)
+            )
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func smartFilterStatItem(label: String, value: String) -> some View {
+        VStack(spacing: 2) {
+            Text(value)
+                .font(.subheadline.weight(.semibold).monospacedDigit())
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
     }
 
     private func filterRuleLabel(_ rule: ContentFilterRule) -> String {
@@ -147,6 +189,94 @@ struct ShieldSettingsView: View {
                 .pickerStyle(.menu)
                 .settingsRowBackground()
                 .accessibilityIdentifier("settings-shield-widget_nsfw_policy")
+            }
+
+            Section(header: Text(model.l10n("smart_content_filter_section", fallback: "智能过滤"))) {
+                let transSnapshot = translationSettings.snapshot
+                let isAIFilterAvailable = s.isAIFilterEngineAvailable(translationSnapshot: transSnapshot)
+
+                Toggle(
+                    isOn: Binding(
+                        get: { s.filterJunkContentEnabled },
+                        set: {
+                            model.triggerHaptic()
+                            s.filterJunkContentEnabled = $0
+                            model.bumpRevision()
+                            NotificationCenter.default.postOnMain(name: .pixapMuteDidChange)
+                        }
+                    )
+                ) {
+                    SettingsRowLabel(
+                        title: model.l10n("filter_junk_content_title", fallback: "过滤垃圾内容"),
+                        detail: model.l10n("filter_junk_content_subtitle", fallback: "隐藏广告、引流、滥发信息等，小概率误伤。"),
+                        symbol: "line.3.horizontal.decrease.circle"
+                    )
+                }
+                .settingsRowBackground()
+                .accessibilityIdentifier("shield-filter-junk-toggle")
+
+                Toggle(
+                    isOn: Binding(
+                        get: { s.filterOffensiveContentEnabled },
+                        set: {
+                            model.triggerHaptic()
+                            s.filterOffensiveContentEnabled = $0
+                            model.bumpRevision()
+                            NotificationCenter.default.postOnMain(name: .pixapMuteDidChange)
+                        }
+                    )
+                ) {
+                    SettingsRowLabel(
+                        title: model.l10n("filter_offensive_content_title", fallback: "过滤攻击内容"),
+                        symbol: "hand.raised"
+                    )
+                }
+                .settingsRowBackground()
+                .accessibilityIdentifier("shield-filter-offensive-toggle")
+
+                Toggle(
+                    isOn: Binding(
+                        get: { s.aiFilterEngineEnabled },
+                        set: {
+                            guard isAIFilterAvailable else { return }
+                            model.triggerHaptic()
+                            s.aiFilterEngineEnabled = $0
+                            model.bumpRevision()
+                            NotificationCenter.default.postOnMain(name: .pixapMuteDidChange)
+                        }
+                    )
+                ) {
+                    SettingsRowLabel(
+                        title: model.l10n("ai_filter_engine_title", fallback: "使用 AI 过滤引擎"),
+                        detail: model.l10n("ai_filter_engine_subtitle", fallback: "需开启 AI 翻译，消耗 Token"),
+                        symbol: "wand.and.sparkles"
+                    )
+                }
+                .disabled(!isAIFilterAvailable)
+                .opacity(isAIFilterAvailable ? 1.0 : 0.45)
+                .settingsRowBackground()
+                .accessibilityIdentifier("shield-ai-filter-engine-toggle")
+
+                if s.filterJunkContentEnabled || s.filterOffensiveContentEnabled {
+                    NavigationLink {
+                        SmartFilteredRecordsView(model: model)
+                    } label: {
+                        smartFilterStatsStrip(filterStats.snapshot)
+                    }
+                    .settingsRowBackground()
+                    .accessibilityIdentifier("shield-smart-filter-stats-bar")
+                }
+
+                Button(role: .destructive) {
+                    showClearSmartFilterConfirm = true
+                } label: {
+                    Text(model.l10n("smart_filter_clear_cache_and_records", fallback: "清空过滤缓存与记录"))
+                        .foregroundStyle(.red)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .settingsRowBackground()
+                .accessibilityIdentifier("shield-smart-filter-clear")
             }
 
             Section(header: Text(model.l10n("pixiv_account_shield_section", fallback: "Pixiv 账号设置"))) {
@@ -422,6 +552,15 @@ struct ShieldSettingsView: View {
         } message: {
             Text(commentRuleErrorMessage ?? "")
         }
+        .alert(
+            model.l10n("smart_filter_clear_cache_and_records", fallback: "清空过滤缓存与记录"),
+            isPresented: $showClearSmartFilterConfirm
+        ) {
+            Button(model.l10n("clear", fallback: "清空"), role: .destructive) {
+                clearSmartFilterCacheAndRecords()
+            }
+            Button(model.l10n("cancel"), role: .cancel) {}
+        }
         .sheet(item: $editingCommentRule) { draft in
             CommentKeywordRuleEditorView(
                 model: model,
@@ -669,6 +808,20 @@ struct ShieldSettingsView: View {
         model.bumpRevision()
     }
 
+    private func clearSmartFilterCacheAndRecords() {
+        model.triggerHaptic()
+        Task {
+            await AIContentFilterEngine.shared.clearCache()
+            SmartFilterStatsStore.shared.reset()
+            NotificationCenter.default.postOnMain(name: .pixapMuteDidChange)
+            await MainActor.run {
+                NativeHUD.showSuccess(
+                    model.l10n("smart_filter_clear_done", fallback: "已清空过滤缓存与记录")
+                )
+            }
+        }
+    }
+
     private func contentFilterPicker(
         id: String,
         title: String,
@@ -858,5 +1011,102 @@ private struct CommentKeywordRuleEditorView: View {
             }
         }
         .presentationDetents([.medium, .large])
+    }
+}
+
+// MARK: - Recent Filtered Items Viewer (Disk-Only, No Network, No Thumbnails)
+
+private struct SmartFilteredRecordsView: View {
+    @ObservedObject var model: MoreSettingsModel
+    @ObservedObject private var filterStats = SmartFilterStatsStore.shared
+    @State private var records: [SmartFilterBlockedRecord] = []
+
+    private func reloadFromDisk() {
+        records = SmartFilterStatsStore.shared.loadRecentBlockedRecordsFromDisk()
+    }
+
+    private func openWork(_ record: SmartFilterBlockedRecord) {
+        guard record.isNavigable else { return }
+        model.triggerHaptic()
+        switch record.kind {
+        case .illust:
+            PixAPNavigationBus.navigate(.artwork(id: record.targetId, title: record.primaryText))
+        case .novel:
+            PixAPNavigationBus.navigate(.novel(url: "https://www.pixiv.net/novel/show.php?id=\(record.targetId)"))
+        case .comment:
+            break
+        }
+    }
+
+    @ViewBuilder
+    private func recordTextContent(_ record: SmartFilterBlockedRecord) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(record.primaryText)
+                .font(.body)
+                .foregroundStyle(.primary)
+                .lineLimit(record.isNavigable ? 2 : 3)
+                .multilineTextAlignment(.leading)
+            if let secondary = record.secondaryText, !secondary.isEmpty {
+                Text(secondary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    var body: some View {
+        List {
+            if records.isEmpty {
+                Section {
+                    Text(model.l10n("empty_state_meow", fallback: "这里什么也没有喵"))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.vertical, 24)
+                        .settingsRowBackground()
+                }
+            } else {
+                Section {
+                    ForEach(records) { record in
+                        if record.isNavigable {
+                            Button {
+                                openWork(record)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    recordTextContent(record)
+                                    Spacer(minLength: 4)
+                                    SettingsRowChevron()
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .settingsRowBackground()
+                            .accessibilityIdentifier("smart-filter-record-\(record.id)")
+                        } else {
+                            recordTextContent(record)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .settingsRowBackground()
+                                .accessibilityIdentifier("smart-filter-record-\(record.id)")
+                        }
+                    }
+                }
+            }
+        }
+        .onAppear {
+            reloadFromDisk()
+        }
+        .onReceive(filterStats.objectWillChange) { _ in
+            DispatchQueue.main.async {
+                reloadFromDisk()
+            }
+        }
+        .settingsSubpageStyle(
+            title: model.l10n("smart_filter_recent_records_title", fallback: "最近过滤记录"),
+            pageKey: "smart_filter_records",
+            preferredColorScheme: model.preferredColorScheme
+        )
     }
 }

@@ -5,12 +5,18 @@ import SwiftUI
 // MARK: - Shared Comments Store & Stamp Popover
 
 enum MacCommentTarget: Equatable {
-    case illust(id: Int, title: String)
-    case novel(id: Int, title: String)
+    case illust(id: Int, title: String, isSensitive: Bool = false)
+    case novel(id: Int, title: String, isSensitive: Bool = false)
 
     var title: String {
         switch self {
-        case let .illust(_, title), let .novel(_, title): return title
+        case let .illust(_, title, _), let .novel(_, title, _): return title
+        }
+    }
+
+    var isSensitive: Bool {
+        switch self {
+        case let .illust(_, _, sensitive), let .novel(_, _, sensitive): return sensitive
         }
     }
 }
@@ -48,6 +54,9 @@ final class MacCommentsStore: ObservableObject {
     @Published var isSending = false
 
     private var translationHandles: [Int: TranslationHandle] = [:]
+    private var aiFilterPendingIDs: Set<Int> = []
+    private var aiFilterTasks: [Task<Void, Never>] = []
+    let viewportTracker = VerticalViewportVisibilityTracker()
     private var fetchGeneration: UInt64 = 0
     /// Guards against server cursor cycles and runaway auto-paging when entire pages are filtered out.
     private var autoContinueCursors: Set<String> = []
@@ -60,6 +69,10 @@ final class MacCommentsStore: ObservableObject {
         if reset {
             fetchGeneration &+= 1
             autoContinueCursors.removeAll()
+            aiFilterTasks.forEach { $0.cancel() }
+            aiFilterTasks.removeAll()
+            aiFilterPendingIDs.removeAll()
+            viewportTracker.reset()
             isLoadingInitial = true
             isLoadingMore = false
             errorMessage = nil
@@ -79,18 +92,20 @@ final class MacCommentsStore: ObservableObject {
         do {
             let resp: PixivCommentsResponse
             switch target {
-            case let .illust(id, _):
+            case let .illust(id, _, _):
                 resp = try await appState.runtime.api.getIllustComments(illustId: id, nextURL: cursor)
-            case let .novel(id, _):
+            case let .novel(id, _, _):
                 resp = try await appState.runtime.api.getNovelComments(novelId: id, nextURL: cursor)
             }
             guard !Task.isCancelled, expectedGen == fetchGeneration else { return }
 
-            let blockSnap = appState.runtime.muteStore.commentBlockSnapshot()
+            let blockSnap = appState.runtime.makeCommentBlockSnapshot(isSensitiveWork: target.isSensitive)
             let visible = blockSnap.filtering(resp.comments)
+            let freshBatch: [PixivComment]
             let appendedCount: Int
             if reset {
                 comments = visible
+                freshBatch = visible
                 appendedCount = visible.count
                 repliesByParent.removeAll()
                 repliesNextURLByParent.removeAll()
@@ -101,12 +116,16 @@ final class MacCommentsStore: ObservableObject {
             } else {
                 let seen = Set(comments.map(\.id))
                 let fresh = visible.filter { !seen.contains($0.id) }
+                freshBatch = fresh
                 appendedCount = fresh.count
                 comments.append(contentsOf: fresh)
             }
             nextURL = resp.nextUrl
             if let total = resp.totalComments { totalComments = total }
             errorMessage = nil
+            if !freshBatch.isEmpty {
+                scheduleAIFilterForComments(freshBatch, parentText: nil, generation: expectedGen, appState: appState)
+            }
             if appendedCount == 0 {
                 if autoContinuePagingIfNeeded(force: true, appState: appState) {
                     return
@@ -152,14 +171,22 @@ final class MacCommentsStore: ObservableObject {
                 resp = try await appState.runtime.api.getNovelCommentReplies(commentId: parentId, nextURL: cursor)
             }
             guard !Task.isCancelled, expectedGen == fetchGeneration else { return }
-            let visibleReplies = appState.runtime.muteStore.commentBlockSnapshot().filtering(resp.comments)
+            let visibleReplies = appState.runtime.makeCommentBlockSnapshot(isSensitiveWork: target.isSensitive)
+                .filtering(resp.comments)
+            let freshReplies: [PixivComment]
             if cursor == nil {
+                freshReplies = visibleReplies
                 repliesByParent[parentId] = visibleReplies
             } else {
                 var existing = repliesByParent[parentId] ?? []
                 let seen = Set(existing.map(\.id))
-                existing.append(contentsOf: visibleReplies.filter { !seen.contains($0.id) })
+                freshReplies = visibleReplies.filter { !seen.contains($0.id) }
+                existing.append(contentsOf: freshReplies)
                 repliesByParent[parentId] = existing
+            }
+            if !freshReplies.isEmpty {
+                let parentText = comments.first(where: { $0.id == parentId })?.comment
+                scheduleAIFilterForComments(freshReplies, parentText: parentText, generation: expectedGen, appState: appState)
             }
             if let next = resp.nextUrl, !next.isEmpty { repliesNextURLByParent[parentId] = next }
             else { repliesNextURLByParent.removeValue(forKey: parentId) }
@@ -192,14 +219,14 @@ final class MacCommentsStore: ObservableObject {
         defer { isSending = false }
         do {
             switch target {
-            case let .illust(id, _):
+            case let .illust(id, _, _):
                 try await appState.runtime.api.postIllustComment(
                     illustId: id,
                     comment: text,
                     parentCommentId: replyTarget?.parentThreadId,
                     stampId: stampId
                 )
-            case let .novel(id, _):
+            case let .novel(id, _, _):
                 try await appState.runtime.api.addNovelComment(
                     novelId: id,
                     comment: text,
@@ -232,7 +259,10 @@ final class MacCommentsStore: ObservableObject {
     func requestTranslationIfNeeded(for comment: PixivComment, canTranslate: Bool) {
         guard canTranslate else { return }
         let trimmed = comment.comment.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, translatedTextById[comment.id] == nil, translationHandles[comment.id] == nil else {
+        guard !trimmed.isEmpty,
+              !aiFilterPendingIDs.contains(comment.id),
+              translatedTextById[comment.id] == nil,
+              translationHandles[comment.id] == nil else {
             return
         }
         let commentId = comment.id
@@ -261,6 +291,9 @@ final class MacCommentsStore: ObservableObject {
     }
 
     func cancelAllTranslations() {
+        aiFilterTasks.forEach { $0.cancel() }
+        aiFilterTasks.removeAll()
+        aiFilterPendingIDs.removeAll()
         translationHandles.values.forEach { $0.cancel() }
         translationHandles.removeAll()
     }
@@ -299,7 +332,7 @@ final class MacCommentsStore: ObservableObject {
     }
 
     func pruneBlockedComments(appState: MacAppState) {
-        let snap = appState.runtime.muteStore.commentBlockSnapshot()
+        let snap = appState.runtime.makeCommentBlockSnapshot(isSensitiveWork: target.isSensitive)
         guard !snap.isEmpty else { return }
         let removedParents = comments.filter { snap.isBlocked($0) }
         for parent in removedParents {
@@ -351,6 +384,129 @@ final class MacCommentsStore: ObservableObject {
             await self.loadComments(reset: false, force: true, appState: appState)
         }
         return true
+    }
+
+    // MARK: - Fused AI Filter + Translation & 3-Zone Viewport-Safe Removal
+
+    private func scheduleAIFilterForComments(
+        _ items: [PixivComment],
+        parentText: String?,
+        generation: UInt64,
+        appState: MacAppState
+    ) {
+        let settings = appState.runtime.settings
+        let transSnap = TranslationSettingsStore.shared.snapshot
+        let filterJunk = settings.filterJunkContentEnabled
+        let filterOffensive = settings.filterOffensiveContentEnabled
+        guard (filterJunk || filterOffensive),
+              settings.isAIFilterEngineEffectivelyEnabled(translationSnapshot: transSnap) else {
+            return
+        }
+
+        let candidates: [AIFilterCommentCandidate] = items.compactMap { c in
+            let text = c.comment.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, !isOwnComment(c, appState: appState) else { return nil }
+            return AIFilterCommentCandidate(
+                id: c.id,
+                userId: c.user.id,
+                authorName: c.user.name,
+                text: text,
+                artworkTitle: target.title,
+                parentText: parentText,
+                isSensitive: target.isSensitive
+            )
+        }
+        guard !candidates.isEmpty else { return }
+
+        let candidateIDs = Set(candidates.map(\.id))
+        aiFilterPendingIDs.formUnion(candidateIDs)
+        let wantTranslation = TranslationService.shared.canTranslateComments
+
+        let task = Task { [weak self] in
+            let outcome = await AIContentFilterEngine.shared.evaluateComments(
+                candidates,
+                filterJunk: filterJunk,
+                filterOffensive: filterOffensive,
+                wantTranslation: wantTranslation,
+                config: transSnap
+            )
+            guard !Task.isCancelled else { return }
+            await MainActor.run { [weak self] in
+                guard let self, self.fetchGeneration == generation else { return }
+                self.aiFilterPendingIDs.subtract(candidateIDs)
+                for (id, translated) in outcome.translationsByID {
+                    self.translatedTextById[id] = translated
+                    self.translationHandles.removeValue(forKey: id)?.cancel()
+                }
+                let blockedIDs = outcome.blockedIDs
+                if !blockedIDs.isEmpty {
+                    self.applyViewportSafeAIRemoval(blockedIDs: blockedIDs, appState: appState)
+                }
+                if wantTranslation {
+                    self.requestMissingTranslationsForAllLoaded(canTranslate: true)
+                }
+            }
+        }
+        aiFilterTasks.append(task)
+    }
+
+    private func applyViewportSafeAIRemoval(blockedIDs: Set<Int>, appState: MacAppState) {
+        let orderedParentIDs = comments.map(\.id)
+        let parentPlan = viewportTracker.planRemoval(blockedIDs: blockedIDs, orderedIDs: orderedParentIDs)
+        let removableParents = parentPlan.allRemovable
+
+        var removableReplies: Set<Int> = []
+        var anyVisibleReply = false
+        for (_, replies) in repliesByParent {
+            let plan = viewportTracker.planRemoval(blockedIDs: blockedIDs, orderedIDs: replies.map(\.id))
+            removableReplies.formUnion(plan.allRemovable)
+            if plan.shouldAnimate { anyVisibleReply = true }
+        }
+        guard !removableParents.isEmpty || !removableReplies.isEmpty else { return }
+
+        let applyMutation = {
+            for pid in removableParents {
+                self.repliesByParent.removeValue(forKey: pid)
+                self.repliesNextURLByParent.removeValue(forKey: pid)
+                self.expandedParentIDs.remove(pid)
+                self.loadingReplyParentIDs.remove(pid)
+                self.translationHandles.removeValue(forKey: pid)?.cancel()
+                self.translatedTextById.removeValue(forKey: pid)
+                self.showingOriginalIDs.remove(pid)
+            }
+            if !removableParents.isEmpty {
+                self.comments.removeAll { removableParents.contains($0.id) }
+            }
+            for key in Array(self.repliesByParent.keys) {
+                self.repliesByParent[key]?.removeAll { removableReplies.contains($0.id) }
+            }
+            for rid in removableReplies {
+                self.translationHandles.removeValue(forKey: rid)?.cancel()
+                self.translatedTextById.removeValue(forKey: rid)
+                self.showingOriginalIDs.remove(rid)
+            }
+            if let replyingTo = self.replyingTo,
+               removableReplies.contains(replyingTo.commentId)
+                || !self.comments.contains(where: { $0.id == replyingTo.parentThreadId }) {
+                self.replyingTo = nil
+            }
+        }
+
+        if parentPlan.shouldAnimate || anyVisibleReply {
+            withAnimation(.easeInOut(duration: 0.24)) {
+                applyMutation()
+            }
+        } else {
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                applyMutation()
+            }
+        }
+
+        if comments.isEmpty {
+            autoContinuePagingIfNeeded(force: false, appState: appState)
+        }
     }
 }
 
@@ -407,16 +563,18 @@ struct MacArtworkCommentsSheet: View {
 
     let illustId: Int
     let illustTitle: String
+    var isSensitive: Bool = false
 
     @StateObject private var store: MacCommentsStore
     @State private var showStampPopover = false
     @State private var showBlockKeywordPrompt = false
     @FocusState private var isComposerFocused: Bool
 
-    init(illustId: Int, illustTitle: String) {
+    init(illustId: Int, illustTitle: String, isSensitive: Bool = false) {
         self.illustId = illustId
         self.illustTitle = illustTitle
-        _store = StateObject(wrappedValue: MacCommentsStore(target: .illust(id: illustId, title: illustTitle)))
+        self.isSensitive = isSensitive
+        _store = StateObject(wrappedValue: MacCommentsStore(target: .illust(id: illustId, title: illustTitle, isSensitive: isSensitive)))
     }
 
     private var canTranslateComments: Bool {
@@ -435,7 +593,7 @@ struct MacArtworkCommentsSheet: View {
         }
         .frame(minWidth: 520, idealWidth: 580, minHeight: 500, idealHeight: 620)
         .task(id: "\(appState.runtime.runtimeInstanceID)-\(illustId)") {
-            store.target = .illust(id: illustId, title: illustTitle)
+            store.target = .illust(id: illustId, title: illustTitle, isSensitive: isSensitive)
             await store.loadComments(reset: true, appState: appState)
         }
         .onChange(of: canTranslateComments) { _, enabled in
@@ -533,6 +691,8 @@ struct MacArtworkCommentsSheet: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(store.comments) { comment in
                         commentThreadBlock(comment)
+                            .onAppear { store.viewportTracker.didAppear(comment.id) }
+                            .onDisappear { store.viewportTracker.didDisappear(comment.id) }
                         Divider().padding(.leading, 62)
                     }
                     if let next = store.nextURL, !next.isEmpty {
@@ -603,6 +763,8 @@ struct MacArtworkCommentsSheet: View {
             if isExpanded {
                 ForEach(replies) { reply in
                     commentRow(comment: reply, isReply: true, parentThreadId: comment.id)
+                        .onAppear { store.viewportTracker.didAppear(reply.id) }
+                        .onDisappear { store.viewportTracker.didDisappear(reply.id) }
                 }
                 if let replyNext = store.repliesNextURLByParent[comment.id], !replyNext.isEmpty {
                     Button {

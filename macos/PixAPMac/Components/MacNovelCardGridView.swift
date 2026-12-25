@@ -19,6 +19,10 @@ struct MacNovelCardGridView: View {
     let onAction: (MacNovelCardAction) -> Void
 
     @State private var lastTriggeredEndCount: Int = -1
+    @State private var aiBlockedIDs: Set<Int> = []
+    @State private var aiSubmittedIDs: Set<Int> = []
+    @State private var aiFilterTask: Task<Void, Never>?
+    @State private var viewportTracker = VerticalViewportVisibilityTracker()
 
     private static let gridColumns: [GridItem] = [
         GridItem(.adaptive(minimum: 320, maximum: 460), spacing: MacLayoutTokens.gridSpacing),
@@ -42,22 +46,32 @@ struct MacNovelCardGridView: View {
         self.onAction = onAction
     }
 
+    private var displayedNovels: [PixivNovel] {
+        guard !aiBlockedIDs.isEmpty else { return novels }
+        return novels.filter { !aiBlockedIDs.contains($0.id) }
+    }
+
     var body: some View {
+        let currentNovels = displayedNovels
         LazyVStack(spacing: 16) {
             LazyVGrid(columns: Self.gridColumns, spacing: MacLayoutTokens.gridSpacing) {
-                ForEach(Array(novels.enumerated()), id: \.element.id) { index, novel in
+                ForEach(Array(currentNovels.enumerated()), id: \.element.id) { index, novel in
                     MacNovelGridCard(
                         novel: novel,
                         rank: rankOffset.map { $0 + index },
                         onAction: onAction
                     )
                     .onAppear {
+                        viewportTracker.didAppear(novel.id)
                         onItemAppear?(index)
+                    }
+                    .onDisappear {
+                        viewportTracker.didDisappear(novel.id)
                     }
                 }
             }
 
-            if !novels.isEmpty && (onReachEnd != nil || (isLoadingMore && showLoadingFooter)) {
+            if !currentNovels.isEmpty && (onReachEnd != nil || (isLoadingMore && showLoadingFooter)) {
                 HStack {
                     Spacer()
                     if isLoadingMore {
@@ -80,12 +94,69 @@ struct MacNovelCardGridView: View {
                 .id("novel-sentinel-\(novels.count)-\(isLoadingMore)")
             }
         }
+        .onAppear {
+            scheduleAIFilterForNovels(novels)
+        }
+        .onDisappear {
+            aiFilterTask?.cancel()
+            aiFilterTask = nil
+        }
         .onChange(of: isLoadingMore) { _, _ in
             lastTriggeredEndCount = -1
         }
-        .onChange(of: novels.count) { _, newCount in
-            if newCount != lastTriggeredEndCount {
+        .onChange(of: novels.map(\.id)) { _, newIDs in
+            if newIDs.count != lastTriggeredEndCount {
                 lastTriggeredEndCount = -1
+            }
+            scheduleAIFilterForNovels(novels)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapSettingsDidChange)) { _ in
+            aiFilterTask?.cancel()
+            aiFilterTask = nil
+            aiBlockedIDs.removeAll()
+            aiSubmittedIDs.removeAll()
+            scheduleAIFilterForNovels(novels)
+        }
+    }
+
+    private func scheduleAIFilterForNovels(_ sourceNovels: [PixivNovel]) {
+        let settings = appState.runtime.settings
+        guard settings.filterJunkContentEnabled else { return }
+        let transSnap = TranslationSettingsStore.shared.snapshot
+        guard settings.isAIFilterEngineEffectivelyEnabled(translationSnapshot: transSnap) else { return }
+
+        let fresh = sourceNovels.filter { !aiSubmittedIDs.contains($0.id) && !aiBlockedIDs.contains($0.id) }
+        guard !fresh.isEmpty else { return }
+        for n in fresh { aiSubmittedIDs.insert(n.id) }
+
+        let candidates = fresh.map { AIFilterWorkCandidate(novel: $0) }
+        let wantTitleTrans = TranslationService.shared.canTranslate
+
+        aiFilterTask = Task {
+            let outcome = await AIContentFilterEngine.shared.evaluateWorks(
+                candidates,
+                wantTitleTranslation: wantTitleTrans,
+                config: transSnap
+            )
+            guard !Task.isCancelled else { return }
+            let blocked = outcome.blockedIDs
+            guard !blocked.isEmpty else { return }
+            await MainActor.run {
+                let ordered = displayedNovels.map(\.id)
+                let plan = viewportTracker.planRemoval(blockedIDs: blocked, orderedIDs: ordered)
+                let removable = plan.allRemovable
+                guard !removable.isEmpty else { return }
+                if plan.shouldAnimate {
+                    withAnimation(.easeInOut(duration: 0.24)) {
+                        aiBlockedIDs.formUnion(removable)
+                    }
+                } else {
+                    var tx = Transaction()
+                    tx.disablesAnimations = true
+                    withTransaction(tx) {
+                        aiBlockedIDs.formUnion(removable)
+                    }
+                }
             }
         }
     }

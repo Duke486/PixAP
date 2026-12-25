@@ -831,6 +831,26 @@ final class HomeFeedViewController: UIViewController,
             hasContent = true
             onContentReady?()
         }
+        if !fromCache && !nextArtworks.isEmpty {
+            let newlyAdded: [ArtworkCardItem] = isPaginationAppend
+                ? Array(nextArtworks.dropFirst(oldArtworks.count))
+                : nextArtworks
+            let expectedMode = feedMode
+            SmartWorkAIFilterRunner.schedule(artworks: newlyAdded) { [weak self] blockedIDs in
+                guard let self, self.feedMode == expectedMode else { return }
+                let removed = ViewportSafeCollectionRemoval.apply(
+                    blockedIDs: blockedIDs,
+                    idOf: \.id,
+                    section: FeedSection.artworks.rawValue,
+                    items: &self.artworks,
+                    collectionView: self.collectionView,
+                    waterfallLayout: self.waterfallLayout
+                )
+                if !removed.isEmpty {
+                    self.activePager?.updateItems(self.artworks)
+                }
+            }
+        }
     }
 
     func scrollToTop() {

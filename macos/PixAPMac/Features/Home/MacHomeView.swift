@@ -323,8 +323,12 @@ enum MacHomeNovelFilter {
         )
     }
 
+    @MainActor
     static func filterNovels(_ novels: [PixivNovel], allowAI: Bool, runtime: PixAPRuntime) -> [PixivNovel] {
         let mute = runtime.muteStore.snapshot()
+        let filterJunk = runtime.settings.filterJunkContentEnabled
+        let transSnap = TranslationSettingsStore.shared.snapshot
+        let aiActive = filterJunk && runtime.settings.isAIFilterEngineEffectivelyEnabled(translationSnapshot: transSnap)
         return novels.filter { novel in
             guard !novel.isMuted, !mute.isUserMuted(userId: novel.user.id) else { return false }
             if mute.isNovelMuted(title: novel.title, seriesTitle: novel.series.title, caption: novel.caption) {
@@ -332,6 +336,36 @@ enum MacHomeNovelFilter {
             }
             if novel.tags.contains(where: { mute.isTagMuted(name: $0.name, translatedName: $0.translatedName) }) {
                 return false
+            }
+            if filterJunk {
+                let canRemote: Bool
+                if aiActive {
+                    switch transSnap.routeDecision(isSensitive: novel.xRestrict > 0) {
+                    case .usePrimary, .useSecondary: canRemote = true
+                    case .blockedByPolicy, .secondaryNotConfigured: canRemote = false
+                    }
+                } else {
+                    canRemote = false
+                }
+                let eval = JunkContentScorer.evaluate(
+                    novel: novel,
+                    aiEngineEnabled: aiActive,
+                    canUseRemoteAI: canRemote
+                )
+                if eval.disposition == .blockLocal {
+                    SmartFilterStatsStore.shared.record(reviewed: 1, junkBlocked: 1)
+                    SmartFilterStatsStore.shared.recordBlockedWork(
+                        kind: .novel,
+                        id: novel.id,
+                        title: novel.title,
+                        caption: novel.caption,
+                        category: .junk
+                    )
+                    return false
+                }
+                if eval.disposition == .allow {
+                    SmartFilterStatsStore.shared.record(reviewed: 1)
+                }
             }
             return contentFilterDecision(for: novel, allowAI: allowAI, runtime: runtime) != .hide
         }

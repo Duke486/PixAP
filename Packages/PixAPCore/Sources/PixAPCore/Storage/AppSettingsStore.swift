@@ -2261,7 +2261,10 @@ extension AppSettingsStore {
             bookmarkTagIndexJSONBase64: bmIdxB64,
             welcomeLaunchDestination: welcomeLaunchDestination.rawCode,
             subscriptionListsEnabled: subscriptionListsEnabled,
-            subscriptionListsJSONBase64: subListsB64
+            subscriptionListsJSONBase64: subListsB64,
+            filterJunkContentEnabled: filterJunkContentEnabled,
+            filterOffensiveContentEnabled: filterOffensiveContentEnabled,
+            aiFilterEngineEnabled: aiFilterEngineEnabled
         )
     }
 
@@ -2300,6 +2303,9 @@ extension AppSettingsStore {
         if let subB64 = v3.subscriptionListsJSONBase64, let subData = Data(base64Encoded: subB64) {
             try subscriptionListStore?.importJSON(subData)
         }
+        if let junkFilter = v3.filterJunkContentEnabled { filterJunkContentEnabled = junkFilter }
+        if let offensiveFilter = v3.filterOffensiveContentEnabled { filterOffensiveContentEnabled = offensiveFilter }
+        if let aiFilter = v3.aiFilterEngineEnabled { aiFilterEngineEnabled = aiFilter }
     }
 }
 

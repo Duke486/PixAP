@@ -86,6 +86,8 @@ final class ArtworkCommentsSheetController: UIViewController,
     private var loadMoreCommentsTask: Task<Void, Never>?
     private var replyGenerationByParentID: [Int: Int] = [:]
     private var replyTasksByParentID: [Int: Task<Void, Never>] = [:]
+    private var aiFilterPendingIDs: Set<Int> = []
+    private var aiFilterTasks: [Task<Void, Never>] = []
     private var keyboardObservers: [NSObjectProtocol] = []
     private var muteObserver: NSObjectProtocol?
     /// Guards against server cursor cycles and runaway pagination when entire pages are filtered out.
@@ -118,6 +120,7 @@ final class ArtworkCommentsSheetController: UIViewController,
         fetchCommentsTask?.cancel()
         loadMoreCommentsTask?.cancel()
         replyTasksByParentID.values.forEach { $0.cancel() }
+        aiFilterTasks.forEach { $0.cancel() }
         activeTranslationHandles.values.forEach { $0.cancel() }
     }
 
@@ -683,6 +686,9 @@ final class ArtworkCommentsSheetController: UIViewController,
             errorStateView.hide()
             pendingTableHeightUpdateWorkItem?.cancel()
             pendingTableHeightUpdateWorkItem = nil
+            aiFilterTasks.forEach { $0.cancel() }
+            aiFilterTasks.removeAll()
+            aiFilterPendingIDs.removeAll()
             activeTranslationHandles.values.forEach { $0.cancel() }
             activeTranslationHandles.removeAll()
             if parentComments.isEmpty {
@@ -728,6 +734,7 @@ final class ArtworkCommentsSheetController: UIViewController,
                 self.rebuildDisplayRows()
                 self.emptyLabel.isHidden = !self.parentComments.isEmpty
                 self.tableView.reloadData()
+                self.scheduleAIFilterForComments(self.parentComments, parentText: nil, generation: gen)
                 if self.parentComments.isEmpty {
                     self.autoContinuePagingIfNeeded()
                 }
@@ -782,6 +789,7 @@ final class ArtworkCommentsSheetController: UIViewController,
                 self.rebuildDisplayRows()
                 self.emptyLabel.isHidden = true
                 self.tableView.reloadData()
+                self.scheduleAIFilterForComments(deduped, parentText: nil, generation: gen)
             } else {
                 if !self.autoContinuePagingIfNeeded(), self.parentComments.isEmpty {
                     self.emptyLabel.isHidden = false
@@ -841,12 +849,15 @@ final class ArtworkCommentsSheetController: UIViewController,
                 return
             }
 
+            let freshReplies: [CommentDisplayItem]
             if cursor == nil {
-                self.repliesByParentID[parentId] = self.filteringBlocked(snapshot.items)
+                freshReplies = self.filteringBlocked(snapshot.items)
+                self.repliesByParentID[parentId] = freshReplies
             } else {
                 var existing = self.repliesByParentID[parentId] ?? []
                 let seen = Set(existing.map(\.id))
-                existing.append(contentsOf: self.filteringBlocked(snapshot.items.filter { !seen.contains($0.id) }))
+                freshReplies = self.filteringBlocked(snapshot.items.filter { !seen.contains($0.id) })
+                existing.append(contentsOf: freshReplies)
                 self.repliesByParentID[parentId] = existing
             }
             if let next = snapshot.nextUrl, !next.isEmpty {
@@ -856,6 +867,8 @@ final class ArtworkCommentsSheetController: UIViewController,
             }
             self.rebuildDisplayRows()
             self.tableView.reloadData()
+            let parentText = self.parentComments.first(where: { $0.id == parentId })?.comment
+            self.scheduleAIFilterForComments(freshReplies, parentText: parentText, generation: self.fetchGeneration)
         }
     }
 
@@ -1072,14 +1085,14 @@ final class ArtworkCommentsSheetController: UIViewController,
     }
 
     private func filteringBlocked(_ items: [CommentDisplayItem]) -> [CommentDisplayItem] {
-        let snap = PixAPRuntime.shared.muteStore.commentBlockSnapshot()
+        let snap = PixAPRuntime.shared.makeCommentBlockSnapshot(isSensitiveWork: translationContext.isR18)
         guard !snap.isEmpty else { return items }
         return items.filter { !snap.isBlocked(commentId: $0.id, userId: $0.userId, commentText: $0.comment) }
     }
 
     private func pruneBlockedComments() {
         guard isViewLoaded else { return }
-        let snap = PixAPRuntime.shared.muteStore.commentBlockSnapshot()
+        let snap = PixAPRuntime.shared.makeCommentBlockSnapshot(isSensitiveWork: translationContext.isR18)
         guard !snap.isEmpty else { return }
         let isBlocked: (CommentDisplayItem) -> Bool = {
             snap.isBlocked(commentId: $0.id, userId: $0.userId, commentText: $0.comment)
@@ -1383,6 +1396,7 @@ final class ArtworkCommentsSheetController: UIViewController,
     ) {
         guard translatedComments[item.id] == nil,
               activeTranslationHandles[item.id] == nil,
+              !aiFilterPendingIDs.contains(item.id),
               TranslationService.shared.canTranslateComments,
               !item.comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return
@@ -1450,5 +1464,201 @@ final class ArtworkCommentsSheetController: UIViewController,
         }
         pendingTableHeightUpdateWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: work)
+    }
+
+    // MARK: - Fused AI Filter + Translation & 3-Zone Viewport-Safe Removal
+
+    private func scheduleAIFilterForComments(
+        _ items: [CommentDisplayItem],
+        parentText: String?,
+        generation: Int
+    ) {
+        let settings = PixAPRuntime.shared.settings
+        let transSnap = TranslationSettingsStore.shared.snapshot
+        let filterJunk = settings.filterJunkContentEnabled
+        let filterOffensive = settings.filterOffensiveContentEnabled
+        guard (filterJunk || filterOffensive),
+              settings.isAIFilterEngineEffectivelyEnabled(translationSnapshot: transSnap) else {
+            return
+        }
+
+        let candidates: [AIFilterCommentCandidate] = items.compactMap { item in
+            let text = item.comment.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, !isOwnComment(item) else { return nil }
+            return AIFilterCommentCandidate(
+                id: item.id,
+                userId: item.userId,
+                authorName: item.userName,
+                text: text,
+                artworkTitle: translationContext.artworkTitle,
+                parentText: parentText,
+                isSensitive: translationContext.isR18
+            )
+        }
+        guard !candidates.isEmpty else { return }
+
+        let candidateIDs = Set(candidates.map(\.id))
+        aiFilterPendingIDs.formUnion(candidateIDs)
+        let wantTranslation = TranslationService.shared.canTranslateComments
+
+        let task = Task { [weak self] in
+            let outcome = await AIContentFilterEngine.shared.evaluateComments(
+                candidates,
+                filterJunk: filterJunk,
+                filterOffensive: filterOffensive,
+                wantTranslation: wantTranslation,
+                config: transSnap
+            )
+            guard !Task.isCancelled else { return }
+            await MainActor.run { [weak self] in
+                guard let self, self.fetchGeneration == generation else { return }
+                self.aiFilterPendingIDs.subtract(candidateIDs)
+                self.applyFusedAITranslations(outcome.translationsByID)
+                let blockedIDs = outcome.blockedIDs
+                if !blockedIDs.isEmpty {
+                    self.applyViewportSafeAICommentRemoval(blockedIDs: blockedIDs)
+                }
+                // For any surviving comments that still need translation (e.g. cached/fallback),
+                // let standard TranslationService pick them up cleanly.
+                self.resumeVisibleCommentTranslations()
+            }
+        }
+        aiFilterTasks.append(task)
+    }
+
+    private func applyFusedAITranslations(_ translations: [Int: String]) {
+        guard !translations.isEmpty else { return }
+        var needsHeightUpdate = false
+        for (commentID, translated) in translations {
+            translatedComments[commentID] = translated
+            activeTranslationHandles.removeValue(forKey: commentID)?.cancel()
+            guard let row = displayRows.firstIndex(where: {
+                if case .comment(let rowItem, _, _) = $0 { return rowItem.id == commentID }
+                return false
+            }),
+                  let visibleCell = tableView.cellForRow(at: IndexPath(row: row, section: 0)) as? CommentTableCell else {
+                continue
+            }
+            let showOrig = showingOriginalIDs.contains(commentID)
+            visibleCell.setHasTranslation(true, showingOriginal: showOrig)
+            if !showOrig {
+                let beforeHeight = visibleCell.measuredContentHeight()
+                visibleCell.applyTranslatedText(translated, showingOriginal: false, animated: true)
+                let afterHeight = visibleCell.measuredContentHeight()
+                if abs(afterHeight - beforeHeight) > 0.5 {
+                    needsHeightUpdate = true
+                }
+            }
+        }
+        if needsHeightUpdate {
+            scheduleCoalescedTableHeightUpdate()
+        }
+    }
+
+    /// Enforces 3-zone viewport-safe removal for async AI verdicts:
+    /// 1. Already scrolled past above viewport (`rect.maxY <= visibleTopY`) -> NEVER remove (no scroll jump).
+    /// 2. Inside viewport -> smooth `.fade` batch removal with refill animation.
+    /// 3. Below viewport -> silent direct removal without animation.
+    private func applyViewportSafeAICommentRemoval(blockedIDs: Set<Int>) {
+        guard isViewLoaded, !blockedIDs.isEmpty, !displayRows.isEmpty else { return }
+        let visibleTopY = tableView.contentOffset.y + tableView.adjustedContentInset.top
+        let visibleBottomY = tableView.contentOffset.y + tableView.bounds.height
+
+        var visibleBlockedIDs: Set<Int> = []
+        var belowBlockedIDs: Set<Int> = []
+
+        for (rowIdx, row) in displayRows.enumerated() {
+            guard case .comment(let item, _, _) = row, blockedIDs.contains(item.id) else { continue }
+            let rect = tableView.rectForRow(at: IndexPath(row: rowIdx, section: 0))
+            if rect.maxY <= visibleTopY + 1.0 {
+                // Already scrolled past above top edge -> do not kill.
+                continue
+            } else if rect.minY < visibleBottomY {
+                visibleBlockedIDs.insert(item.id)
+            } else {
+                belowBlockedIDs.insert(item.id)
+            }
+        }
+
+        let removableIDs = visibleBlockedIDs.union(belowBlockedIDs)
+        guard !removableIDs.isEmpty else { return }
+
+        // Collect all affected row indices BEFORE mutating data source (including replies of removed parents)
+        var removedParentIDs: Set<Int> = []
+        for parent in parentComments where removableIDs.contains(parent.id) {
+            removedParentIDs.insert(parent.id)
+        }
+        var deleteRowIndices: [Int] = []
+        for (rowIdx, row) in displayRows.enumerated() {
+            switch row {
+            case .comment(let item, _, let parentId):
+                if removableIDs.contains(item.id) || (parentId.map { removedParentIDs.contains($0) } ?? false) {
+                    deleteRowIndices.append(rowIdx)
+                }
+            case .loadMoreReplies(let parentId):
+                if removedParentIDs.contains(parentId) {
+                    deleteRowIndices.append(rowIdx)
+                }
+            }
+        }
+        guard !deleteRowIndices.isEmpty else { return }
+
+        // Mutate underlying data stores
+        var allClearedIDs = removableIDs
+        for pid in removedParentIDs {
+            if let orphaned = repliesByParentID.removeValue(forKey: pid) {
+                for r in orphaned { allClearedIDs.insert(r.id) }
+            }
+            repliesNextUrlByParentID.removeValue(forKey: pid)
+            expandedParentIDs.remove(pid)
+            loadingReplyParentIDs.remove(pid)
+            replyGenerationByParentID[pid] = (replyGenerationByParentID[pid] ?? 0) + 1
+            replyTasksByParentID.removeValue(forKey: pid)?.cancel()
+        }
+        parentComments.removeAll { removedParentIDs.contains($0.id) }
+        for key in Array(repliesByParentID.keys) {
+            repliesByParentID[key]?.removeAll { removableIDs.contains($0.id) }
+        }
+        for id in allClearedIDs {
+            activeTranslationHandles.removeValue(forKey: id)?.cancel()
+            translatedComments.removeValue(forKey: id)
+            showingOriginalIDs.remove(id)
+        }
+        if let replyingToID, allClearedIDs.contains(replyingToID) {
+            clearReplyTarget()
+        } else if let replyingParentThreadID, allClearedIDs.contains(replyingParentThreadID) {
+            clearReplyTarget()
+        }
+
+        rebuildDisplayRows()
+        emptyLabel.isHidden = !parentComments.isEmpty || isLoadingInitial
+
+        let deleteIndexPaths = deleteRowIndices.map { IndexPath(row: $0, section: 0) }
+        let savedOffset = tableView.contentOffset
+        let hasVisible = !visibleBlockedIDs.isEmpty
+
+        if hasVisible && !UIAccessibility.isReduceMotionEnabled {
+            tableView.performBatchUpdates({
+                tableView.deleteRows(at: deleteIndexPaths, with: .fade)
+            }, completion: { [weak self] _ in
+                guard let self else { return }
+                let minY = -self.tableView.adjustedContentInset.top
+                let maxY = max(minY, self.tableView.contentSize.height + self.tableView.adjustedContentInset.bottom - self.tableView.bounds.height)
+                let clampedY = min(max(savedOffset.y, minY), maxY)
+                if abs(self.tableView.contentOffset.y - clampedY) > 1.0 && !self.tableView.isDragging && !self.tableView.isDecelerating {
+                    self.tableView.setContentOffset(CGPoint(x: savedOffset.x, y: clampedY), animated: false)
+                }
+            })
+        } else {
+            UIView.performWithoutAnimation {
+                tableView.performBatchUpdates({
+                    tableView.deleteRows(at: deleteIndexPaths, with: .none)
+                }, completion: nil)
+            }
+        }
+
+        if parentComments.isEmpty {
+            autoContinuePagingIfNeeded()
+        }
     }
 }

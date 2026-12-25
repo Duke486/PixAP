@@ -205,18 +205,34 @@ public struct CommentBlockSnapshot: Sendable {
     public let blockedUserIds: Set<String>
     public let legacyBlockedCommentIds: Set<String>
     private let compiledRules: [CompiledRule]
+    public let filterJunkContent: Bool
+    public let filterOffensiveContent: Bool
+    public let aiFilterEngineActive: Bool
+    public let canUseRemoteAI: Bool
 
     public var isEmpty: Bool {
-        blockedUserIds.isEmpty && legacyBlockedCommentIds.isEmpty && compiledRules.isEmpty
+        blockedUserIds.isEmpty
+            && legacyBlockedCommentIds.isEmpty
+            && compiledRules.isEmpty
+            && !filterJunkContent
+            && !filterOffensiveContent
     }
 
     public init(
         blockedUserIds: Set<String> = [],
         legacyBlockedCommentIds: Set<String> = [],
-        keywordRules: [CommentKeywordRuleRecord] = []
+        keywordRules: [CommentKeywordRuleRecord] = [],
+        filterJunkContent: Bool = false,
+        filterOffensiveContent: Bool = false,
+        aiFilterEngineActive: Bool = false,
+        canUseRemoteAI: Bool = false
     ) {
         self.blockedUserIds = blockedUserIds
         self.legacyBlockedCommentIds = legacyBlockedCommentIds
+        self.filterJunkContent = filterJunkContent
+        self.filterOffensiveContent = filterOffensiveContent
+        self.aiFilterEngineActive = aiFilterEngineActive
+        self.canUseRemoteAI = canUseRemoteAI
         self.compiledRules = keywordRules.compactMap { rule in
             guard rule.isEnabled, rule.validation.isValid else { return nil }
             let trimmed = rule.pattern.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -232,15 +248,54 @@ public struct CommentBlockSnapshot: Sendable {
     public func isBlocked(commentId: Int, userId: Int, commentText: String) -> Bool {
         if userId > 0, blockedUserIds.contains(String(userId)) { return true }
         if commentId > 0, legacyBlockedCommentIds.contains(String(commentId)) { return true }
-        guard !compiledRules.isEmpty, !commentText.isEmpty else { return false }
-        for rule in compiledRules {
-            if CommentKeywordRuleRecord.matches(
-                commentText: commentText,
-                trimmedPattern: rule.pattern,
-                isRegex: rule.isRegex,
-                compiledRegex: rule.regex
-            ) {
-                return true
+        if !commentText.isEmpty {
+            for rule in compiledRules {
+                if CommentKeywordRuleRecord.matches(
+                    commentText: commentText,
+                    trimmedPattern: rule.pattern,
+                    isRegex: rule.isRegex,
+                    compiledRegex: rule.regex
+                ) {
+                    return true
+                }
+            }
+            if filterJunkContent {
+                let eval = JunkContentScorer.evaluateComment(
+                    text: commentText,
+                    aiEngineEnabled: aiFilterEngineActive,
+                    canUseRemoteAI: canUseRemoteAI
+                )
+                if eval.disposition == .blockLocal {
+                    SmartFilterStatsStore.shared.record(reviewed: 1, junkBlocked: 1)
+                    SmartFilterStatsStore.shared.recordBlockedComment(
+                        id: commentId,
+                        text: commentText,
+                        category: .junk
+                    )
+                    return true
+                }
+                if !aiFilterEngineActive || !canUseRemoteAI {
+                    SmartFilterStatsStore.shared.record(reviewed: 1)
+                }
+            }
+            if filterOffensiveContent {
+                let eval = OffensiveCommentFilter.evaluate(
+                    commentText: commentText,
+                    aiEngineEnabled: aiFilterEngineActive,
+                    canUseRemoteAI: canUseRemoteAI
+                )
+                if eval.disposition == .blockLocal {
+                    SmartFilterStatsStore.shared.record(reviewed: 1, offensiveBlocked: 1)
+                    SmartFilterStatsStore.shared.recordBlockedComment(
+                        id: commentId,
+                        text: commentText,
+                        category: .offensive
+                    )
+                    return true
+                }
+                if !filterJunkContent && (!aiFilterEngineActive || !canUseRemoteAI) {
+                    SmartFilterStatsStore.shared.record(reviewed: 1)
+                }
             }
         }
         return false

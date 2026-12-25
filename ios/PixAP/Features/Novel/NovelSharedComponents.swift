@@ -320,7 +320,8 @@ enum NovelContentFilter {
     }
 
     static func isMuted(_ novel: PixivNovel) -> Bool {
-        let muteStore = PixAPRuntime.shared.muteStore
+        let rt = PixAPRuntime.shared
+        let muteStore = rt.muteStore
         if muteStore.isNovelMuted(
             title: novel.title,
             seriesTitle: novel.series.title,
@@ -335,6 +336,38 @@ enum NovelContentFilter {
         for tag in novel.tags {
             if snap.isTagMuted(name: tag.name, translatedName: tag.translatedName) {
                 return true
+            }
+        }
+        if rt.settings.filterJunkContentEnabled {
+            let transSnap = TranslationSnapshotBridge.current
+            let aiActive = transSnap.map { rt.settings.isAIFilterEngineEffectivelyEnabled(translationSnapshot: $0) } ?? false
+            let canRemote: Bool
+            if aiActive, let transSnap {
+                switch transSnap.routeDecision(isSensitive: novel.xRestrict > 0) {
+                case .usePrimary, .useSecondary: canRemote = true
+                case .blockedByPolicy, .secondaryNotConfigured: canRemote = false
+                }
+            } else {
+                canRemote = false
+            }
+            let eval = JunkContentScorer.evaluate(
+                novel: novel,
+                aiEngineEnabled: aiActive,
+                canUseRemoteAI: canRemote
+            )
+            if eval.disposition == .blockLocal {
+                SmartFilterStatsStore.shared.record(reviewed: 1, junkBlocked: 1)
+                SmartFilterStatsStore.shared.recordBlockedWork(
+                    kind: .novel,
+                    id: novel.id,
+                    title: novel.title,
+                    caption: novel.caption,
+                    category: .junk
+                )
+                return true
+            }
+            if eval.disposition == .allow {
+                SmartFilterStatsStore.shared.record(reviewed: 1)
             }
         }
         return false

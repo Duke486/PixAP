@@ -157,7 +157,7 @@ public struct MuteExportPayload: Codable, Equatable, Sendable {
     }
 }
 
-private enum NovelCaptionPlainText {
+internal enum NovelCaptionPlainText {
     private static let brRegex = try! NSRegularExpression(pattern: #"(?i)<br\s*/?>"#)
     private static let tagRegex = try! NSRegularExpression(pattern: #"<[^>]+>"#)
 
@@ -429,7 +429,12 @@ public final class MuteStore: @unchecked Sendable {
         }
     }
 
-    public func commentBlockSnapshot() -> CommentBlockSnapshot {
+    public func commentBlockSnapshot(
+        filterJunkContent: Bool = false,
+        filterOffensiveContent: Bool = false,
+        aiFilterEngineActive: Bool = false,
+        canUseRemoteAI: Bool = false
+    ) -> CommentBlockSnapshot {
         let captured = lock.withLock { () -> (
             blockedUserIds: Set<String>, commentIds: Set<String>, keywordRules: [CommentKeywordRuleRecord]
         ) in
@@ -443,7 +448,11 @@ public final class MuteStore: @unchecked Sendable {
         return CommentBlockSnapshot(
             blockedUserIds: captured.blockedUserIds,
             legacyBlockedCommentIds: captured.commentIds,
-            keywordRules: captured.keywordRules
+            keywordRules: captured.keywordRules,
+            filterJunkContent: filterJunkContent,
+            filterOffensiveContent: filterOffensiveContent,
+            aiFilterEngineActive: aiFilterEngineActive,
+            canUseRemoteAI: canUseRemoteAI
         )
     }
 

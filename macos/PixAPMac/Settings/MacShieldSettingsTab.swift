@@ -6,6 +6,8 @@ import SwiftUI
 
 struct MacShieldSettingsTab: View {
     @EnvironmentObject private var appState: MacAppState
+    @ObservedObject private var translationSettings = TranslationSettingsStore.shared
+    @ObservedObject private var filterStats = SmartFilterStatsStore.shared
 
     @State private var localRevision = 0
     @State private var showAddTagSheet = false
@@ -15,6 +17,8 @@ struct MacShieldSettingsTab: View {
     @State private var isSyncingOfficial = false
     @State private var editingCommentRule: MacCommentKeywordRuleDraft?
     @State private var commentRuleErrorMessage: String?
+    @State private var showFilteredRecordsSheet = false
+    @State private var showClearSmartFilterConfirm = false
 
     private var settings: AppSettingsStore { appState.runtime.settings }
     private var muteStore: MuteStore { appState.runtime.muteStore }
@@ -62,6 +66,7 @@ struct MacShieldSettingsTab: View {
 
         Form {
             contentFilterSection
+            smartFilterSection
             officialSyncSection
             mutedTagsSection(sortedTags)
             mutedNovelKeywordsSection(sortedNovelKeywords)
@@ -104,6 +109,18 @@ struct MacShieldSettingsTab: View {
                 onSave: { saved in saveCommentKeywordRule(saved) },
                 onDelete: draft.ruleId.map { ruleId in { deleteCommentKeywordRule(id: ruleId) } }
             )
+        }
+        .sheet(isPresented: $showFilteredRecordsSheet) {
+            MacSmartFilteredRecordsSheet(language: language)
+        }
+        .alert(
+            t("smart_filter_clear_cache_and_records", "清空过滤缓存与记录"),
+            isPresented: $showClearSmartFilterConfirm
+        ) {
+            Button(t("clear", "清空"), role: .destructive) {
+                clearSmartFilterCacheAndRecords()
+            }
+            Button(t("cancel", "取消"), role: .cancel) {}
         }
         .alert(
             t("comment_rule_invalid_title", "规则无效"),
@@ -168,6 +185,140 @@ struct MacShieldSettingsTab: View {
                 Text(ruleLabel(rule)).tag(rule)
             }
         }
+    }
+
+    // MARK: - Smart Content Filtering
+
+    private var smartFilterSection: some View {
+        let transSnapshot = translationSettings.snapshot
+        let isAIFilterAvailable = settings.isAIFilterEngineAvailable(translationSnapshot: transSnapshot)
+        return Section(t("smart_content_filter_section", "智能过滤")) {
+            Toggle(
+                isOn: Binding(
+                    get: { settings.filterJunkContentEnabled },
+                    set: {
+                        settings.filterJunkContentEnabled = $0
+                        bump()
+                        NotificationCenter.default.postOnMain(name: .pixapMuteDidChange)
+                    }
+                )
+            ) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(t("filter_junk_content_title", "过滤垃圾内容"))
+                    Text(t("filter_junk_content_subtitle", "隐藏广告、引流、滥发信息等，小概率误伤。"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Toggle(
+                t("filter_offensive_content_title", "过滤攻击内容"),
+                isOn: Binding(
+                    get: { settings.filterOffensiveContentEnabled },
+                    set: {
+                        settings.filterOffensiveContentEnabled = $0
+                        bump()
+                        NotificationCenter.default.postOnMain(name: .pixapMuteDidChange)
+                    }
+                )
+            )
+
+            Toggle(
+                isOn: Binding(
+                    get: { settings.aiFilterEngineEnabled },
+                    set: {
+                        guard isAIFilterAvailable else { return }
+                        settings.aiFilterEngineEnabled = $0
+                        bump()
+                        NotificationCenter.default.postOnMain(name: .pixapMuteDidChange)
+                    }
+                )
+            ) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(t("ai_filter_engine_title", "使用 AI 过滤引擎"))
+                    Text(t("ai_filter_engine_subtitle", "需开启 AI 翻译，消耗 Token"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .disabled(!isAIFilterAvailable)
+            .opacity(isAIFilterAvailable ? 1.0 : 0.45)
+
+            if settings.filterJunkContentEnabled || settings.filterOffensiveContentEnabled {
+                Button {
+                    showFilteredRecordsSheet = true
+                } label: {
+                    HStack(spacing: 8) {
+                        macSmartFilterStatsStrip(filterStats.snapshot)
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+
+            Button(role: .destructive) {
+                showClearSmartFilterConfirm = true
+            } label: {
+                Text(t("smart_filter_clear_cache_and_records", "清空过滤缓存与记录"))
+                    .foregroundStyle(.red)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func clearSmartFilterCacheAndRecords() {
+        Task {
+            await AIContentFilterEngine.shared.clearCache()
+            SmartFilterStatsStore.shared.reset()
+            NotificationCenter.default.postOnMain(name: .pixapMuteDidChange)
+            await MainActor.run {
+                appState.showToast(t("smart_filter_clear_done", "已清空过滤缓存与记录"))
+            }
+        }
+    }
+
+    private func macSmartFilterStatsStrip(_ snap: SmartFilterStatsStore.Snapshot) -> some View {
+        HStack(spacing: 0) {
+            macStatCell(
+                label: t("smart_filter_stat_junk", "垃圾"),
+                value: SmartFilterStatsStore.formatCompact(snap.junkBlocked)
+            )
+            Divider().frame(height: 22)
+            macStatCell(
+                label: t("smart_filter_stat_offensive", "攻击"),
+                value: SmartFilterStatsStore.formatCompact(snap.offensiveBlocked)
+            )
+            Divider().frame(height: 22)
+            macStatCell(
+                label: t("smart_filter_stat_reviewed", "总审查"),
+                value: SmartFilterStatsStore.formatCompact(snap.totalReviewed)
+            )
+            Divider().frame(height: 22)
+            macStatCell(
+                label: t("smart_filter_stat_tokens", "Token"),
+                value: SmartFilterStatsStore.formatCompact(snap.tokensUsed)
+            )
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func macStatCell(label: String, value: String) -> some View {
+        VStack(spacing: 2) {
+            Text(value)
+                .font(.subheadline.weight(.semibold).monospacedDigit())
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
     }
 
     // MARK: - Official Sync
@@ -804,5 +955,121 @@ private struct MacCommentKeywordRuleEditor: View {
         }
         .padding(20)
         .frame(width: 420)
+    }
+}
+
+// MARK: - Recent Filtered Items Sheet (macOS, Disk-Only, No Network, No Thumbnails)
+
+private struct MacSmartFilteredRecordsSheet: View {
+    let language: AppLanguage
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openWindow) private var openWindow
+    @ObservedObject private var filterStats = SmartFilterStatsStore.shared
+    @State private var records: [SmartFilterBlockedRecord] = []
+
+    private func t(_ key: String, _ fallback: String) -> String {
+        macL10n(key, language: language, fallback: fallback)
+    }
+
+    private func reloadFromDisk() {
+        records = SmartFilterStatsStore.shared.loadRecentBlockedRecordsFromDisk()
+    }
+
+    private func openWork(_ record: SmartFilterBlockedRecord) {
+        guard record.isNavigable else { return }
+        switch record.kind {
+        case .illust:
+            openWindow(
+                id: "artwork-window",
+                value: MacArtworkWindowRequest(illustId: record.targetId, title: record.primaryText)
+            )
+        case .novel:
+            openWindow(
+                id: "novel-window",
+                value: MacNovelWindowRequest(novelId: record.targetId, title: record.primaryText)
+            )
+        case .comment:
+            break
+        }
+    }
+
+    @ViewBuilder
+    private func recordTextContent(_ record: SmartFilterBlockedRecord) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(record.primaryText)
+                .font(.body)
+                .foregroundStyle(.primary)
+                .lineLimit(record.isNavigable ? 2 : 3)
+                .multilineTextAlignment(.leading)
+            if let secondary = record.secondaryText, !secondary.isEmpty {
+                Text(secondary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(t("smart_filter_recent_records_title", "最近过滤记录"))
+                    .font(.headline)
+                Spacer()
+                Button(t("done", "完成")) {
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
+
+            Divider()
+
+            if records.isEmpty {
+                VStack {
+                    Spacer()
+                    Text(t("empty_state_meow", "这里什么也没有喵"))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List(records) { record in
+                    if record.isNavigable {
+                        Button {
+                            openWork(record)
+                        } label: {
+                            HStack(spacing: 10) {
+                                recordTextContent(record)
+                                Spacer(minLength: 4)
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        recordTextContent(record)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .listStyle(.inset)
+            }
+        }
+        .frame(minWidth: 460, idealWidth: 520, minHeight: 360, idealHeight: 500)
+        .onAppear {
+            reloadFromDisk()
+        }
+        .onReceive(filterStats.objectWillChange) { _ in
+            DispatchQueue.main.async {
+                reloadFromDisk()
+            }
+        }
     }
 }

@@ -1885,4 +1885,76 @@ public final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendab
         }
         return root["message"] as? String
     }
+
+    // MARK: - Non-Streaming JSON Completion for AI Content Filter Engine
+
+    /// Executes a compact, low-temperature non-streaming chat completion for structured JSON filter verdicts
+    /// (filter-only or fused filter+translation), reusing endpoint normalization and thinking-disable hint caching.
+    public func executeJSONFilterCompletion(
+        systemPrompt: String,
+        userPrompt: String,
+        config: TranslationConfigSnapshot,
+        maxTokens: Int = 1024,
+        allowHintRetry: Bool = true
+    ) async throws -> (content: String, usage: TranslationUsageMetrics) {
+        guard let endpoint = config.resolvedEndpointURL else {
+            throw TranslationClientError.invalidConfiguration("Invalid API Base URL")
+        }
+        let apiKey = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !apiKey.isEmpty else {
+            throw TranslationClientError.unauthorized(statusCode: 401, message: "Missing API Key")
+        }
+        let modelName = resolvedModelName(config)
+
+        var payload: [String: Any] = [
+            "model": modelName,
+            "temperature": 0.0,
+            "max_tokens": maxTokens,
+            "stream": false,
+            "messages": [
+                ["role": "system", "content": systemPrompt],
+                ["role": "user", "content": userPrompt],
+            ],
+        ]
+        let attachedHint = attachNoThinkingHintIfApplicable(
+            payload: &payload,
+            endpoint: endpoint,
+            modelName: modelName
+        )
+
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        request.timeoutInterval = 20
+        request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw TranslationClientError.invalidResponse("Non-HTTP response")
+        }
+        if (http.statusCode == 400 || http.statusCode == 422), attachedHint, allowHintRetry {
+            markNoThinkingHintUnsupported(endpoint: endpoint, model: modelName)
+            return try await executeJSONFilterCompletion(
+                systemPrompt: systemPrompt,
+                userPrompt: userPrompt,
+                config: config,
+                maxTokens: maxTokens,
+                allowHintRetry: false
+            )
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            let msg = parseErrorMessage(from: data) ?? "HTTP \(http.statusCode)"
+            if http.statusCode == 401 || http.statusCode == 402 || http.statusCode == 403 {
+                throw TranslationClientError.unauthorized(statusCode: http.statusCode, message: msg)
+            }
+            if http.statusCode == 429 {
+                let retryAfter = http.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
+                throw TranslationClientError.rateLimited(retryAfter: retryAfter)
+            }
+            throw TranslationClientError.transientNetwork(msg)
+        }
+        let parsed = try parseCompletionResponse(data: data)
+        return (parsed.content, parsed.usage)
+    }
 }

@@ -189,7 +189,7 @@ struct SubscriptionListsManagerView: View {
         } message: {
             Text(
                 String(
-                    format: t("subscription_batch_delete_message", "确定删除已选的 %d 个清单吗？全部删除后会保留一个空白的默认清单。"),
+                    format: t("subscription_batch_delete_message", "确定删除已选的 %d 个清单吗？"),
                     selectedIds.count
                 )
             )
@@ -211,7 +211,7 @@ struct SubscriptionListsManagerView: View {
                 deletingList = nil
             }
         } message: {
-            Text(t("subscription_delete_confirm_message", "确定删除这个清单吗？全部删除后会保留一个空白的默认清单。"))
+            Text(t("subscription_delete_confirm_message", "确定删除这个清单吗？"))
         }
         .onAppear { reloadLists() }
         .onReceive(NotificationCenter.default.publisher(for: .pixapSubscriptionListsDidChange)) { _ in

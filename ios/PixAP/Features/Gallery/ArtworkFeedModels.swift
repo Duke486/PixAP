@@ -29,11 +29,14 @@ struct ArtworkCardItem: Codable, Hashable, Sendable {
     let isManga: Bool
     let isR18G: Bool
     let isSpoiler: Bool
+    /// Optional raw caption and followed state for AI junk filtering (omitted in legacy snapshots).
+    let caption: String?
+    let authorFollowed: Bool?
 
     enum CodingKeys: String, CodingKey {
         case id, title, authorName, authorId, imagePath, imageUrl, width, height, pageCount
         case isBookmarked, isAI, isUgoira, isMuted, isNsfw, tags, maskMode, totalBookmarks
-        case isManga, isR18G, isSpoiler
+        case isManga, isR18G, isSpoiler, caption, authorFollowed
     }
 
     init(
@@ -56,7 +59,9 @@ struct ArtworkCardItem: Codable, Hashable, Sendable {
         totalBookmarks: Int? = nil,
         isManga: Bool = false,
         isR18G: Bool = false,
-        isSpoiler: Bool = false
+        isSpoiler: Bool = false,
+        caption: String? = nil,
+        authorFollowed: Bool? = nil
     ) {
         self.id = id
         self.title = title
@@ -78,6 +83,8 @@ struct ArtworkCardItem: Codable, Hashable, Sendable {
         self.isManga = isManga
         self.isR18G = isR18G
         self.isSpoiler = isSpoiler
+        self.caption = caption
+        self.authorFollowed = authorFollowed
     }
 
     init(from decoder: Decoder) throws {
@@ -102,6 +109,8 @@ struct ArtworkCardItem: Codable, Hashable, Sendable {
         let decodedIsManga = try c.decodeIfPresent(Bool.self, forKey: .isManga) ?? false
         let decodedIsR18G = try c.decodeIfPresent(Bool.self, forKey: .isR18G) ?? false
         let decodedIsSpoiler = try c.decodeIfPresent(Bool.self, forKey: .isSpoiler) ?? false
+        let decodedCaption = try c.decodeIfPresent(String.self, forKey: .caption)
+        let decodedAuthorFollowed = try c.decodeIfPresent(Bool.self, forKey: .authorFollowed)
 
         self.id = decodedId
         self.title = decodedTitle
@@ -122,6 +131,8 @@ struct ArtworkCardItem: Codable, Hashable, Sendable {
         self.isManga = decodedIsManga
         self.isR18G = decodedIsR18G
         self.isSpoiler = decodedIsSpoiler
+        self.caption = decodedCaption
+        self.authorFollowed = decodedAuthorFollowed
 
         // Defense-in-depth: when decoding through `NativeFeedDiskCache.load`, never
         // blindly trust a stale cached `"show"` `maskMode` if live rules tightened.
@@ -139,6 +150,22 @@ struct ArtworkCardItem: Codable, Hashable, Sendable {
     }
 
     var nsfw: Bool { isNsfw ?? false }
+
+    var aiFilterCandidate: AIFilterWorkCandidate {
+        AIFilterWorkCandidate(
+            id: id,
+            kind: .illust,
+            title: title,
+            caption: caption ?? "",
+            tags: tags,
+            authorName: authorName,
+            pageCount: pageCount,
+            textLength: nil,
+            totalBookmarks: totalBookmarks ?? 0,
+            isFollowed: authorFollowed ?? false,
+            isSensitive: Self.inferIsR18(isNsfw: isNsfw, isR18G: isR18G, tags: tags)
+        )
+    }
 
     private static let spoilerTagKeywords: [String] = [
         "ネタバレ", "spoiler", "剧透", "劇透", "スポイラー", "스포일러", "バレ注意", "ネタバレ注意",
@@ -911,6 +938,169 @@ enum NativeFeedDiskCache {
         let sanitizedRoot = transform(root)
         guard didModify else { return data }
         return try? JSONSerialization.data(withJSONObject: sanitizedRoot, options: [])
+    }
+}
+
+/// 3-zone viewport-safe removal helper for UIKit `UICollectionView` feeds receiving async AI filter verdicts:
+/// - Zone 1 (Above viewport — already scrolled past top): skipped so zero scroll jump occurs.
+/// - Zone 2 (Inside viewport): removed with smooth refill animation and anchored scroll offset.
+/// - Zone 3 (Below viewport / not yet laid out): removed silently without animation.
+@MainActor
+enum ViewportSafeCollectionRemoval {
+    @discardableResult
+    static func apply<Item>(
+        blockedIDs: Set<Int>,
+        idOf: (Item) -> Int,
+        section: Int,
+        items: inout [Item],
+        collectionView: UICollectionView,
+        waterfallLayout: WaterfallLayout? = nil
+    ) -> Set<Int> {
+        guard !blockedIDs.isEmpty, !items.isEmpty else { return [] }
+        guard collectionView.window != nil,
+              collectionView.numberOfSections > section,
+              collectionView.numberOfItems(inSection: section) == items.count else {
+            var removed: Set<Int> = []
+            items.removeAll { item in
+                let hit = blockedIDs.contains(idOf(item))
+                if hit { removed.insert(idOf(item)) }
+                return hit
+            }
+            if !removed.isEmpty {
+                waterfallLayout?.invalidateLayout()
+                collectionView.reloadData()
+            }
+            return removed
+        }
+
+        let visibleTopY = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
+        let visibleBottomY = collectionView.contentOffset.y + collectionView.bounds.height
+
+        var visibleIndices: [Int] = []
+        var belowIndices: [Int] = []
+
+        for idx in items.indices where blockedIDs.contains(idOf(items[idx])) {
+            let ip = IndexPath(item: idx, section: section)
+            if let attrs = collectionView.layoutAttributesForItem(at: ip) {
+                let frame = attrs.frame
+                if frame.maxY <= visibleTopY + 1.0 {
+                    // Already scrolled past above viewport -> never kill (prevents scroll shift).
+                    continue
+                } else if frame.minY < visibleBottomY {
+                    visibleIndices.append(idx)
+                } else {
+                    belowIndices.append(idx)
+                }
+            } else {
+                belowIndices.append(idx)
+            }
+        }
+
+        let allToDelete = (visibleIndices + belowIndices).sorted()
+        guard !allToDelete.isEmpty else { return [] }
+
+        let savedOffset = collectionView.contentOffset
+        var removedIDs: Set<Int> = []
+        for idx in allToDelete { removedIDs.insert(idOf(items[idx])) }
+
+        let deleteIndexPaths = allToDelete.map { IndexPath(item: $0, section: section) }
+        let hasVisibleDeletes = !visibleIndices.isEmpty
+
+        // Mutate backing array atomically on MainActor immediately before synchronous `deleteItems`
+        // so `inout items` is never captured by `@escaping` `UIView.animate` closures.
+        for idx in allToDelete.reversed() {
+            items.remove(at: idx)
+        }
+
+        let performDelete: () -> Void = {
+            collectionView.performBatchUpdates({
+                collectionView.deleteItems(at: deleteIndexPaths)
+            }, completion: { _ in
+                let minY = -collectionView.adjustedContentInset.top
+                let maxY = max(minY, collectionView.contentSize.height + collectionView.adjustedContentInset.bottom - collectionView.bounds.height)
+                let clampedY = min(max(savedOffset.y, minY), maxY)
+                if abs(collectionView.contentOffset.y - clampedY) > 1.0 && !collectionView.isDragging && !collectionView.isDecelerating {
+                    collectionView.setContentOffset(CGPoint(x: savedOffset.x, y: clampedY), animated: false)
+                }
+            })
+        }
+
+        if hasVisibleDeletes && !UIAccessibility.isReduceMotionEnabled {
+            UIView.animate(
+                withDuration: 0.28,
+                delay: 0,
+                usingSpringWithDamping: 0.92,
+                initialSpringVelocity: 0.2,
+                options: [.allowUserInteraction, .beginFromCurrentState]
+            ) {
+                performDelete()
+            }
+        } else {
+            UIView.performWithoutAnimation {
+                performDelete()
+            }
+        }
+        return removedIDs
+    }
+}
+
+/// Shared main-actor dispatcher for batched AI work junk filtering (with fused title translation
+/// when translation is enabled, respecting `TranslationScheduler`'s concurrency window and
+/// sensitive-content AI routing).
+@MainActor
+enum SmartWorkAIFilterRunner {
+    @discardableResult
+    static func schedule(
+        artworks: [ArtworkCardItem],
+        onBlockedIDs: @escaping @MainActor (Set<Int>) -> Void
+    ) -> Task<Void, Never>? {
+        let settings = PixAPRuntime.shared.settings
+        guard settings.filterJunkContentEnabled else { return nil }
+        let transSnap = TranslationSettingsStore.shared.snapshot
+        guard settings.isAIFilterEngineEffectivelyEnabled(translationSnapshot: transSnap) else { return nil }
+        let candidates = artworks.map(\.aiFilterCandidate)
+        guard !candidates.isEmpty else { return nil }
+        let wantTitleTrans = TranslationService.shared.canTranslate
+        return Task {
+            let outcome = await AIContentFilterEngine.shared.evaluateWorks(
+                candidates,
+                wantTitleTranslation: wantTitleTrans,
+                config: transSnap
+            )
+            guard !Task.isCancelled else { return }
+            let blocked = outcome.blockedIDs
+            guard !blocked.isEmpty else { return }
+            await MainActor.run {
+                onBlockedIDs(blocked)
+            }
+        }
+    }
+
+    @discardableResult
+    static func schedule(
+        novels: [PixivNovel],
+        onBlockedIDs: @escaping @MainActor (Set<Int>) -> Void
+    ) -> Task<Void, Never>? {
+        let settings = PixAPRuntime.shared.settings
+        guard settings.filterJunkContentEnabled else { return nil }
+        let transSnap = TranslationSettingsStore.shared.snapshot
+        guard settings.isAIFilterEngineEffectivelyEnabled(translationSnapshot: transSnap) else { return nil }
+        let candidates = novels.map { AIFilterWorkCandidate(novel: $0) }
+        guard !candidates.isEmpty else { return nil }
+        let wantTitleTrans = TranslationService.shared.canTranslate
+        return Task {
+            let outcome = await AIContentFilterEngine.shared.evaluateWorks(
+                candidates,
+                wantTitleTranslation: wantTitleTrans,
+                config: transSnap
+            )
+            guard !Task.isCancelled else { return }
+            let blocked = outcome.blockedIDs
+            guard !blocked.isEmpty else { return }
+            await MainActor.run {
+                onBlockedIDs(blocked)
+            }
+        }
     }
 }
 

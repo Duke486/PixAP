@@ -38,6 +38,9 @@ final class WaterfallLayout: UICollectionViewLayout {
     private var cachedLastSectionColumnHeights: [CGFloat] = []
     private var cachedLastSectionTop: CGFloat = 0
     private var needsIncrementalValidation: Bool = false
+    /// Tracks index paths being deleted in the current `performBatchUpdates` cycle so
+    /// disappearing items fade/shrink cleanly without flicker while surviving items glide smoothly.
+    private var deletingIndexPaths: Set<IndexPath> = []
     /// Opt-in gate set by data sources immediately before a pure tail `insertItems` batch update
     /// so prefix attributes are ONLY reused when guaranteed no earlier items were inserted,
     /// deleted, moved, or replaced.
@@ -279,6 +282,35 @@ final class WaterfallLayout: UICollectionViewLayout {
 
     override func layoutAttributesForItem(at indexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
         attributesByIndexPath[indexPath]
+    }
+
+    override func prepare(forCollectionViewUpdates updateItems: [UICollectionViewUpdateItem]) {
+        super.prepare(forCollectionViewUpdates: updateItems)
+        deletingIndexPaths.removeAll(keepingCapacity: true)
+        for item in updateItems where item.updateAction == .delete {
+            if let ip = item.indexPathBeforeUpdate {
+                deletingIndexPaths.insert(ip)
+            }
+        }
+    }
+
+    override func finalizeCollectionViewUpdates() {
+        super.finalizeCollectionViewUpdates()
+        deletingIndexPaths.removeAll(keepingCapacity: true)
+    }
+
+    override func finalLayoutAttributesForDisappearingItem(
+        at itemIndexPath: IndexPath
+    ) -> UICollectionViewLayoutAttributes? {
+        guard let attrs = super.finalLayoutAttributesForDisappearingItem(at: itemIndexPath)?.copy()
+            as? UICollectionViewLayoutAttributes else {
+            return nil
+        }
+        if deletingIndexPaths.contains(itemIndexPath) {
+            attrs.alpha = 0
+            attrs.transform = CGAffineTransform(scaleX: 0.94, y: 0.94)
+        }
+        return attrs
     }
 
     override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {

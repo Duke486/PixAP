@@ -635,17 +635,39 @@ final class HomeMangaTabViewController: UIViewController,
                     self.loadingIndicator.stopAnimating()
                     self.refreshControl.endRefreshing()
                     self.nextURL = resp.nextUrl
+                    let newlyAdded: [ArtworkCardItem]
                     if reset {
                         self.artworks = mapped
+                        newlyAdded = mapped
                     } else {
                         let existing = Set(self.artworks.map(\.id))
-                        self.artworks.append(contentsOf: mapped.filter { !existing.contains($0.id) })
+                        let fresh = mapped.filter { !existing.contains($0.id) }
+                        newlyAdded = fresh
+                        self.artworks.append(contentsOf: fresh)
                     }
                     self.tabCache.store(key: "\(activeMode.rawValue)", items: self.artworks, nextUrl: self.nextURL, sourceEpoch: epoch)
                     self.waterfall.invalidateLayout()
                     self.collectionView.reloadData()
                     self.activePager?.updateItems(self.artworks)
                     self.updateEmptyState()
+                    if !newlyAdded.isEmpty {
+                        SmartWorkAIFilterRunner.schedule(artworks: newlyAdded) { [weak self] blockedIDs in
+                            guard let self, self.fetchGeneration == gen, self.mode == activeMode else { return }
+                            let removed = ViewportSafeCollectionRemoval.apply(
+                                blockedIDs: blockedIDs,
+                                idOf: \.id,
+                                section: Section.artworks.rawValue,
+                                items: &self.artworks,
+                                collectionView: self.collectionView,
+                                waterfallLayout: self.waterfall
+                            )
+                            if !removed.isEmpty {
+                                self.tabCache.store(key: "\(activeMode.rawValue)", items: self.artworks, nextUrl: self.nextURL, sourceEpoch: epoch)
+                                self.activePager?.updateItems(self.artworks)
+                                self.updateEmptyState()
+                            }
+                        }
+                    }
                 }
             } catch {
                 guard !Task.isCancelled else { return }

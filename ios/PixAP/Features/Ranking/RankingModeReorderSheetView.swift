@@ -328,7 +328,11 @@ struct RankingNovelListHostView: View {
                                     onToggleBookmark: { isPrivate in onToggleBookmark(novel, isPrivate) }
                                 )
                                 .onAppear {
+                                    model.viewportTracker.didAppear(novel.id)
                                     if novel.id == model.novels.last?.id && model.hasMore { onLoadMore() }
+                                }
+                                .onDisappear {
+                                    model.viewportTracker.didDisappear(novel.id)
                                 }
                             }
                         }

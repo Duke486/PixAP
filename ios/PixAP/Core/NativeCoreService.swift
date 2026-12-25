@@ -102,7 +102,9 @@ final class NativeCoreService: Sendable {
             totalBookmarks: ill.totalBookmarks,
             isManga: ill.isManga,
             isR18G: ill.isR18G,
-            isSpoiler: ill.isSpoiler
+            isSpoiler: ill.isSpoiler,
+            caption: ill.caption,
+            authorFollowed: ill.user.isFollowed
         )
     }
 

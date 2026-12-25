@@ -580,7 +580,7 @@ struct MacSubscriptionListEditorView: View {
                 deleteCurrentList()
             }
         } message: {
-            Text(t("subscription_delete_confirm_message", "确定删除这个清单吗？全部删除后会保留一个空白的默认清单。"))
+            Text(t("subscription_delete_confirm_message", "确定删除这个清单吗？"))
         }
     }
 

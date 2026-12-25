@@ -17,6 +17,9 @@ public struct MuteFilterSnapshot: Sendable {
     public let banAIEnabled: Bool
     public let muteSnapshot: MuteStore.MuteSnapshot
     public let accountEmail: String?
+    public let filterJunkContent: Bool
+    public let aiFilterEngineActive: Bool
+    public let translationSnapshot: TranslationConfigSnapshot?
 
     public init(
         r18Rule: ContentFilterRule,
@@ -25,7 +28,10 @@ public struct MuteFilterSnapshot: Sendable {
         aiRule: ContentFilterRule,
         banAIEnabled: Bool,
         muteSnapshot: MuteStore.MuteSnapshot,
-        accountEmail: String?
+        accountEmail: String?,
+        filterJunkContent: Bool = false,
+        aiFilterEngineActive: Bool = false,
+        translationSnapshot: TranslationConfigSnapshot? = nil
     ) {
         self.r18Rule = r18Rule
         self.r18gRule = r18gRule
@@ -34,6 +40,21 @@ public struct MuteFilterSnapshot: Sendable {
         self.banAIEnabled = banAIEnabled
         self.muteSnapshot = muteSnapshot
         self.accountEmail = accountEmail
+        self.filterJunkContent = filterJunkContent
+        self.aiFilterEngineActive = aiFilterEngineActive
+        self.translationSnapshot = translationSnapshot
+    }
+
+    private func canUseRemoteAI(isSensitive: Bool) -> Bool {
+        guard aiFilterEngineActive, let translationSnapshot, translationSnapshot.isRemoteAIConfiguredForFilter else {
+            return false
+        }
+        switch translationSnapshot.routeDecision(isSensitive: isSensitive) {
+        case .usePrimary, .useSecondary:
+            return true
+        case .blockedByPolicy, .secondaryNotConfigured:
+            return false
+        }
     }
 
     public func evaluateContentFilter(for illust: PixivIllust, allowAI: Bool = false) -> ContentFilterDecision {
@@ -49,6 +70,28 @@ public struct MuteFilterSnapshot: Sendable {
     public func isMuted(_ illust: PixivIllust, allowAI: Bool = false) -> Bool {
         if evaluateContentFilter(for: illust, allowAI: allowAI) == .hide {
             return true
+        }
+        if filterJunkContent {
+            let canRemote = canUseRemoteAI(isSensitive: illust.xRestrict > 0)
+            let eval = JunkContentScorer.evaluate(
+                illust: illust,
+                aiEngineEnabled: aiFilterEngineActive,
+                canUseRemoteAI: canRemote
+            )
+            if eval.disposition == .blockLocal {
+                SmartFilterStatsStore.shared.record(reviewed: 1, junkBlocked: 1)
+                SmartFilterStatsStore.shared.recordBlockedWork(
+                    kind: .illust,
+                    id: illust.id,
+                    title: illust.title,
+                    caption: illust.caption,
+                    category: .junk
+                )
+                return true
+            }
+            if eval.disposition == .allow {
+                SmartFilterStatsStore.shared.record(reviewed: 1)
+            }
         }
         return muteSnapshot.isMuted(
             illustId: illust.id,
@@ -76,6 +119,28 @@ public struct MuteFilterSnapshot: Sendable {
         }
         if muteSnapshot.isNovelMuted(title: novel.title, seriesTitle: novel.series.title, caption: novel.caption) {
             return true
+        }
+        if filterJunkContent {
+            let canRemote = canUseRemoteAI(isSensitive: novel.xRestrict > 0)
+            let eval = JunkContentScorer.evaluate(
+                novel: novel,
+                aiEngineEnabled: aiFilterEngineActive,
+                canUseRemoteAI: canRemote
+            )
+            if eval.disposition == .blockLocal {
+                SmartFilterStatsStore.shared.record(reviewed: 1, junkBlocked: 1)
+                SmartFilterStatsStore.shared.recordBlockedWork(
+                    kind: .novel,
+                    id: novel.id,
+                    title: novel.title,
+                    caption: novel.caption,
+                    category: .junk
+                )
+                return true
+            }
+            if eval.disposition == .allow {
+                SmartFilterStatsStore.shared.record(reviewed: 1)
+            }
         }
         return muteSnapshot.isMuted(
             illustId: -1,
@@ -713,11 +778,14 @@ public final class PixAPRuntime: @unchecked Sendable {
         )
     }
 
-    /// Captures active account email, 4-dimension content filter rules, and `MuteStore` hash-set snapshot once
-    /// so callers can synchronously filter entire feed pages without N+1 actor hops.
+    /// Captures active account email, 4-dimension content filter rules, smart junk filter state,
+    /// and `MuteStore` hash-set snapshot once so callers can synchronously filter entire feed pages
+    /// without N+1 actor hops.
     public func makeMuteFilterSnapshot() async -> MuteFilterSnapshot {
         let email = await auth.activeAccount()?.mailAddress
         let muteSnap = muteStore.snapshot()
+        let transSnap = await MainActor.run { TranslationSettingsStore.shared.snapshot }
+        let aiFilterActive = settings.isAIFilterEngineEffectivelyEnabled(translationSnapshot: transSnap)
         return MuteFilterSnapshot(
             r18Rule: settings.r18FilterRule,
             r18gRule: settings.r18gFilterRule,
@@ -725,7 +793,44 @@ public final class PixAPRuntime: @unchecked Sendable {
             aiRule: settings.aiFilterRule,
             banAIEnabled: settings.banAIIllust,
             muteSnapshot: muteSnap,
-            accountEmail: email
+            accountEmail: email,
+            filterJunkContent: settings.filterJunkContentEnabled,
+            aiFilterEngineActive: aiFilterActive,
+            translationSnapshot: transSnap
+        )
+    }
+
+    /// Captures comment-blocking rules together with smart junk/offensive comment filter settings
+    /// and sensitive-content AI routing eligibility for the current work.
+    @MainActor
+    public func makeCommentBlockSnapshot(isSensitiveWork: Bool = false) -> CommentBlockSnapshot {
+        makeCommentBlockSnapshot(
+            isSensitiveWork: isSensitiveWork,
+            translationSnapshot: TranslationSettingsStore.shared.snapshot
+        )
+    }
+
+    public func makeCommentBlockSnapshot(
+        isSensitiveWork: Bool = false,
+        translationSnapshot transSnap: TranslationConfigSnapshot
+    ) -> CommentBlockSnapshot {
+        let aiActive = settings.isAIFilterEngineEffectivelyEnabled(translationSnapshot: transSnap)
+        let canRemote: Bool
+        if aiActive {
+            switch transSnap.routeDecision(isSensitive: isSensitiveWork) {
+            case .usePrimary, .useSecondary:
+                canRemote = true
+            case .blockedByPolicy, .secondaryNotConfigured:
+                canRemote = false
+            }
+        } else {
+            canRemote = false
+        }
+        return muteStore.commentBlockSnapshot(
+            filterJunkContent: settings.filterJunkContentEnabled,
+            filterOffensiveContent: settings.filterOffensiveContentEnabled,
+            aiFilterEngineActive: aiActive,
+            canUseRemoteAI: canRemote
         )
     }
 

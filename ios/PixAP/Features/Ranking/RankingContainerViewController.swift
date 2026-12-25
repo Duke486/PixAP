@@ -24,6 +24,7 @@ final class RankingContainerViewController: UIViewController,
         @Published var gridSpacing: CGFloat = PixAPLayoutTokens.gridSpacingPhone
         @Published var revision: Int = 0
         @Published var scrollToTopToken: Int = 0
+        let viewportTracker = VerticalViewportVisibilityTracker()
     }
 
     private let topTabBar = ProgressiveBlurTopTabBar()
@@ -272,14 +273,43 @@ final class RankingContainerViewController: UIViewController,
                         self.novelRankModel.isLoading = false
                         self.novelNextURL = resp.nextUrl
                         self.novelRankModel.hasMore = resp.nextUrl?.isEmpty == false
+                        let newlyAdded: [PixivNovel]
                         if reset {
+                            self.novelRankModel.viewportTracker.reset()
                             self.novelRankModel.novels = visible
+                            newlyAdded = visible
                         } else {
                             let existing = Set(self.novelRankModel.novels.map(\.id))
-                            self.novelRankModel.novels.append(contentsOf: visible.filter { !existing.contains($0.id) })
+                            let fresh = visible.filter { !existing.contains($0.id) }
+                            newlyAdded = fresh
+                            self.novelRankModel.novels.append(contentsOf: fresh)
                         }
                         self.novelCache[cacheKey] = (self.novelRankModel.novels, self.novelNextURL)
                         self.updateEmptyState()
+                        if !newlyAdded.isEmpty {
+                            SmartWorkAIFilterRunner.schedule(novels: newlyAdded) { [weak self] blockedIDs in
+                                guard let self, self.fetchGeneration == gen, self.activeSelectionCacheKey() == cacheKey else { return }
+                                let plan = self.novelRankModel.viewportTracker.planRemoval(
+                                    blockedIDs: blockedIDs,
+                                    orderedIDs: self.novelRankModel.novels.map(\.id)
+                                )
+                                let removable = plan.allRemovable
+                                guard !removable.isEmpty else { return }
+                                if plan.shouldAnimate && !UIAccessibility.isReduceMotionEnabled {
+                                    withAnimation(.easeInOut(duration: 0.25)) {
+                                        self.novelRankModel.novels.removeAll { removable.contains($0.id) }
+                                    }
+                                } else {
+                                    var tx = Transaction()
+                                    tx.disablesAnimations = true
+                                    withTransaction(tx) {
+                                        self.novelRankModel.novels.removeAll { removable.contains($0.id) }
+                                    }
+                                }
+                                self.novelCache[cacheKey] = (self.novelRankModel.novels, self.novelNextURL)
+                                self.updateEmptyState()
+                            }
+                        }
                     }
                 } else {
                     let snap = try await NativeCoreService.shared.fetchRankingFeed(mode: modeKey, date: dateStr, nextURL: cursor)
@@ -290,17 +320,39 @@ final class RankingContainerViewController: UIViewController,
                         self.loadingIndicator.stopAnimating()
                         self.artworkRefreshControl.endRefreshing()
                         self.artworkNextURL = snap.nextUrl
+                        let newlyAdded: [ArtworkCardItem]
                         if reset {
                             self.artworks = snap.artworks
+                            newlyAdded = snap.artworks
                         } else {
                             let existing = Set(self.artworks.map(\.id))
-                            self.artworks.append(contentsOf: snap.artworks.filter { !existing.contains($0.id) })
+                            let fresh = snap.artworks.filter { !existing.contains($0.id) }
+                            newlyAdded = fresh
+                            self.artworks.append(contentsOf: fresh)
                         }
                         self.artworkCache.store(key: cacheKey, items: self.artworks, nextUrl: self.artworkNextURL, sourceEpoch: epoch)
                         self.waterfallLayout.invalidateLayout()
                         self.artworkCollectionView.reloadData()
                         self.activePager?.updateItems(self.artworks)
                         self.updateEmptyState()
+                        if !newlyAdded.isEmpty {
+                            SmartWorkAIFilterRunner.schedule(artworks: newlyAdded) { [weak self] blockedIDs in
+                                guard let self, self.fetchGeneration == gen, self.activeSelectionCacheKey() == cacheKey else { return }
+                                let removed = ViewportSafeCollectionRemoval.apply(
+                                    blockedIDs: blockedIDs,
+                                    idOf: \.id,
+                                    section: 0,
+                                    items: &self.artworks,
+                                    collectionView: self.artworkCollectionView,
+                                    waterfallLayout: self.waterfallLayout
+                                )
+                                if !removed.isEmpty {
+                                    self.artworkCache.store(key: cacheKey, items: self.artworks, nextUrl: self.artworkNextURL, sourceEpoch: epoch)
+                                    self.activePager?.updateItems(self.artworks)
+                                    self.updateEmptyState()
+                                }
+                            }
+                        }
                     }
                 }
             } catch {

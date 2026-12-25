@@ -202,6 +202,10 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
 
         private var rawIllusts: [PixivIllust] = []
         private var entries: [VisibleEntry] = []
+        private var aiBlockedIDs: Set<Int> = []
+        private var aiSubmittedIDs: Set<Int> = []
+        private var aiFilterGeneration: UInt64 = 0
+        private var aiFilterTasks: [Task<Void, Never>] = []
         private var rankOffset: Int?
         private var isLoadingMore: Bool = false
         private var showLoadingFooter: Bool = true
@@ -220,6 +224,9 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
         deinit {
             for obs in notificationObservers {
                 NotificationCenter.default.removeObserver(obs)
+            }
+            for task in aiFilterTasks {
+                task.cancel()
             }
             Task { @MainActor in
                 MacImageLoaderCache.shared.cancelPrefetch()
@@ -316,6 +323,7 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
 
             let newEntries = buildVisibleEntries(from: illusts, rankOffset: rankOffset, allowAI: allowAI)
             applySmartDiff(to: newEntries)
+            scheduleAIFilterForEntries(newEntries)
 
             if loadingFinished {
                 lastReachEndTriggeredCount = -1
@@ -336,12 +344,119 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
             var result: [VisibleEntry] = []
             result.reserveCapacity(illusts.count)
             for (index, illust) in illusts.enumerated() {
+                guard !aiBlockedIDs.contains(illust.id) else { continue }
                 let decision = runtime.evaluateContentFilter(for: illust, allowAI: allowAI)
                 guard decision != .hide else { continue }
                 let rank = rankOffset.map { $0 + index }
                 result.append(VisibleEntry(illust: illust, rank: rank, decision: decision))
             }
             return result
+        }
+
+        private func scheduleAIFilterForEntries(_ visibleEntries: [VisibleEntry]) {
+            let settings = PixAPRuntime.shared.settings
+            guard settings.filterJunkContentEnabled else { return }
+            let transSnap = TranslationSettingsStore.shared.snapshot
+            guard settings.isAIFilterEngineEffectivelyEnabled(translationSnapshot: transSnap) else { return }
+
+            let fresh = visibleEntries.filter { !aiSubmittedIDs.contains($0.illust.id) && !aiBlockedIDs.contains($0.illust.id) }
+            guard !fresh.isEmpty else { return }
+            for entry in fresh { aiSubmittedIDs.insert(entry.illust.id) }
+
+            let candidates = fresh.map { AIFilterWorkCandidate(illust: $0.illust) }
+            let wantTitleTrans = TranslationService.shared.canTranslate
+            let gen = aiFilterGeneration
+
+            let task = Task { [weak self] in
+                let outcome = await AIContentFilterEngine.shared.evaluateWorks(
+                    candidates,
+                    wantTitleTranslation: wantTitleTrans,
+                    config: transSnap
+                )
+                guard !Task.isCancelled else { return }
+                let blocked = outcome.blockedIDs
+                guard !blocked.isEmpty else { return }
+                await MainActor.run { [weak self] in
+                    guard let self, self.aiFilterGeneration == gen else { return }
+                    self.applyViewportSafeAIRemoval(blockedIDs: blocked)
+                }
+            }
+            aiFilterTasks.append(task)
+        }
+
+        /// Enforces 3-zone viewport-safe removal on macOS `NSCollectionView`:
+        /// 1. Already scrolled past above viewport (`frame.maxY <= visibleRect.minY`) -> NEVER remove.
+        /// 2. Inside viewport -> smooth `animator().performBatchUpdates` refill with anchored scroll origin.
+        /// 3. Below viewport -> silent direct `performBatchUpdates` local relayout.
+        private func applyViewportSafeAIRemoval(blockedIDs: Set<Int>) {
+            guard let collectionView, let layout, !entries.isEmpty else { return }
+            let visibleRect = scrollView?.contentView.bounds ?? collectionView.visibleRect
+
+            var visibleIndices: [Int] = []
+            var belowIndices: [Int] = []
+
+            for (idx, entry) in entries.enumerated() where blockedIDs.contains(entry.illust.id) {
+                let ip = IndexPath(item: idx, section: 0)
+                if let attrs = layout.layoutAttributesForItem(at: ip) {
+                    let frame = attrs.frame
+                    if frame.maxY <= visibleRect.minY + 1.0 {
+                        // Already scrolled past above top edge -> do not kill.
+                        continue
+                    } else if frame.minY < visibleRect.maxY {
+                        visibleIndices.append(idx)
+                    } else {
+                        belowIndices.append(idx)
+                    }
+                } else {
+                    belowIndices.append(idx)
+                }
+            }
+
+            let allToDelete = (visibleIndices + belowIndices).sorted()
+            guard !allToDelete.isEmpty else { return }
+
+            for idx in allToDelete {
+                aiBlockedIDs.insert(entries[idx].illust.id)
+            }
+            let deletePaths = Set(allToDelete.map { IndexPath(item: $0, section: 0) })
+            let savedOrigin = scrollView?.contentView.bounds.origin ?? .zero
+            let hasVisible = !visibleIndices.isEmpty
+
+            for idx in allToDelete.reversed() {
+                entries.remove(at: idx)
+            }
+            lastReachEndTriggeredCount = -1
+            lastPrefetchedRange = nil
+            layout.invalidateFullLayout()
+
+            let restoreScrollOrigin: () -> Void = { [weak self] in
+                guard let self, let clipView = self.scrollView?.contentView, let docView = self.scrollView?.documentView else { return }
+                let maxY = max(0, docView.frame.height - clipView.bounds.height)
+                let clampedY = min(max(0, savedOrigin.y), maxY)
+                if abs(clipView.bounds.origin.y - clampedY) > 1.0 {
+                    clipView.scroll(to: NSPoint(x: savedOrigin.x, y: clampedY))
+                    self.scrollView?.reflectScrolledClipView(clipView)
+                }
+            }
+
+            if hasVisible {
+                NSAnimationContext.runAnimationGroup({ ctx in
+                    ctx.duration = 0.25
+                    ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                    collectionView.animator().performBatchUpdates({
+                        collectionView.deleteItems(at: deletePaths)
+                    }, completionHandler: { _ in
+                        restoreScrollOrigin()
+                    })
+                })
+            } else {
+                collectionView.performBatchUpdates({
+                    collectionView.deleteItems(at: deletePaths)
+                }, completionHandler: { _ in
+                    restoreScrollOrigin()
+                })
+            }
+            schedulePrefetchForVisibleWindow()
         }
 
         private func applySmartDiff(to newEntries: [VisibleEntry]) {
@@ -544,8 +659,14 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
 
         private func handleSettingsOrAccountDidChange() {
             syncColumnSettingsFromRuntime()
+            aiFilterGeneration &+= 1
+            for task in aiFilterTasks { task.cancel() }
+            aiFilterTasks.removeAll()
+            aiBlockedIDs.removeAll()
+            aiSubmittedIDs.removeAll()
             let refreshed = buildVisibleEntries(from: rawIllusts, rankOffset: rankOffset, allowAI: allowAI)
             applySmartDiff(to: refreshed)
+            scheduleAIFilterForEntries(refreshed)
             collectionView?.visibleItems().forEach { item in
                 guard let card = item as? MacArtworkCollectionItem,
                       let ip = collectionView?.indexPath(for: item),

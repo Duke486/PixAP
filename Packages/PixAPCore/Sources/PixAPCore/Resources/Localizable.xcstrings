@@ -9710,6 +9710,356 @@
         }
       }
     },
+    "filter_junk_content_subtitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hides ads, spam, and promotional posts. Rare false positives may occur."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "広告・宣伝・スパム投稿などを非表示にします（稀に誤検知あり）。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "광고, 홍보, 도배 게시물 등을 숨깁니다. 드물게 오탐이 발생할 수 있습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐藏广告、引流、滥发信息等，小概率误伤。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隱藏廣告、引流、濫發資訊等，小機率誤傷。"
+          }
+        }
+      }
+    },
+    "filter_junk_content_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filter Junk Content"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スパム・宣伝をフィルタ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "스팸·광고 필터링"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "过滤垃圾内容"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "過濾垃圾內容"
+          }
+        }
+      }
+    },
+    "filter_offensive_content_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filter Offensive Content"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "攻撃的な内容をフィルタ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "공격적인 내용 필터링"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "过滤攻击内容"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "過濾攻擊內容"
+          }
+        }
+      }
+    },
+    "ai_filter_engine_subtitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Requires AI Translation; uses tokens"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI 翻訳を有効にする必要があります（トークン消費）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI 번역 활성화 필요, 토큰 소모"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需开启 AI 翻译，消耗 Token"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需開啟 AI 翻譯，消耗 Token"
+          }
+        }
+      }
+    },
+    "ai_filter_engine_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use AI Filter Engine"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI フィルタエンジンを使用"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI 필터 엔진 사용"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用 AI 过滤引擎"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用 AI 過濾引擎"
+          }
+        }
+      }
+    },
+    "smart_content_filter_section": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Smart Filtering"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スマートフィルタ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "스마트 필터링"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "智能过滤"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "智慧過濾"
+          }
+        }
+      }
+    },
+    "smart_filter_stat_junk": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Junk"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スパム"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "스팸"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "垃圾"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "垃圾"
+          }
+        }
+      }
+    },
+    "smart_filter_stat_offensive": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Offensive"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "攻撃"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "공격"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "攻击"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "攻擊"
+          }
+        }
+      }
+    },
+    "smart_filter_stat_reviewed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reviewed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "総審査"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "총 검토"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "总审查"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "總審查"
+          }
+        }
+      }
+    },
+    "smart_filter_stat_tokens": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tokens"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Token"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Token"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Token"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Token"
+          }
+        }
+      }
+    },
     "filter_private": {
       "localizations": {
         "en": {
@@ -32495,31 +32845,31 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Human Only"
+            "value": "Hide AI"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "手描きのみ"
+            "value": "AIを非表示"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "손그림만"
+            "value": "AI 숨기기"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "只看手绘"
+            "value": "隐藏AI"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "只看手繪"
+            "value": "隱藏AI"
           }
         }
       }
@@ -32529,31 +32879,31 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Human Only"
+            "value": "Hide AI"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "手描きのみ"
+            "value": "AIを非表示"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "손그림만"
+            "value": "AI 숨기기"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "只看手绘"
+            "value": "隐藏AI"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "只看手繪"
+            "value": "隱藏AI"
           }
         }
       }
@@ -32581,13 +32931,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "只看AI"
+            "value": "仅限AI"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "只看AI"
+            "value": "僅限AI"
           }
         }
       }
@@ -39576,31 +39926,31 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "确定删除已选的 %d 个清单吗？全部删除后会保留一个空白的默认清单。"
+            "value": "确定删除已选的 %d 个清单吗？"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "確定刪除已選的 %d 個清單嗎？全部刪除後會保留一個空白的預設清單。"
+            "value": "確定刪除已選的 %d 個清單嗎？"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Delete the %d selected lists? An empty default list will remain when all lists are deleted."
+            "value": "Delete the %d selected lists?"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "選択した %d 件のリストを削除しますか？すべて削除すると、空のデフォルトリストが1つ残ります。"
+            "value": "選択した %d 件のリストを削除しますか？"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "선택한 %d개의 목록을 삭제할까요? 모두 삭제하면 빈 기본 목록이 하나 남습니다."
+            "value": "선택한 %d개의 목록을 삭제할까요?"
           }
         }
       }
@@ -39986,31 +40336,31 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "确定删除这个清单吗？全部删除后会保留一个空白的默认清单。"
+            "value": "确定删除这个清单吗？"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "確定刪除這個清單嗎？全部刪除後會保留一個空白的預設清單。"
+            "value": "確定刪除這個清單嗎？"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Delete this list? An empty default list will remain when all lists are deleted."
+            "value": "Delete this list?"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このリストを削除しますか？すべて削除すると、空のデフォルトリストが1つ残ります。"
+            "value": "このリストを削除しますか？"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "이 목록을 삭제할까요? 모두 삭제하면 빈 기본 목록이 하나 남습니다."
+            "value": "이 목록을 삭제할까요?"
           }
         }
       }
@@ -48535,6 +48885,111 @@
           "stringUnit": {
             "state": "translated",
             "value": "「%@」 작품을 통해 방문한 작가입니다. 「%@」 목록에 추가할까요?"
+          }
+        }
+      }
+    },
+    "smart_filter_clear_cache_and_records": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear Filter Cache & Records"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "フィルタキャッシュと履歴を消去"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "필터 캐시 및 기록 지우기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清空过滤缓存与记录"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清空過濾快取與記錄"
+          }
+        }
+      }
+    },
+    "smart_filter_clear_done": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filter cache & records cleared"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "フィルタキャッシュと履歴を消去しました"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "필터 캐시 및 기록을 지웠습니다"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已清空过滤缓存与记录"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已清空過濾快取與記錄"
+          }
+        }
+      }
+    },
+    "smart_filter_recent_records_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recent Filtered Items"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近のフィルタ履歴"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "최근 필터링 기록"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近过滤记录"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近過濾記錄"
           }
         }
       }

@@ -269,6 +269,16 @@ public struct TranslationConfigSnapshot: Equatable, Sendable {
         !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    /// True when AI Translation is turned on AND a valid remote OpenAI-compatible provider
+    /// (endpoint URL, model, and API key) is configured. Apple on-device offline translation
+    /// cannot run custom filter prompts, so it does not satisfy this requirement.
+    public var isRemoteAIConfiguredForFilter: Bool {
+        isEnabled
+            && hasAPIKey
+            && resolvedEndpointURL != nil
+            && !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     /// True when translating directly via Apple's on-device `Translation` framework with zero API key.
     public var usesAppleNativeOnly: Bool {
         !usesDemoMock && !hasAPIKey && appleNativeFallbackEnabled && hasInstalledAppleOfflinePack

@@ -89,6 +89,10 @@ public actor TranslationScheduler {
     private var stagingFlushTasks: [BatchKey: Task<Void, Never>] = [:]
     private var readyQueue: [QueuedBatch] = []
     private var inFlight: [UUID: InFlightBatch] = [:]
+    /// External AI callers (such as `AIContentFilterEngine`) share the exact same concurrency
+    /// window, AIMD backoff, circuit breaker, and token usage accounting as translation batches.
+    private var externalActiveSlots: Int = 0
+    private var externalSlotWaiters: [(id: UUID, continuation: CheckedContinuation<Void, Error>)] = []
 
     // Rate limiting & shared circuit breaker state
     private var effectiveConcurrencyLimit: Int = TranslationConfigSnapshot.defaultMaxConcurrency
@@ -150,6 +154,11 @@ public actor TranslationScheduler {
             running.task?.cancel()
         }
         inFlight.removeAll()
+        let cancelledWaiters = externalSlotWaiters
+        externalSlotWaiters.removeAll()
+        for waiter in cancelledWaiters {
+            waiter.continuation.resume(throwing: CancellationError())
+        }
         backoffWakeTask?.cancel()
         backoffWakeTask = nil
     }
@@ -375,21 +384,29 @@ public actor TranslationScheduler {
             return
         }
 
-        while inFlight.count < max(1, effectiveConcurrencyLimit) && !readyQueue.isEmpty {
-            // Pick highest priority (smallest rawValue); within same priority pick LIFO (newest visible screen first).
-            var bestIndex = 0
-            for i in 1..<readyQueue.count {
-                let lhs = readyQueue[i]
-                let rhs = readyQueue[bestIndex]
-                if lhs.key.priority < rhs.key.priority
-                    || (lhs.key.priority == rhs.key.priority && lhs.createdAt > rhs.createdAt) {
-                    bestIndex = i
+        while (inFlight.count + externalActiveSlots) < max(1, effectiveConcurrencyLimit) {
+            if !readyQueue.isEmpty {
+                // Pick highest priority (smallest rawValue); within same priority pick LIFO (newest visible screen first).
+                var bestIndex = 0
+                for i in 1..<readyQueue.count {
+                    let lhs = readyQueue[i]
+                    let rhs = readyQueue[bestIndex]
+                    if lhs.key.priority < rhs.key.priority
+                        || (lhs.key.priority == rhs.key.priority && lhs.createdAt > rhs.createdAt) {
+                        bestIndex = i
+                    }
                 }
-            }
 
-            let batch = readyQueue.remove(at: bestIndex)
-            guard batch.hasActiveSubscribers else { continue }
-            launch(batch: batch)
+                let batch = readyQueue.remove(at: bestIndex)
+                guard batch.hasActiveSubscribers else { continue }
+                launch(batch: batch)
+            } else if !externalSlotWaiters.isEmpty {
+                let waiter = externalSlotWaiters.removeFirst()
+                externalActiveSlots += 1
+                waiter.continuation.resume()
+            } else {
+                break
+            }
         }
     }
 
@@ -1100,6 +1117,69 @@ public actor TranslationScheduler {
         let jitter = Double.random(in: 0.15...0.55)
         let wait = max(1.0, retryAfter ?? 2.0) + jitter
         backoffUntil = max(backoffUntil, CFAbsoluteTimeGetCurrent() + wait)
+    }
+
+    // MARK: - Shared External AI Slot (Used by AIContentFilterEngine)
+
+    /// Acquires one concurrency slot inside the shared `effectiveConcurrencyLimit` window,
+    /// obeying AIMD backoff and global circuit breaker state.
+    public func acquireExternalAISlot(maxConcurrency: Int) async throws {
+        if !hasSyncedInitialConcurrency {
+            hasSyncedInitialConcurrency = true
+            let clamped = min(max(maxConcurrency, 2), TranslationConfigSnapshot.maxAllowedConcurrency)
+            configuredMaxConcurrency = clamped
+            effectiveConcurrencyLimit = clamped
+        }
+        if circuitBreaker.isBroken {
+            throw TranslationClientError.unauthorized(statusCode: 401, message: "Circuit breaker open")
+        }
+        try Task.checkCancellation()
+
+        let now = CFAbsoluteTimeGetCurrent()
+        if backoffUntil <= now && (inFlight.count + externalActiveSlots) < max(1, effectiveConcurrencyLimit) {
+            externalActiveSlots += 1
+            return
+        }
+
+        let waiterID = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                externalSlotWaiters.append((id: waiterID, continuation: continuation))
+                if backoffUntil > CFAbsoluteTimeGetCurrent() {
+                    scheduleBackoffWake(delay: backoffUntil - CFAbsoluteTimeGetCurrent())
+                }
+            }
+        } onCancel: {
+            Task { await self.cancelExternalSlotWaiter(id: waiterID) }
+        }
+    }
+
+    private func cancelExternalSlotWaiter(id: UUID) {
+        if let idx = externalSlotWaiters.firstIndex(where: { $0.id == id }) {
+            let waiter = externalSlotWaiters.remove(at: idx)
+            waiter.continuation.resume(throwing: CancellationError())
+        }
+    }
+
+    public func releaseExternalAISlot() {
+        externalActiveSlots = max(0, externalActiveSlots - 1)
+        pumpQueue()
+    }
+
+    public func recordExternalAISuccess(usage: TranslationUsageMetrics) {
+        onUsageRecorded(usage)
+        recordAIMDSuccess()
+    }
+
+    public func recordExternalAIError(_ error: Error) {
+        if case TranslationClientError.rateLimited(let retryAfter) = error {
+            recordAIMDThrottle(retryAfter: retryAfter)
+        } else if case TranslationClientError.unauthorized(let status, let msg) = error,
+                  status == 401 || status == 402 {
+            if circuitBreaker.trip(message: msg) {
+                onCircuitBroken(msg)
+            }
+        }
     }
 }
 

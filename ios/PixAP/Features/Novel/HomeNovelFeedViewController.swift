@@ -30,6 +30,7 @@ final class HomeNovelFeedViewController: UIViewController {
         @Published var gridSpacing: CGFloat = PixAPLayoutTokens.gridSpacingPhone
         @Published var isWideLayout: Bool = false
         @Published var scrollToTopToken: Int = 0
+        let viewportTracker = VerticalViewportVisibilityTracker()
     }
 
     private let model = FeedModel()
@@ -402,13 +403,41 @@ final class HomeNovelFeedViewController: UIViewController {
                     self.model.isLoading = false
                     self.nextURLByMode[activeMode] = resp.nextUrl
                     self.model.hasMore = resp.nextUrl?.isEmpty == false
+                    let newlyAdded: [PixivNovel]
                     if reset {
+                        self.model.viewportTracker.reset()
                         self.model.novels = visible
+                        newlyAdded = visible
                     } else {
                         let existing = Set(self.model.novels.map(\.id))
-                        self.model.novels.append(contentsOf: visible.filter { !existing.contains($0.id) })
+                        let fresh = visible.filter { !existing.contains($0.id) }
+                        newlyAdded = fresh
+                        self.model.novels.append(contentsOf: fresh)
                     }
                     self.cachedNovelsByMode[activeMode] = self.model.novels
+                    if !newlyAdded.isEmpty {
+                        SmartWorkAIFilterRunner.schedule(novels: newlyAdded) { [weak self] blockedIDs in
+                            guard let self, self.fetchGeneration == gen, self.mode == activeMode else { return }
+                            let plan = self.model.viewportTracker.planRemoval(
+                                blockedIDs: blockedIDs,
+                                orderedIDs: self.model.novels.map(\.id)
+                            )
+                            let removable = plan.allRemovable
+                            guard !removable.isEmpty else { return }
+                            if plan.shouldAnimate && !UIAccessibility.isReduceMotionEnabled {
+                                withAnimation(.easeInOut(duration: 0.25)) {
+                                    self.model.novels.removeAll { removable.contains($0.id) }
+                                }
+                            } else {
+                                var tx = Transaction()
+                                tx.disablesAnimations = true
+                                withTransaction(tx) {
+                                    self.model.novels.removeAll { removable.contains($0.id) }
+                                }
+                            }
+                            self.cachedNovelsByMode[activeMode] = self.model.novels
+                        }
+                    }
                 }
             } catch {
                 guard !Task.isCancelled else { return }
@@ -596,9 +625,13 @@ private struct HomeNovelScrollRootView: View {
                                         onToggleBookmark: { isPrivate in onToggleBookmark(novel, isPrivate) }
                                     )
                                     .onAppear {
+                                        model.viewportTracker.didAppear(novel.id)
                                         if novel.id == model.novels.last?.id && model.hasMore && !model.isLoading {
                                             onLoadMore()
                                         }
+                                    }
+                                    .onDisappear {
+                                        model.viewportTracker.didDisappear(novel.id)
                                     }
                                 }
                             }

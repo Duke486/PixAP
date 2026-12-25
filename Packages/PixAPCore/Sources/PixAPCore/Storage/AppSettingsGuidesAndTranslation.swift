@@ -288,6 +288,51 @@ extension AppSettingsStore {
         }
     }
 
+    /// 用户决策：屏蔽设置新增「过滤垃圾内容」（默认关闭），作用于作品流与评论区。
+    public var filterJunkContentEnabled: Bool {
+        get { defaults.bool(forKey: k("filter_junk_content_enabled")) }
+        set {
+            guard newValue != filterJunkContentEnabled else { return }
+            defaults.set(newValue, forKey: k("filter_junk_content_enabled"))
+            notifyChange([.contentFilter, .layout])
+        }
+    }
+
+    /// 用户决策：屏蔽设置新增「过滤攻击内容」（默认关闭），仅作用于评论区。
+    public var filterOffensiveContentEnabled: Bool {
+        get { defaults.bool(forKey: k("filter_offensive_content_enabled")) }
+        set {
+            guard newValue != filterOffensiveContentEnabled else { return }
+            defaults.set(newValue, forKey: k("filter_offensive_content_enabled"))
+            notifyChange([.contentFilter, .layout])
+        }
+    }
+
+    /// 用户决策：屏蔽设置新增「使用 AI 过滤引擎」（默认关闭）。
+    /// 当 AI 翻译未开启/未配置完整，或上面两个过滤开关都未开启时，UI 呈灰态且运行时强制视为禁用（保留存储值）。
+    public var aiFilterEngineEnabled: Bool {
+        get { defaults.bool(forKey: k("ai_filter_engine_enabled")) }
+        set {
+            guard newValue != aiFilterEngineEnabled else { return }
+            defaults.set(newValue, forKey: k("ai_filter_engine_enabled"))
+            notifyChange([.contentFilter, .layout])
+        }
+    }
+
+    public func isAIFilterEngineAvailable(
+        translationSnapshot: TranslationConfigSnapshot
+    ) -> Bool {
+        translationSnapshot.isRemoteAIConfiguredForFilter
+            && (filterJunkContentEnabled || filterOffensiveContentEnabled)
+    }
+
+    /// Runtime effective state: grayed-out / unavailable ALWAYS evaluates to `false` regardless of stored Bool.
+    public func isAIFilterEngineEffectivelyEnabled(
+        translationSnapshot: TranslationConfigSnapshot
+    ) -> Bool {
+        aiFilterEngineEnabled && isAIFilterEngineAvailable(translationSnapshot: translationSnapshot)
+    }
+
     /// 用户决策：偏好设置新增「图片避让状态栏」开关（默认关闭，同时适用于 iPhone 与 iPad）；
     /// 关闭时保持横图避让、竖图全屏贴顶以保留氛围感，开启后竖图与漫画顶部也保留状态栏安全区。
     public var detailArtworkAvoidStatusBar: Bool {

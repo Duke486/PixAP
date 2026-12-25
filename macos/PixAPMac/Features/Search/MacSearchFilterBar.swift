@@ -231,8 +231,8 @@ struct MacSearchFilterBar: View {
 
     private func aiOptionTitle(_ value: Int) -> String {
         switch value {
-        case 1: return PixAPL10n.text("search_ai_hand_drawn", language: language, fallback: "只看手绘")
-        case 2: return PixAPL10n.text("search_ai_only", language: language, fallback: "只看AI")
+        case 1: return PixAPL10n.text("search_ai_hand_drawn", language: language, fallback: "隐藏AI")
+        case 2: return PixAPL10n.text("search_ai_only", language: language, fallback: "仅限AI")
         default: return PixAPL10n.text("search_ai_all", language: language, fallback: "全部（含AI）")
         }
     }
