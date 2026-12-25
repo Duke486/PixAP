@@ -178,7 +178,7 @@ struct QualitySettingsView: View {
                 Text(model.l10n("app_lock_unavailable", fallback: "请先在系统设置中启用设备密码或面容 ID"))
             }
             .alert(
-                model.l10n("subscription_disable_title", fallback: "禁用订阅清单"),
+                model.l10n("subscription_disable_confirm_title", fallback: "关闭订阅清单？"),
                 isPresented: $showDisableSubscriptionsConfirm
             ) {
                 Button(model.l10n("subscription_disable_hide_only", fallback: "仅隐藏")) {
@@ -200,7 +200,7 @@ struct QualitySettingsView: View {
                 }
                 Button(model.l10n("cancel", fallback: "取消"), role: .cancel) {}
             } message: {
-                Text(model.l10n("subscription_disable_message", fallback: "可仅隐藏入口，或同时清空所有订阅清单。"))
+                Text(model.l10n("subscription_disable_confirm_message", fallback: "仅隐藏会保留现有清单；隐藏并清空将删除全部订阅清单且无法恢复。"))
             }
             .settingsSubpageStyle(title: model.l10n("quality_setting"), pageKey: "quality", preferredColorScheme: model.preferredColorScheme)
             #if targetEnvironment(simulator) || DEBUG

@@ -26,6 +26,7 @@ struct MacSubscriptionTagPickerSheet: View {
     @State private var trendingTags: [SubscriptionTagItem] = []
     @State private var isLoadingTrending = false
     @State private var limitNotice: String?
+    @State private var isSelectedExpanded = false
 
     init(
         mode: SubscriptionListMode,
@@ -39,7 +40,7 @@ struct MacSubscriptionTagPickerSheet: View {
         self.initialTags = initialTags
         self.currentCreatorCount = currentCreatorCount
         self.onCommit = onCommit
-        _selectedTags = State(initialValue: initialTags)
+        _selectedTags = State(initialValue: SubscriptionList.deduplicatedTags(initialTags))
     }
 
     private var lang: AppLanguage { _ = appState.settingsRevision; return appState.language }
@@ -80,34 +81,44 @@ struct MacSubscriptionTagPickerSheet: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    selectedTagsCard
-
                     if !trimmedSearch.isEmpty {
                         recommendationsCard
                     }
-                    tagPoolCard(
-                        title: t("subscription_section_other_lists", "来自其他清单"),
-                        symbol: "square.stack.3d.up",
-                        tint: .blue,
-                        items: filteredPool(otherListTags),
-                        emptyText: t("subscription_section_empty", "空")
-                    )
-                    tagPoolCard(
-                        title: t("subscription_section_searched", "搜索历史"),
-                        symbol: "clock",
-                        tint: .orange,
-                        items: filteredPool(searchedTags),
-                        emptyText: t("subscription_section_empty", "空")
-                    )
-                    tagPoolCard(
-                        title: t("subscription_section_trending", "热门标签"),
-                        symbol: "flame",
-                        tint: .pink,
-                        items: filteredPool(trendingTags),
-                        emptyText: isLoadingTrending
-                            ? t("loading", "加载中…")
-                            : t("subscription_section_empty", "空")
-                    )
+
+                    selectedTagsCard
+
+                    let otherItems = filteredPool(otherListTags)
+                    if !otherItems.isEmpty {
+                        tagPoolCard(
+                            title: t("subscription_section_other_lists", "来自其他清单"),
+                            symbol: "square.stack.3d.up",
+                            tint: .blue,
+                            items: otherItems,
+                            emptyText: t("subscription_section_empty", "空")
+                        )
+                    }
+                    let histItems = filteredPool(searchedTags)
+                    if !histItems.isEmpty {
+                        tagPoolCard(
+                            title: t("subscription_section_searched", "搜索历史"),
+                            symbol: "clock",
+                            tint: .orange,
+                            items: histItems,
+                            emptyText: t("subscription_section_empty", "空")
+                        )
+                    }
+                    let trendItems = filteredPool(trendingTags)
+                    if !trendItems.isEmpty || isLoadingTrending {
+                        tagPoolCard(
+                            title: t("subscription_section_trending", "热门标签"),
+                            symbol: "flame",
+                            tint: .pink,
+                            items: trendItems,
+                            emptyText: isLoadingTrending
+                                ? t("loading", "加载中…")
+                                : t("subscription_section_empty", "空")
+                        )
+                    }
                 }
                 .padding(16)
                 .transaction { $0.animation = nil }
@@ -170,7 +181,11 @@ struct MacSubscriptionTagPickerSheet: View {
     }
 
     private var selectedTagsCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let collapseLimit = 8
+        let displayed = isSelectedExpanded ? selectedTags : Array(selectedTags.prefix(collapseLimit))
+        let hiddenCount = max(0, selectedTags.count - displayed.count)
+
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.caption.weight(.semibold))
@@ -195,24 +210,51 @@ struct MacSubscriptionTagPickerSheet: View {
                     .foregroundStyle(.secondary)
             } else {
                 MacFlowLayout(horizontalSpacing: 7, verticalSpacing: 7) {
-                    ForEach(selectedTags) { tag in
+                    ForEach(displayed) { tag in
                         HStack(spacing: 5) {
                             Text(tagDisplayLabel(tag))
                                 .font(.caption.weight(.medium))
                                 .lineLimit(1)
                             Button {
                                 selectedTags.removeAll { $0.id == tag.id }
+                                if selectedTags.count <= collapseLimit {
+                                    isSelectedExpanded = false
+                                }
                                 limitNotice = nil
                             } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.caption)
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 8.5, weight: .bold))
                             }
                             .buttonStyle(.plain)
                         }
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.accentColor)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
-                        .background(Color.accentColor, in: Capsule())
+                        .background(Color.accentColor.opacity(0.14), in: Capsule())
+                    }
+
+                    if hiddenCount > 0 {
+                        Button { isSelectedExpanded = true } label: {
+                            Text("+\(hiddenCount)")
+                                .font(.caption.weight(.semibold).monospacedDigit())
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 5)
+                                .foregroundStyle(.secondary)
+                                .background(Color.primary.opacity(0.08), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(t("expand", "展开"))
+                    } else if isSelectedExpanded && selectedTags.count > collapseLimit {
+                        Button { isSelectedExpanded = false } label: {
+                            Image(systemName: "chevron.up")
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 5)
+                                .foregroundStyle(.secondary)
+                                .background(Color.primary.opacity(0.08), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(t("collapse", "收起"))
                     }
                 }
                 .transaction { $0.animation = nil }
@@ -220,8 +262,8 @@ struct MacSubscriptionTagPickerSheet: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.accentColor.opacity(colorScheme == .dark ? 0.14 : 0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.accentColor.opacity(0.32), lineWidth: 1))
+        .background(cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.accentColor.opacity(0.30), lineWidth: 1))
     }
 
     private var recommendationsCard: some View {
@@ -230,9 +272,9 @@ struct MacSubscriptionTagPickerSheet: View {
             .first(where: { SubscriptionTagItem.canonicalKey($0.name) == rawKey })?
             .translatedName
         let rawItem = SubscriptionTagItem(rawName: trimmedSearch, displayName: exactMatchTranslation)
-        let suggestions = autocompleteTags
-            .map { SubscriptionTagItem(rawName: $0.name, displayName: $0.translatedName) }
-            .filter { $0.id != rawItem.id }
+        let suggestions = SubscriptionList.deduplicatedTags(
+            autocompleteTags.map { SubscriptionTagItem(rawName: $0.name, displayName: $0.translatedName) }
+        ).filter { $0.id != rawItem.id }
         let allItems = [rawItem] + suggestions
 
         return VStack(alignment: .leading, spacing: 0) {
@@ -328,12 +370,19 @@ struct MacSubscriptionTagPickerSheet: View {
                                     .font(.caption.weight(selected ? .semibold : .regular))
                                     .lineLimit(1)
                             }
-                            .foregroundStyle(selected ? Color.white : Color.primary)
+                            .foregroundStyle(selected ? Color.accentColor : Color.primary)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
                             .background(
-                                selected ? Color.accentColor : Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.06),
+                                selected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.06),
                                 in: Capsule()
+                            )
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(
+                                        selected ? Color.accentColor.opacity(0.35) : Color.clear,
+                                        lineWidth: 0.75
+                                    )
                             )
                         }
                         .buttonStyle(.plain)
@@ -348,12 +397,21 @@ struct MacSubscriptionTagPickerSheet: View {
     }
 
     private func resolvedTranslation(for item: SubscriptionTagItem) -> String? {
+        if let selectedMatch = selectedTags.first(where: { $0.id == item.id }),
+           let tr = selectedMatch.displayName?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !tr.isEmpty,
+           tr.caseInsensitiveCompare(item.rawName) != .orderedSame {
+            return tr
+        }
+        if let cached = MacTranslatedText.cachedSync(item.rawName) {
+            return cached
+        }
         if let tr = item.displayName?.trimmingCharacters(in: .whitespacesAndNewlines),
            !tr.isEmpty,
            tr.caseInsensitiveCompare(item.rawName) != .orderedSame {
             return tr
         }
-        return MacTranslatedText.cachedSync(item.rawName)
+        return nil
     }
 
     private func isSelected(_ item: SubscriptionTagItem) -> Bool {
@@ -363,6 +421,9 @@ struct MacSubscriptionTagPickerSheet: View {
     private func toggle(_ item: SubscriptionTagItem) {
         if let idx = selectedTags.firstIndex(where: { $0.id == item.id }) {
             selectedTags.remove(at: idx)
+            if selectedTags.count <= 8 {
+                isSelectedExpanded = false
+            }
             limitNotice = nil
             return
         }
@@ -419,6 +480,7 @@ struct MacSubscriptionTagPickerSheet: View {
         if let cached = await SubscriptionPickerCache.shared.loadTrendTags(
             accountKey: accKey,
             mode: mode,
+            language: lang,
             isDemo: isDemo
         ) {
             trendingTags = cached.tags
@@ -442,6 +504,7 @@ struct MacSubscriptionTagPickerSheet: View {
                 deduped,
                 accountKey: accKey,
                 mode: mode,
+                language: lang,
                 isDemo: isDemo,
                 expectedEpoch: epoch
             )
@@ -469,6 +532,7 @@ struct MacSubscriptionTagPickerSheet: View {
             let tags = (try? await api.getSearchAutocomplete(word: q)) ?? []
             guard !Task.isCancelled else { return }
             await MainActor.run {
+                guard !Task.isCancelled, self.trimmedSearch == q else { return }
                 autocompleteTags = tags
                 isLoadingAutocomplete = false
             }
@@ -499,8 +563,10 @@ struct MacSubscriptionCreatorPickerSheet: View {
     @State private var privateNextURL: String?
     @State private var isLoadingFollowed = false
     @State private var isLoadingMoreFollowed = false
+    @State private var isGuest = false
     @State private var loadMoreTask: Task<Void, Never>?
     @State private var limitNotice: String?
+    @State private var isSelectedExpanded = false
 
     init(
         initialCreators: [SubscriptionCreatorItem],
@@ -510,7 +576,7 @@ struct MacSubscriptionCreatorPickerSheet: View {
         self.initialCreators = initialCreators
         self.currentTagCount = currentTagCount
         self.onCommit = onCommit
-        _selectedCreators = State(initialValue: initialCreators)
+        _selectedCreators = State(initialValue: SubscriptionList.deduplicatedCreators(initialCreators))
     }
 
     private var lang: AppLanguage { _ = appState.settingsRevision; return appState.language }
@@ -557,11 +623,12 @@ struct MacSubscriptionCreatorPickerSheet: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    selectedCreatorsCard
-
                     if !trimmedSearch.isEmpty {
                         searchResultsCard
                     }
+
+                    selectedCreatorsCard
+
                     followedCard
                 }
                 .padding(16)
@@ -625,7 +692,11 @@ struct MacSubscriptionCreatorPickerSheet: View {
     }
 
     private var selectedCreatorsCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let collapseLimit = 8
+        let displayed = isSelectedExpanded ? selectedCreators : Array(selectedCreators.prefix(collapseLimit))
+        let hiddenCount = max(0, selectedCreators.count - displayed.count)
+
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.caption.weight(.semibold))
@@ -650,24 +721,51 @@ struct MacSubscriptionCreatorPickerSheet: View {
                     .foregroundStyle(.secondary)
             } else {
                 MacFlowLayout(horizontalSpacing: 7, verticalSpacing: 7) {
-                    ForEach(selectedCreators) { creator in
+                    ForEach(displayed) { creator in
                         HStack(spacing: 5) {
                             Text(creator.name)
                                 .font(.caption.weight(.medium))
                                 .lineLimit(1)
                             Button {
                                 selectedCreators.removeAll { $0.userId == creator.userId }
+                                if selectedCreators.count <= collapseLimit {
+                                    isSelectedExpanded = false
+                                }
                                 limitNotice = nil
                             } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.caption)
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 8.5, weight: .bold))
                             }
                             .buttonStyle(.plain)
                         }
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.accentColor)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
-                        .background(Color.accentColor, in: Capsule())
+                        .background(Color.accentColor.opacity(0.14), in: Capsule())
+                    }
+
+                    if hiddenCount > 0 {
+                        Button { isSelectedExpanded = true } label: {
+                            Text("+\(hiddenCount)")
+                                .font(.caption.weight(.semibold).monospacedDigit())
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 5)
+                                .foregroundStyle(.secondary)
+                                .background(Color.primary.opacity(0.08), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(t("expand", "展开"))
+                    } else if isSelectedExpanded && selectedCreators.count > collapseLimit {
+                        Button { isSelectedExpanded = false } label: {
+                            Image(systemName: "chevron.up")
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 5)
+                                .foregroundStyle(.secondary)
+                                .background(Color.primary.opacity(0.08), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(t("collapse", "收起"))
                     }
                 }
                 .transaction { $0.animation = nil }
@@ -675,8 +773,8 @@ struct MacSubscriptionCreatorPickerSheet: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.accentColor.opacity(colorScheme == .dark ? 0.14 : 0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.accentColor.opacity(0.32), lineWidth: 1))
+        .background(cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.accentColor.opacity(0.30), lineWidth: 1))
     }
 
     private var searchResultsCard: some View {
@@ -755,6 +853,10 @@ struct MacSubscriptionCreatorPickerSheet: View {
                 Spacer()
                 if isLoadingFollowed {
                     ProgressView().controlSize(.mini)
+                } else if !filtered.isEmpty {
+                    Text("\(filtered.count)")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.tertiary)
                 }
             }
             .padding(.horizontal, 14)
@@ -763,7 +865,12 @@ struct MacSubscriptionCreatorPickerSheet: View {
 
             Divider().opacity(0.4)
 
-            if filtered.isEmpty && !isLoadingFollowed {
+            if isGuest {
+                Text(t("subscription_creator_login_hint", "登录后可快速选择已关注作者"))
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .padding(14)
+            } else if filtered.isEmpty && !isLoadingFollowed {
                 Text(t("subscription_section_empty", "空"))
                     .font(.caption)
                     .foregroundStyle(.tertiary)
@@ -847,6 +954,9 @@ struct MacSubscriptionCreatorPickerSheet: View {
     private func toggle(_ creator: SubscriptionCreatorItem) {
         if let idx = selectedCreators.firstIndex(where: { $0.userId == creator.userId }) {
             selectedCreators.remove(at: idx)
+            if selectedCreators.count <= 8 {
+                isSelectedExpanded = false
+            }
             limitNotice = nil
             return
         }
@@ -876,14 +986,17 @@ struct MacSubscriptionCreatorPickerSheet: View {
             guard !Task.isCancelled else { return }
             let resp = try? await api.searchUsers(word: q)
             guard !Task.isCancelled else { return }
-            let mapped = (resp?.userPreviews ?? []).map {
-                SubscriptionCreatorItem(
-                    userId: $0.user.id,
-                    name: $0.user.name,
-                    avatarURL: $0.user.profileImageUrls.medium
-                )
-            }
+            let mapped = SubscriptionList.deduplicatedCreators(
+                (resp?.userPreviews ?? []).map {
+                    SubscriptionCreatorItem(
+                        userId: $0.user.id,
+                        name: $0.user.name,
+                        avatarURL: $0.user.profileImageUrls.medium
+                    )
+                }
+            )
             await MainActor.run {
+                guard !Task.isCancelled, self.trimmedSearch == q else { return }
                 searchResults = mapped
                 isSearching = false
             }
@@ -895,7 +1008,11 @@ struct MacSubscriptionCreatorPickerSheet: View {
         let isDemo = rt.settings.isDemoMode
         let epoch = await SubscriptionPickerCache.shared.currentEpoch()
         guard let rawUid = await rt.auth.activeAccount()?.userId,
-              let uid = Int(rawUid), uid > 0 else { return }
+              let uid = Int(rawUid), uid > 0 else {
+            isGuest = true
+            return
+        }
+        isGuest = false
         let accKey = rt.activeAccountKey
         let cached = await SubscriptionPickerCache.shared.loadFollowedCreators(accountKey: accKey, isDemo: isDemo)
         if let cached {

@@ -609,12 +609,12 @@ extension PhoneTabShellController {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) {
                     zoomVC.injectDemoTranslatedBlocksForSpotlightPreview(blocks, targetLanguage: .zhCN)
                 }
-            } else if ["sub_manager", "sub_empty", "sub_guide", "sub_editor", "sub_tag_picker", "sub_creator_picker", "sub_preview", "sub_dynamic"].contains(preview) {
+            } else if ["sub_manager", "sub_empty", "sub_guide", "sub_editor", "sub_tag_picker", "sub_creator_picker", "sub_preview", "sub_dynamic", "sub_dynamic_empty"].contains(preview) {
                 let rt = PixAPRuntime.shared
                 let lang = rt.settings.language
                 let acc = rt.activeAccountKey
                 let scheme: ColorScheme? = rt.settings.themeMode == 1 ? .light : (rt.settings.themeMode == 2 ? .dark : nil)
-                if preview == "sub_empty" {
+                if preview == "sub_empty" || preview == "sub_dynamic_empty" {
                     try? rt.subscriptionListStore.clearAllLists(forAccountKey: acc)
                     _ = try? rt.subscriptionListStore.lists(forAccountKey: acc, defaultListName: "默认清单")
                 } else {
@@ -629,7 +629,13 @@ extension PhoneTabShellController {
                             SubscriptionTagItem(rawName: "風景", displayName: "风景"),
                             SubscriptionTagItem(rawName: "青空", displayName: "蓝天"),
                         ]
-                        first.creators = [SubscriptionCreatorItem(userId: 2, name: "小鳥遊みお")]
+                        first.creators = [
+                            SubscriptionCreatorItem(
+                                userId: 2,
+                                name: "小鳥遊みお",
+                                avatarURL: DemoGalleryCatalog.avatar(forArtistId: 2).primaryURLString
+                            )
+                        ]
                         _ = try? rt.subscriptionListStore.updateList(first, forAccountKey: acc)
                         _ = try? rt.subscriptionListStore.updateCoverURLsIfEligible(
                             listId: first.id,
@@ -720,7 +726,7 @@ extension PhoneTabShellController {
                     let hc = UIHostingController(rootView: previewView)
                     hc.modalPresentationStyle = .fullScreen
                     self.topMostPresenter().present(hc, animated: false)
-                case "sub_dynamic":
+                case "sub_dynamic", "sub_dynamic_empty":
                     self.select(2)
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                         self.quickViewFeed.selectSubscriptionsTabForDemo()

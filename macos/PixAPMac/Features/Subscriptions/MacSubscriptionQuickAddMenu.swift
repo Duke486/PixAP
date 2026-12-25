@@ -39,7 +39,7 @@ enum MacSubscriptionQuickAddActions {
             alert.messageText = String(
                 format: t(
                     "subscription_cross_mode_tag_confirm",
-                    "你正在尝试把一个「%@」作品的标签添加到「%@」订阅中，确定要这样做吗？",
+                    "这是「%@」作品的标签，确定要添加到「%@」清单吗？",
                     lang: lang
                 ),
                 modeLabel(sourceMode, lang: lang),
@@ -255,7 +255,7 @@ struct MacSubscriptionTagChipMenu<LabelContent: View>: View {
             )
         } label: {
             Label(
-                t("subscription_menu_create_new", "+ 新建订阅清单"),
+                t("subscription_menu_create_new", "新建订阅清单"),
                 systemImage: "plus.rectangle.on.folder"
             )
         }
@@ -325,7 +325,7 @@ struct MacSubscriptionCreatorMenuContent: View {
                     )
                 } label: {
                     Label(
-                        t("subscription_menu_create_new", "+ 新建订阅清单"),
+                        t("subscription_menu_create_new", "新建订阅清单"),
                         systemImage: "plus.rectangle.on.folder"
                     )
                 }
@@ -394,7 +394,7 @@ struct MacSubscriptionSearchQueryButton: View {
                     )
                 } label: {
                     Label(
-                        t("subscription_menu_create_new", "+ 新建订阅清单"),
+                        t("subscription_menu_create_new", "新建订阅清单"),
                         systemImage: "plus.rectangle.on.folder"
                     )
                 }

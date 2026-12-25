@@ -31,7 +31,7 @@ struct SubscriptionListsManagerView: View {
     var body: some View {
         let _ = model.settingsRevision
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 24) {
                 let columns = Array(
                     repeating: GridItem(.flexible(), spacing: 14, alignment: .top),
                     count: sizeClass == .regular ? 3 : 2
@@ -41,6 +41,7 @@ struct SubscriptionListsManagerView: View {
                     ForEach(lists) { list in
                         SubscriptionListCardView(
                             list: list,
+                            hideFooterActions: isSingleEmptyDefault,
                             isMultiSelecting: isMultiSelecting,
                             isSelected: selectedIds.contains(list.id),
                             language: language,
@@ -66,9 +67,13 @@ struct SubscriptionListsManagerView: View {
                 .padding(.top, 12)
 
                 if isSingleEmptyDefault && !isMultiSelecting {
-                    SubscriptionEmptyOnboardingCard(language: language)
-                        .padding(.horizontal, 16)
-                        .padding(.top, 2)
+                    HStack {
+                        Spacer(minLength: 0)
+                        SubscriptionEmptyOnboardingCard(language: language)
+                            .frame(maxWidth: 460)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 16)
                 }
             }
             .padding(.bottom, 28)
@@ -100,20 +105,22 @@ struct SubscriptionListsManagerView: View {
                     }
                     .accessibilityLabel(t("subscription_create_new", "新建"))
 
-                    Button {
-                        isMultiSelecting = true
-                        selectedIds.removeAll()
-                    } label: {
-                        Image(systemName: "checkmark.circle")
+                    if !isSingleEmptyDefault {
+                        Button {
+                            isMultiSelecting = true
+                            selectedIds.removeAll()
+                        } label: {
+                            Image(systemName: "checkmark.circle")
+                        }
+                        .accessibilityLabel(t("subscription_multi_select", "多选"))
                     }
-                    .accessibilityLabel(t("subscription_multi_select", "多选"))
 
                     Button {
                         showGuideSheet = true
                     } label: {
                         Image(systemName: "questionmark.circle")
                     }
-                    .accessibilityLabel(t("subscription_guide_title", "说明"))
+                    .accessibilityLabel(t("subscription_guide_title", "使用说明"))
                 }
             }
         }
@@ -162,7 +169,7 @@ struct SubscriptionListsManagerView: View {
         } message: {
             Text(
                 String(
-                    format: t("subscription_batch_delete_message", "确定删除已选的 %d 个订阅清单吗？若删空将自动新建一个空的默认清单。"),
+                    format: t("subscription_batch_delete_message", "确定删除已选的 %d 个清单吗？若已没有剩余清单，将自动创建一个空白的默认清单。"),
                     selectedIds.count
                 )
             )
@@ -184,7 +191,7 @@ struct SubscriptionListsManagerView: View {
                 deletingList = nil
             }
         } message: {
-            Text(t("subscription_delete_confirm_message", "确定删除这个订阅清单吗？若删除后清单为空，将自动新建一个空的默认清单。"))
+            Text(t("subscription_delete_confirm_message", "确定删除这个清单吗？若已没有剩余清单，将自动创建一个空白的默认清单。"))
         }
         .onAppear { reloadLists() }
         .onReceive(NotificationCenter.default.publisher(for: .pixapSubscriptionListsDidChange)) { _ in
@@ -214,6 +221,9 @@ struct SubscriptionListsManagerView: View {
             )
             let validIds = Set(lists.map(\.id))
             selectedIds = selectedIds.intersection(validIds)
+            if let preview = previewingList, !validIds.contains(preview.id) {
+                previewingList = nil
+            }
         } catch let storeErr as SubscriptionListStoreError {
             NativeHUD.showError(storeErr.localizedMessage(language: language))
         } catch {
@@ -285,6 +295,7 @@ struct SubscriptionListsManagerView: View {
 
 private struct SubscriptionListCardView: View {
     let list: SubscriptionList
+    let hideFooterActions: Bool
     let isMultiSelecting: Bool
     let isSelected: Bool
     let language: AppLanguage
@@ -306,7 +317,7 @@ private struct SubscriptionListCardView: View {
             tokens.append(creator.name)
         }
         if tokens.isEmpty {
-            return t("subscription_section_empty", "空")
+            return t("subscription_empty_card_summary", "暂未添加内容")
         }
         return tokens.joined(separator: " · ")
     }
@@ -349,27 +360,29 @@ private struct SubscriptionListCardView: View {
             }
             .buttonStyle(.plain)
 
-            if !isMultiSelecting {
+            if !isMultiSelecting && !hideFooterActions {
                 HStack(spacing: 8) {
                     Button(role: .destructive, action: onTapDelete) {
-                        Text(t("delete", "删除"))
-                            .font(.caption.weight(.medium))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                            .frame(maxWidth: .infinity)
+                        Image(systemName: "trash")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .frame(width: 28, height: 26)
                     }
                     .buttonStyle(.bordered)
+                    .tint(.red)
                     .controlSize(.small)
+                    .accessibilityLabel(t("delete", "删除"))
 
                     Button(action: onTapPreview) {
                         Text(t("subscription_preview_action", "预览"))
-                            .font(.caption.weight(.medium))
+                            .font(.caption.weight(.semibold))
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
-                            .frame(maxWidth: .infinity)
+                            .frame(maxWidth: .infinity, minHeight: 26)
                     }
                     .buttonStyle(.bordered)
+                    .tint(.accentColor)
                     .controlSize(.small)
+                    .disabled(list.isEmptySources)
                 }
             }
         }
@@ -399,49 +412,54 @@ struct SubscriptionGuideSheetView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    SubscriptionMinimalGuideDiagramsView(language: language, compact: true)
+            GeometryReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        Spacer(minLength: 4)
+                        SubscriptionMinimalGuideDiagramsView(language: language, compact: true)
 
-                    VStack(alignment: .leading, spacing: 0) {
-                        guideNote(
-                            title: t("subscription_guide_or_title", "匹配规则"),
-                            detail: t("subscription_guide_or_body", "清单内的标签与作者满足任一项即显示；需同时包含特定词时，可在筛选中填写「必须包含」。")
-                        )
-                        Divider().padding(.leading, 16)
-
-                        guideNote(
-                            title: t("subscription_guide_engine_title", "加载方式"),
-                            detail: t("subscription_guide_engine_body", "每次随机抽取部分来源先显示首屏，下滑时继续加载新内容，已看过的位置不会变动。")
-                        )
-                        Divider().padding(.leading, 16)
-
-                        guideNote(
-                            title: t("subscription_guide_mode_title", "类型与屏蔽"),
-                            detail: t("subscription_guide_mode_body", "清单分插画与小说两种类型，各用对应视图；屏蔽词同时过滤标题和标签。")
-                        )
-                        Divider().padding(.leading, 16)
-
-                        guideNote(
-                            title: t("subscription_guide_toggle_title", "实验性功能"),
-                            detail: t("subscription_guide_toggle_body", "可随时在「偏好设置」中隐藏入口或清空全部清单。")
-                        )
-                    }
-                    .background(Color.pixapCardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .strokeBorder(
-                                Color(uiColor: .separator).opacity(colorScheme == .dark ? 0.36 : 0.28),
-                                lineWidth: 0.75
+                        VStack(alignment: .leading, spacing: 0) {
+                            guideNote(
+                                title: t("subscription_guide_or_title", "匹配方式"),
+                                detail: t("subscription_guide_or_body", "作品命中清单中的任意标签或作者就会显示；如需同时包含特定词，可在「筛选」中填写。")
                             )
-                    )
+                            Divider().padding(.leading, 16)
+
+                            guideNote(
+                                title: t("subscription_guide_engine_title", "加载方式"),
+                                detail: t("subscription_guide_engine_body", "首屏会先从部分标签和作者加载作品，继续下滑时再逐步补充，已浏览的作品顺序不会跳动。")
+                            )
+                            Divider().padding(.leading, 16)
+
+                            guideNote(
+                                title: t("subscription_guide_mode_title", "类型与屏蔽"),
+                                detail: t("subscription_guide_mode_body", "清单分为插画和小说两种类型，各自独立浏览；屏蔽词会同时过滤作品标题与标签。")
+                            )
+                            Divider().padding(.leading, 16)
+
+                            guideNote(
+                                title: t("subscription_guide_toggle_title", "实验性功能"),
+                                detail: t("subscription_guide_toggle_body", "可随时在「偏好设置」中关闭入口或清空全部清单。")
+                            )
+                        }
+                        .background(Color.pixapCardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .strokeBorder(
+                                    Color(uiColor: .separator).opacity(colorScheme == .dark ? 0.36 : 0.28),
+                                    lineWidth: 0.75
+                                )
+                        )
+                        Spacer(minLength: 12)
+                    }
+                    .frame(maxWidth: 460)
+                    .frame(maxWidth: .infinity, minHeight: max(0, proxy.size.height - 24))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 14)
-                .padding(.bottom, 28)
             }
             .background(Color.pixapGroupedBackground.ignoresSafeArea())
-            .navigationTitle(t("subscription_lists", "订阅清单"))
+            .navigationTitle(t("subscription_guide_title", "使用说明"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

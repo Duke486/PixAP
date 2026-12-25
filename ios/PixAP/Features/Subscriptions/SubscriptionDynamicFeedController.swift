@@ -193,7 +193,6 @@ final class SubscriptionDynamicFeedController: UIViewController,
     @MainActor
     final class OnboardingHostStateModel: ObservableObject {
         @Published var language: AppLanguage = PixAPRuntime.shared.settings.language
-        @Published var defaultListName: String = "默认清单"
         @Published var topInset: CGFloat = 96
         @Published var bottomInset: CGFloat = 12
         @Published var horizontalLeadingInset: CGFloat = PixAPLayoutTokens.pageSideInsetPhone
@@ -580,9 +579,8 @@ final class SubscriptionDynamicFeedController: UIViewController,
     private func buildOnboardingHost() {
         let root = SubscriptionDynamicOnboardingHostView(
             state: onboardingState,
-            onEditDefault: { [weak self] in
-                guard let self, let first = self.lists.first else { return }
-                SubscriptionQuickAddMenuHelper.presentEditorSheet(forListId: first.id, from: self)
+            onOpenManager: {
+                PixAPNavigationBus.navigate(.subscriptionLists)
             }
         )
         let host = UIHostingController(rootView: root)
@@ -842,9 +840,6 @@ final class SubscriptionDynamicFeedController: UIViewController,
             defaultListName: l10n("subscription_default_list_name", fallback: "默认清单")
         )) ?? []
         lists = loaded
-        if let firstName = loaded.first?.name, !firstName.isEmpty {
-            onboardingState.defaultListName = firstName
-        }
 
         if let sel = selectedListId, !lists.contains(where: { $0.id == sel }) {
             selectedListId = lists.first?.id
@@ -1978,24 +1973,34 @@ private struct SubscriptionNovelFeedSwiftUIView: View {
 
 private struct SubscriptionDynamicOnboardingHostView: View {
     @ObservedObject var state: SubscriptionDynamicFeedController.OnboardingHostStateModel
-    let onEditDefault: () -> Void
+    let onOpenManager: () -> Void
 
     var body: some View {
         let _ = state.revision
-        let btnTitle = String(
-            format: PixAPL10n.text("subscription_edit_named_format", language: state.language, fallback: "编辑「%@」"),
-            state.defaultListName
+        let btnTitle = PixAPL10n.text(
+            "subscription_go_to_manager",
+            language: state.language,
+            fallback: "前往订阅清单"
         )
-        ScrollView {
-            SubscriptionEmptyOnboardingCard(
-                language: state.language,
-                primaryActionTitle: btnTitle,
-                onPrimaryAction: onEditDefault
-            )
-            .padding(.top, state.topInset + 12)
-            .padding(.bottom, state.bottomInset + 20)
-            .padding(.leading, state.horizontalLeadingInset)
-            .padding(.trailing, state.horizontalTrailingInset)
+        GeometryReader { proxy in
+            let safeHeight = max(0, proxy.size.height - state.topInset - state.bottomInset)
+            ScrollView {
+                VStack(spacing: 0) {
+                    Spacer(minLength: 16)
+                    SubscriptionEmptyOnboardingCard(
+                        language: state.language,
+                        primaryActionTitle: btnTitle,
+                        onPrimaryAction: onOpenManager
+                    )
+                    .frame(maxWidth: 460)
+                    Spacer(minLength: 24)
+                }
+                .frame(maxWidth: .infinity, minHeight: safeHeight)
+                .padding(.top, state.topInset)
+                .padding(.bottom, state.bottomInset)
+                .padding(.leading, state.horizontalLeadingInset)
+                .padding(.trailing, state.horizontalTrailingInset)
+            }
         }
     }
 }

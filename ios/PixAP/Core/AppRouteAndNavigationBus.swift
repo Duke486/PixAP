@@ -10,6 +10,7 @@ enum AppRoute: Sendable {
     case searchResult(word: String, initialDomainIndex: Int? = nil)
     case spotlight(SpotlightItem)
     case jobs
+    case subscriptionLists
     case login
     case novel(url: String?)
 }

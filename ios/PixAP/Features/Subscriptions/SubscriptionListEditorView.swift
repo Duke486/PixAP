@@ -64,7 +64,7 @@ struct SubscriptionListEditorView: View {
 
     private var bookmarkThresholds: [(Int, String)] {
         [
-            (0, t("filter_unlimited", "不限")),
+            (0, t("subscription_filter_any", "不限")),
             (100, "100+"),
             (500, "500+"),
             (1000, "1000+"),
@@ -75,7 +75,7 @@ struct SubscriptionListEditorView: View {
 
     private var aiFilterOptions: [(Int, String)] {
         [
-            (0, t("filter_unlimited", "不限")),
+            (0, t("subscription_filter_any", "不限")),
             (1, t("subscription_ai_hide", "隐藏 AI")),
             (2, t("subscription_ai_only", "仅看 AI")),
         ]
@@ -83,7 +83,7 @@ struct SubscriptionListEditorView: View {
 
     private var dateRangeOptions: [(SubscriptionDateRangePreset, String)] {
         [
-            (.all, t("filter_unlimited", "不限")),
+            (.all, t("subscription_filter_any", "不限")),
             (.withinDay, t("search_date_day", "一天内")),
             (.withinWeek, t("search_date_week", "一周内")),
             (.withinMonth, t("search_date_month", "一个月内")),
@@ -216,7 +216,7 @@ struct SubscriptionListEditorView: View {
             }
             Button(t("cancel", "取消"), role: .cancel) {}
         } message: {
-            Text(t("subscription_delete_confirm_message", "确定删除这个订阅清单吗？若删除后清单为空，将自动新建一个空的默认清单。"))
+            Text(t("subscription_delete_confirm_message", "确定删除这个清单吗？若已没有剩余清单，将自动创建一个空白的默认清单。"))
         }
         .preferredColorScheme(preferredColorScheme)
     }
@@ -224,7 +224,7 @@ struct SubscriptionListEditorView: View {
     @ViewBuilder
     private func editorList(_ list: SubscriptionList) -> some View {
         List {
-            // Dedicated standalone Name input field FIRST
+            // Combined Name + List Type Section
             Section {
                 HStack(spacing: 8) {
                     TextField(
@@ -247,38 +247,38 @@ struct SubscriptionListEditorView: View {
                     }
                 }
                 .listRowBackground(Color.pixapCardBackground)
-            } header: {
-                Text(t("subscription_list_name", "清单名称"))
-            }
 
-            // List Type choice block right below Name: two distinct buttons, only the active one lights up in theme accent color
-            Section {
-                HStack(spacing: 10) {
-                    listTypeChoiceButton(
-                        title: t("tab_illust", "插画"),
-                        symbol: "photo",
-                        isSelected: list.mode == .illust
-                    ) {
-                        guard list.mode != .illust else { return }
-                        PixAPHaptics.selection()
-                        draft?.mode = .illust
-                    }
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(t("subscription_list_type", "清单类型"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
 
-                    listTypeChoiceButton(
-                        title: t("home_tab_novel", "小说"),
-                        symbol: "book.closed",
-                        isSelected: list.mode == .novel
-                    ) {
-                        guard list.mode != .novel else { return }
-                        PixAPHaptics.selection()
-                        draft?.mode = .novel
+                    HStack(spacing: 10) {
+                        listTypeChoiceButton(
+                            title: t("tab_illust", "插画"),
+                            symbol: "photo",
+                            isSelected: list.mode == .illust
+                        ) {
+                            guard list.mode != .illust else { return }
+                            PixAPHaptics.selection()
+                            draft?.mode = .illust
+                        }
+
+                        listTypeChoiceButton(
+                            title: t("home_tab_novel", "小说"),
+                            symbol: "book.closed",
+                            isSelected: list.mode == .novel
+                        ) {
+                            guard list.mode != .novel else { return }
+                            PixAPHaptics.selection()
+                            draft?.mode = .novel
+                        }
                     }
                 }
                 .padding(.vertical, 2)
-                .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
                 .listRowBackground(Color.pixapCardBackground)
             } header: {
-                Text(t("subscription_list_type", "清单类型"))
+                Text(t("subscription_list_name", "清单名称"))
             }
 
             // Tags
@@ -304,7 +304,15 @@ struct SubscriptionListEditorView: View {
                 }
                 .listRowBackground(Color.pixapCardBackground)
             } header: {
-                Text(t("tags", "标签"))
+                HStack {
+                    Text(t("tags", "标签"))
+                    if !list.tags.isEmpty {
+                        Spacer()
+                        Text("\(list.tags.count)")
+                            .font(.footnote.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
 
             // Creators
@@ -347,7 +355,15 @@ struct SubscriptionListEditorView: View {
                 }
                 .listRowBackground(Color.pixapCardBackground)
             } header: {
-                Text(t("subscription_creators_label", "作者"))
+                HStack {
+                    Text(t("subscription_creators_label", "作者"))
+                    if !list.creators.isEmpty {
+                        Spacer()
+                        Text("\(list.creators.count)")
+                            .font(.footnote.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
             } footer: {
                 performanceFooter(for: list)
             }
@@ -407,6 +423,12 @@ struct SubscriptionListEditorView: View {
 
                 // Bilingual Tag autocomplete suggestions for Must-Include (vertical rows, zero horizontal scroll)
                 ForEach(mustIncludeSuggestions.prefix(5)) { item in
+                    let distinctTr: String? = {
+                        guard let tr = item.displayName?.trimmingCharacters(in: .whitespacesAndNewlines),
+                              !tr.isEmpty,
+                              tr.caseInsensitiveCompare(item.rawName) != .orderedSame else { return nil }
+                        return tr
+                    }()
                     Button {
                         addMustIncludeKeyword(item.rawName)
                     } label: {
@@ -415,11 +437,11 @@ struct SubscriptionListEditorView: View {
                                 .font(.subheadline)
                                 .foregroundStyle(Color.accentColor)
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(item.displayName ?? item.rawName)
+                                Text(distinctTr ?? item.rawName)
                                     .font(.subheadline)
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
-                                if let tr = item.displayName, !tr.isEmpty {
+                                if distinctTr != nil {
                                     Text(item.rawName)
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
@@ -509,18 +531,18 @@ struct SubscriptionListEditorView: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 Image(systemName: symbol)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.footnote.weight(.semibold))
                 Text(title)
                     .font(.subheadline.weight(.semibold))
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 10)
+            .padding(.vertical, 8)
             .foregroundStyle(isSelected ? Color.white : Color.primary)
             .background(
                 isSelected ? Color.accentColor : Color(uiColor: .tertiarySystemFill),
-                in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
             )
-            .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
     }
@@ -624,9 +646,9 @@ struct SubscriptionListEditorView: View {
             pending.filter.mustIncludeKeywords.append(pendingMust)
         }
 
-        // If a brand-new list was emptied completely, do not persist an empty unwanted list.
+        // If a brand-new list has no sources yet and the user explicitly taps Save, tell them clearly instead of vanishing.
         if isNewUnsavedList && pending.isEmptySources {
-            dismiss()
+            NativeHUD.showInfo(t("subscription_save_empty_hint", "请先添加至少一个标签或作者"))
             return
         }
 

@@ -43,9 +43,12 @@ struct MacSubscriptionListsManagerView: View {
                     }
 
                     if isSingleEmptyDefaultList {
-                        MacSubscriptionEmptyOnboardingCard(language: lang)
-                            .frame(maxWidth: 640, alignment: .leading)
-                            .padding(.top, 4)
+                        HStack {
+                            Spacer(minLength: 0)
+                            MacSubscriptionEmptyOnboardingCard(language: lang)
+                                .frame(maxWidth: 540)
+                            Spacer(minLength: 0)
+                        }
                     }
                 }
                 .padding(20)
@@ -76,7 +79,7 @@ struct MacSubscriptionListsManagerView: View {
                 }
             }
         } message: {
-            Text(t("subscription_delete_confirm_message", "确定删除这个订阅清单吗？若删除后清单为空，将自动新建一个空的默认清单。"))
+            Text(t("subscription_delete_confirm_message", "确定删除这个清单吗？若已没有剩余清单，将自动创建一个空白的默认清单。"))
         }
         .alert(
             t("subscription_batch_delete_title", "删除所选清单"),
@@ -89,7 +92,7 @@ struct MacSubscriptionListsManagerView: View {
         } message: {
             Text(
                 String(
-                    format: t("subscription_batch_delete_message", "确定删除已选的 %d 个订阅清单吗？若删空将自动新建一个空的默认清单。"),
+                    format: t("subscription_batch_delete_message", "确定删除已选的 %d 个清单吗？若已没有剩余清单，将自动创建一个空白的默认清单。"),
                     selectedIds.count
                 )
             )
@@ -134,14 +137,16 @@ struct MacSubscriptionListsManagerView: View {
                 .help(t("subscription_create_new", "新建"))
                 .disabled(lists.count >= SubscriptionListLimits.maxListsPerAccount)
 
-                Button {
-                    isSelecting = true
-                    selectedIds.removeAll()
-                } label: {
-                    Image(systemName: "checkmark.circle")
+                if !isSingleEmptyDefaultList {
+                    Button {
+                        isSelecting = true
+                        selectedIds.removeAll()
+                    } label: {
+                        Image(systemName: "checkmark.circle")
+                    }
+                    .buttonStyle(.glass)
+                    .help(t("subscription_multi_select", "多选"))
                 }
-                .buttonStyle(.glass)
-                .help(t("subscription_multi_select", "多选"))
 
                 Button {
                     showGuidePopover.toggle()
@@ -149,7 +154,7 @@ struct MacSubscriptionListsManagerView: View {
                     Image(systemName: "questionmark.circle")
                 }
                 .buttonStyle(.glass)
-                .help(t("subscription_guide_title", "说明"))
+                .help(t("subscription_guide_title", "使用说明"))
                 .popover(isPresented: $showGuidePopover, arrowEdge: .bottom) {
                     MacSubscriptionGuidePopoverView(language: lang)
                 }
@@ -206,49 +211,52 @@ struct MacSubscriptionListsManagerView: View {
             }
             .buttonStyle(.plain)
 
-            HStack(spacing: 6) {
-                Button(role: .destructive) {
-                    deletingList = list
-                } label: {
-                    Image(systemName: "trash")
-                        .font(.caption.weight(.medium))
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .help(t("delete", "删除"))
-                .disabled(isSelecting)
+            if !isSingleEmptyDefaultList {
+                HStack(spacing: 6) {
+                    Button(role: .destructive) {
+                        deletingList = list
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.caption.weight(.medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.red)
+                    .controlSize(.small)
+                    .help(t("delete", "删除"))
+                    .disabled(isSelecting)
 
-                Button {
-                    appState.pushDestination(.subscriptionPreview(listId: list.id))
-                } label: {
-                    Text(t("subscription_preview_action", "预览"))
+                    Button {
+                        appState.pushDestination(.subscriptionPreview(listId: list.id))
+                    } label: {
+                        Text(t("subscription_preview_action", "预览"))
+                            .font(.caption.weight(.medium))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(isSelecting || list.isEmptySources)
+
+                    Button {
+                        togglePin(list)
+                    } label: {
+                        Label(
+                            list.isPinnedToMacSidebar
+                                ? t("subscription_unpin_short", "取消固定")
+                                : t("subscription_pin_short", "固定"),
+                            systemImage: list.isPinnedToMacSidebar ? "pin.fill" : "pin"
+                        )
                         .font(.caption.weight(.medium))
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                         .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(list.isPinnedToMacSidebar ? .accentColor : nil)
+                    .controlSize(.small)
+                    .disabled(isSelecting)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(isSelecting)
-
-                Button {
-                    togglePin(list)
-                } label: {
-                    Label(
-                        list.isPinnedToMacSidebar
-                            ? t("subscription_unpin_short", "取消固定")
-                            : t("subscription_pin_short", "固定"),
-                        systemImage: list.isPinnedToMacSidebar ? "pin.fill" : "pin"
-                    )
-                    .font(.caption.weight(.medium))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                    .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .tint(list.isPinnedToMacSidebar ? .accentColor : nil)
-                .controlSize(.small)
-                .disabled(isSelecting)
             }
         }
         .padding(10)
@@ -269,7 +277,7 @@ struct MacSubscriptionListsManagerView: View {
 
     private func sourceSummaryText(_ list: SubscriptionList) -> String {
         if list.isEmptySources {
-            return t("subscription_section_empty", "空")
+            return t("subscription_empty_card_summary", "暂未添加内容")
         }
         let tagsPart = list.tags.prefix(3).map { "#\($0.displayName ?? $0.rawName)" }
         let creatorsPart = list.creators.prefix(max(0, 4 - tagsPart.count)).map(\.name)

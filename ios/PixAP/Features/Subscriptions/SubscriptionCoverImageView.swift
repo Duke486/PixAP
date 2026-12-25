@@ -81,6 +81,7 @@ struct SubscriptionRemoteThumbnailView: View {
 struct SubscriptionSquareCoverView: View {
     let coverDisplay: SubscriptionCoverDisplay
     var cornerRadius: CGFloat = 12
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         GeometryReader { geo in
@@ -117,10 +118,10 @@ struct SubscriptionSquareCoverView: View {
 
                 case .emptyKaomoji(let kaomoji):
                     ZStack {
-                        Color(uiColor: .tertiarySystemFill)
+                        colorScheme == .dark ? Color.white.opacity(0.06) : Color(uiColor: .tertiarySystemFill)
                         Text(kaomoji)
                             .font(.system(size: max(15, min(26, side * 0.16)), weight: .regular, design: .rounded))
-                            .foregroundStyle(.secondary.opacity(0.8))
+                            .foregroundStyle(.secondary.opacity(0.78))
                             .lineLimit(1)
                             .minimumScaleFactor(0.7)
                             .padding(.horizontal, 8)
@@ -172,25 +173,37 @@ struct SubscriptionMinimalGuideDiagramsView: View {
         PixAPL10n.text(key, language: language, fallback: fallback)
     }
 
+    private var accentSoft: Color {
+        colorScheme == .dark ? Color.accentColor.opacity(0.38) : Color.accentColor.opacity(0.24)
+    }
+
+    private var accentSubtle: Color {
+        colorScheme == .dark ? Color.accentColor.opacity(0.24) : Color.accentColor.opacity(0.15)
+    }
+
+    private var neutralTile: Color {
+        colorScheme == .dark ? Color.white.opacity(0.16) : Color.primary.opacity(0.09)
+    }
+
     var body: some View {
         VStack(spacing: compact ? 12 : 14) {
             guideCard(
                 title: t("subscription_diagram_combine", "组合标签与作者"),
-                subtitle: t("subscription_diagram_combine_desc", "将喜欢的标签与作者放进同一清单")
+                subtitle: t("subscription_diagram_combine_desc", "把喜欢的标签和作者收进同一清单")
             ) {
                 combineSchematic
             }
 
             guideCard(
                 title: t("subscription_diagram_quick_add", "点按标签加入"),
-                subtitle: t("subscription_diagram_quick_add_desc", "在作品页点按标签，直接加入或新建")
+                subtitle: t("subscription_diagram_quick_add_desc", "在作品页点按标签，即可加入或新建清单")
             ) {
                 quickAddSchematic
             }
 
             guideCard(
                 title: t("subscription_diagram_browse", "在动态中浏览"),
-                subtitle: t("subscription_diagram_browse_desc", "前往「动态 → 订阅」随时切换查看")
+                subtitle: t("subscription_diagram_browse_desc", "在「动态 → 订阅」中随时切换清单浏览")
             ) {
                 browseSchematic
             }
@@ -218,7 +231,7 @@ struct SubscriptionMinimalGuideDiagramsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             graphic()
-                .frame(width: compact ? 112 : 118, height: compact ? 56 : 60)
+                .frame(width: 96, height: 54, alignment: .center)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, compact ? 12 : 14)
@@ -227,7 +240,7 @@ struct SubscriptionMinimalGuideDiagramsView: View {
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(
-                    Color(uiColor: .separator).opacity(colorScheme == .dark ? 0.36 : 0.28),
+                    Color(uiColor: .separator).opacity(colorScheme == .dark ? 0.38 : 0.28),
                     lineWidth: 0.75
                 )
         )
@@ -239,119 +252,118 @@ struct SubscriptionMinimalGuideDiagramsView: View {
         )
     }
 
-    // Schematic 1: (# Tag + Author) -> 2x2 Feed (strictly non-overlapping, contained)
+    // Schematic 1: (# Tag + Author) -> Mini Waterfall Feed (uniform width ~90pt, crisp dark contrast)
     private var combineSchematic: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 7) {
             VStack(spacing: 6) {
                 Image(systemName: "number")
                     .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 28, height: 18)
-                    .background(Color.accentColor, in: Capsule())
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 26, height: 18)
+                    .background(accentSubtle, in: Capsule())
 
                 Image(systemName: "person.fill")
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(.secondary)
-                    .frame(width: 28, height: 18)
-                    .background(Color.primary.opacity(0.08), in: Capsule())
+                    .frame(width: 26, height: 18)
+                    .background(neutralTile, in: Capsule())
             }
 
             Image(systemName: "arrow.right")
-                .font(.system(size: 10, weight: .semibold))
+                .font(.system(size: 9.5, weight: .semibold))
                 .foregroundStyle(.tertiary)
 
-            VStack(spacing: 3.5) {
-                HStack(spacing: 3.5) {
-                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                        .fill(Color.accentColor.opacity(0.24))
-                        .frame(width: 19, height: 19)
-                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                        .fill(Color.primary.opacity(0.09))
-                        .frame(width: 19, height: 19)
+            HStack(alignment: .top, spacing: 3.5) {
+                VStack(spacing: 3.5) {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(accentSoft)
+                        .frame(width: 20, height: 24)
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(neutralTile)
+                        .frame(width: 20, height: 14)
                 }
-                HStack(spacing: 3.5) {
-                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                        .fill(Color.primary.opacity(0.09))
-                        .frame(width: 19, height: 19)
-                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                        .fill(Color.accentColor.opacity(0.15))
-                        .frame(width: 19, height: 19)
+                VStack(spacing: 3.5) {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(neutralTile)
+                        .frame(width: 20, height: 14)
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(accentSubtle)
+                        .frame(width: 20, height: 24)
                 }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
     }
 
-    // Schematic 2: # Tag Pill cleanly ABOVE "+ Add" action pill (zero overlap!)
+    // Schematic 2: # Tag Pill cleanly ABOVE "+ Add" menu action (aligned, zero overlap, crisp contrast)
     private var quickAddSchematic: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .center, spacing: 7) {
             HStack(spacing: 4) {
                 Image(systemName: "number")
                     .font(.system(size: 9.5, weight: .bold))
                     .foregroundStyle(Color.accentColor)
                 Capsule()
-                    .fill(Color.accentColor.opacity(0.45))
-                    .frame(width: 28, height: 4.5)
+                    .fill(Color.accentColor.opacity(colorScheme == .dark ? 0.72 : 0.48))
+                    .frame(width: 30, height: 4.5)
             }
-            .padding(.horizontal, 8)
-            .frame(height: 20)
-            .background(Color.accentColor.opacity(0.12), in: Capsule())
+            .padding(.horizontal, 9)
+            .frame(height: 19)
+            .background(accentSubtle, in: Capsule())
 
-            HStack(spacing: 5) {
+            HStack(spacing: 6) {
                 Image(systemName: "plus.circle.fill")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Color.accentColor)
                 Capsule()
-                    .fill(Color.primary.opacity(0.22))
-                    .frame(width: 44, height: 4.5)
+                    .fill(colorScheme == .dark ? Color.white.opacity(0.32) : Color.primary.opacity(0.22))
+                    .frame(width: 48, height: 4.5)
             }
-            .padding(.horizontal, 8)
-            .frame(height: 22)
-            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .padding(.horizontal, 9)
+            .frame(height: 23)
+            .background(
+                colorScheme == .dark ? Color.white.opacity(0.08) : Color.primary.opacity(0.05),
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            )
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color(uiColor: .separator).opacity(0.32), lineWidth: 0.6)
+                    .strokeBorder(Color(uiColor: .separator).opacity(colorScheme == .dark ? 0.42 : 0.30), lineWidth: 0.6)
             )
-            .padding(.leading, 14)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
     }
 
-    // Schematic 3: Top list-tab bar cleanly ABOVE 2-column waterfall (zero overlap!)
+    // Schematic 3: Top list-tab bar cleanly ABOVE 2-column waterfall (uniform width ~88pt, crisp dark contrast)
     private var browseSchematic: some View {
         VStack(spacing: 7) {
             HStack(spacing: 4) {
                 Capsule()
-                    .fill(Color.primary.opacity(0.10))
+                    .fill(neutralTile)
                     .frame(width: 22, height: 7)
                 Capsule()
                     .fill(Color.accentColor)
-                    .frame(width: 28, height: 7)
+                    .frame(width: 30, height: 7)
                 Capsule()
-                    .fill(Color.primary.opacity(0.10))
+                    .fill(neutralTile)
                     .frame(width: 22, height: 7)
             }
 
             HStack(alignment: .top, spacing: 5) {
                 VStack(spacing: 4) {
                     RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(Color.accentColor.opacity(0.24))
-                        .frame(width: 37, height: 22)
+                        .fill(accentSoft)
+                        .frame(width: 40, height: 22)
                     RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(Color.primary.opacity(0.09))
-                        .frame(width: 37, height: 12)
+                        .fill(neutralTile)
+                        .frame(width: 40, height: 12)
                 }
                 VStack(spacing: 4) {
                     RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(Color.primary.opacity(0.09))
-                        .frame(width: 37, height: 12)
+                        .fill(neutralTile)
+                        .frame(width: 40, height: 12)
                     RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(Color.accentColor.opacity(0.15))
-                        .frame(width: 37, height: 22)
+                        .fill(accentSubtle)
+                        .frame(width: 40, height: 22)
                 }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
     }
 }
 
@@ -389,6 +401,7 @@ struct SubscriptionPreviewContainerView: View {
     let language: AppLanguage
     let preferredColorScheme: ColorScheme?
 
+    @Environment(\.dismiss) private var dismiss
     @State private var currentList: SubscriptionList
     @State private var refreshTrigger: Int = 0
     @State private var showEditorSheet = false
@@ -405,34 +418,28 @@ struct SubscriptionPreviewContainerView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                Image(systemName: "eye")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Text(t("subscription_preview_banner", "预览 · 日常浏览请前往「动态 → 订阅」"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 7)
-            .background(Color.pixapCardBackground.opacity(0.85))
-            .overlay(alignment: .bottom) {
-                Divider().opacity(0.45)
-            }
-
-            SubscriptionSingleListFeedRepresentable(
-                list: currentList,
-                refreshTrigger: refreshTrigger
-            )
-            .ignoresSafeArea(edges: .bottom)
-        }
+        SubscriptionSingleListFeedRepresentable(
+            list: currentList,
+            refreshTrigger: refreshTrigger
+        )
+        .ignoresSafeArea(edges: .bottom)
         .background(Color.pixapGroupedBackground.ignoresSafeArea())
         .navigationTitle(currentList.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .principal) {
+                VStack(spacing: 0) {
+                    Text(currentList.name)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(t("subscription_preview_action", "预览"))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
                     PixAPHaptics.impact(.light)
@@ -446,7 +453,7 @@ struct SubscriptionPreviewContainerView: View {
                     PixAPHaptics.impact(.light)
                     showEditorSheet = true
                 } label: {
-                    Image(systemName: "slider.horizontal.3")
+                    Image(systemName: "pencil")
                 }
                 .accessibilityLabel(t("edit", "编辑"))
             }
@@ -463,6 +470,9 @@ struct SubscriptionPreviewContainerView: View {
         .onReceive(NotificationCenter.default.publisher(for: .pixapSubscriptionListsDidChange)) { _ in
             reloadListFromStore()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapAccountDidChange)) { _ in
+            dismiss()
+        }
         .pixapDisableInteractiveContentPop()
         .pixapEnableRightEdgePop()
         .preferredColorScheme(preferredColorScheme)
@@ -472,6 +482,8 @@ struct SubscriptionPreviewContainerView: View {
         let rt = PixAPRuntime.shared
         if let updated = try? rt.subscriptionListStore.list(id: initialList.id, forAccountKey: rt.activeAccountKey) {
             currentList = updated
+        } else {
+            dismiss()
         }
     }
 }

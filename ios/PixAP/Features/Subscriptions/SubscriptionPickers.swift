@@ -23,6 +23,7 @@ struct SubscriptionTagPickerSheet: View {
     @State private var historyTags: [SubscriptionTagItem] = []
     @State private var trendTags: [SubscriptionTagItem] = []
     @State private var isLoadingTrends = false
+    @State private var isSelectedExpanded = false
 
     init(
         initialTags: [SubscriptionTagItem],
@@ -81,6 +82,9 @@ struct SubscriptionTagPickerSheet: View {
     private func toggleTag(_ tag: SubscriptionTagItem) {
         if let idx = selectedTags.firstIndex(where: { $0.id == tag.id }) {
             selectedTags.remove(at: idx)
+            if selectedTags.count <= 8 {
+                isSelectedExpanded = false
+            }
             PixAPHaptics.selection()
             return
         }
@@ -113,12 +117,22 @@ struct SubscriptionTagPickerSheet: View {
     }
 
     private func resolvedTranslation(for tag: SubscriptionTagItem) -> String? {
+        // Keep the exact same tag consistent across Selected & Trending/History on the same screen.
+        if let selectedMatch = selectedTags.first(where: { $0.id == tag.id }),
+           let tr = selectedMatch.displayName?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !tr.isEmpty,
+           tr.caseInsensitiveCompare(tag.rawName) != .orderedSame {
+            return tr
+        }
+        if let cached = cachedTranslation(for: tag.rawName) {
+            return cached
+        }
         if let tr = tag.displayName?.trimmingCharacters(in: .whitespacesAndNewlines),
            !tr.isEmpty,
            tr.caseInsensitiveCompare(tag.rawName) != .orderedSame {
             return tr
         }
-        return cachedTranslation(for: tag.rawName)
+        return nil
     }
 
     private func chipDisplayLabel(for tag: SubscriptionTagItem) -> String {
@@ -153,47 +167,56 @@ struct SubscriptionTagPickerSheet: View {
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 14)
                 .padding(.vertical, 9)
-                .background(Color(uiColor: .secondarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(Color(uiColor: .secondarySystemFill), in: Capsule())
                 .padding(.horizontal, 16)
                 .padding(.top, 10)
                 .padding(.bottom, 8)
 
-                // Distinct grouped cards for Selected (ALWAYS visible with clear visual distinction) & 3 Tag Categories
+                // Search results jump to TOP while searching so selected chips never push results off-screen.
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
-                        selectedTagsCard
-
                         if !trimmedQuery.isEmpty {
                             recommendationsCard
                         }
 
-                        tagCategoryCard(
-                            title: t("subscription_section_other_lists", "来自其他清单"),
-                            symbol: "square.stack.3d.up",
-                            tint: .blue,
-                            items: filterLocally(otherListTags),
-                            emptyText: t("subscription_section_empty", "空")
-                        )
+                        selectedTagsCard
 
-                        tagCategoryCard(
-                            title: t("subscription_section_searched", "搜索历史"),
-                            symbol: "clock",
-                            tint: .orange,
-                            items: filterLocally(historyTags),
-                            emptyText: t("subscription_section_empty", "空")
-                        )
+                        let filteredOther = filterLocally(otherListTags)
+                        if !filteredOther.isEmpty {
+                            tagCategoryCard(
+                                title: t("subscription_section_other_lists", "来自其他清单"),
+                                symbol: "square.stack.3d.up",
+                                tint: .blue,
+                                items: filteredOther,
+                                emptyText: t("subscription_section_empty", "空")
+                            )
+                        }
 
-                        tagCategoryCard(
-                            title: t("subscription_section_trending", "热门标签"),
-                            symbol: "flame",
-                            tint: .pink,
-                            items: filterLocally(trendTags),
-                            emptyText: isLoadingTrends
-                                ? t("loading", "加载中…")
-                                : t("subscription_section_empty", "空")
-                        )
+                        let filteredHistory = filterLocally(historyTags)
+                        if !filteredHistory.isEmpty {
+                            tagCategoryCard(
+                                title: t("subscription_section_searched", "搜索历史"),
+                                symbol: "clock",
+                                tint: .orange,
+                                items: filteredHistory,
+                                emptyText: t("subscription_section_empty", "空")
+                            )
+                        }
+
+                        let filteredTrends = filterLocally(trendTags)
+                        if !filteredTrends.isEmpty || isLoadingTrends {
+                            tagCategoryCard(
+                                title: t("subscription_section_trending", "热门标签"),
+                                symbol: "flame",
+                                tint: .pink,
+                                items: filteredTrends,
+                                emptyText: isLoadingTrends
+                                    ? t("loading", "加载中…")
+                                    : t("subscription_section_empty", "空")
+                            )
+                        }
                     }
                     .padding(16)
                     // Disable implicit SwiftUI layout/frame drift animations when chips wrap or async pools hydrate.
@@ -226,7 +249,11 @@ struct SubscriptionTagPickerSheet: View {
     }
 
     private var selectedTagsCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let collapseLimit = 8
+        let displayedTags = isSelectedExpanded ? selectedTags : Array(selectedTags.prefix(collapseLimit))
+        let hiddenCount = max(0, selectedTags.count - displayedTags.count)
+
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.caption.weight(.semibold))
@@ -252,7 +279,7 @@ struct SubscriptionTagPickerSheet: View {
                     .padding(.vertical, 2)
             } else {
                 PixAPFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
-                    ForEach(selectedTags) { tag in
+                    ForEach(displayedTags) { tag in
                         Button { toggleTag(tag) } label: {
                             HStack(spacing: 4) {
                                 Text(chipDisplayLabel(for: tag))
@@ -263,10 +290,34 @@ struct SubscriptionTagPickerSheet: View {
                             }
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
-                            .foregroundStyle(.white)
-                            .background(Color.accentColor, in: Capsule())
+                            .foregroundStyle(Color.accentColor)
+                            .background(Color.accentColor.opacity(0.14), in: Capsule())
                         }
                         .buttonStyle(.plain)
+                    }
+
+                    if hiddenCount > 0 {
+                        Button { isSelectedExpanded = true } label: {
+                            Text("+\(hiddenCount)")
+                                .font(.footnote.weight(.semibold).monospacedDigit())
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .foregroundStyle(.secondary)
+                                .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(t("expand", "展开"))
+                    } else if isSelectedExpanded && selectedTags.count > collapseLimit {
+                        Button { isSelectedExpanded = false } label: {
+                            Image(systemName: "chevron.up")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .foregroundStyle(.secondary)
+                                .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(t("collapse", "收起"))
                     }
                 }
                 .transaction { $0.animation = nil }
@@ -274,10 +325,10 @@ struct SubscriptionTagPickerSheet: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(Color.pixapCardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color.accentColor.opacity(0.30), lineWidth: 1)
+                .strokeBorder(Color.accentColor.opacity(0.28), lineWidth: 1)
         )
     }
 
@@ -379,10 +430,17 @@ struct SubscriptionTagPickerSheet: View {
                             }
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
-                            .foregroundStyle(isSelected ? .white : .primary)
+                            .foregroundStyle(isSelected ? Color.accentColor : .primary)
                             .background(
-                                isSelected ? Color.accentColor : Color(uiColor: .tertiarySystemFill),
+                                isSelected ? Color.accentColor.opacity(0.14) : Color(uiColor: .tertiarySystemFill),
                                 in: Capsule()
+                            )
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(
+                                        isSelected ? Color.accentColor.opacity(0.35) : Color.clear,
+                                        lineWidth: 0.75
+                                    )
                             )
                         }
                         .buttonStyle(.plain)
@@ -440,6 +498,7 @@ struct SubscriptionTagPickerSheet: View {
         let cachedTrends = await SubscriptionPickerCache.shared.loadTrendTags(
             accountKey: accountKey,
             mode: mode,
+            language: language,
             isDemo: isDemo
         )
         await MainActor.run {
@@ -470,6 +529,7 @@ struct SubscriptionTagPickerSheet: View {
                 deduped,
                 accountKey: accountKey,
                 mode: mode,
+                language: language,
                 isDemo: isDemo,
                 expectedEpoch: epoch
             )
@@ -507,6 +567,7 @@ struct SubscriptionCreatorPickerSheet: View {
     @State private var privateNextURL: String?
     @State private var hasCompleteInitialFollowSnapshot = false
     @State private var followLoadTask: Task<Void, Never>?
+    @State private var isSelectedExpanded = false
 
     init(
         initialCreators: [SubscriptionCreatorItem],
@@ -553,6 +614,9 @@ struct SubscriptionCreatorPickerSheet: View {
     private func toggleCreator(_ creator: SubscriptionCreatorItem) {
         if let idx = selectedCreators.firstIndex(where: { $0.userId == creator.userId }) {
             selectedCreators.remove(at: idx)
+            if selectedCreators.count <= 8 {
+                isSelectedExpanded = false
+            }
             PixAPHaptics.selection()
             return
         }
@@ -593,20 +657,21 @@ struct SubscriptionCreatorPickerSheet: View {
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 14)
                 .padding(.vertical, 9)
-                .background(Color(uiColor: .secondarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(Color(uiColor: .secondarySystemFill), in: Capsule())
                 .padding(.horizontal, 16)
                 .padding(.top, 10)
                 .padding(.bottom, 8)
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
-                        selectedCreatorsCard
-
                         if !trimmedQuery.isEmpty {
                             searchResultsCard
                         }
+
+                        selectedCreatorsCard
+
                         followedCreatorsCard
                     }
                     .padding(16)
@@ -642,7 +707,11 @@ struct SubscriptionCreatorPickerSheet: View {
     }
 
     private var selectedCreatorsCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let collapseLimit = 8
+        let displayedCreators = isSelectedExpanded ? selectedCreators : Array(selectedCreators.prefix(collapseLimit))
+        let hiddenCount = max(0, selectedCreators.count - displayedCreators.count)
+
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.caption.weight(.semibold))
@@ -668,7 +737,7 @@ struct SubscriptionCreatorPickerSheet: View {
                     .padding(.vertical, 2)
             } else {
                 PixAPFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
-                    ForEach(selectedCreators) { creator in
+                    ForEach(displayedCreators) { creator in
                         Button { toggleCreator(creator) } label: {
                             HStack(spacing: 4) {
                                 Text(creator.name)
@@ -679,10 +748,34 @@ struct SubscriptionCreatorPickerSheet: View {
                             }
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
-                            .foregroundStyle(.white)
-                            .background(Color.accentColor, in: Capsule())
+                            .foregroundStyle(Color.accentColor)
+                            .background(Color.accentColor.opacity(0.14), in: Capsule())
                         }
                         .buttonStyle(.plain)
+                    }
+
+                    if hiddenCount > 0 {
+                        Button { isSelectedExpanded = true } label: {
+                            Text("+\(hiddenCount)")
+                                .font(.footnote.weight(.semibold).monospacedDigit())
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .foregroundStyle(.secondary)
+                                .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(t("expand", "展开"))
+                    } else if isSelectedExpanded && selectedCreators.count > collapseLimit {
+                        Button { isSelectedExpanded = false } label: {
+                            Image(systemName: "chevron.up")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .foregroundStyle(.secondary)
+                                .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(t("collapse", "收起"))
                     }
                 }
                 .transaction { $0.animation = nil }
@@ -690,10 +783,10 @@ struct SubscriptionCreatorPickerSheet: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(Color.pixapCardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color.accentColor.opacity(0.30), lineWidth: 1)
+                .strokeBorder(Color.accentColor.opacity(0.28), lineWidth: 1)
         )
     }
 
@@ -745,7 +838,7 @@ struct SubscriptionCreatorPickerSheet: View {
                 ForEach(Array(searchResults.enumerated()), id: \.element.userId) { idx, creator in
                     creatorRow(creator)
                     if idx < searchResults.count - 1 {
-                        Divider().padding(.leading, 56)
+                        Divider().padding(.leading, 58)
                     }
                 }
             }
@@ -764,6 +857,10 @@ struct SubscriptionCreatorPickerSheet: View {
                 Spacer()
                 if isLoadingFollowed {
                     ProgressView().controlSize(.mini)
+                } else if !filteredFollowed.isEmpty {
+                    Text("\(filteredFollowed.count)")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.tertiary)
                 }
             }
             .padding(.horizontal, 14)
@@ -786,7 +883,7 @@ struct SubscriptionCreatorPickerSheet: View {
                 ForEach(Array(filteredFollowed.enumerated()), id: \.element.userId) { idx, creator in
                     creatorRow(creator)
                     if idx < filteredFollowed.count - 1 {
-                        Divider().padding(.leading, 56)
+                        Divider().padding(.leading, 58)
                     }
                 }
 

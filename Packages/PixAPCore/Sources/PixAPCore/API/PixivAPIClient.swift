@@ -617,7 +617,7 @@ public actor PixivAPIClient {
 
     public func getIllustTrendTags() async throws -> [PixivTrendTag] {
         if settings.isDemoMode {
-            return await demo.trendTags()
+            return await demo.trendTags(language: settings.language)
         }
         let (resp, ctx): (PixivTrendTagsResponse, IllustFetchContext) = try await getJSONWithContext(
             path: "/v1/trending-tags/illust",
@@ -629,7 +629,7 @@ public actor PixivAPIClient {
 
     public func getSearchAutocomplete(word: String) async throws -> [PixivTag] {
         if settings.isDemoMode {
-            return await demo.autocomplete(word: word)
+            return await demo.autocomplete(word: word, language: settings.language)
         }
         let resp: PixivAutocompleteResponse = try await getJSON(
             path: "/v2/search/autocomplete",
@@ -993,7 +993,7 @@ public actor PixivAPIClient {
     }
 
     public func getNovelTrendTags() async throws -> [PixivNovelTrendTag] {
-        if settings.isDemoMode { return await demo.novelTrendTags() }
+        if settings.isDemoMode { return await demo.novelTrendTags(language: settings.language) }
         let resp: PixivNovelTrendTagsResponse = try await getJSON(path: "/v1/trending-tags/novel", query: ["filter": "for_android"])
         return resp.trendTags
     }

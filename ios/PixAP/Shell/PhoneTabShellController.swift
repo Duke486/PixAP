@@ -333,6 +333,13 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
                 self.select(4)
             }
 
+        case .subscriptionLists:
+            dismissPresentedIfNeededThen { [weak self] in
+                guard let self else { return }
+                self.moreModel.selectDestinationExplicitly("subscriptions")
+                self.select(4)
+            }
+
         case .login:
             presentNativeLogin()
 

@@ -124,7 +124,11 @@ struct MacSubscriptionListEditorView: View {
             }
             Button(t("cancel", "取消"), role: .cancel) {}
         }
-        .onAppear { loadList() }
+        .task(id: listId) {
+            if !hasLoadedOnce {
+                loadList()
+            }
+        }
         .onDisappear {
             mustIncludeAutocompleteTask?.cancel()
         }
@@ -132,7 +136,9 @@ struct MacSubscriptionListEditorView: View {
             scheduleMustIncludeAutocomplete(for: next)
         }
         .onChange(of: appState.sessionIdentity) { _, _ in
-            loadList()
+            mustIncludeAutocompleteTask?.cancel()
+            isDeleted = true
+            dismiss()
         }
     }
 
@@ -140,7 +146,7 @@ struct MacSubscriptionListEditorView: View {
     private func editorBody(_ list: SubscriptionList) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                // Standalone List Name field FIRST
+                // Combined List Name + List Type card
                 editorCard(
                     title: t("subscription_list_name", "清单名称"),
                     trailing: {
@@ -161,32 +167,39 @@ struct MacSubscriptionListEditorView: View {
                         }
                     }
                 ) {
-                    TextField(
-                        t("subscription_list_name_placeholder", "输入清单名称"),
-                        text: Binding(
-                            get: { draft?.name ?? "" },
-                            set: { draft?.name = $0 }
+                    VStack(alignment: .leading, spacing: 12) {
+                        TextField(
+                            t("subscription_list_name_placeholder", "输入清单名称"),
+                            text: Binding(
+                                get: { draft?.name ?? "" },
+                                set: { draft?.name = $0 }
+                            )
                         )
-                    )
-                    .textFieldStyle(.roundedBorder)
-                }
+                        .textFieldStyle(.roundedBorder)
 
-                // List Type choice block right below Name: two distinct buttons, only the active one lights up in theme accent color
-                editorCard(title: t("subscription_list_type", "清单类型"), trailing: { EmptyView() }) {
-                    HStack(spacing: 10) {
-                        macListTypeChoiceButton(
-                            title: t("tab_illust", "插画"),
-                            symbol: "photo",
-                            isSelected: list.mode == .illust
-                        ) {
-                            draft?.mode = .illust
-                        }
-                        macListTypeChoiceButton(
-                            title: t("home_tab_novel", "小说"),
-                            symbol: "book.closed",
-                            isSelected: list.mode == .novel
-                        ) {
-                            draft?.mode = .novel
+                        Divider().opacity(0.4)
+
+                        VStack(alignment: .leading, spacing: 7) {
+                            Text(t("subscription_list_type", "清单类型"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+
+                            HStack(spacing: 10) {
+                                macListTypeChoiceButton(
+                                    title: t("tab_illust", "插画"),
+                                    symbol: "photo",
+                                    isSelected: list.mode == .illust
+                                ) {
+                                    draft?.mode = .illust
+                                }
+                                macListTypeChoiceButton(
+                                    title: t("home_tab_novel", "小说"),
+                                    symbol: "book.closed",
+                                    isSelected: list.mode == .novel
+                                ) {
+                                    draft?.mode = .novel
+                                }
+                            }
                         }
                     }
                 }
@@ -194,6 +207,7 @@ struct MacSubscriptionListEditorView: View {
                 // Tags
                 editorCard(
                     title: t("tags", "标签"),
+                    count: list.tags.isEmpty ? nil : list.tags.count,
                     trailing: {
                         Button { showTagPicker = true } label: {
                             Label(t("add", "添加"), systemImage: "plus")
@@ -209,14 +223,18 @@ struct MacSubscriptionListEditorView: View {
                     } else {
                         MacFlowLayout(horizontalSpacing: 7, verticalSpacing: 7) {
                             ForEach(list.tags) { tag in
-                                HStack(spacing: 5) {
-                                    Text("#\(tag.rawName)")
-                                        .font(.caption.weight(.medium))
-                                    if let tr = tag.displayName, !tr.isEmpty {
-                                        Text(tr)
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
+                                let label: String = {
+                                    if let tr = tag.displayName?.trimmingCharacters(in: .whitespacesAndNewlines),
+                                       !tr.isEmpty,
+                                       tr.caseInsensitiveCompare(tag.rawName) != .orderedSame {
+                                        return "\(tr) · \(tag.rawName)"
                                     }
+                                    return tag.rawName
+                                }()
+                                HStack(spacing: 5) {
+                                    Text("#\(label)")
+                                        .font(.caption.weight(.medium))
+                                        .lineLimit(1)
                                     Button {
                                         draft?.tags.removeAll { $0.id == tag.id }
                                     } label: {
@@ -238,13 +256,13 @@ struct MacSubscriptionListEditorView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     editorCard(
                         title: t("subscription_creators_label", "作者"),
+                        count: list.creators.isEmpty ? nil : list.creators.count,
                         trailing: {
                             Button { showCreatorPicker = true } label: {
                                 Label(t("add", "添加"), systemImage: "plus")
                             }
                             .buttonStyle(.glass)
                             .controlSize(.small)
-                            .disabled(list.sourceCount >= SubscriptionListLimits.maxSourcesPerList)
                         }
                     ) {
                         if list.creators.isEmpty {
@@ -350,6 +368,12 @@ struct MacSubscriptionListEditorView: View {
                                 ScrollView(.horizontal, showsIndicators: false) {
                                     HStack(spacing: 6) {
                                         ForEach(mustIncludeSuggestions) { item in
+                                            let distinctTr: String? = {
+                                                guard let tr = item.displayName?.trimmingCharacters(in: .whitespacesAndNewlines),
+                                                      !tr.isEmpty,
+                                                      tr.caseInsensitiveCompare(item.rawName) != .orderedSame else { return nil }
+                                                return tr
+                                            }()
                                             Button {
                                                 appendMustIncludeKeyword(item.rawName)
                                             } label: {
@@ -357,11 +381,11 @@ struct MacSubscriptionListEditorView: View {
                                                     Image(systemName: "plus")
                                                         .font(.system(size: 9, weight: .bold))
                                                         .foregroundStyle(Color.accentColor)
-                                                    Text(item.rawName)
+                                                    Text(distinctTr ?? item.rawName)
                                                         .font(.caption.weight(.medium))
                                                         .foregroundStyle(.primary)
-                                                    if let tr = item.displayName, !tr.isEmpty {
-                                                        Text(tr)
+                                                    if distinctTr != nil {
+                                                        Text(item.rawName)
                                                             .font(.caption2)
                                                             .foregroundStyle(.secondary)
                                                     }
@@ -409,7 +433,7 @@ struct MacSubscriptionListEditorView: View {
                                 )
                             ) {
                                 ForEach(Self.bookmarkThresholds, id: \.self) { val in
-                                    Text(val == 0 ? t("filter_unlimited", "不限") : "\(val)+").tag(val)
+                                    Text(val == 0 ? t("subscription_filter_any", "不限") : "\(val)+").tag(val)
                                 }
                             }
                             .labelsHidden()
@@ -426,7 +450,7 @@ struct MacSubscriptionListEditorView: View {
                                     set: { draft?.filter.aiFilterType = $0 }
                                 )
                             ) {
-                                Text(t("filter_unlimited", "不限")).tag(0)
+                                Text(t("subscription_filter_any", "不限")).tag(0)
                                 Text(t("subscription_ai_hide", "隐藏 AI")).tag(1)
                                 Text(t("subscription_ai_only", "仅看 AI")).tag(2)
                             }
@@ -444,7 +468,7 @@ struct MacSubscriptionListEditorView: View {
                                     set: { draft?.filter.dateRange = $0 }
                                 )
                             ) {
-                                Text(t("filter_unlimited", "不限")).tag(SubscriptionDateRangePreset.all)
+                                Text(t("subscription_filter_any", "不限")).tag(SubscriptionDateRangePreset.all)
                                 Text(t("search_date_day", "一天内")).tag(SubscriptionDateRangePreset.withinDay)
                                 Text(t("search_date_week", "一周内")).tag(SubscriptionDateRangePreset.withinWeek)
                                 Text(t("search_date_month", "一个月内")).tag(SubscriptionDateRangePreset.withinMonth)
@@ -505,7 +529,7 @@ struct MacSubscriptionListEditorView: View {
                 deleteCurrentList()
             }
         } message: {
-            Text(t("subscription_delete_confirm_message", "确定删除这个订阅清单吗？若删除后清单为空，将自动新建一个空的默认清单。"))
+            Text(t("subscription_delete_confirm_message", "确定删除这个清单吗？若已没有剩余清单，将自动创建一个空白的默认清单。"))
         }
     }
 
@@ -569,13 +593,19 @@ struct MacSubscriptionListEditorView: View {
 
     private func editorCard<Trailing: View, Content: View>(
         title: String,
+        count: Int? = nil,
         @ViewBuilder trailing: () -> Trailing,
         @ViewBuilder content: () -> Content
     ) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
+            HStack(spacing: 6) {
                 Text(title)
                     .font(.subheadline.weight(.semibold))
+                if let count {
+                    Text("\(count)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
                 Spacer()
                 trailing()
             }
@@ -637,7 +667,7 @@ struct MacSubscriptionListEditorView: View {
         }
 
         if isNewUnsavedList && pending.isEmptySources {
-            dismiss()
+            appState.showToast(t("subscription_save_empty_hint", "请先添加至少一个标签或作者"), isError: false)
             return
         }
 

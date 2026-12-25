@@ -140,25 +140,37 @@ struct MacSubscriptionMinimalGuideDiagramsView: View {
         colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.10)
     }
 
+    private var accentSoft: Color {
+        colorScheme == .dark ? Color.accentColor.opacity(0.38) : Color.accentColor.opacity(0.24)
+    }
+
+    private var accentSubtle: Color {
+        colorScheme == .dark ? Color.accentColor.opacity(0.24) : Color.accentColor.opacity(0.15)
+    }
+
+    private var neutralTile: Color {
+        colorScheme == .dark ? Color.white.opacity(0.16) : Color.primary.opacity(0.09)
+    }
+
     var body: some View {
         VStack(spacing: compact ? 11 : 13) {
             guideCard(
                 title: t("subscription_diagram_combine", "组合标签与作者"),
-                subtitle: t("subscription_diagram_combine_desc", "将喜欢的标签与作者放进同一清单")
+                subtitle: t("subscription_diagram_combine_desc", "把喜欢的标签和作者收进同一清单")
             ) {
                 combineSchematic
             }
 
             guideCard(
                 title: t("subscription_diagram_quick_add", "点按标签加入"),
-                subtitle: t("subscription_diagram_quick_add_desc", "在作品页点按标签，直接加入或新建")
+                subtitle: t("subscription_diagram_quick_add_desc", "在作品页点按标签，即可加入或新建清单")
             ) {
                 quickAddSchematic
             }
 
             guideCard(
                 title: t("subscription_diagram_browse", "在动态中浏览"),
-                subtitle: t("subscription_diagram_browse_desc", "前往「动态 → 订阅」随时切换查看")
+                subtitle: t("subscription_diagram_browse_desc", "在「动态 → 订阅」中随时切换清单浏览")
             ) {
                 browseSchematic
             }
@@ -185,7 +197,7 @@ struct MacSubscriptionMinimalGuideDiagramsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             graphic()
-                .frame(width: compact ? 112 : 120, height: compact ? 54 : 58)
+                .frame(width: 96, height: 54, alignment: .center)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, compact ? 11 : 13)
@@ -204,115 +216,114 @@ struct MacSubscriptionMinimalGuideDiagramsView: View {
     }
 
     private var combineSchematic: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 7) {
             VStack(spacing: 6) {
                 Image(systemName: "number")
                     .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 28, height: 18)
-                    .background(Color.accentColor, in: Capsule())
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 26, height: 18)
+                    .background(accentSubtle, in: Capsule())
 
                 Image(systemName: "person.fill")
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(.secondary)
-                    .frame(width: 28, height: 18)
-                    .background(Color.primary.opacity(0.08), in: Capsule())
+                    .frame(width: 26, height: 18)
+                    .background(neutralTile, in: Capsule())
             }
 
             Image(systemName: "arrow.right")
-                .font(.system(size: 10, weight: .semibold))
+                .font(.system(size: 9.5, weight: .semibold))
                 .foregroundStyle(.tertiary)
 
-            VStack(spacing: 3.5) {
-                HStack(spacing: 3.5) {
-                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                        .fill(Color.accentColor.opacity(0.24))
-                        .frame(width: 19, height: 19)
-                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                        .fill(Color.primary.opacity(0.09))
-                        .frame(width: 19, height: 19)
+            HStack(alignment: .top, spacing: 3.5) {
+                VStack(spacing: 3.5) {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(accentSoft)
+                        .frame(width: 20, height: 24)
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(neutralTile)
+                        .frame(width: 20, height: 14)
                 }
-                HStack(spacing: 3.5) {
-                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                        .fill(Color.primary.opacity(0.09))
-                        .frame(width: 19, height: 19)
-                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                        .fill(Color.accentColor.opacity(0.15))
-                        .frame(width: 19, height: 19)
+                VStack(spacing: 3.5) {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(neutralTile)
+                        .frame(width: 20, height: 14)
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(accentSubtle)
+                        .frame(width: 20, height: 24)
                 }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
     }
 
     private var quickAddSchematic: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .center, spacing: 7) {
             HStack(spacing: 4) {
                 Image(systemName: "number")
                     .font(.system(size: 9.5, weight: .bold))
                     .foregroundStyle(Color.accentColor)
                 Capsule()
-                    .fill(Color.accentColor.opacity(0.45))
-                    .frame(width: 28, height: 4.5)
+                    .fill(Color.accentColor.opacity(colorScheme == .dark ? 0.72 : 0.48))
+                    .frame(width: 30, height: 4.5)
             }
-            .padding(.horizontal, 8)
-            .frame(height: 20)
-            .background(Color.accentColor.opacity(0.12), in: Capsule())
+            .padding(.horizontal, 9)
+            .frame(height: 19)
+            .background(accentSubtle, in: Capsule())
 
-            HStack(spacing: 5) {
+            HStack(spacing: 6) {
                 Image(systemName: "plus.circle.fill")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Color.accentColor)
                 Capsule()
-                    .fill(Color.primary.opacity(0.22))
-                    .frame(width: 44, height: 4.5)
+                    .fill(colorScheme == .dark ? Color.white.opacity(0.32) : Color.primary.opacity(0.22))
+                    .frame(width: 48, height: 4.5)
             }
-            .padding(.horizontal, 8)
-            .frame(height: 22)
-            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .padding(.horizontal, 9)
+            .frame(height: 23)
+            .background(
+                colorScheme == .dark ? Color.white.opacity(0.08) : Color.primary.opacity(0.05),
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            )
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(borderStroke, lineWidth: 0.6)
             )
-            .padding(.leading, 14)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
     }
 
     private var browseSchematic: some View {
         VStack(spacing: 7) {
             HStack(spacing: 4) {
                 Capsule()
-                    .fill(Color.primary.opacity(0.10))
+                    .fill(neutralTile)
                     .frame(width: 22, height: 7)
                 Capsule()
                     .fill(Color.accentColor)
-                    .frame(width: 28, height: 7)
+                    .frame(width: 30, height: 7)
                 Capsule()
-                    .fill(Color.primary.opacity(0.10))
+                    .fill(neutralTile)
                     .frame(width: 22, height: 7)
             }
 
             HStack(alignment: .top, spacing: 5) {
                 VStack(spacing: 4) {
                     RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(Color.accentColor.opacity(0.24))
-                        .frame(width: 37, height: 22)
+                        .fill(accentSoft)
+                        .frame(width: 40, height: 22)
                     RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(Color.primary.opacity(0.09))
-                        .frame(width: 37, height: 12)
+                        .fill(neutralTile)
+                        .frame(width: 40, height: 12)
                 }
                 VStack(spacing: 4) {
                     RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(Color.primary.opacity(0.09))
-                        .frame(width: 37, height: 12)
+                        .fill(neutralTile)
+                        .frame(width: 40, height: 12)
                     RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(Color.accentColor.opacity(0.15))
-                        .frame(width: 37, height: 22)
+                        .fill(accentSubtle)
+                        .frame(width: 40, height: 22)
                 }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
     }
 }
 
@@ -335,33 +346,33 @@ struct MacSubscriptionGuidePopoverView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Text(t("subscription_lists", "订阅清单"))
+                Text(t("subscription_guide_title", "使用说明"))
                     .font(.headline)
 
                 MacSubscriptionMinimalGuideDiagramsView(language: language, compact: true)
 
                 VStack(alignment: .leading, spacing: 0) {
                     guideNote(
-                        title: t("subscription_guide_or_title", "匹配规则"),
-                        detail: t("subscription_guide_or_body", "清单内的标签与作者满足任一项即显示；需同时包含特定词时，可在筛选中填写「必须包含」。")
+                        title: t("subscription_guide_or_title", "匹配方式"),
+                        detail: t("subscription_guide_or_body", "作品命中清单中的任意标签或作者就会显示；如需同时包含特定词，可在「筛选」中填写。")
                     )
                     Divider().opacity(0.3).padding(.leading, 14)
 
                     guideNote(
                         title: t("subscription_guide_engine_title", "加载方式"),
-                        detail: t("subscription_guide_engine_body", "每次随机抽取部分来源先显示首屏，下滑时继续加载新内容，已看过的位置不会变动。")
+                        detail: t("subscription_guide_engine_body", "首屏会先从部分标签和作者加载作品，继续下滑时再逐步补充，已浏览的作品顺序不会跳动。")
                     )
                     Divider().opacity(0.3).padding(.leading, 14)
 
                     guideNote(
                         title: t("subscription_guide_mode_title", "类型与屏蔽"),
-                        detail: t("subscription_guide_mode_body", "清单分插画与小说两种类型，各用对应视图；屏蔽词同时过滤标题和标签。")
+                        detail: t("subscription_guide_mode_body", "清单分为插画和小说两种类型，各自独立浏览；屏蔽词会同时过滤作品标题与标签。")
                     )
                     Divider().opacity(0.3).padding(.leading, 14)
 
                     guideNote(
                         title: t("subscription_guide_toggle_title", "实验性功能"),
-                        detail: t("subscription_guide_toggle_body", "可随时在「偏好设置」中隐藏入口或清空全部清单。")
+                        detail: t("subscription_guide_toggle_body", "可随时在「偏好设置」中关闭入口或清空全部清单。")
                     )
                 }
                 .background(cardBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -1269,7 +1280,7 @@ struct MacSubscriptionFeedSessionView: View {
                     .foregroundStyle(.secondary)
             } else if model.isRateLimited {
                 Label(
-                    t("subscription_rate_limited_hint", "请求过于频繁，已自动放慢加载速度"),
+                    t("subscription_rate_limited_hint", "请求较频繁，已自动放慢加载速度"),
                     systemImage: "exclamationmark.triangle.fill"
                 )
                 .font(.caption.weight(.medium))
@@ -1332,22 +1343,24 @@ struct MacSubscriptionDynamicTabView: View {
     var body: some View {
         let _ = appState.subscriptionListsRevision
         Group {
-            if isSingleEmptyDefaultList, let defaultList = lists.first {
-                ScrollView {
-                    HStack {
-                        Spacer(minLength: 0)
-                        MacSubscriptionEmptyOnboardingCard(
-                            language: lang,
-                            primaryActionTitle: String(
-                                format: t("subscription_edit_named_format", "编辑「%@」"),
-                                defaultList.name
-                            )
-                        ) {
-                            appState.pushDestination(.subscriptionEditor(listId: defaultList.id))
+            if isSingleEmptyDefaultList {
+                GeometryReader { proxy in
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            Spacer(minLength: 16)
+                            MacSubscriptionEmptyOnboardingCard(
+                                language: lang,
+                                primaryActionTitle: t("subscription_go_to_manager", "前往订阅清单")
+                            ) {
+                                appState.selectedPinnedSubscriptionId = nil
+                                appState.selectedSection = .subscriptions
+                            }
+                            .frame(maxWidth: 520)
+                            Spacer(minLength: 24)
                         }
-                        Spacer(minLength: 0)
+                        .frame(maxWidth: .infinity, minHeight: max(0, proxy.size.height - 48))
+                        .padding(24)
                     }
-                    .padding(24)
                 }
             } else if let list = activeList {
                 MacSubscriptionFeedSessionView(
@@ -1389,7 +1402,7 @@ struct MacSubscriptionDynamicTabView: View {
             Button {
                 appState.pushDestination(.subscriptionEditor(listId: activeList.id))
             } label: {
-                Label(t("edit", "编辑"), systemImage: "slider.horizontal.3")
+                Label(t("edit", "编辑"), systemImage: "pencil")
                     .font(.caption.weight(.medium))
             }
             .buttonStyle(.glass)
@@ -1450,7 +1463,7 @@ struct MacSubscriptionSingleListFeedView: View {
                     Text("(・ω・)")
                         .font(.system(size: 30, weight: .medium, design: .rounded))
                         .foregroundStyle(.secondary)
-                    Text(t("subscription_list_not_found", "该订阅清单不存在或已被删除"))
+                    Text(t("subscription_list_not_found", "未找到该订阅清单"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -1467,12 +1480,14 @@ struct MacSubscriptionSingleListFeedView: View {
         HStack(spacing: 10) {
             if isPreviewMode {
                 HStack(spacing: 6) {
-                    Image(systemName: "eye")
-                        .font(.caption2.weight(.semibold))
+                    Text(list.name)
+                        .font(.subheadline.weight(.semibold))
+                    Text(t("subscription_preview_action", "预览"))
+                        .font(.caption2.weight(.medium))
                         .foregroundStyle(.secondary)
-                    Text(t("subscription_preview_banner", "预览 · 日常浏览请前往「动态 → 订阅」"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06), in: Capsule())
                 }
             } else {
                 HStack(spacing: 6) {
@@ -1502,7 +1517,7 @@ struct MacSubscriptionSingleListFeedView: View {
             Button {
                 appState.pushDestination(.subscriptionEditor(listId: list.id))
             } label: {
-                Text(t("edit", "编辑"))
+                Label(t("edit", "编辑"), systemImage: "pencil")
                     .font(.caption.weight(.medium))
             }
             .buttonStyle(.glass)
@@ -1535,7 +1550,7 @@ struct MacSubscriptionSingleListFeedView: View {
             appState.showToast(
                 target
                     ? t("subscription_pinned_toast", "已固定到侧边栏")
-                    : t("subscription_unpinned_toast", "已从侧边栏取消固定")
+                    : t("subscription_unpinned_toast", "已取消固定")
             )
         } catch {
             appState.showToast(error.localizedDescription, isError: true)

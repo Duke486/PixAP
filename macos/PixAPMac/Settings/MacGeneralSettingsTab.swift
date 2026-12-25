@@ -69,7 +69,7 @@ struct MacGeneralSettingsTab: View {
             }
             Button(t("cancel", "取消"), role: .cancel) {}
         } message: {
-            Text(t("subscription_disable_confirm_message", "仅隐藏将保留现有清单；清空不可撤销。"))
+            Text(t("subscription_disable_confirm_message", "仅隐藏会保留现有清单；隐藏并清空将删除全部订阅清单且无法恢复。"))
         }
     }
 

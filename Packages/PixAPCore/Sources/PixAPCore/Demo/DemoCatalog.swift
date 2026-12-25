@@ -151,6 +151,77 @@ public actor DemoCatalog {
         "スイーツ": "sweets",
         "断面図": "cutaway",
     ]
+    private static let tagTranslationsZhHans: [String: String] = [
+        "オリジナル": "原创",
+        "風景": "风景",
+        "女の子": "女孩子",
+        "ライブ": "演唱会",
+        "ショートヘア": "短发",
+        "青空": "蓝天",
+        "夕焼け": "夕阳",
+        "海辺": "海边",
+        "喫茶店": "咖啡馆",
+        "水彩": "水彩画",
+        "桜": "樱花",
+        "夏": "夏天",
+        "夏休み": "暑假",
+        "冬": "冬天",
+        "紅葉": "红叶",
+        "和風": "和风",
+        "紫陽花": "绣球花",
+        "セーラー服": "水手服",
+        "メイド": "女仆",
+        "猫": "猫咪",
+        "狐": "狐狸",
+        "星地図": "星图",
+        "ファンタジー": "奇幻",
+        "テックウェア": "机能风",
+        "ファッション": "时尚",
+        "ポップ": "流行",
+        "音楽": "音乐",
+        "宇宙服": "宇航服",
+        "入道雲": "积雨云",
+        "蛍": "萤火虫",
+        "落書き": "涂鸦",
+        "創作": "创作",
+        "スケッチ": "素描",
+        "ノスタルジー": "怀旧",
+        "ツインテール": "双马尾",
+        "ドット絵": "像素画",
+        "レトロ": "复古",
+        "アイソメトリック": "等距视角",
+        "メカ": "机甲",
+        "SF": "科幻",
+        "キャンプ": "露营",
+        "夜": "夜晚",
+        "4コマ": "四格",
+        "恋愛": "恋爱",
+        "短編": "短篇",
+        "切ない": "酸涩",
+        "秋": "秋天",
+        "ゲーム画面風": "游戏画面风",
+        "設定資料": "设定资料",
+        "キャラクターデザイン": "角色设计",
+        "雑誌風": "杂志风",
+        "ちびキャラ": "Q版",
+        "グッズ": "周边",
+        "アクスタ": "亚克力立牌",
+        "持ち物": "随身物品",
+        "食べ物": "美食",
+        "スイーツ": "甜点",
+        "断面図": "剖面图",
+    ]
+    private static func translatedTag(for raw: String, language: AppLanguage) -> String? {
+        switch language {
+        case .zhCN, .zhTW:
+            guard let zh = Self.tagTranslationsZhHans[raw], zh != raw else { return nil }
+            return zh
+        case .ja:
+            return nil
+        case .enUS, .ko:
+            return Self.tagTranslations[raw]
+        }
+    }
     private static let foreignTags = [
         "オリジナル", "青空", "ドット絵", "ポップ", "和風", "音楽",
         "セーラー服", "喫茶店", "星空", "風景", "テックウェア", "猫耳",
@@ -947,7 +1018,7 @@ public actor DemoCatalog {
         return PixivUserPreviewsResponse(userPreviews: rotated, nextUrl: nil)
     }
 
-    public func trendTags() -> [PixivTrendTag] {
+    public func trendTags(language: AppLanguage = .enUS) -> [PixivTrendTag] {
         var usedIds = Set<Int>()
         func matchedIllust(for tag: String, fallbackSlot: Int) -> PixivIllust {
             if (tag == "漫画" || tag == "4コマ"), let m = Self.mangaCatalog.first(where: { $0.tags.contains(tag) }) { return buildMangaWork(from: m) }
@@ -961,17 +1032,20 @@ public actor DemoCatalog {
             }
             return buildIllust(id: fallbackSlot)
         }
-        let f = Self.foreignTags.enumerated().map { PixivTrendTag(tag: $0.element, translatedName: Self.tagTranslations[$0.element], illust: matchedIllust(for: $0.element, fallbackSlot: $0.offset + 1)) }
-        let t = Self.themes.enumerated().map { PixivTrendTag(tag: $0.element, translatedName: Self.tagTranslations[$0.element], illust: matchedIllust(for: $0.element, fallbackSlot: $0.offset + 13)) }
+        let f = Self.foreignTags.enumerated().map { PixivTrendTag(tag: $0.element, translatedName: Self.translatedTag(for: $0.element, language: language), illust: matchedIllust(for: $0.element, fallbackSlot: $0.offset + 1)) }
+        let t = Self.themes.enumerated().map { PixivTrendTag(tag: $0.element, translatedName: Self.translatedTag(for: $0.element, language: language), illust: matchedIllust(for: $0.element, fallbackSlot: $0.offset + 13)) }
         return f + t
     }
 
-    public func autocomplete(word: String) -> [PixivTag] {
+    public func autocomplete(word: String, language: AppLanguage = .enUS) -> [PixivTag] {
         let q = word.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let pool = Self.foreignTags + Self.themes
-        let matched = q.isEmpty ? Array(pool.prefix(12)) : pool.filter { $0.lowercased().contains(q) }
+        let matched = q.isEmpty ? Array(pool.prefix(12)) : pool.filter {
+            $0.lowercased().contains(q)
+                || (Self.translatedTag(for: $0, language: language)?.lowercased().contains(q) == true)
+        }
         return Array((matched.isEmpty ? Array(pool.prefix(6)) : matched).prefix(12)).map {
-            PixivTag(name: $0, translatedName: Self.tagTranslations[$0])
+            PixivTag(name: $0, translatedName: Self.translatedTag(for: $0, language: language))
         }
     }
 
@@ -1612,10 +1686,10 @@ public actor DemoCatalog {
         return PixivNovelListResponse(novels: items.isEmpty ? [buildNovel(id: 101), buildNovel(id: 109)] : items, nextUrl: nil)
     }
 
-    public func novelTrendTags() -> [PixivNovelTrendTag] {
+    public func novelTrendTags(language: AppLanguage = .enUS) -> [PixivNovelTrendTag] {
         Self.novelTagsPool.enumerated().map { idx, name in
             let matchedCover = Self.novelSpecs.first(where: { $0.tags.contains(name) })?.coverFile ?? "novel-01.jpg"
-            return PixivNovelTrendTag(tag: name, translatedName: Self.tagTranslations[name], coverURL: assetURL(matchedCover, fallbackSlot: idx + 1))
+            return PixivNovelTrendTag(tag: name, translatedName: Self.translatedTag(for: name, language: language), coverURL: assetURL(matchedCover, fallbackSlot: idx + 1))
         }
     }
 

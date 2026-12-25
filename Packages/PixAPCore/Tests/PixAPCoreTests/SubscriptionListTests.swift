@@ -1009,6 +1009,16 @@ final class SubscriptionListTests: XCTestCase {
         XCTAssertNil(loadedDemo?.entry.privateNextURL)
         XCTAssertEqual(loadedLive?.entry.creators.map(\.userId), [9001])
         XCTAssertEqual(loadedLive?.entry.privateNextURL, "https://private")
+
+        // Trend tags cache strictly isolates by language so switching app language never serves stale translations
+        let zhTags = [SubscriptionTagItem(rawName: "風景", displayName: "风景")]
+        let enTags = [SubscriptionTagItem(rawName: "風景", displayName: "scenery")]
+        await picker.saveTrendTags(zhTags, accountKey: "u1", mode: .illust, language: .zhCN, isDemo: true)
+        await picker.saveTrendTags(enTags, accountKey: "u1", mode: .illust, language: .enUS, isDemo: true)
+        let hitZh = await picker.loadTrendTags(accountKey: "u1", mode: .illust, language: .zhCN, isDemo: true)
+        let hitEn = await picker.loadTrendTags(accountKey: "u1", mode: .illust, language: .enUS, isDemo: true)
+        XCTAssertEqual(hitZh?.tags.first?.displayName, "风景")
+        XCTAssertEqual(hitEn?.tags.first?.displayName, "scenery")
     }
 
     func testImportRejectsLossyOrUnsupportedBackupAndCoverRespectsExpectedSignature() throws {

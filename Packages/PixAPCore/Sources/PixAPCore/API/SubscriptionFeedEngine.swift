@@ -210,8 +210,13 @@ public actor SubscriptionPickerCache {
         "\(isDemo ? "demo" : "live")|\(raw)"
     }
 
-    public func loadTrendTags(accountKey: String, mode: SubscriptionListMode, isDemo: Bool) -> (tags: [SubscriptionTagItem], isFresh: Bool)? {
-        let fileKey = "trend_\(accountKey)_\(mode.rawValue)"
+    public func loadTrendTags(
+        accountKey: String,
+        mode: SubscriptionListMode,
+        language: AppLanguage = .enUS,
+        isDemo: Bool
+    ) -> (tags: [SubscriptionTagItem], isFresh: Bool)? {
+        let fileKey = "trend_\(accountKey)_\(mode.rawValue)_\(language.rawValue)"
         let memKey = scopedKey(fileKey, isDemo: isDemo)
         if let mem = trendMemory[memKey] {
             return (mem.tags, Date().timeIntervalSince(mem.savedAt) <= trendTTL)
@@ -229,12 +234,13 @@ public actor SubscriptionPickerCache {
         _ tags: [SubscriptionTagItem],
         accountKey: String,
         mode: SubscriptionListMode,
+        language: AppLanguage = .enUS,
         isDemo: Bool,
         expectedEpoch: UInt64? = nil
     ) {
         guard !tags.isEmpty else { return }
         if let expectedEpoch, expectedEpoch != invalidationEpoch { return }
-        let fileKey = "trend_\(accountKey)_\(mode.rawValue)"
+        let fileKey = "trend_\(accountKey)_\(mode.rawValue)_\(language.rawValue)"
         let memKey = scopedKey(fileKey, isDemo: isDemo)
         let entry = CachedTrendTags(tags: tags, savedAt: Date())
         trendMemory[memKey] = entry

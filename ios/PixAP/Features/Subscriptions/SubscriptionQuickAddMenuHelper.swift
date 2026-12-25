@@ -82,7 +82,7 @@ enum SubscriptionQuickAddMenuHelper {
             let msg = String(
                 format: l10n(
                     "subscription_cross_mode_tag_confirm",
-                    fallback: "你正在尝试把一个「%@」作品的标签添加到「%@」订阅中，确定要这样做吗？"
+                    fallback: "这是「%@」作品的标签，确定要添加到「%@」清单吗？"
                 ),
                 modeLabel(sourceMode),
                 modeLabel(list.mode)
@@ -276,7 +276,7 @@ enum SubscriptionQuickAddMenuHelper {
                     }
 
                     let createAction = UIAction(
-                        title: l10n("subscription_menu_create_new", fallback: "+ 新建订阅清单"),
+                        title: l10n("subscription_menu_create_new", fallback: "新建订阅清单"),
                         image: UIImage(systemName: "plus.rectangle.on.folder")
                     ) { _ in
                         createNewListWithTag(tagItem, mode: sourceMode, from: presenterProvider())
@@ -475,7 +475,7 @@ struct SubscriptionSwiftUITagMenuContent: View {
                     SubscriptionQuickAddMenuHelper.createNewListWithTag(tagItem, mode: sourceMode)
                 } label: {
                     Label(
-                        t("subscription_menu_create_new", "+ 新建订阅清单"),
+                        t("subscription_menu_create_new", "新建订阅清单"),
                         systemImage: "plus.rectangle.on.folder"
                     )
                 }
