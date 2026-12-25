@@ -75,6 +75,7 @@ struct QualitySettingsView: View {
     @State private var showAnonymousCountPrivacyTip = false
     @State private var showAppLockUnavailableAlert = false
     @State private var isAuthenticatingAppLockChange = false
+    @State private var showDisableSubscriptionsConfirm = false
 
     // 用户决策：iPhone Duo 全屏内屏直接按 iPad 处理，偏好设置同步展示 iPad 的竖屏布局与横/竖屏双列数配置。
     private var isPhone: Bool { !(model.wide || UIDevice.current.isPadOrMac) }
@@ -175,6 +176,31 @@ struct QualitySettingsView: View {
                 Button(model.l10n("ok", fallback: "好"), role: .cancel) {}
             } message: {
                 Text(model.l10n("app_lock_unavailable", fallback: "请先在系统设置中启用设备密码或面容 ID"))
+            }
+            .alert(
+                model.l10n("subscription_disable_title", fallback: "禁用订阅清单"),
+                isPresented: $showDisableSubscriptionsConfirm
+            ) {
+                Button(model.l10n("subscription_disable_hide_only", fallback: "仅隐藏入口")) {
+                    model.triggerHaptic()
+                    s.subscriptionListsEnabled = false
+                    model.bumpRevision()
+                }
+                Button(model.l10n("subscription_disable_hide_and_clear", fallback: "隐藏并清空订阅清单"), role: .destructive) {
+                    model.triggerHaptic()
+                    do {
+                        try PixAPRuntime.shared.subscriptionListStore.clearAllLists(
+                            forAccountKey: PixAPRuntime.shared.activeAccountKey
+                        )
+                        s.subscriptionListsEnabled = false
+                        model.bumpRevision()
+                    } catch {
+                        NativeHUD.showError(error.localizedDescription)
+                    }
+                }
+                Button(model.l10n("cancel", fallback: "取消"), role: .cancel) {}
+            } message: {
+                Text(model.l10n("subscription_disable_message", fallback: "您可以选择仅隐藏入口（保留清单数据），或隐藏入口并清空所有订阅清单。"))
             }
             .settingsSubpageStyle(title: model.l10n("quality_setting"), pageKey: "quality", preferredColorScheme: model.preferredColorScheme)
             #if targetEnvironment(simulator) || DEBUG
@@ -599,6 +625,31 @@ struct QualitySettingsView: View {
             )
             .settingsRowBackground()
             .accessibilityIdentifier("settings-quality-holiday_atmosphere")
+
+            // 用户决策：订阅清单（实验性功能）默认开启；关闭时弹窗询问「仅隐藏入口」或「隐藏并清空订阅清单」。
+            Toggle(
+                isOn: Binding(
+                    get: { s.subscriptionListsEnabled },
+                    set: { newValue in
+                        if newValue {
+                            model.triggerHaptic()
+                            s.subscriptionListsEnabled = true
+                            model.bumpRevision()
+                        } else {
+                            showDisableSubscriptionsConfirm = true
+                        }
+                    }
+                )
+            ) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(model.l10n("subscription_lists_experimental", fallback: "订阅清单（实验性）"))
+                    Text(model.l10n("subscription_lists_pref_subtitle", fallback: "在「动态」和「我的」中管理与浏览自定义订阅流"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .settingsRowBackground()
+            .accessibilityIdentifier("settings-quality-subscription_lists")
 
             // 用户决策：偏好设置 → 小组件推荐内容增加小字提示：iOS 开启「需要 Face ID」会禁用小组件。
             qualityPicker(

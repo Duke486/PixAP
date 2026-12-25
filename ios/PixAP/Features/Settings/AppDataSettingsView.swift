@@ -192,8 +192,7 @@ private struct FullBackupExportOptionsSheet: View {
     let onConfirmExport: (AppSettingsStore.FullBackupExportOptions) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var includeIllustHistory = true
-    @State private var includeNovelHistory = true
+    @State private var includeHistory = true
     @State private var includeBrowsingStats = true
 
     var body: some View {
@@ -215,18 +214,10 @@ private struct FullBackupExportOptionsSheet: View {
                 }
 
                 Section(header: Text(model.l10n("backup_export_optional_items", fallback: "同时打包以下数据"))) {
-                    Toggle(isOn: $includeIllustHistory) {
+                    Toggle(isOn: $includeHistory) {
                         SettingsRowLabel(
-                            title: model.l10n("illust_history", fallback: "插画浏览历史"),
-                            symbol: DataBackupKind.illustHistory.symbol
-                        )
-                    }
-                    .listRowBackground(Color.pixapCardBackground)
-
-                    Toggle(isOn: $includeNovelHistory) {
-                        SettingsRowLabel(
-                            title: model.l10n("novel_history", fallback: "小说浏览历史"),
-                            symbol: DataBackupKind.novelHistory.symbol
+                            title: model.l10n("history_record", fallback: "历史记录"),
+                            symbol: DataBackupKind.browsingHistory.symbol
                         )
                     }
                     .listRowBackground(Color.pixapCardBackground)
@@ -263,8 +254,8 @@ private struct FullBackupExportOptionsSheet: View {
                         model.triggerHaptic()
                         onConfirmExport(
                             AppSettingsStore.FullBackupExportOptions(
-                                includeIllustHistory: includeIllustHistory,
-                                includeNovelHistory: includeNovelHistory,
+                                includeIllustHistory: includeHistory,
+                                includeNovelHistory: includeHistory,
                                 includeBrowsingStats: includeBrowsingStats
                             )
                         )

@@ -6,6 +6,7 @@ import UIKit
 enum SettingsDestination: String, Hashable {
     case bookmarks
     case quality
+    case subscriptions
     case theme
     case shield
     case stats
@@ -18,10 +19,9 @@ enum SettingsDestination: String, Hashable {
     case novelReader
 }
 
-// 用户决策：完整设置备份已覆盖全部偏好设置、收藏数据与屏蔽数据；下方独立数据备份涵盖插画浏览历史、小说浏览历史、统计数据与收藏数据。
+// 用户决策：完整设置备份已覆盖全部偏好设置、收藏数据、订阅清单与屏蔽数据；独立数据备份将插画历史与小说历史合并为统一的「历史记录」（向下兼容旧版单历史备份），其余为统计数据与收藏数据。
 enum DataBackupKind: String, CaseIterable, Identifiable {
-    case illustHistory = "data_2"
-    case novelHistory = "data_3"
+    case browsingHistory = "data_history"
     case browsingStats = "data_4"
     case bookmarkIndex = "data_5"
 
@@ -29,8 +29,7 @@ enum DataBackupKind: String, CaseIterable, Identifiable {
 
     var l10nKey: String {
         switch self {
-        case .illustHistory: return "illust_history"
-        case .novelHistory: return "novel_history"
+        case .browsingHistory: return "history_record"
         case .browsingStats: return "browsing_stats_data"
         case .bookmarkIndex: return "bookmark_index_data"
         }
@@ -38,8 +37,7 @@ enum DataBackupKind: String, CaseIterable, Identifiable {
 
     var fallbackTitle: String {
         switch self {
-        case .illustHistory: return "插画浏览历史"
-        case .novelHistory: return "小说浏览历史"
+        case .browsingHistory: return "历史记录"
         case .browsingStats: return "统计数据"
         case .bookmarkIndex: return "收藏数据"
         }
@@ -47,8 +45,7 @@ enum DataBackupKind: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
-        case .illustHistory: return "photo.on.rectangle"
-        case .novelHistory: return "book"
+        case .browsingHistory: return "clock.arrow.circlepath"
         case .browsingStats: return "chart.xyaxis.line"
         case .bookmarkIndex: return "heart.text.square"
         }
@@ -686,8 +683,8 @@ final class MoreSettingsModel: ObservableObject {
             defer { self.isPerformingBackupTransfer = false }
 
             let needsAuth = await self.requiresSensitiveExportAuth(
-                includeIllustHistory: kind == .illustHistory,
-                includeNovelHistory: kind == .novelHistory,
+                includeIllustHistory: kind == .browsingHistory,
+                includeNovelHistory: kind == .browsingHistory,
                 includeBrowsingStats: kind == .browsingStats,
                 runtime: rt
             )
@@ -700,10 +697,12 @@ final class MoreSettingsModel: ObservableObject {
             do {
                 let (data, fileName): (Data, String) = try await Task.detached(priority: .userInitiated) {
                     switch kind {
-                    case .illustHistory:
-                        return (try rt.historyStore.exportJSON(), "illustpersist.json")
-                    case .novelHistory:
-                        return (try rt.novelHistoryStore.exportJSON(), "novelpersist.json")
+                    case .browsingHistory:
+                        let combined = try BrowsingHistoryBackupCodec.exportCombinedJSON(
+                            illustStore: rt.historyStore,
+                            novelStore: rt.novelHistoryStore
+                        )
+                        return (combined, "pixap_history.json")
                     case .browsingStats:
                         return (try rt.browsingStatsStore.exportJSON(), "browsing_stats.json")
                     case .bookmarkIndex:
@@ -733,10 +732,12 @@ final class MoreSettingsModel: ObservableObject {
                 do {
                     try await Task.detached(priority: .userInitiated) {
                         switch kind {
-                        case .illustHistory:
-                            try rt.historyStore.importJSON(data)
-                        case .novelHistory:
-                            try rt.novelHistoryStore.importJSON(data)
+                        case .browsingHistory:
+                            _ = try BrowsingHistoryBackupCodec.importHistoryJSON(
+                                data,
+                                illustStore: rt.historyStore,
+                                novelStore: rt.novelHistoryStore
+                            )
                         case .browsingStats:
                             try rt.browsingStatsStore.importJSON(data)
                         case .bookmarkIndex:
@@ -786,7 +787,9 @@ final class MoreSettingsModel: ObservableObject {
                         tagHistoryStore: rt.tagHistoryStore,
                         illustHistoryStore: rt.historyStore,
                         novelHistoryStore: rt.novelHistoryStore,
-                        browsingStatsStore: rt.browsingStatsStore, bookmarkTagIndexStore: rt.bookmarkTagIndexStore,
+                        browsingStatsStore: rt.browsingStatsStore,
+                        bookmarkTagIndexStore: rt.bookmarkTagIndexStore,
+                        subscriptionListStore: rt.subscriptionListStore,
                         options: options
                     )
                     if options.includeNovelHistory {
@@ -831,7 +834,9 @@ final class MoreSettingsModel: ObservableObject {
                             tagHistoryStore: rt.tagHistoryStore,
                             illustHistoryStore: rt.historyStore,
                             novelHistoryStore: rt.novelHistoryStore,
-                            browsingStatsStore: rt.browsingStatsStore, bookmarkTagIndexStore: rt.bookmarkTagIndexStore
+                            browsingStatsStore: rt.browsingStatsStore,
+                            bookmarkTagIndexStore: rt.bookmarkTagIndexStore,
+                            subscriptionListStore: rt.subscriptionListStore
                         )
                         _ = NovelSeriesResumeStore.shared.mergeFromBackupJSONIfPresent(data, scope: activeScope)
                         if res.importedSettings {
@@ -1188,6 +1193,14 @@ struct MoreRootView: View {
                 }
             }
         }
+        .onChange(of: model.settings.subscriptionListsEnabled) { _, enabled in
+            if !enabled {
+                model.path.removeAll { $0 == SettingsDestination.subscriptions.rawValue }
+                if model.selected == SettingsDestination.subscriptions.rawValue {
+                    model.selected = SettingsDestination.quality.rawValue
+                }
+            }
+        }
         .sheet(
             item: Binding(
                 get: { padSheet ? nil : model.accountsSheet },
@@ -1302,6 +1315,12 @@ struct MoreRootView: View {
                 NativeBookmarksContainerView(title: model.l10n("me_tile_bookmarks", fallback: "收藏"))
             case .quality:
                 QualitySettingsView(model: model)
+            case .subscriptions:
+                if model.settings.subscriptionListsEnabled {
+                    SubscriptionListsManagerView(model: model)
+                } else {
+                    QualitySettingsView(model: model)
+                }
             case .theme:
                 ThemeSettingsView(model: model)
             case .shield:
@@ -1376,6 +1395,14 @@ struct MoreMenuListView: View {
             Section(header: Text(model.l10n("setting"))) {
                 destinationRow(.quality, title: model.l10n("quality_setting"), symbol: "slider.horizontal.3")
                     .accessibilityIdentifier("settings-more-quality")
+                if model.settings.subscriptionListsEnabled {
+                    destinationRow(
+                        .subscriptions,
+                        title: model.l10n("subscription_lists", fallback: "订阅清单"),
+                        symbol: "square.stack.3d.up"
+                    )
+                    .accessibilityIdentifier("settings-more-subscriptions")
+                }
                 // 用户决策：小说阅读设置外提至「更多 → 设置」翻译上方，改名为「阅读器」；主题设置移入「偏好设置」网络下方。
                 destinationRow(
                     .novelReader,

@@ -139,6 +139,36 @@ public struct SubscriptionFeedSnapshot: Equatable, Sendable {
     public let coverCandidateURLs: [String]
     public let lastErrorMessage: String?
 
+    public init(
+        sessionEpoch: UInt64,
+        listId: UUID,
+        mode: SubscriptionListMode,
+        illusts: [PixivIllust],
+        novels: [PixivNovel],
+        lockedPrefixCount: Int,
+        isPreparingContent: Bool,
+        hasMore: Bool,
+        isRateLimited: Bool,
+        completedSourcesCount: Int,
+        totalSourcesCount: Int,
+        coverCandidateURLs: [String],
+        lastErrorMessage: String?
+    ) {
+        self.sessionEpoch = sessionEpoch
+        self.listId = listId
+        self.mode = mode
+        self.illusts = illusts
+        self.novels = novels
+        self.lockedPrefixCount = lockedPrefixCount
+        self.isPreparingContent = isPreparingContent
+        self.hasMore = hasMore
+        self.isRateLimited = isRateLimited
+        self.completedSourcesCount = completedSourcesCount
+        self.totalSourcesCount = totalSourcesCount
+        self.coverCandidateURLs = coverCandidateURLs
+        self.lastErrorMessage = lastErrorMessage
+    }
+
     public var itemCount: Int {
         mode == .illust ? illusts.count : novels.count
     }
