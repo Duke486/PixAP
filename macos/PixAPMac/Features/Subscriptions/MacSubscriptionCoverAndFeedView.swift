@@ -121,7 +121,7 @@ struct MacSubscriptionSquareCoverView: View {
     }
 }
 
-// MARK: - Editorial Full-Bleed Landscape Guide Cards (Unified Accent + Zero Nested Boxes)
+// MARK: - Minimal Landscape Guide Cards (Clear Separation, Zero Overlap, Self-Explanatory)
 
 struct MacSubscriptionMinimalGuideDiagramsView: View {
     let language: AppLanguage
@@ -136,45 +136,41 @@ struct MacSubscriptionMinimalGuideDiagramsView: View {
         colorScheme == .dark ? Color.white.opacity(0.055) : Color(nsColor: .controlBackgroundColor)
     }
 
-    private var menuSurface: Color {
-        colorScheme == .dark ? Color(white: 0.14) : Color(nsColor: .windowBackgroundColor)
-    }
-
     private var borderStroke: Color {
-        colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.07)
+        colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.10)
     }
 
     var body: some View {
-        VStack(spacing: compact ? 8 : 10) {
-            editorialCard(
+        VStack(spacing: compact ? 11 : 13) {
+            guideCard(
                 title: t("subscription_diagram_combine", "组合标签与作者"),
-                subtitle: t("subscription_diagram_combine_desc", "自由组合感兴趣的标签与作者，打造专属信息流")
+                subtitle: t("subscription_diagram_combine_desc", "将喜欢的标签与作者放进同一清单")
             ) {
-                combineBleedGraphic
+                combineSchematic
             }
 
-            editorialCard(
+            guideCard(
                 title: t("subscription_diagram_quick_add", "点按标签加入"),
-                subtitle: t("subscription_diagram_quick_add_desc", "点按作品标签或作者菜单，一键加入清单或新建")
+                subtitle: t("subscription_diagram_quick_add_desc", "在作品页点按标签，直接加入或新建")
             ) {
-                quickAddBleedGraphic
+                quickAddSchematic
             }
 
-            editorialCard(
+            guideCard(
                 title: t("subscription_diagram_browse", "在动态中浏览"),
-                subtitle: t("subscription_diagram_browse_desc", "在「动态 → 订阅」中随时切换多个清单流畅浏览")
+                subtitle: t("subscription_diagram_browse_desc", "前往「动态 → 订阅」随时切换查看")
             ) {
-                browseBleedGraphic
+                browseSchematic
             }
         }
     }
 
-    private func editorialCard<Graphic: View>(
+    private func guideCard<Graphic: View>(
         title: String,
         subtitle: String,
         @ViewBuilder graphic: () -> Graphic
     ) -> some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
                     .font(.subheadline.weight(.semibold))
@@ -186,164 +182,137 @@ struct MacSubscriptionMinimalGuideDiagramsView: View {
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.leading, 16)
-            .padding(.trailing, 8)
-            .padding(.vertical, compact ? 11 : 13)
             .frame(maxWidth: .infinity, alignment: .leading)
 
             graphic()
-                .frame(width: compact ? 132 : 150, height: compact ? 74 : 84)
+                .frame(width: compact ? 112 : 120, height: compact ? 54 : 58)
         }
-        .frame(maxWidth: .infinity, minHeight: compact ? 74 : 84, alignment: .leading)
-        .background(cardBg)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(borderStroke, lineWidth: 0.75))
+        .padding(.horizontal, 16)
+        .padding(.vertical, compact ? 11 : 13)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(cardBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(borderStroke, lineWidth: 0.75)
+        )
+        .shadow(
+            color: .black.opacity(colorScheme == .dark ? 0 : 0.04),
+            radius: 5,
+            x: 0,
+            y: 2
+        )
     }
 
-    private var combineBleedGraphic: some View {
-        ZStack(alignment: .topTrailing) {
-            LinearGradient(
-                colors: [Color.accentColor.opacity(0.0), Color.accentColor.opacity(0.08)],
-                startPoint: .leading,
-                endPoint: .trailing
-            )
-
-            VStack(spacing: 5) {
-                HStack(spacing: 5) {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.accentColor.opacity(0.22))
-                        .frame(width: 46, height: 42)
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.primary.opacity(0.08))
-                        .frame(width: 46, height: 42)
-                }
-                HStack(spacing: 5) {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.primary.opacity(0.06))
-                        .frame(width: 46, height: 42)
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.accentColor.opacity(0.13))
-                        .frame(width: 46, height: 42)
-                }
-            }
-            .rotationEffect(.degrees(-4))
-            .offset(x: 16, y: 8)
-
-            VStack(alignment: .leading, spacing: 6) {
+    private var combineSchematic: some View {
+        HStack(spacing: 8) {
+            VStack(spacing: 6) {
                 Image(systemName: "number")
-                    .font(.system(size: 13, weight: .bold))
+                    .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(.white)
-                    .frame(width: 30, height: 24)
+                    .frame(width: 28, height: 18)
                     .background(Color.accentColor, in: Capsule())
-                    .shadow(color: Color.accentColor.opacity(0.24), radius: 6, y: 2)
 
                 Image(systemName: "person.fill")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.primary.opacity(0.75))
-                    .frame(width: 28, height: 28)
-                    .background(.ultraThinMaterial, in: Circle())
-                    .overlay(Circle().strokeBorder(borderStroke, lineWidth: 0.5))
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28, height: 18)
+                    .background(Color.primary.opacity(0.08), in: Capsule())
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .padding(.leading, 10)
+
+            Image(systemName: "arrow.right")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.tertiary)
+
+            VStack(spacing: 3.5) {
+                HStack(spacing: 3.5) {
+                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                        .fill(Color.accentColor.opacity(0.24))
+                        .frame(width: 19, height: 19)
+                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                        .fill(Color.primary.opacity(0.09))
+                        .frame(width: 19, height: 19)
+                }
+                HStack(spacing: 3.5) {
+                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                        .fill(Color.primary.opacity(0.09))
+                        .frame(width: 19, height: 19)
+                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                        .fill(Color.accentColor.opacity(0.15))
+                        .frame(width: 19, height: 19)
+                }
+            }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
     }
 
-    private var quickAddBleedGraphic: some View {
-        ZStack(alignment: .topLeading) {
-            LinearGradient(
-                colors: [Color.accentColor.opacity(0.0), Color.accentColor.opacity(0.07)],
-                startPoint: .leading,
-                endPoint: .trailing
-            )
-
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                    Capsule()
-                        .fill(Color.primary.opacity(0.16))
-                        .frame(width: 54, height: 6)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-
-                Divider().opacity(0.45)
-
-                HStack(spacing: 8) {
-                    Image(systemName: "plus.circle.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Color.accentColor)
-                    Capsule()
-                        .fill(Color.accentColor.opacity(0.42))
-                        .frame(width: 64, height: 6)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .background(Color.accentColor.opacity(0.07))
-            }
-            .frame(width: 124, alignment: .leading)
-            .background(menuSurface, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(borderStroke, lineWidth: 0.7))
-            .shadow(color: .black.opacity(0.08), radius: 10, y: 4)
-            .offset(x: 34, y: 20)
-
-            Image(systemName: "number")
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(Color.accentColor)
-                .frame(width: 38, height: 24)
-                .background(Color.accentColor.opacity(0.15), in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.28), lineWidth: 0.7))
-                .offset(x: 10, y: 10)
-        }
-    }
-
-    private var browseBleedGraphic: some View {
-        ZStack(alignment: .topLeading) {
-            LinearGradient(
-                colors: [Color.accentColor.opacity(0.0), Color.accentColor.opacity(0.08)],
-                startPoint: .leading,
-                endPoint: .trailing
-            )
-
-            HStack(alignment: .top, spacing: 6) {
-                VStack(spacing: 6) {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.accentColor.opacity(0.22))
-                        .frame(width: 56, height: 48)
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.primary.opacity(0.07))
-                        .frame(width: 56, height: 34)
-                }
-                VStack(spacing: 6) {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.primary.opacity(0.08))
-                        .frame(width: 56, height: 32)
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.accentColor.opacity(0.13))
-                        .frame(width: 56, height: 50)
-                }
-            }
-            .offset(x: 24, y: 28)
-
-            HStack(spacing: 6) {
+    private var quickAddSchematic: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 4) {
+                Image(systemName: "number")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(Color.accentColor)
                 Capsule()
-                    .fill(Color.primary.opacity(0.09))
-                    .frame(width: 34, height: 14)
+                    .fill(Color.accentColor.opacity(0.45))
+                    .frame(width: 28, height: 4.5)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 20)
+            .background(Color.accentColor.opacity(0.12), in: Capsule())
+
+            HStack(spacing: 5) {
+                Image(systemName: "plus.circle.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                Capsule()
+                    .fill(Color.primary.opacity(0.22))
+                    .frame(width: 44, height: 4.5)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 22)
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(borderStroke, lineWidth: 0.6)
+            )
+            .padding(.leading, 14)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+    }
+
+    private var browseSchematic: some View {
+        VStack(spacing: 7) {
+            HStack(spacing: 4) {
+                Capsule()
+                    .fill(Color.primary.opacity(0.10))
+                    .frame(width: 22, height: 7)
                 Capsule()
                     .fill(Color.accentColor)
-                    .frame(width: 46, height: 14)
+                    .frame(width: 28, height: 7)
                 Capsule()
-                    .fill(Color.primary.opacity(0.09))
-                    .frame(width: 38, height: 14)
+                    .fill(Color.primary.opacity(0.10))
+                    .frame(width: 22, height: 7)
             }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 5)
-            .background(.ultraThinMaterial, in: Capsule())
-            .overlay(Capsule().strokeBorder(borderStroke, lineWidth: 0.5))
-            .offset(x: 16, y: 8)
+
+            HStack(alignment: .top, spacing: 5) {
+                VStack(spacing: 4) {
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(Color.accentColor.opacity(0.24))
+                        .frame(width: 37, height: 22)
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(Color.primary.opacity(0.09))
+                        .frame(width: 37, height: 12)
+                }
+                VStack(spacing: 4) {
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(Color.primary.opacity(0.09))
+                        .frame(width: 37, height: 12)
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(Color.accentColor.opacity(0.15))
+                        .frame(width: 37, height: 22)
+                }
+            }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
     }
 }
 
@@ -360,7 +329,7 @@ struct MacSubscriptionGuidePopoverView: View {
     }
 
     private var borderStroke: Color {
-        colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.07)
+        colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.10)
     }
 
     var body: some View {
@@ -372,52 +341,27 @@ struct MacSubscriptionGuidePopoverView: View {
                 MacSubscriptionMinimalGuideDiagramsView(language: language, compact: true)
 
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(t("subscription_guide_section_logic", "功能逻辑说明"))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 12)
-                        .padding(.top, 10)
-                        .padding(.bottom, 7)
-
-                    Divider().opacity(0.35)
-
-                    guideRow(
-                        icon: "circle.grid.2x2",
-                        tint: Color.accentColor,
-                        title: t("subscription_guide_or_title", "并集匹配与交集筛选"),
-                        detail: t("subscription_guide_or_body", "同一清单内的标签与作者为「或（OR）」关系，任一来源的作品都会汇入；如需交集筛选，可在「筛选 → 必须包含」中指定关键词。")
+                    guideNote(
+                        title: t("subscription_guide_or_title", "匹配规则"),
+                        detail: t("subscription_guide_or_body", "清单内的标签与作者满足任一项即显示；需同时包含特定词时，可在筛选中填写「必须包含」。")
                     )
-                    Divider().opacity(0.3).padding(.leading, 42)
+                    Divider().opacity(0.3).padding(.leading, 14)
 
-                    guideRow(
-                        icon: "bolt.horizontal",
-                        tint: Color.accentColor,
-                        title: t("subscription_guide_engine_title", "懒加载与防跳动混排"),
-                        detail: t("subscription_guide_engine_body", "每次优先随机抽样 3–4 个来源极速出首屏，下滑到底后再按需继续抽样新来源并动态混排，已看过的内容不会跳动。")
+                    guideNote(
+                        title: t("subscription_guide_engine_title", "加载方式"),
+                        detail: t("subscription_guide_engine_body", "每次随机抽取部分来源先显示首屏，下滑时继续加载新内容，已看过的位置不会变动。")
                     )
-                    Divider().opacity(0.3).padding(.leading, 42)
+                    Divider().opacity(0.3).padding(.leading, 14)
 
-                    guideRow(
-                        icon: "square.split.2x1",
-                        tint: Color.accentColor,
-                        title: t("subscription_guide_mode_title", "插画与小说独立模式"),
-                        detail: t("subscription_guide_mode_body", "每个清单可独立设为「插画」或「小说」类型，动态页自动匹配对应瀑布流或小说视图；跨类型添加标签时会弹窗二次确认。")
+                    guideNote(
+                        title: t("subscription_guide_mode_title", "类型与屏蔽"),
+                        detail: t("subscription_guide_mode_body", "清单分插画与小说两种类型，各用对应视图；屏蔽词同时过滤标题和标签。")
                     )
-                    Divider().opacity(0.3).padding(.leading, 42)
+                    Divider().opacity(0.3).padding(.leading, 14)
 
-                    guideRow(
-                        icon: "square.grid.2x2",
-                        tint: Color.accentColor,
-                        title: t("subscription_guide_cover_title", "封面拼图与过滤规则"),
-                        detail: t("subscription_guide_cover_body", "清单封面会谨慎缓存最多 4 张安全作品拼图（不足 4 张显示单张，空清单显示颜文字）；屏蔽词同时过滤标题与标签，作者来源同样生效。")
-                    )
-                    Divider().opacity(0.3).padding(.leading, 42)
-
-                    guideRow(
-                        icon: "gearshape",
-                        tint: Color.accentColor,
-                        title: t("subscription_guide_toggle_title", "实验性功能开关"),
-                        detail: t("subscription_guide_toggle_body", "订阅清单当前为实验性功能，可随时在「偏好设置」中关闭，关闭时可选择仅隐藏入口或同时清空清单数据。")
+                    guideNote(
+                        title: t("subscription_guide_toggle_title", "实验性功能"),
+                        detail: t("subscription_guide_toggle_body", "可随时在「偏好设置」中隐藏入口或清空全部清单。")
                     )
                 }
                 .background(cardBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -425,29 +369,22 @@ struct MacSubscriptionGuidePopoverView: View {
             }
             .padding(16)
         }
-        .frame(width: 470, height: 540)
+        .frame(width: 440, height: 500)
     }
 
-    private func guideRow(icon: String, tint: Color, title: String, detail: String) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: icon)
-                .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(tint)
-                .frame(width: 22, height: 22)
-                .background(tint.opacity(0.13), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.primary)
-                Text(detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 0)
+    private func guideNote(title: String, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.primary)
+            Text(detail)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
     }
 }
 

@@ -13,6 +13,7 @@ struct MacSubscriptionListsManagerView: View {
     @State private var selectedIds: Set<UUID> = []
     @State private var showGuidePopover = false
     @State private var showBatchDeleteConfirm = false
+    @State private var deletingList: SubscriptionList?
 
     private var lang: AppLanguage { _ = appState.settingsRevision; return appState.language }
     private func t(_ key: String, _ fallback: String) -> String {
@@ -55,7 +56,27 @@ struct MacSubscriptionListsManagerView: View {
         .onChange(of: appState.sessionIdentity) { _, _ in
             isSelecting = false
             selectedIds.removeAll()
+            deletingList = nil
             reloadLists()
+        }
+        .alert(
+            t("subscription_delete_confirm_title", "删除清单"),
+            isPresented: Binding(
+                get: { deletingList != nil },
+                set: { if !$0 { deletingList = nil } }
+            )
+        ) {
+            Button(t("cancel", "取消"), role: .cancel) {
+                deletingList = nil
+            }
+            Button(t("delete", "删除"), role: .destructive) {
+                if let target = deletingList {
+                    deletingList = nil
+                    performSingleDelete(target)
+                }
+            }
+        } message: {
+            Text(t("subscription_delete_confirm_message", "确定删除这个订阅清单吗？若删除后清单为空，将自动新建一个空的默认清单。"))
         }
         .alert(
             t("subscription_batch_delete_title", "删除所选清单"),
@@ -185,12 +206,25 @@ struct MacSubscriptionListsManagerView: View {
             }
             .buttonStyle(.plain)
 
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
+                Button(role: .destructive) {
+                    deletingList = list
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.caption.weight(.medium))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help(t("delete", "删除"))
+                .disabled(isSelecting)
+
                 Button {
                     appState.pushDestination(.subscriptionPreview(listId: list.id))
                 } label: {
                     Text(t("subscription_preview_action", "预览"))
                         .font(.caption.weight(.medium))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
@@ -207,6 +241,8 @@ struct MacSubscriptionListsManagerView: View {
                         systemImage: list.isPinnedToMacSidebar ? "pin.fill" : "pin"
                     )
                     .font(.caption.weight(.medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                     .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
@@ -282,6 +318,22 @@ struct MacSubscriptionListsManagerView: View {
                     ? t("subscription_pinned_toast", "已固定到侧边栏")
                     : t("subscription_unpinned_toast", "已取消固定")
             )
+        } catch let storeErr as SubscriptionListStoreError {
+            appState.showToast(storeErr.localizedMessage(language: lang), isError: true)
+        } catch {
+            appState.showToast(error.localizedDescription, isError: true)
+        }
+    }
+
+    private func performSingleDelete(_ list: SubscriptionList) {
+        let rt = appState.runtime
+        do {
+            try rt.subscriptionListStore.deleteLists(
+                ids: [list.id],
+                forAccountKey: rt.activeAccountKey,
+                defaultListName: t("subscription_default_list_name", "默认清单")
+            )
+            reloadLists()
         } catch let storeErr as SubscriptionListStoreError {
             appState.showToast(storeErr.localizedMessage(language: lang), isError: true)
         } catch {
