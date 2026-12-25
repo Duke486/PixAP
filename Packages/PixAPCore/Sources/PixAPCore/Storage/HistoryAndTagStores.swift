@@ -1013,7 +1013,40 @@ public enum BrowsingHistoryBackupCodec {
             )
         }
 
-        // 2. Legacy standalone illust-only or novel-only JSON array (including valid empty `[]`)
+        // 2. Full settings backup payload (extracts embedded illust/novel history without touching settings)
+        if let full = try? dec.decode(AppSettingsStore.FullSettingsBackupPayload.self, from: data),
+           (full.illustHistoryJSONBase64 != nil || full.novelHistoryJSONBase64 != nil) {
+            var illustCount = 0
+            var novelCount = 0
+            var importedIllust = false
+            var importedNovel = false
+            if let illustB64 = full.illustHistoryJSONBase64, let illustData = Data(base64Encoded: illustB64) {
+                let records = try JSONDecoder().decode([IllustHistoryRecord].self, from: illustData)
+                if !records.isEmpty {
+                    try illustStore.importJSON(illustData)
+                }
+                illustCount = records.count
+                importedIllust = true
+            }
+            if let novelB64 = full.novelHistoryJSONBase64, let novelData = Data(base64Encoded: novelB64) {
+                let records = try JSONDecoder().decode([NovelHistoryRecord].self, from: novelData)
+                if !records.isEmpty {
+                    try novelStore.importJSON(novelData)
+                }
+                novelCount = records.count
+                importedNovel = true
+            }
+            if importedIllust || importedNovel {
+                return BrowsingHistoryImportOutcome(
+                    importedIllustCount: illustCount,
+                    importedNovelCount: novelCount,
+                    importedIllust: importedIllust,
+                    importedNovel: importedNovel
+                )
+            }
+        }
+
+        // 3. Legacy standalone illust-only or novel-only JSON array (including valid empty `[]`)
         if let rawArray = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
             if let first = rawArray.first {
                 if first["illust_id"] != nil {

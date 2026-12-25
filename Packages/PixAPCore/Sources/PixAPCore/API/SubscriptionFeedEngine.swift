@@ -96,10 +96,12 @@ public struct PixivSubscriptionFeedDataSource: SubscriptionFeedDataSource {
         nextURL: String?
     ) async throws -> SubscriptionFeedPageResult<PixivNovel> {
         let effectiveWord = filter.minBookmarks > 0 ? "\(tag.rawName) \(filter.minBookmarks)users入り" : tag.rawName
+        // Pixiv `/v1/search/novel` rejects `"title_and_caption"` with HTTP 400 and expects `"keyword"`.
+        let novelTarget = filter.searchTarget == "title_and_caption" ? "keyword" : filter.searchTarget
         let resp = try await api.searchNovels(
             word: effectiveWord,
             sort: "date_desc",
-            searchTarget: filter.searchTarget,
+            searchTarget: novelTarget,
             searchAIType: filter.aiFilterType,
             startDate: filter.dateRange.startDate(),
             endDate: nil,
@@ -224,17 +226,11 @@ public enum SubscriptionFeedFilterAndMixer {
         muteSnapshot: MuteFilterSnapshot?,
         now: Date = Date()
     ) -> Bool {
-        if let muteSnapshot {
-            if novel.isR18 && muteSnapshot.r18Rule == .hide { return false }
-            if novel.xRestrict >= 2 && muteSnapshot.r18gRule == .hide { return false }
-            if muteSnapshot.isUserMuted(userId: novel.user.id) { return false }
-            for tag in novel.tags where muteSnapshot.isTagMuted(name: tag.name, translatedName: tag.translatedName) {
-                return false
-            }
-            if list.filter.aiFilterType != 2 && (muteSnapshot.banAIEnabled || muteSnapshot.aiRule == .hide) && novel.isAI {
-                return false
-            }
+        let allowAI = list.filter.aiFilterType == 2
+        if let muteSnapshot, muteSnapshot.isMuted(novel, allowAI: allowAI) {
+            return false
         }
+        if novel.isMuted { return false }
         if list.filter.aiFilterType == 1 && novel.isAI { return false }
         if list.filter.aiFilterType == 2 && !novel.isAI { return false }
         if list.filter.minBookmarks > 0 && novel.totalBookmarks < list.filter.minBookmarks {
@@ -293,9 +289,7 @@ public enum SubscriptionFeedFilterAndMixer {
 
         func baseScore(_ entry: MixEntry<Item>) -> Double {
             let ageDays = max(0.0, (nowTs - entry.timestamp) / 86_400.0)
-            // Smooth recency weight: recent items (days) score near 1.0, older items decay gracefully.
             let recency = 1.0 / (1.0 + log2(1.0 + ageDays / 7.0))
-            // Keep gentle micro-randomness (±0.11) so multi-source feeds feel organic while staying fresh-first.
             return recency + entry.jitter * 0.11
         }
 
@@ -309,7 +303,6 @@ public enum SubscriptionFeedFilterAndMixer {
         var sourceRunCount = 0
 
         while !remaining.isEmpty {
-            // Look ahead over the top window to pick the best candidate with source/author diversity penalty.
             let windowSize = min(remaining.count, 10)
             var bestIdx = 0
             var bestEffective = -Double.greatestFiniteMagnitude
@@ -345,9 +338,10 @@ public enum SubscriptionFeedFilterAndMixer {
 /// Stateful, cancellation-safe, rate-limited feed engine for a single active Subscription List.
 /// Guarantees:
 /// 1. Random 2–3 source fast first-screen start.
-/// 2. Strict concurrency cap (2–3) + inter-request spacing + 429 exponential backoff.
+/// 2. Strict concurrency cap (2–3) + inter-request spacing + 429 exponential backoff (with generation guard).
 /// 3. Already-viewed prefix (`0..<lockedPrefixCount`) is NEVER reordered or mutated.
 /// 4. Unviewed tail (`lockedPrefixCount...`) smoothly remixes as in-flight sources arrive.
+/// 5. Strict empty-result auto-backfill ceiling prevents API storms under tight filters.
 public actor SubscriptionFeedEngine {
     public struct Configuration: Sendable {
         public var maxConcurrency: Int
@@ -355,6 +349,7 @@ public actor SubscriptionFeedEngine {
         public var initialWaveMinSources: Int
         public var initialWaveMaxSources: Int
         public var firstScreenMaxItems: Int
+        public var maxAutoBackfillRequests: Int
         public var baseBackoffSeconds: TimeInterval
 
         public init(
@@ -363,13 +358,15 @@ public actor SubscriptionFeedEngine {
             initialWaveMinSources: Int = SubscriptionListLimits.initialWaveMinSources,
             initialWaveMaxSources: Int = SubscriptionListLimits.initialWaveMaxSources,
             firstScreenMaxItems: Int = SubscriptionListLimits.firstScreenMaxItems,
+            maxAutoBackfillRequests: Int = 4,
             baseBackoffSeconds: TimeInterval = 2.0
         ) {
             self.maxConcurrency = max(1, min(maxConcurrency, 4))
             self.interRequestThrottleNs = interRequestThrottleNs
             self.initialWaveMinSources = max(1, initialWaveMinSources)
             self.initialWaveMaxSources = max(self.initialWaveMinSources, initialWaveMaxSources)
-            self.firstScreenMaxItems = max(6, firstScreenMaxItems)
+            self.firstScreenMaxItems = max(4, firstScreenMaxItems)
+            self.maxAutoBackfillRequests = max(0, maxAutoBackfillRequests)
             self.baseBackoffSeconds = max(0.1, baseBackoffSeconds)
         }
     }
@@ -379,21 +376,11 @@ public actor SubscriptionFeedEngine {
         var nextURL: String?
         var hasFetchedInitial: Bool = false
         var isExhausted: Bool = false
-        var inFlight: Bool = false
+        var activeTaskId: UUID?
         var failureCount: Int = 0
         var backoffUntil: Date?
-    }
 
-    private enum StoredItem {
-        case illust(SubscriptionFeedFilterAndMixer.MixEntry<PixivIllust>)
-        case novel(SubscriptionFeedFilterAndMixer.MixEntry<PixivNovel>)
-
-        var workId: Int {
-            switch self {
-            case .illust(let e): return e.workId
-            case .novel(let e): return e.workId
-            }
-        }
+        var inFlight: Bool { activeTaskId != nil }
     }
 
     private let dataSource: any SubscriptionFeedDataSource
@@ -405,10 +392,12 @@ public actor SubscriptionFeedEngine {
     private var sourceStates: [SourceRuntimeState] = []
     private var roundRobinIndex: Int = 0
     private var initialWaveTarget: Int = 0
+    private var autoBackfillUsed: Int = 0
     private var activeTasks: [UUID: Task<Void, Never>] = [:]
     private var lastRequestDispatchedAt: Date = .distantPast
     private var globalBackoffUntil: Date?
     private var consecutiveRateLimits: Int = 0
+    private var rateLimitGeneration: UInt64 = 0
 
     private var seenWorkIds = Set<Int>()
     private var illustEntries: [SubscriptionFeedFilterAndMixer.MixEntry<PixivIllust>] = []
@@ -447,12 +436,16 @@ public actor SubscriptionFeedEngine {
         novelEntries.removeAll()
         lockedPrefixCount = 0
         roundRobinIndex = 0
+        autoBackfillUsed = 0
         lastErrorMessage = nil
         globalBackoffUntil = nil
         consecutiveRateLimits = 0
+        lastRequestDispatchedAt = min(lastRequestDispatchedAt, Date())
 
+        let cleanTags = SubscriptionList.deduplicatedTags(list.tags)
+        let cleanCreators = SubscriptionList.deduplicatedCreators(list.creators)
         var sources: [SubscriptionFeedSource] =
-            list.tags.map { .tag($0) } + list.creators.map { .creator($0) }
+            cleanTags.map { .tag($0) } + cleanCreators.map { .creator($0) }
         if sources.count > SubscriptionListLimits.maxSourcesPerList {
             sources = Array(sources.prefix(SubscriptionListLimits.maxSourcesPerList))
         }
@@ -469,7 +462,11 @@ public actor SubscriptionFeedEngine {
                     : Int.random(in: config.initialWaveMinSources...config.initialWaveMaxSources)
             )
             initialWaveTarget = waveTarget
-            scheduleFetches(upToCount: waveTarget, expectedEpoch: sessionEpoch, preferUnfetchedInitial: true)
+            scheduleFetches(
+                upToCount: waveTarget,
+                expectedEpoch: sessionEpoch,
+                onlyUnfetchedInitial: true
+            )
         } else {
             initialWaveTarget = 0
         }
@@ -497,7 +494,7 @@ public actor SubscriptionFeedEngine {
     }
 
     /// Requests more content when the user approaches the bottom of the feed.
-    /// Lazily activates unfetched sources first, then round-robins `nextURL` pagination under strict rate limits.
+    /// Respects active global 429 backoff; lazily activates unfetched sources first, then round-robins `nextURL`.
     @discardableResult
     public func loadMore() -> SubscriptionFeedSnapshot {
         guard activeList != nil, !sourceStates.isEmpty else {
@@ -507,6 +504,7 @@ public actor SubscriptionFeedEngine {
         scheduleFetches(
             upToCount: config.maxConcurrency,
             expectedEpoch: sessionEpoch,
+            onlyUnfetchedInitial: false,
             preferUnfetchedInitial: hasUnfetched
         )
         let snap = buildSnapshot()
@@ -541,17 +539,32 @@ public actor SubscriptionFeedEngine {
         }
         activeTasks.removeAll()
         for idx in sourceStates.indices {
-            sourceStates[idx].inFlight = false
+            sourceStates[idx].activeTaskId = nil
         }
+        lastRequestDispatchedAt = min(lastRequestDispatchedAt, Date())
     }
 
-    private func scheduleFetches(upToCount desired: Int, expectedEpoch: UInt64, preferUnfetchedInitial: Bool) {
+    private func isInGlobalBackoff(now: Date = Date()) -> Bool {
+        if let globalBackoffUntil, globalBackoffUntil > now {
+            return true
+        }
+        return false
+    }
+
+    private func scheduleFetches(
+        upToCount desired: Int,
+        expectedEpoch: UInt64,
+        onlyUnfetchedInitial: Bool,
+        preferUnfetchedInitial: Bool = true
+    ) {
         guard expectedEpoch == sessionEpoch, let list = activeList else { return }
+        let now = Date()
+        guard !isInGlobalBackoff(now: now) else { return }
+
         let availableSlots = max(0, config.maxConcurrency - activeTasks.count)
         let budget = min(desired, availableSlots)
         guard budget > 0 else { return }
 
-        let now = Date()
         var pickedIndices: [Int] = []
         pickedIndices.reserveCapacity(budget)
 
@@ -561,7 +574,7 @@ public actor SubscriptionFeedEngine {
             return true
         }
 
-        if preferUnfetchedInitial {
+        if onlyUnfetchedInitial || preferUnfetchedInitial {
             for idx in sourceStates.indices where pickedIndices.count < budget {
                 if !sourceStates[idx].hasFetchedInitial && isEligible(sourceStates[idx]) {
                     pickedIndices.append(idx)
@@ -569,7 +582,7 @@ public actor SubscriptionFeedEngine {
             }
         }
 
-        if pickedIndices.count < budget && !sourceStates.isEmpty {
+        if !onlyUnfetchedInitial && pickedIndices.count < budget && !sourceStates.isEmpty {
             let count = sourceStates.count
             for step in 0..<count where pickedIndices.count < budget {
                 let idx = (roundRobinIndex + step) % count
@@ -581,10 +594,10 @@ public actor SubscriptionFeedEngine {
         }
 
         for idx in pickedIndices {
-            sourceStates[idx].inFlight = true
+            let taskId = UUID()
+            sourceStates[idx].activeTaskId = taskId
             let source = sourceStates[idx].source
             let nextURL = sourceStates[idx].nextURL
-            let taskId = UUID()
             let task = Task<Void, Never> { [weak self] in
                 await self?.runSourceFetch(
                     taskId: taskId,
@@ -599,32 +612,51 @@ public actor SubscriptionFeedEngine {
         }
     }
 
-    private func acquireThrottleSlot(expectedEpoch: UInt64) async -> Bool {
-        guard expectedEpoch == sessionEpoch, !Task.isCancelled else { return false }
-        let now = Date()
-        var waitSeconds: TimeInterval = 0
-        if let globalBackoffUntil, globalBackoffUntil > now {
-            waitSeconds = max(waitSeconds, globalBackoffUntil.timeIntervalSince(now))
+    /// Waits for spacing throttle, aborts immediately if a 429 cooldown begins before dispatch,
+    /// and returns the captured `rateLimitGeneration` so stale 200s can never wipe a newer 429 backoff.
+    private func acquireThrottleSlot(expectedEpoch: UInt64) async -> UInt64? {
+        while true {
+            guard expectedEpoch == sessionEpoch, !Task.isCancelled else { return nil }
+            let now = Date()
+            if isInGlobalBackoff(now: now) {
+                return nil
+            }
+            let minSpacing = TimeInterval(config.interRequestThrottleNs) / 1_000_000_000.0
+            let sinceLast = now.timeIntervalSince(lastRequestDispatchedAt)
+            if sinceLast >= minSpacing {
+                lastRequestDispatchedAt = now
+                return rateLimitGeneration
+            }
+            let waitSeconds = minSpacing - sinceLast
+            lastRequestDispatchedAt = now.addingTimeInterval(waitSeconds)
+            let ns = UInt64(max(0, waitSeconds) * 1_000_000_000.0)
+            do {
+                try await Task.sleep(nanoseconds: ns)
+            } catch {
+                return nil
+            }
+            // Re-verify epoch, cancellation, and that no 429 fired while sleeping!
+            guard expectedEpoch == sessionEpoch, !Task.isCancelled else { return nil }
+            if isInGlobalBackoff(now: Date()) {
+                return nil
+            }
+            return rateLimitGeneration
         }
-        let minSpacing = TimeInterval(config.interRequestThrottleNs) / 1_000_000_000.0
-        let sinceLast = now.timeIntervalSince(lastRequestDispatchedAt)
-        if sinceLast < minSpacing {
-            waitSeconds = max(waitSeconds, minSpacing - sinceLast)
-        }
-        lastRequestDispatchedAt = now.addingTimeInterval(waitSeconds)
-        if waitSeconds > 0 {
-            let ns = UInt64(waitSeconds * 1_000_000_000.0)
-            try? await Task.sleep(nanoseconds: ns)
-        }
-        return expectedEpoch == sessionEpoch && !Task.isCancelled
     }
 
     private func finishTaskBookkeeping(taskId: UUID, sourceIndex: Int, expectedEpoch: UInt64) {
         guard expectedEpoch == sessionEpoch else { return }
         activeTasks.removeValue(forKey: taskId)
-        if sourceStates.indices.contains(sourceIndex) {
-            sourceStates[sourceIndex].inFlight = false
+        if sourceStates.indices.contains(sourceIndex), sourceStates[sourceIndex].activeTaskId == taskId {
+            sourceStates[sourceIndex].activeTaskId = nil
         }
+    }
+
+    private static func isCancellationError(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        if let urlErr = error as? URLError, urlErr.code == .cancelled { return true }
+        let nsErr = error as NSError
+        return nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled
     }
 
     private func runSourceFetch(
@@ -639,7 +671,13 @@ public actor SubscriptionFeedEngine {
             finishTaskBookkeeping(taskId: taskId, sourceIndex: sourceIndex, expectedEpoch: expectedEpoch)
         }
 
-        guard await acquireThrottleSlot(expectedEpoch: expectedEpoch) else { return }
+        guard let dispatchedRateLimitGen = await acquireThrottleSlot(expectedEpoch: expectedEpoch) else {
+            finishTaskBookkeeping(taskId: taskId, sourceIndex: sourceIndex, expectedEpoch: expectedEpoch)
+            if expectedEpoch == sessionEpoch {
+                emit(buildSnapshot())
+            }
+            return
+        }
 
         do {
             switch list.mode {
@@ -652,7 +690,12 @@ public actor SubscriptionFeedEngine {
                     page = try await dataSource.fetchIllustCreatorPage(creator: creator, nextURL: nextURL)
                 }
                 guard expectedEpoch == sessionEpoch, !Task.isCancelled else { return }
-                handleIllustSuccess(sourceIndex: sourceIndex, source: source, page: page)
+                handleIllustSuccess(
+                    sourceIndex: sourceIndex,
+                    source: source,
+                    page: page,
+                    dispatchedRateLimitGen: dispatchedRateLimitGen
+                )
 
             case .novel:
                 let page: SubscriptionFeedPageResult<PixivNovel>
@@ -663,47 +706,69 @@ public actor SubscriptionFeedEngine {
                     page = try await dataSource.fetchNovelCreatorPage(creator: creator, nextURL: nextURL)
                 }
                 guard expectedEpoch == sessionEpoch, !Task.isCancelled else { return }
-                handleNovelSuccess(sourceIndex: sourceIndex, source: source, page: page)
+                handleNovelSuccess(
+                    sourceIndex: sourceIndex,
+                    source: source,
+                    page: page,
+                    dispatchedRateLimitGen: dispatchedRateLimitGen
+                )
             }
 
-            // Release slot BEFORE scheduling follow-up wave & emitting snapshot so `isPreparingContent` is exact.
+            // Release this task's slot BEFORE scheduling follow-up wave & emitting snapshot.
+            // Because `finishTaskBookkeeping` checks `activeTaskId == taskId`, the `defer` is a safe no-op.
             finishTaskBookkeeping(taskId: taskId, sourceIndex: sourceIndex, expectedEpoch: expectedEpoch)
-
-            let completedInitial = sourceStates.filter(\.hasFetchedInitial).count
-            let activeInitial = sourceStates.filter { !$0.hasFetchedInitial && $0.inFlight }.count
-            if consecutiveRateLimits == 0 {
-                if completedInitial + activeInitial < initialWaveTarget {
-                    scheduleFetches(
-                        upToCount: initialWaveTarget - (completedInitial + activeInitial),
-                        expectedEpoch: expectedEpoch,
-                        preferUnfetchedInitial: true
-                    )
-                } else if currentItemCount == 0 {
-                    scheduleFetches(upToCount: 1, expectedEpoch: expectedEpoch, preferUnfetchedInitial: true)
-                }
-            }
+            scheduleFollowUpIfNeeded(expectedEpoch: expectedEpoch)
             emit(buildSnapshot())
-        } catch is CancellationError {
-            return
         } catch {
+            if Self.isCancellationError(error) {
+                return
+            }
             guard expectedEpoch == sessionEpoch, !Task.isCancelled else { return }
             handleSourceFailure(sourceIndex: sourceIndex, error: error)
             finishTaskBookkeeping(taskId: taskId, sourceIndex: sourceIndex, expectedEpoch: expectedEpoch)
-            if currentItemCount == 0 && consecutiveRateLimits == 0 {
-                scheduleFetches(upToCount: 1, expectedEpoch: expectedEpoch, preferUnfetchedInitial: true)
-            }
+            scheduleFollowUpIfNeeded(expectedEpoch: expectedEpoch)
             emit(buildSnapshot())
+        }
+    }
+
+    private func scheduleFollowUpIfNeeded(expectedEpoch: UInt64) {
+        guard expectedEpoch == sessionEpoch, !isInGlobalBackoff() else { return }
+        let completedInitial = sourceStates.filter(\.hasFetchedInitial).count
+        let activeInitial = sourceStates.filter { !$0.hasFetchedInitial && $0.inFlight }.count
+        if completedInitial + activeInitial < initialWaveTarget {
+            scheduleFetches(
+                upToCount: initialWaveTarget - (completedInitial + activeInitial),
+                expectedEpoch: expectedEpoch,
+                onlyUnfetchedInitial: true
+            )
+            return
+        }
+        // Bounded empty-result auto-backfill: only try unfetched initial sources up to `maxAutoBackfillRequests`,
+        // NEVER infinitely paging `nextURL` when tight user filters drop every item.
+        if currentItemCount == 0 && autoBackfillUsed < config.maxAutoBackfillRequests {
+            let hasUnfetched = sourceStates.contains { !$0.hasFetchedInitial && !$0.inFlight && !$0.isExhausted }
+            if hasUnfetched {
+                autoBackfillUsed += 1
+                scheduleFetches(
+                    upToCount: 1,
+                    expectedEpoch: expectedEpoch,
+                    onlyUnfetchedInitial: true
+                )
+            }
         }
     }
 
     private func handleIllustSuccess(
         sourceIndex: Int,
         source: SubscriptionFeedSource,
-        page: SubscriptionFeedPageResult<PixivIllust>
+        page: SubscriptionFeedPageResult<PixivIllust>,
+        dispatchedRateLimitGen: UInt64
     ) {
         guard let list = activeList, sourceStates.indices.contains(sourceIndex) else { return }
-        consecutiveRateLimits = 0
-        globalBackoffUntil = nil
+        if dispatchedRateLimitGen == rateLimitGeneration {
+            consecutiveRateLimits = 0
+            globalBackoffUntil = nil
+        }
         sourceStates[sourceIndex].hasFetchedInitial = true
         sourceStates[sourceIndex].failureCount = 0
         sourceStates[sourceIndex].backoffUntil = nil
@@ -744,11 +809,14 @@ public actor SubscriptionFeedEngine {
     private func handleNovelSuccess(
         sourceIndex: Int,
         source: SubscriptionFeedSource,
-        page: SubscriptionFeedPageResult<PixivNovel>
+        page: SubscriptionFeedPageResult<PixivNovel>,
+        dispatchedRateLimitGen: UInt64
     ) {
         guard let list = activeList, sourceStates.indices.contains(sourceIndex) else { return }
-        consecutiveRateLimits = 0
-        globalBackoffUntil = nil
+        if dispatchedRateLimitGen == rateLimitGeneration {
+            consecutiveRateLimits = 0
+            globalBackoffUntil = nil
+        }
         sourceStates[sourceIndex].hasFetchedInitial = true
         sourceStates[sourceIndex].failureCount = 0
         sourceStates[sourceIndex].backoffUntil = nil
@@ -800,10 +868,8 @@ public actor SubscriptionFeedEngine {
             now: now
         )
         illustEntries = frozenPrefix + mixedTail
-        // Once the very first screen arrives, freeze a conservative initial screen slice so
-        // the user's current viewport stays rock-solid while later in-flight sources remix below it.
         if lockedPrefixCount == 0 && !illustEntries.isEmpty {
-            lockedPrefixCount = min(illustEntries.count, min(config.firstScreenMaxItems, 8))
+            lockedPrefixCount = min(illustEntries.count, config.firstScreenMaxItems)
         }
     }
 
@@ -822,7 +888,7 @@ public actor SubscriptionFeedEngine {
         )
         novelEntries = frozenPrefix + mixedTail
         if lockedPrefixCount == 0 && !novelEntries.isEmpty {
-            lockedPrefixCount = min(novelEntries.count, min(config.firstScreenMaxItems, 6))
+            lockedPrefixCount = min(novelEntries.count, config.firstScreenMaxItems)
         }
     }
 
@@ -839,13 +905,13 @@ public actor SubscriptionFeedEngine {
         }
 
         if is429 {
+            rateLimitGeneration &+= 1
             consecutiveRateLimits += 1
             let delay = min(30.0, config.baseBackoffSeconds * pow(2.0, Double(consecutiveRateLimits - 1)))
             let until = Date().addingTimeInterval(delay)
             globalBackoffUntil = until
             sourceStates[sourceIndex].backoffUntil = until
         } else if sourceStates[sourceIndex].failureCount >= 2 {
-            // Avoid infinite retry loops on a broken/deleted creator ID or unsupported source.
             sourceStates[sourceIndex].isExhausted = true
         } else {
             sourceStates[sourceIndex].backoffUntil = Date().addingTimeInterval(config.baseBackoffSeconds)
@@ -857,27 +923,33 @@ public actor SubscriptionFeedEngine {
     private func buildSnapshot() -> SubscriptionFeedSnapshot {
         let list = activeList
         let mode = list?.mode ?? .illust
+        let allowAI = (list?.filter.aiFilterType ?? 0) == 2
         let illusts = illustEntries.map(\.item)
         let novels = novelEntries.map(\.item)
         let isPreparing = !activeTasks.isEmpty
         let hasMore = sourceStates.contains { !$0.isExhausted }
         let completed = sourceStates.filter(\.hasFetchedInitial).count
-        let now = Date()
-        let rateLimited = (globalBackoffUntil.map { $0 > now } ?? false)
+        let rateLimited = isInGlobalBackoff()
 
         let coverCandidates: [String]
         if mode == .illust {
-            // Extract up to 4 safe (SFW, non-restricted) canonical thumbnail URLs for the square collage cover.
+            // Only extract SFW, unmasked (`.show`) remote thumbnails so restricted/spoiler/masked works never leak unmasked onto management cards.
             coverCandidates = SubscriptionList.sanitizedCoverURLs(
                 illusts.compactMap { item -> String? in
                     if item.xRestrict > 0 || item.isR18Only || item.isR18G { return nil }
+                    if let muteSnapshot, muteSnapshot.evaluateContentFilter(for: item, allowAI: allowAI) != .show {
+                        return nil
+                    }
                     return item.imageUrls.squareMedium.isEmpty ? item.imageUrls.medium : item.imageUrls.squareMedium
                 }
             )
         } else {
             coverCandidates = SubscriptionList.sanitizedCoverURLs(
                 novels.compactMap { item -> String? in
-                    if item.isR18 { return nil }
+                    if item.xRestrict > 0 || item.isXRestricted || item.isR18Only || item.isR18G { return nil }
+                    if let muteSnapshot, muteSnapshot.evaluateContentFilter(for: item, allowAI: allowAI) != .show {
+                        return nil
+                    }
                     return item.imageUrls.medium.isEmpty ? item.imageUrls.squareMedium : item.imageUrls.medium
                 }
             )

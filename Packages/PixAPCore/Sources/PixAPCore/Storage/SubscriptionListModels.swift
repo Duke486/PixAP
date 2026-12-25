@@ -80,11 +80,23 @@ public struct SubscriptionCreatorItem: Codable, Equatable, Hashable, Sendable, I
     }
 
     public static func isAllowedRemoteCoverURL(_ raw: String) -> Bool {
-        let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return lower.hasPrefix("https://")
-            || lower.hasPrefix("http://")
-            || lower.hasPrefix("demo://")
-            || lower.hasPrefix("assets/demo/")
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        let lower = trimmed.lowercased()
+        if lower.hasPrefix("assets/demo/") {
+            return !trimmed.contains("..") && !trimmed.contains("\\")
+        }
+        if lower.hasPrefix("demo://") {
+            return trimmed.count > "demo://".count && !trimmed.contains("..")
+        }
+        if lower.hasPrefix("https://") || lower.hasPrefix("http://") {
+            guard let comps = URLComponents(string: trimmed),
+                  let host = comps.host, !host.isEmpty else {
+                return false
+            }
+            return true
+        }
+        return false
     }
 }
 

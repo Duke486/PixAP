@@ -518,4 +518,350 @@ final class SubscriptionListTests: XCTestCase {
         XCTAssertEqual(try illustB.all().map(\.illustId), [321])
         XCTAssertEqual(try novelB.all().map(\.novelId), [654])
     }
+
+    // MARK: - Hardening Tests (429 Backoff, Bounded Backfill, Global Mute & Cover Safety, Sanitization)
+
+    func test429BackoffBlocksLoadMoreAndConcurrent200CannotWipeRateLimit() async {
+        let mock = MockFeedDataSource()
+        let okItem = makeIllust(id: 901, title: "Slow 200", createDate: "2026-12-24T10:00:00+09:00")
+        await mock.configure(
+            illustTags: [
+                "ok": [SubscriptionFeedPageResult(items: [okItem], nextURL: "1")],
+                "third": [SubscriptionFeedPageResult(items: [makeIllust(id: 902)], nextURL: nil)],
+            ],
+            delays: [
+                "rate": 10_000_000, // 429 fires first at ~10ms
+                "ok": 50_000_000,   // concurrent 200 finishes later at ~50ms
+            ],
+            errors: ["rate": PixivAPIError.apiError(statusCode: 429, message: "Too Many Requests")]
+        )
+
+        let list = SubscriptionList(
+            name: "RateLimit",
+            mode: .illust,
+            tags: [
+                SubscriptionTagItem(rawName: "rate"),
+                SubscriptionTagItem(rawName: "ok"),
+                SubscriptionTagItem(rawName: "third"),
+            ]
+        )
+        let engine = SubscriptionFeedEngine(
+            dataSource: mock,
+            configuration: .init(
+                maxConcurrency: 2,
+                interRequestThrottleNs: 0,
+                initialWaveMinSources: 2,
+                initialWaveMaxSources: 2,
+                baseBackoffSeconds: 5.0
+            )
+        )
+        _ = await engine.start(list: list, muteSnapshot: nil, shuffleSources: false)
+        await engine.waitForIdle()
+
+        let snapAfterFirstWave = await engine.currentSnapshot()
+        XCTAssertTrue(snapAfterFirstWave.isRateLimited, "Concurrent HTTP 200 must NOT erase a newer 429 backoff")
+        XCTAssertEqual(snapAfterFirstWave.illusts.map(\.id), [901])
+
+        let fetchesBeforeLoadMore = await mock.fetchCount
+        let loadMoreSnap = await engine.loadMore()
+        await engine.waitForIdle()
+        let fetchesAfterLoadMore = await mock.fetchCount
+        XCTAssertEqual(fetchesAfterLoadMore, fetchesBeforeLoadMore, "loadMore() must NOT dispatch during active 429 backoff")
+        XCTAssertFalse(loadMoreSnap.isPreparingContent)
+    }
+
+    func testStrictFilterEmptyBackfillIsBoundedAndNeverStormsAPI() async {
+        let mock = MockFeedDataSource()
+        var tagPages: [String: [SubscriptionFeedPageResult<PixivIllust>]] = [:]
+        for i in 1...10 {
+            let page1 = (0..<5).map { j in makeIllust(id: i * 100 + j, title: "Unmatched \(i)-\(j)") }
+            tagPages["t\(i)"] = [
+                SubscriptionFeedPageResult(items: page1, nextURL: "1"),
+                SubscriptionFeedPageResult(items: page1, nextURL: "2"),
+            ]
+        }
+        await mock.configure(illustTags: tagPages)
+
+        let list = SubscriptionList(
+            name: "StrictEmpty",
+            mode: .illust,
+            tags: (1...10).map { SubscriptionTagItem(rawName: "t\($0)") },
+            filter: SubscriptionFilterConfig(mustIncludeKeywords: ["IMPOSSIBLE_KEYWORD"])
+        )
+        let engine = SubscriptionFeedEngine(
+            dataSource: mock,
+            configuration: .init(
+                maxConcurrency: 2,
+                interRequestThrottleNs: 0,
+                initialWaveMinSources: 2,
+                initialWaveMaxSources: 2,
+                maxAutoBackfillRequests: 3
+            )
+        )
+        _ = await engine.start(list: list, muteSnapshot: nil, shuffleSources: false)
+        await engine.waitForIdle()
+
+        let totalFetches = await mock.fetchCount
+        // Initial wave (2) + bounded auto-backfill (3) = 5 fetches max, NOT infinite pagination across 10 sources!
+        XCTAssertLessThanOrEqual(totalFetches, 5)
+        let snap = await engine.currentSnapshot()
+        XCTAssertTrue(snap.illusts.isEmpty)
+        XCTAssertFalse(snap.isPreparingContent)
+    }
+
+    func testNovelAndIllustGlobalMuteContentFilterAndCoverSafety() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let loc = StorageLocations(documentsDirectory: dir, demoMode: false)
+        let muteStore = MuteStore(locations: loc)
+        defer { muteStore.close() }
+        muteStore.addNovelMutedKeyword("banned_novel_kw")
+        _ = try muteStore.addBanTag(name: "#comboA#comboB", translateName: "#comboA#comboB")
+
+        let muteSnapshot = MuteFilterSnapshot(
+            r18Rule: .mask,
+            r18gRule: .hide,
+            spoilerRule: .mask,
+            aiRule: .show,
+            banAIEnabled: false,
+            muteSnapshot: muteStore.snapshot(),
+            accountEmail: nil
+        )
+
+        let novelSafe = makeNovel(
+            id: 701,
+            title: "Safe Story",
+            tags: [PixivTag(name: "ファンタジー")],
+            coverURL: "https://i.pximg.net/novel_safe.jpg"
+        )
+        let novelR18GTag = makeNovel(
+            id: 702,
+            title: "Tagged R18G",
+            tags: [PixivTag(name: "R-18G")],
+            xRestrict: 0,
+            coverURL: "https://i.pximg.net/novel_r18g.jpg"
+        )
+        let novelSpoilerMasked = makeNovel(
+            id: 703,
+            title: "Spoiler Story",
+            tags: [PixivTag(name: "ネタバレ")],
+            coverURL: "https://i.pximg.net/novel_spoiler.jpg"
+        )
+        let novelBannedKw = makeNovel(
+            id: 704,
+            title: "Has banned_novel_kw inside",
+            tags: [PixivTag(name: "ファンタジー")],
+            coverURL: "https://i.pximg.net/novel_kw.jpg"
+        )
+        let novelComboMuted = makeNovel(
+            id: 705,
+            title: "Combo tag muted",
+            tags: [PixivTag(name: "comboA"), PixivTag(name: "comboB")],
+            coverURL: "https://i.pximg.net/novel_combo.jpg"
+        )
+        var novelServerMuted = makeNovel(
+            id: 706,
+            title: "Server muted",
+            tags: [PixivTag(name: "ファンタジー")],
+            coverURL: "https://i.pximg.net/novel_srv.jpg"
+        )
+        novelServerMuted.isMuted = true
+
+        let mock = MockFeedDataSource()
+        await mock.configure(novelTags: [
+            "n": [SubscriptionFeedPageResult(
+                items: [novelSafe, novelR18GTag, novelSpoilerMasked, novelBannedKw, novelComboMuted, novelServerMuted],
+                nextURL: nil
+            )],
+        ])
+
+        let list = SubscriptionList(
+            name: "FilteredNovels",
+            mode: .novel,
+            tags: [SubscriptionTagItem(rawName: "n")]
+        )
+        let engine = SubscriptionFeedEngine(
+            dataSource: mock,
+            configuration: .init(maxConcurrency: 2, interRequestThrottleNs: 0, initialWaveMinSources: 1, initialWaveMaxSources: 1)
+        )
+        _ = await engine.start(list: list, muteSnapshot: muteSnapshot, shuffleSources: false)
+        await engine.waitForIdle()
+        let snap = await engine.currentSnapshot()
+
+        // R-18G tag, banned novel keyword, compound ban tag, and server-muted novel MUST be filtered out;
+        // Spoiler novel is `.mask` so it stays in the feed, BUT MUST NOT leak into unmasked `coverCandidateURLs`!
+        XCTAssertEqual(Set(snap.novels.map(\.id)), Set([701, 703]))
+        XCTAssertEqual(snap.coverCandidateURLs, ["https://i.pximg.net/novel_safe.jpg"])
+    }
+
+    func testMarkVisibleMaxIndexLocksPrefixAcrossLoadMore() async {
+        let mock = MockFeedDataSource()
+        let page1 = (1...8).map { i in makeIllust(id: i, title: "Old \(i)", createDate: "2026-12-10T10:00:00+09:00") }
+        let page2 = (201...205).map { i in makeIllust(id: i, title: "Brand New \(i)", createDate: "2026-12-25T12:00:00+09:00") }
+        await mock.configure(illustTags: [
+            "tagA": [
+                SubscriptionFeedPageResult(items: page1, nextURL: "1"),
+                SubscriptionFeedPageResult(items: page2, nextURL: nil),
+            ],
+        ])
+
+        let list = SubscriptionList(name: "ScrollLock", mode: .illust, tags: [SubscriptionTagItem(rawName: "tagA")])
+        let engine = SubscriptionFeedEngine(
+            dataSource: mock,
+            configuration: .init(maxConcurrency: 2, interRequestThrottleNs: 0, initialWaveMinSources: 1, initialWaveMaxSources: 1, firstScreenMaxItems: 4)
+        )
+        _ = await engine.start(list: list, muteSnapshot: nil, shuffleSources: false)
+        await engine.waitForIdle()
+
+        // User scrolls down through index 6 (locking indices 0...6 = 7 items)
+        await engine.markVisibleMaxIndex(6)
+        let beforeLoadMore = await engine.currentSnapshot()
+        let lockedIds = Array(beforeLoadMore.illusts.prefix(7)).map(\.id)
+        XCTAssertEqual(beforeLoadMore.lockedPrefixCount, 7)
+
+        _ = await engine.loadMore()
+        await engine.waitForIdle()
+        let afterLoadMore = await engine.currentSnapshot()
+        XCTAssertEqual(afterLoadMore.illusts.count, 13)
+        // Even though page2 works are 15 days newer, indices 0..<7 MUST stay 100% frozen!
+        XCTAssertEqual(Array(afterLoadMore.illusts.prefix(7)).map(\.id), lockedIds)
+    }
+
+    func testStoreImportSanitizationClearAllCoverNonDowngradeAndDemoRace() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SubscriptionListStore(path: dir.appendingPathComponent("sub_san.db").path)
+        defer { store.close() }
+
+        // 1. Demo seeding replaces untouched empty auto-created default once, then never overwrites user edits
+        let preRead = try store.lists(forAccountKey: "user:1")
+        XCTAssertEqual(preRead.count, 1)
+        XCTAssertTrue(preRead[0].isEmptySources)
+        store.seedDemoListsIfNeeded(accountKey: "user:1")
+        let seeded = try store.lists(forAccountKey: "user:1")
+        XCTAssertEqual(seeded.count, 2)
+        try store.clearAllLists(forAccountKey: "user:1")
+        let cleared = try store.lists(forAccountKey: "user:1")
+        XCTAssertEqual(cleared.count, 1)
+        XCTAssertTrue(cleared[0].isEmptySources)
+        store.seedDemoListsIfNeeded(accountKey: "user:1")
+        XCTAssertEqual(try store.lists(forAccountKey: "user:1").count, 1, "Must not re-seed demo lists after user cleared them")
+
+        // 2. Cover 4-grid non-downgrade after cooldown
+        let list = try store.createList(forAccountKey: "user:9", name: "Quad", initialTags: [SubscriptionTagItem(rawName: "青空")])
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let four = ["https://i.pximg.net/1.jpg", "https://i.pximg.net/2.jpg", "https://i.pximg.net/3.jpg", "https://i.pximg.net/4.jpg"]
+        XCTAssertTrue(try store.updateCoverURLsIfEligible(listId: list.id, forAccountKey: "user:9", candidateURLs: four, now: t0))
+        // After 7h cooldown, a partial snapshot with only 2 URLs MUST NOT downgrade an intact 4-grid collage
+        XCTAssertFalse(try store.updateCoverURLsIfEligible(
+            listId: list.id,
+            forAccountKey: "user:9",
+            candidateURLs: ["https://i.pximg.net/9.jpg", "https://i.pximg.net/10.jpg"],
+            now: t0.addingTimeInterval(7 * 3600)
+        ))
+
+        // 3. `importJSON` merges duplicate normalized account keys and sanitizes invalid fields
+        let dirtyJSON = """
+        {
+          "backupFormat": "pixap_subscription_lists_v1",
+          "schemaVersion": 1,
+          "accounts": [
+            {
+              "accountKey": "",
+              "lists": [{
+                "id": "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
+                "name": "   ",
+                "mode": "illust",
+                "tags": [{"rawName": " 風景 "}],
+                "creators": [{"userId": 77, "name": "C77", "avatarURL": "/var/mobile/evil.png"}],
+                "blockedKeywords": ["  "],
+                "filter": {"mustIncludeKeywords": [], "minBookmarks": -50, "aiFilterType": 99, "dateRange": "all", "searchTarget": "bad_target"},
+                "coverURLs": ["assets/demo/../secret.png", "https://i.pximg.net/good.jpg"],
+                "coverUpdatedAtMs": 100,
+                "isPinnedToMacSidebar": false,
+                "sortOrder": 0,
+                "isDefaultSeed": false,
+                "createdAtMs": 1,
+                "updatedAtMs": 1
+              }]
+            },
+            {
+              "accountKey": "guest",
+              "lists": [{
+                "id": "BBBBBBBB-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
+                "name": "Second Guest",
+                "mode": "novel",
+                "tags": [],
+                "creators": [],
+                "blockedKeywords": [],
+                "filter": {"mustIncludeKeywords": [], "minBookmarks": 0, "aiFilterType": 0, "dateRange": "all", "searchTarget": "partial_match_for_tags"},
+                "coverURLs": ["https://i.pximg.net/should_strip_on_empty.jpg"],
+                "coverUpdatedAtMs": 100,
+                "isPinnedToMacSidebar": false,
+                "sortOrder": 1,
+                "isDefaultSeed": false,
+                "createdAtMs": 2,
+                "updatedAtMs": 2
+              }]
+            }
+          ]
+        }
+        """.data(using: .utf8)!
+        try store.importJSON(dirtyJSON, defaultListName: "Default")
+        let guestLists = try store.lists(forAccountKey: "guest")
+        XCTAssertEqual(guestLists.count, 2, "Duplicate normalized account keys ('', 'guest') must merge without overwriting")
+        XCTAssertEqual(guestLists[0].name, "Default")
+        XCTAssertEqual(guestLists[0].tags.first?.rawName, "風景")
+        XCTAssertNil(guestLists[0].creators.first?.avatarURL)
+        XCTAssertEqual(guestLists[0].filter.minBookmarks, 0)
+        XCTAssertEqual(guestLists[0].filter.aiFilterType, 0)
+        XCTAssertEqual(guestLists[0].filter.searchTarget, "partial_match_for_tags")
+        XCTAssertEqual(guestLists[0].coverURLs, ["https://i.pximg.net/good.jpg"])
+        XCTAssertTrue(guestLists[1].coverURLs.isEmpty, "Empty-source list must not keep covers")
+    }
+
+    func testHistoryBackupCodecSupportsFullSettingsBackupEmptyAndInvalidJSON() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let suite = "pixap_hist_codec_\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let settings = AppSettingsStore(defaults: defaults, appGroupDefaults: nil)
+        let locA = StorageLocations(documentsDirectory: dir.appendingPathComponent("a"), demoMode: false)
+        let illustA = IllustHistoryStore(locations: locA)
+        let novelA = NovelHistoryStore(locations: locA)
+        defer { illustA.close(); novelA.close() }
+        try illustA.insert(IllustHistoryRecord(illustId: 401, userId: 1, pictureUrl: "https://i.pximg.net/401.jpg"))
+        try novelA.insert(NovelHistoryRecord(novelId: 402, userId: 2, pictureUrl: "https://i.pximg.net/402.jpg", title: "N402", userName: "A2"))
+
+        let fullBackupWithHistory = try settings.exportFullBackupJSON(
+            illustHistoryStore: illustA,
+            novelHistoryStore: novelA,
+            options: .init(includeIllustHistory: true, includeNovelHistory: true)
+        )
+
+        let locB = StorageLocations(documentsDirectory: dir.appendingPathComponent("b"), demoMode: false)
+        let illustB = IllustHistoryStore(locations: locB)
+        let novelB = NovelHistoryStore(locations: locB)
+        defer { illustB.close(); novelB.close() }
+
+        let res = try BrowsingHistoryBackupCodec.importHistoryJSON(fullBackupWithHistory, illustStore: illustB, novelStore: novelB)
+        XCTAssertTrue(res.importedIllust)
+        XCTAssertTrue(res.importedNovel)
+        XCTAssertEqual(res.importedIllustCount, 1)
+        XCTAssertEqual(res.importedNovelCount, 1)
+        XCTAssertEqual(try illustB.all().map(\.illustId), [401])
+        XCTAssertEqual(try novelB.all().map(\.novelId), [402])
+
+        // Valid empty array `[]` succeeds gracefully
+        let emptyRes = try BrowsingHistoryBackupCodec.importHistoryJSON(Data("[]".utf8), illustStore: illustB, novelStore: novelB)
+        XCTAssertEqual(emptyRes.importedIllustCount, 0)
+        XCTAssertEqual(emptyRes.importedNovelCount, 0)
+
+        // Invalid payload throws 422
+        XCTAssertThrowsError(
+            try BrowsingHistoryBackupCodec.importHistoryJSON(Data("{\"foo\":1}".utf8), illustStore: illustB, novelStore: novelB)
+        )
+    }
 }

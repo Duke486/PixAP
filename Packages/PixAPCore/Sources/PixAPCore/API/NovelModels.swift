@@ -143,7 +143,72 @@ public struct PixivNovel: Codable, Equatable, Sendable, Identifiable {
     public var isAI: Bool {
         PixivAIDetector.isAI(officialAIType: novelAIType, tags: tags)
     }
-    public var isR18: Bool { xRestrict > 0 || isXRestricted }
+    public var isR18: Bool { xRestrict > 0 || isXRestricted || isR18Only || isR18G }
+
+    private static let spoilerTagKeywords: [String] = [
+        "ネタバレ", "剧透", "劇透", "spoiler", "스포일러",
+    ]
+
+    private static func normalizedRestrictionTag(_ raw: String) -> String {
+        let folded = raw.precomposedStringWithCompatibilityMapping
+        let scalars = folded.unicodeScalars.map { scalar -> Character in
+            switch scalar.value {
+            case 0x2010, 0x2011, 0x2012, 0x2013, 0x2014, 0x2015, 0x2212, 0xFE63, 0xFF0D:
+                return "-"
+            default:
+                return Character(scalar)
+            }
+        }
+        var s = String(scalars).lowercased()
+        while s.hasPrefix("#") {
+            s.removeFirst()
+        }
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public var isR18G: Bool {
+        xRestrict >= 2 || tags.contains { tag in
+            let norm = Self.normalizedRestrictionTag(tag.name)
+            return norm.hasPrefix("r-18g") || norm.hasPrefix("r18g")
+        }
+    }
+
+    public var isR18Only: Bool {
+        !isR18G && (xRestrict == 1 || isXRestricted || tags.contains { tag in
+            let norm = Self.normalizedRestrictionTag(tag.name)
+            return norm.hasPrefix("r-18") || norm.hasPrefix("r18")
+        })
+    }
+
+    public var isSpoiler: Bool {
+        tags.contains { tag in
+            let name = tag.name.lowercased()
+            let tr = tag.translatedName?.lowercased() ?? ""
+            return Self.spoilerTagKeywords.contains { kw in
+                name.contains(kw) || tr.contains(kw)
+            }
+        }
+    }
+
+    public func evaluateContentFilter(
+        r18Rule: ContentFilterRule,
+        r18gRule: ContentFilterRule,
+        spoilerRule: ContentFilterRule,
+        aiRule: ContentFilterRule,
+        allowAI: Bool = false
+    ) -> ContentFilterDecision {
+        ContentFilterDecision.evaluate(
+            isR18Only: isR18Only,
+            isR18G: isR18G,
+            isSpoiler: isSpoiler,
+            isAI: isAI,
+            allowAI: allowAI,
+            r18Rule: r18Rule,
+            r18gRule: r18gRule,
+            spoilerRule: spoilerRule,
+            aiRule: aiRule
+        )
+    }
 }
 
 public struct PixivNovelListResponse: Codable, Equatable, Sendable {

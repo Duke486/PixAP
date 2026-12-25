@@ -59,6 +59,33 @@ public struct MuteFilterSnapshot: Sendable {
         )
     }
 
+    public func evaluateContentFilter(for novel: PixivNovel, allowAI: Bool = false) -> ContentFilterDecision {
+        novel.evaluateContentFilter(
+            r18Rule: r18Rule,
+            r18gRule: r18gRule,
+            spoilerRule: spoilerRule,
+            aiRule: aiRule,
+            allowAI: allowAI
+        )
+    }
+
+    public func isMuted(_ novel: PixivNovel, allowAI: Bool = false) -> Bool {
+        if novel.isMuted { return true }
+        if evaluateContentFilter(for: novel, allowAI: allowAI) == .hide {
+            return true
+        }
+        if muteSnapshot.isNovelMuted(title: novel.title, seriesTitle: novel.series.title, caption: novel.caption) {
+            return true
+        }
+        return muteSnapshot.isMuted(
+            illustId: -1,
+            userId: novel.user.id,
+            tags: novel.tags.map { ($0.name, $0.translatedName) },
+            isAI: novel.isAI,
+            banAIEnabled: banAIEnabled && !allowAI
+        )
+    }
+
     public func isUserMuted(userId: Int) -> Bool {
         muteSnapshot.isUserMuted(userId: userId)
     }
@@ -140,6 +167,7 @@ public final class PixAPRuntime: @unchecked Sendable {
         if let old {
             old.retiredState.withLock { $0 = true }
             old.historyStore.retire()
+            old.subscriptionListStore.retire()
             old.closeAllDatabases()
             Task.detached(priority: .utility) {
                 await old.downloads.cancelAllActive()
@@ -296,11 +324,13 @@ public final class PixAPRuntime: @unchecked Sendable {
             try? muteStore.reload()
             if isDemo {
                 await self?.ensureDemoHistorySyncedIfNeeded()
+                guard let self, !self.isRetired else { return }
                 muteStore.seedDemoSamplesIfNeeded(settings: settings)
                 browsingStatsStore.seedDemoStatsIfNeeded()
                 browsingStatsStore.seedDemoStatsIfNeeded(targetAccountKey: BrowsingStatsAccountScope.guestKey)
-                self?.subscriptionListStore.seedDemoListsIfNeeded(accountKey: BrowsingStatsAccountScope.key(forUserId: "1"))
-                self?.subscriptionListStore.seedDemoListsIfNeeded(accountKey: BrowsingStatsAccountScope.guestKey)
+                guard !self.isRetired else { return }
+                self.subscriptionListStore.seedDemoListsIfNeeded(accountKey: BrowsingStatsAccountScope.key(forUserId: "1"))
+                self.subscriptionListStore.seedDemoListsIfNeeded(accountKey: BrowsingStatsAccountScope.guestKey)
                 await imagePipeline.pruneDemoGalleryCacheIfNeeded()
             } else {
                 Task.detached(priority: .utility) {
@@ -328,8 +358,9 @@ public final class PixAPRuntime: @unchecked Sendable {
                 browsingStatsStore.seedDemoStatsIfNeeded()
                 guard self?.isRetired != true else { return }
                 browsingStatsStore.seedDemoStatsIfNeeded(targetAccountKey: BrowsingStatsAccountScope.guestKey)
-                self?.subscriptionListStore.seedDemoListsIfNeeded(accountKey: BrowsingStatsAccountScope.key(forUserId: "1"))
-                self?.subscriptionListStore.seedDemoListsIfNeeded(accountKey: BrowsingStatsAccountScope.guestKey)
+                guard let self, !self.isRetired else { return }
+                self.subscriptionListStore.seedDemoListsIfNeeded(accountKey: BrowsingStatsAccountScope.key(forUserId: "1"))
+                self.subscriptionListStore.seedDemoListsIfNeeded(accountKey: BrowsingStatsAccountScope.guestKey)
                 await imagePipeline.pruneDemoGalleryCacheIfNeeded()
             }
         } else {

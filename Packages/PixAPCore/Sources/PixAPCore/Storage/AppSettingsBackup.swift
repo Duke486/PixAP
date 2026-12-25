@@ -808,7 +808,8 @@ extension AppSettingsStore {
             return FullBackupImportSummary()
         }
         if let combinedHistory = try? dec.decode(CombinedBrowsingHistoryPayload.self, from: data),
-           combinedHistory.backupFormat == CombinedBrowsingHistoryPayload.formatIdentifier {
+           combinedHistory.backupFormat == CombinedBrowsingHistoryPayload.formatIdentifier,
+           (illustHistoryStore != nil || novelHistoryStore != nil) {
             var importedIllust = false
             var importedNovel = false
             if let illustHistoryStore {
