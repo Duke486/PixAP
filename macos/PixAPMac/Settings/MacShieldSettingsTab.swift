@@ -1,4 +1,5 @@
 import AppKit
+import LocalAuthentication
 import PixAPCore
 import SwiftUI
 
@@ -112,6 +113,7 @@ struct MacShieldSettingsTab: View {
         }
         .sheet(isPresented: $showFilteredRecordsSheet) {
             MacSmartFilteredRecordsSheet(language: language)
+                .environmentObject(appState)
         }
         .alert(
             t("smart_filter_clear_cache_and_records", "清空过滤缓存与记录"),
@@ -271,10 +273,16 @@ struct MacShieldSettingsTab: View {
     private func clearSmartFilterCacheAndRecords() {
         Task {
             await AIContentFilterEngine.shared.clearCache()
-            SmartFilterStatsStore.shared.reset()
-            NotificationCenter.default.postOnMain(name: .pixapMuteDidChange)
-            await MainActor.run {
-                appState.showToast(t("smart_filter_clear_done", "已清空过滤缓存与记录"))
+            do {
+                try await SmartFilterStatsStore.shared.resetAndVerify()
+                NotificationCenter.default.postOnMain(name: .pixapMuteDidChange)
+                await MainActor.run {
+                    appState.showToast(t("smart_filter_clear_done", "已清空过滤缓存与记录"))
+                }
+            } catch {
+                await MainActor.run {
+                    appState.showToast(error.localizedDescription, isError: true)
+                }
             }
         }
     }
@@ -960,21 +968,62 @@ private struct MacCommentKeywordRuleEditor: View {
 private struct MacSmartFilteredRecordsSheet: View {
     let language: AppLanguage
 
+    @EnvironmentObject private var appState: MacAppState
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openWindow) private var openWindow
     @ObservedObject private var filterStats = SmartFilterStatsStore.shared
     @State private var records: [SmartFilterBlockedRecord] = []
+    @State private var isUnlocked = false
+    @State private var isAuthenticating = false
+    @State private var authError: String?
+
+    private var requiresPrivacyLock: Bool {
+        !appState.isDemoMode && appState.runtime.settings.historyStatsLockEnabled
+    }
 
     private func t(_ key: String, _ fallback: String) -> String {
         macL10n(key, language: language, fallback: fallback)
     }
 
     private func reloadFromDisk() {
+        guard !requiresPrivacyLock || isUnlocked else {
+            records = []
+            return
+        }
+        let expectedScope = SmartFilterStatsStore.shared.currentScope()
         Task {
             let loaded = await SmartFilterStatsStore.shared.loadRecentBlockedRecordsAsync()
             await MainActor.run {
+                guard SmartFilterStatsStore.shared.currentScope() == expectedScope,
+                      (!requiresPrivacyLock || isUnlocked) else { return }
                 records = loaded
             }
+        }
+    }
+
+    private func requestUnlock() {
+        guard requiresPrivacyLock, !isUnlocked, !isAuthenticating else { return }
+        isAuthenticating = true
+        authError = nil
+        let ctx = LAContext()
+        var err: NSError?
+        if ctx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &err) {
+            let reason = t("lock_minimal_hint", "使用屏锁即可查看")
+            ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { ok, error in
+                DispatchQueue.main.async {
+                    isAuthenticating = false
+                    if ok {
+                        authError = nil
+                        isUnlocked = true
+                        reloadFromDisk()
+                    } else {
+                        authError = error?.localizedDescription ?? t("lock_minimal_failed", "验证未通过，请重试")
+                    }
+                }
+            }
+        } else {
+            isAuthenticating = false
+            authError = err?.localizedDescription ?? t("lock_minimal_failed", "验证未通过，请重试")
         }
     }
 
@@ -1031,7 +1080,30 @@ private struct MacSmartFilteredRecordsSheet: View {
 
             Divider()
 
-            if records.isEmpty {
+            if requiresPrivacyLock && !isUnlocked {
+                VStack(spacing: 14) {
+                    Spacer()
+                    Image(systemName: "lock.shield")
+                        .font(.system(size: 36, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                    Text(t("history_stats_lock_title", "历史与统计锁"))
+                        .font(.headline)
+                    if let authError {
+                        Text(authError)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+                    Button {
+                        requestUnlock()
+                    } label: {
+                        Label(t("unlock", "解锁"), systemImage: "touchid")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(isAuthenticating)
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if records.isEmpty {
                 VStack {
                     Spacer()
                     Text(t("empty_state_meow", "这里什么也没有喵"))
@@ -1066,7 +1138,28 @@ private struct MacSmartFilteredRecordsSheet: View {
         }
         .frame(minWidth: 460, idealWidth: 520, minHeight: 360, idealHeight: 500)
         .onAppear {
-            reloadFromDisk()
+            if requiresPrivacyLock {
+                if !isUnlocked {
+                    requestUnlock()
+                } else {
+                    reloadFromDisk()
+                }
+            } else {
+                isUnlocked = true
+                reloadFromDisk()
+            }
+        }
+        .onDisappear {
+            if requiresPrivacyLock {
+                isUnlocked = false
+                records = []
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in
+            if requiresPrivacyLock {
+                isUnlocked = false
+                records = []
+            }
         }
         .onReceive(filterStats.objectWillChange) { _ in
             DispatchQueue.main.async {

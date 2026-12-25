@@ -74,7 +74,7 @@ struct MacArtworkInspectorView: View {
         .background(panelBackground)
         .overlay(alignment: .leading) { Divider().opacity(colorScheme == .dark ? 0.25 : 0.45) }
         .sheet(isPresented: $showCommentsSheet) {
-            MacArtworkCommentsSheet(illustId: illust.id, illustTitle: illust.title, isSensitive: illust.xRestrict > 0)
+            MacArtworkCommentsSheet(illustId: illust.id, illustTitle: illust.title, isSensitive: illust.isNsfw)
                 .environmentObject(appState)
         }
         .onChange(of: illust.id) { _, _ in

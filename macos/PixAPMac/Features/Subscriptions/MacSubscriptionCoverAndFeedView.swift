@@ -463,6 +463,7 @@ private final class MacSubscriptionFeedCache {
         let novels: [PixivNovel]
         let hasMore: Bool
         let isRateLimited: Bool
+        let rateLimitedUntil: Date?
         let savedAt: Date
     }
 
@@ -702,6 +703,8 @@ final class MacSubscriptionFeedModel: ObservableObject {
     @Published var hasMore = false
     @Published var hasLoadedAtLeastOnce = false
 
+    private var rateLimitedUntil: Date?
+    private var rateLimitWakeTask: Task<Void, Never>?
     private var engine: SubscriptionFeedEngine?
     private let cancellationBox = CancellationBox()
     private var sessionGeneration: UInt64 = 0
@@ -781,7 +784,16 @@ final class MacSubscriptionFeedModel: ObservableObject {
                     illustIdToEngineIndex = Dictionary(uniqueKeysWithValues: filteredIllusts.enumerated().map { ($0.element.id, $0.offset) })
                     novelIdToEngineIndex = Dictionary(uniqueKeysWithValues: filteredNovels.enumerated().map { ($0.element.id, $0.offset) })
                     hasMore = mem.hasMore
-                    isRateLimited = mem.isRateLimited
+                    if let until = mem.rateLimitedUntil, until > Date() {
+                        isRateLimited = true
+                        rateLimitedUntil = until
+                        scheduleRateLimitWakeup(until: until, expectedGen: sessionGeneration)
+                    } else {
+                        isRateLimited = false
+                        rateLimitedUntil = nil
+                        rateLimitWakeTask?.cancel()
+                        rateLimitWakeTask = nil
+                    }
                     isPreparingContent = false
                     hasLoadedAtLeastOnce = true
                     if list.coverURLs.count < SubscriptionListLimits.maxCoverURLs {
@@ -999,7 +1011,14 @@ final class MacSubscriptionFeedModel: ObservableObject {
     }
 
     func loadMore() {
-        guard hasMore, !isPreparingContent, !isRateLimited else { return }
+        if isRateLimited {
+            if let until = rateLimitedUntil, until > Date() {
+                return
+            }
+            isRateLimited = false
+            rateLimitedUntil = nil
+        }
+        guard hasMore, !isPreparingContent else { return }
         if let activeEngine = engine {
             let expectedGen = sessionGeneration
             Task { [weak self, weak activeEngine] in
@@ -1009,6 +1028,17 @@ final class MacSubscriptionFeedModel: ObservableObject {
         } else {
             // Cache-restored list reached bottom: lazily spawn a dedicated owned engine seeded with cached items.
             resumePaginationFromCachedItems()
+        }
+    }
+
+    private func scheduleRateLimitWakeup(until: Date, expectedGen: UInt64) {
+        rateLimitWakeTask?.cancel()
+        let delay = max(0.05, until.timeIntervalSinceNow)
+        rateLimitWakeTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard let self, !Task.isCancelled, self.sessionGeneration == expectedGen else { return }
+            self.isRateLimited = false
+            self.rateLimitedUntil = nil
         }
     }
 
@@ -1049,6 +1079,9 @@ final class MacSubscriptionFeedModel: ObservableObject {
     ) {
         isPreparingContent = snap.isPreparingContent
         isRateLimited = snap.isRateLimited
+        rateLimitedUntil = snap.rateLimitedUntil
+        rateLimitWakeTask?.cancel()
+        rateLimitWakeTask = nil
         hasMore = snap.hasMore
         if !snap.isPreparingContent || snap.itemCount > 0 {
             hasLoadedAtLeastOnce = true
@@ -1122,6 +1155,7 @@ final class MacSubscriptionFeedModel: ObservableObject {
                     novels: novels,
                     hasMore: hasMore,
                     isRateLimited: isRateLimited,
+                    rateLimitedUntil: rateLimitedUntil,
                     savedAt: Date()
                 )
             )

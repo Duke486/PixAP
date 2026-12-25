@@ -47,7 +47,6 @@ final class NovelReaderViewController: UIViewController,
         startWithSettingsSheet: Bool = false,
         startWithChromeHidden: Bool = false,
         allowAI: Bool = false,
-        bypassContentFilter: Bool = false,
         ephemeralSample: (novel: PixivNovel, webData: PixivNovelWebResponse)? = nil
     ) {
         self.viewModel = NovelReaderViewModel(
@@ -56,7 +55,6 @@ final class NovelReaderViewController: UIViewController,
             startInReader: startInReader,
             initialPage: initialPage,
             allowAI: allowAI,
-            bypassContentFilter: bypassContentFilter,
             ephemeralSample: ephemeralSample
         )
         self.startWithSettingsSheet = startWithSettingsSheet

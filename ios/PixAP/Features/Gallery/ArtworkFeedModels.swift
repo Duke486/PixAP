@@ -952,21 +952,25 @@ enum ViewportSafeCollectionRemoval {
         blockedIDs: Set<Int>,
         idOf: (Item) -> Int,
         section: Int,
-        items: inout [Item],
+        currentItems: [Item],
         collectionView: UICollectionView,
-        waterfallLayout: WaterfallLayout? = nil
+        waterfallLayout: WaterfallLayout? = nil,
+        commitItems: ([Item]) -> Void
     ) -> Set<Int> {
-        guard !blockedIDs.isEmpty, !items.isEmpty else { return [] }
+        guard !blockedIDs.isEmpty, !currentItems.isEmpty else { return [] }
         guard collectionView.window != nil,
+              collectionView.bounds.height > 1,
               collectionView.numberOfSections > section,
-              collectionView.numberOfItems(inSection: section) == items.count else {
+              collectionView.numberOfItems(inSection: section) == currentItems.count else {
             var removed: Set<Int> = []
-            items.removeAll { item in
+            var nextItems = currentItems
+            nextItems.removeAll { item in
                 let hit = blockedIDs.contains(idOf(item))
                 if hit { removed.insert(idOf(item)) }
                 return hit
             }
             if !removed.isEmpty {
+                commitItems(nextItems)
                 waterfallLayout?.invalidateLayout()
                 collectionView.reloadData()
             }
@@ -979,7 +983,7 @@ enum ViewportSafeCollectionRemoval {
         var visibleIndices: [Int] = []
         var belowIndices: [Int] = []
 
-        for idx in items.indices where blockedIDs.contains(idOf(items[idx])) {
+        for idx in currentItems.indices where blockedIDs.contains(idOf(currentItems[idx])) {
             let ip = IndexPath(item: idx, section: section)
             if let attrs = collectionView.layoutAttributesForItem(at: ip) {
                 let frame = attrs.frame
@@ -1001,7 +1005,7 @@ enum ViewportSafeCollectionRemoval {
 
         let savedOffset = collectionView.contentOffset
         var removedIDs: Set<Int> = []
-        for idx in allToDelete { removedIDs.insert(idOf(items[idx])) }
+        for idx in allToDelete { removedIDs.insert(idOf(currentItems[idx])) }
 
         let deleteIndexPaths = allToDelete.map { IndexPath(item: $0, section: section) }
         let hasVisibleDeletes = !visibleIndices.isEmpty
@@ -1013,11 +1017,13 @@ enum ViewportSafeCollectionRemoval {
             }
         }
 
-        // Mutate backing array atomically on MainActor immediately before synchronous `deleteItems`
-        // so `inout items` is never captured by `@escaping` `UIView.animate` closures.
+        // Compute new array off-property and commit via closure BEFORE touching `collectionView.dataSource`
+        // or `performBatchUpdates` so Swift exclusive access (`inout`) can NEVER overlap with dataSource reads.
+        var nextItems = currentItems
         for idx in allToDelete.reversed() {
-            items.remove(at: idx)
+            nextItems.remove(at: idx)
         }
+        commitItems(nextItems)
 
         // Guard against sibling sections whose item count depends on `items.isEmpty`
         // (e.g. HomeFeedViewController's Section 0 `.feedHeader` disappearing when artworks becomes empty).

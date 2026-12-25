@@ -754,35 +754,24 @@ final class NovelPresenter {
     private init() {}
 
     /// Routes a novel URL directly to the native Novel Reader or Series view, or switches to 3.0 Home → 小说.
-    func present(from presenter: UIViewController, initialNovelURL: String? = nil, bypassContentFilter: Bool = false) {
+    func present(from presenter: UIViewController, initialNovelURL: String? = nil) {
         if let urlStr = initialNovelURL, !urlStr.isEmpty {
             if let seriesId = extractInt(from: urlStr, pattern: #"/novel/series/(\d+)"#) {
                 presentSeries(seriesId: seriesId, from: presenter)
                 return
             }
             if let novelId = extractInt(from: urlStr, pattern: #"(?:/novel/show\.php\?[^#]*\bid=|/novels/)(\d+)"#) {
-                presentReader(
-                    novelId: novelId,
-                    preloadedNovel: nil,
-                    from: presenter,
-                    bypassContentFilter: bypassContentFilter
-                )
+                presentReader(novelId: novelId, preloadedNovel: nil, from: presenter)
                 return
             }
         }
         PixAPNavigationBus.navigate(.novel(url: nil))
     }
 
-    func presentReader(
-        novelId: Int,
-        preloadedNovel: PixivNovel?,
-        from presenter: UIViewController,
-        bypassContentFilter: Bool = false
-    ) {
+    func presentReader(novelId: Int, preloadedNovel: PixivNovel?, from presenter: UIViewController) {
         PixAPNovelZoomPresenter.present(
             novelId: novelId,
             preloadedNovel: preloadedNovel,
-            bypassContentFilter: bypassContentFilter,
             from: presenter,
             preferNavigationPush: presenter.navigationController != nil
         )

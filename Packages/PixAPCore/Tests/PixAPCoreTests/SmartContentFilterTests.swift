@@ -589,4 +589,90 @@ final class SmartContentFilterTests: XCTestCase {
             )
         )
     }
+
+    func testSmartFilterStatsStoreIsolatesAccountsAndVerifiesAsyncReset() async throws {
+        let suiteName = "SmartFilterAccountIsolationTests.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suiteName) else {
+            XCTFail("Failed to create isolated defaults")
+            return
+        }
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pixap_smart_filter_acct_test_\(UUID().uuidString)", isDirectory: true)
+        let baseURL = tempDir.appendingPathComponent("records.json")
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let scopeLock = NSLock()
+        nonisolated(unsafe) var activeAccount = "user:1001"
+        let store = SmartFilterStatsStore(
+            defaults: defaults,
+            recordsFileURL: baseURL,
+            demoModeProvider: { false },
+            accountKeyProvider: { scopeLock.withLock { activeAccount } }
+        )
+
+        // Account A records
+        store.record(reviewed: 10, junkBlocked: 2, offensiveBlocked: 1, tokens: 200)
+        store.recordBlockedWork(kind: .illust, id: 101, title: "Account A Blocked", caption: "")
+        XCTAssertEqual(store.snapshot.junkBlocked, 2)
+        XCTAssertEqual(store.loadRecentBlockedRecordsFromDisk().map(\.id), ["illust:101"])
+
+        // Switch to Account B -> must NEVER see Account A's records or counters
+        scopeLock.withLock { activeAccount = "user:2002" }
+        XCTAssertEqual(store.snapshot, SmartFilterStatsStore.Snapshot(junkBlocked: 0, offensiveBlocked: 0, totalReviewed: 0, tokensUsed: 0))
+        XCTAssertTrue(store.loadRecentBlockedRecordsFromDisk().isEmpty)
+
+        // Writing with stale Account A explicit scope while Account B is active must be dropped
+        store.record(reviewed: 4, junkBlocked: 1, forScope: SmartFilterScope(isDemo: false, accountKey: "user:1001"))
+        store.recordBlockedWork(kind: .novel, id: 102, title: "Stale A", caption: "", forScope: SmartFilterScope(isDemo: false, accountKey: "user:1001"))
+        XCTAssertEqual(store.snapshot.junkBlocked, 0)
+        XCTAssertTrue(store.loadRecentBlockedRecordsFromDisk().isEmpty)
+
+        // Account B records its own item and awaits verified reset
+        store.record(reviewed: 3, junkBlocked: 1)
+        store.recordBlockedComment(id: 501, text: "Account B Comment", category: .offensive)
+        let asyncLoaded = await store.loadRecentBlockedRecordsAsync()
+        XCTAssertEqual(asyncLoaded.map(\.id), ["comment:501"])
+
+        try await store.resetAndVerify()
+        XCTAssertEqual(store.snapshot.junkBlocked, 0)
+        let afterReset = await store.loadRecentBlockedRecordsAsync()
+        XCTAssertTrue(afterReset.isEmpty)
+
+        // Switch back to Account A -> Account A's data remains intact
+        scopeLock.withLock { activeAccount = "user:1001" }
+        XCTAssertEqual(store.snapshot.junkBlocked, 2)
+        XCTAssertEqual(store.loadRecentBlockedRecordsFromDisk().map(\.id), ["illust:101"])
+    }
+
+    func testAIFilterWorkCandidatePreservesHasSeriesWhenTitleEmpty() {
+        let novelWithEmptySeriesTitle = PixivNovel(
+            id: 555,
+            title: "番外",
+            caption: "短篇番外感谢支持",
+            restrict: 0,
+            xRestrict: 0,
+            isOriginal: true,
+            imageUrls: PixivImageUrls(squareMedium: "", medium: "", large: ""),
+            createDate: "2026-12-20T00:00:00+09:00",
+            tags: [PixivTag(name: "原创")],
+            pageCount: 1,
+            textLength: 90,
+            user: PixivUser(id: 7, name: "Author", account: "a", profileImageUrls: PixivProfileImageUrls(medium: "")),
+            series: .init(id: 9999, title: ""),
+            isBookmarked: false,
+            totalBookmarks: 1,
+            totalView: 10,
+            visible: true,
+            totalComments: 0,
+            isMuted: false,
+            isMypixivOnly: false,
+            isXRestricted: false,
+            novelAIType: 1
+        )
+        let candidate = AIFilterWorkCandidate(novel: novelWithEmptySeriesTitle)
+        XCTAssertTrue(candidate.hasSeries)
+    }
 }

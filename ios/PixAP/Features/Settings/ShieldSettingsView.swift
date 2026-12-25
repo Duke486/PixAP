@@ -1,3 +1,4 @@
+import LocalAuthentication
 import PixAPCore
 import SwiftUI
 import UIKit
@@ -809,12 +810,18 @@ struct ShieldSettingsView: View {
         model.triggerHaptic()
         Task {
             await AIContentFilterEngine.shared.clearCache()
-            SmartFilterStatsStore.shared.reset()
-            NotificationCenter.default.postOnMain(name: .pixapMuteDidChange)
-            await MainActor.run {
-                NativeHUD.showSuccess(
-                    model.l10n("smart_filter_clear_done", fallback: "已清空过滤缓存与记录")
-                )
+            do {
+                try await SmartFilterStatsStore.shared.resetAndVerify()
+                NotificationCenter.default.postOnMain(name: .pixapMuteDidChange)
+                await MainActor.run {
+                    NativeHUD.showSuccess(
+                        model.l10n("smart_filter_clear_done", fallback: "已清空过滤缓存与记录")
+                    )
+                }
+            } catch {
+                await MainActor.run {
+                    NativeHUD.showError(error.localizedDescription)
+                }
             }
         }
     }
@@ -1016,14 +1023,56 @@ private struct CommentKeywordRuleEditorView: View {
 private struct SmartFilteredRecordsView: View {
     @ObservedObject var model: MoreSettingsModel
     @ObservedObject private var filterStats = SmartFilterStatsStore.shared
+    @Environment(\.scenePhase) private var scenePhase
     @State private var records: [SmartFilterBlockedRecord] = []
+    @State private var isUnlocked = false
+    @State private var isAuthenticating = false
+    @State private var authFailed = false
+
+    private var requiresPrivacyLock: Bool {
+        let rt = PixAPRuntime.shared
+        return !rt.isDemoMode && model.settings.historyStatsLockEnabled
+    }
 
     private func reloadFromDisk() {
+        guard !requiresPrivacyLock || isUnlocked else {
+            records = []
+            return
+        }
+        let expectedScope = SmartFilterStatsStore.shared.currentScope()
         Task {
             let loaded = await SmartFilterStatsStore.shared.loadRecentBlockedRecordsAsync()
             await MainActor.run {
+                guard SmartFilterStatsStore.shared.currentScope() == expectedScope,
+                      (!requiresPrivacyLock || isUnlocked) else { return }
                 records = loaded
             }
+        }
+    }
+
+    private func requestUnlock() {
+        guard requiresPrivacyLock, !isUnlocked, !isAuthenticating else { return }
+        isAuthenticating = true
+        authFailed = false
+        let ctx = LAContext()
+        var err: NSError?
+        if ctx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &err) {
+            let reason = model.l10n("lock_minimal_hint", fallback: "使用屏锁即可查看")
+            ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { ok, _ in
+                DispatchQueue.main.async {
+                    isAuthenticating = false
+                    if ok {
+                        authFailed = false
+                        isUnlocked = true
+                        reloadFromDisk()
+                    } else {
+                        authFailed = true
+                    }
+                }
+            }
+        } else {
+            isAuthenticating = false
+            authFailed = true
         }
     }
 
@@ -1035,10 +1084,7 @@ private struct SmartFilteredRecordsView: View {
             PixAPNavigationBus.navigate(.artwork(id: record.targetId, title: record.primaryText))
         case .novel:
             PixAPNavigationBus.navigate(
-                .novel(
-                    url: "https://www.pixiv.net/novel/show.php?id=\(record.targetId)",
-                    bypassContentFilter: true
-                )
+                .novel(url: "https://www.pixiv.net/novel/show.php?id=\(record.targetId)")
             )
         case .comment:
             break
@@ -1065,45 +1111,92 @@ private struct SmartFilteredRecordsView: View {
     }
 
     var body: some View {
-        List {
-            if records.isEmpty {
-                Section {
-                    Text(model.l10n("empty_state_meow", fallback: "这里什么也没有喵"))
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.vertical, 24)
-                        .settingsRowBackground()
+        Group {
+            if requiresPrivacyLock && !isUnlocked {
+                VStack(spacing: 14) {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 36, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                    Text(authFailed
+                        ? model.l10n("lock_minimal_failed", fallback: "验证未通过，请重试")
+                        : model.l10n("lock_minimal_hint", fallback: "使用屏锁即可查看"))
+                        .font(.subheadline)
+                        .foregroundStyle(authFailed ? .red : .secondary)
+                    Button {
+                        requestUnlock()
+                    } label: {
+                        Text(model.l10n("lock_minimal_unlock", fallback: "解锁"))
+                            .fontWeight(.semibold)
+                            .padding(.horizontal, 20)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(isAuthenticating)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color.pixapGroupedBackground.ignoresSafeArea())
             } else {
-                Section {
-                    ForEach(records) { record in
-                        if record.isNavigable {
-                            Button {
-                                openWork(record)
-                            } label: {
-                                HStack(spacing: 12) {
-                                    recordTextContent(record)
-                                    Spacer(minLength: 4)
-                                    SettingsRowChevron()
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .settingsRowBackground()
-                            .accessibilityIdentifier("smart-filter-record-\(record.id)")
-                        } else {
-                            recordTextContent(record)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                List {
+                    if records.isEmpty {
+                        Section {
+                            Text(model.l10n("empty_state_meow", fallback: "这里什么也没有喵"))
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .center)
+                                .padding(.vertical, 24)
                                 .settingsRowBackground()
-                                .accessibilityIdentifier("smart-filter-record-\(record.id)")
+                        }
+                    } else {
+                        Section {
+                            ForEach(records) { record in
+                                if record.isNavigable {
+                                    Button {
+                                        openWork(record)
+                                    } label: {
+                                        HStack(spacing: 12) {
+                                            recordTextContent(record)
+                                            Spacer(minLength: 4)
+                                            SettingsRowChevron()
+                                        }
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .settingsRowBackground()
+                                    .accessibilityIdentifier("smart-filter-record-\(record.id)")
+                                } else {
+                                    recordTextContent(record)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .settingsRowBackground()
+                                        .accessibilityIdentifier("smart-filter-record-\(record.id)")
+                                }
+                            }
                         }
                     }
                 }
             }
         }
         .onAppear {
-            reloadFromDisk()
+            if requiresPrivacyLock {
+                if !isUnlocked {
+                    requestUnlock()
+                } else {
+                    reloadFromDisk()
+                }
+            } else {
+                isUnlocked = true
+                reloadFromDisk()
+            }
+        }
+        .onDisappear {
+            if requiresPrivacyLock {
+                isUnlocked = false
+                records = []
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active && requiresPrivacyLock {
+                isUnlocked = false
+                records = []
+            }
         }
         .onReceive(filterStats.objectWillChange) { _ in
             DispatchQueue.main.async {

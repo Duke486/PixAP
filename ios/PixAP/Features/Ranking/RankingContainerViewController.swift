@@ -347,9 +347,10 @@ final class RankingContainerViewController: UIViewController,
                                         blockedIDs: blockedIDs,
                                         idOf: \.id,
                                         section: 0,
-                                        items: &self.artworks,
+                                        currentItems: self.artworks,
                                         collectionView: self.artworkCollectionView,
-                                        waterfallLayout: self.waterfallLayout
+                                        waterfallLayout: self.waterfallLayout,
+                                        commitItems: { self.artworks = $0 }
                                     )
                                     if !removed.isEmpty {
                                         self.artworkCache.store(key: cacheKey, items: self.artworks, nextUrl: self.artworkNextURL, sourceEpoch: epoch)

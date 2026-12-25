@@ -423,7 +423,6 @@ enum PixAPNovelZoomPresenter {
         preloadedNovel: PixivNovel?,
         startInReader: Bool = false,
         allowAI: Bool = false,
-        bypassContentFilter: Bool = false,
         from presenter: UIViewController,
         preferNavigationPush: Bool = false,
         sourceGroup: String? = nil,
@@ -442,8 +441,7 @@ enum PixAPNovelZoomPresenter {
             novelId: novelId,
             preloadedNovel: preloadedNovel,
             startInReader: startInReader,
-            allowAI: allowAI,
-            bypassContentFilter: bypassContentFilter
+            allowAI: allowAI
         )
         let resolveSource: () -> UIView? = { [weak presenter] in
             guard let presenter, let win = presenter.viewIfLoaded?.window else { return nil }

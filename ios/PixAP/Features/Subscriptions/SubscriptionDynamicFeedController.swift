@@ -13,6 +13,7 @@ final class SubscriptionFeedSessionCache {
         let novels: [PixivNovel]
         let hasMore: Bool
         let isRateLimited: Bool
+        let rateLimitedUntil: Date?
         let scrollOffsetY: CGFloat?
         let savedAt: Date
     }
@@ -323,6 +324,8 @@ final class SubscriptionDynamicFeedController: UIViewController,
     private var currentSnapshot: SubscriptionFeedSnapshot?
     private var cachedHasMore = false
     private var cachedIsRateLimited = false
+    private var cachedRateLimitedUntil: Date?
+    private var cachedRateLimitWakeTask: Task<Void, Never>?
     private var isExplicitRefreshSession = false
     private var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
     private var bookmarkSync = FeedBookmarkSyncTracker()
@@ -1040,6 +1043,8 @@ final class SubscriptionDynamicFeedController: UIViewController,
         sessionGeneration &+= 1
         engine = nil
         cancellationBox.cancelAll()
+        cachedRateLimitWakeTask?.cancel()
+        cachedRateLimitWakeTask = nil
         aiFilterTasks.cancelAll()
         aiSubmittedIllustIDs.removeAll()
         aiSubmittedNovelIDs.removeAll()
@@ -1153,6 +1158,7 @@ final class SubscriptionDynamicFeedController: UIViewController,
                 novels: novelState.novels,
                 hasMore: currentSnapshot?.hasMore ?? cachedHasMore,
                 isRateLimited: currentSnapshot?.isRateLimited ?? cachedIsRateLimited,
+                rateLimitedUntil: currentSnapshot?.rateLimitedUntil ?? cachedRateLimitedUntil,
                 scrollOffsetY: offsetY,
                 savedAt: Date()
             )
@@ -1225,7 +1231,17 @@ final class SubscriptionDynamicFeedController: UIViewController,
                     displayedToEngineIndex = Array(0..<artworks.count)
                     currentSnapshot = nil
                     cachedHasMore = cached.hasMore
-                    cachedIsRateLimited = cached.isRateLimited
+                    let now = Date()
+                    if let until = cached.rateLimitedUntil, until > now {
+                        cachedIsRateLimited = true
+                        cachedRateLimitedUntil = until
+                        scheduleCachedRateLimitWakeup(until: until, expectedGen: sessionGeneration)
+                    } else {
+                        cachedIsRateLimited = false
+                        cachedRateLimitedUntil = nil
+                        cachedRateLimitWakeTask?.cancel()
+                        cachedRateLimitWakeTask = nil
+                    }
                     illustCollectionView.reloadData()
                     if list.mode == .illust, let savedOffset = cached.scrollOffsetY {
                         illustCollectionView.layoutIfNeeded()
@@ -1242,7 +1258,7 @@ final class SubscriptionDynamicFeedController: UIViewController,
                     novelState.emptyKaomoji = list.emptyKaomoji
                     novelState.isEmptySources = list.isEmptySources
                     novelState.isPreparingContent = false
-                    novelState.isRateLimited = cached.isRateLimited
+                    novelState.isRateLimited = cachedIsRateLimited
                     novelState.hasMore = cached.hasMore
                     illustRefreshControl.endRefreshing()
                     updateEmptyOrPreparingViews()
@@ -1450,6 +1466,9 @@ final class SubscriptionDynamicFeedController: UIViewController,
         currentSnapshot = snap
         cachedHasMore = snap.hasMore
         cachedIsRateLimited = snap.isRateLimited
+        cachedRateLimitedUntil = snap.rateLimitedUntil
+        cachedRateLimitWakeTask?.cancel()
+        cachedRateLimitWakeTask = nil
         if !snap.isPreparingContent {
             illustRefreshControl.endRefreshing()
             resumePendingRefreshContinuations(matchingGen: sessionGeneration)
@@ -1566,9 +1585,10 @@ final class SubscriptionDynamicFeedController: UIViewController,
                                 blockedIDs: blockedIDs,
                                 idOf: \.id,
                                 section: 0,
-                                items: &self.artworks,
+                                currentItems: self.artworks,
                                 collectionView: self.illustCollectionView,
-                                waterfallLayout: self.waterfallLayout
+                                waterfallLayout: self.waterfallLayout,
+                                commitItems: { self.artworks = $0 }
                             )
                             if !removed.isEmpty {
                                 self.aiBlockedIllustIDs.formUnion(removed)
@@ -1691,9 +1711,30 @@ final class SubscriptionDynamicFeedController: UIViewController,
                     _ = await engine?.loadMore()
                 }
             }
-        } else if index >= threshold, cachedHasMore, !cachedIsRateLimited, let list = activeList {
+        } else if index >= threshold, cachedHasMore, let list = activeList {
+            if cachedIsRateLimited {
+                if let until = cachedRateLimitedUntil, until > Date() {
+                    return
+                }
+                cachedIsRateLimited = false
+                cachedRateLimitedUntil = nil
+                novelState.isRateLimited = false
+            }
             // Cache-restored list reached bottom: lazily spin up a dedicated engine seeded with cached items.
             resumePaginationFromCachedItems(for: list)
+        }
+    }
+
+    private func scheduleCachedRateLimitWakeup(until: Date, expectedGen: UInt64) {
+        cachedRateLimitWakeTask?.cancel()
+        let delay = max(0.05, until.timeIntervalSinceNow)
+        cachedRateLimitWakeTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard let self, !Task.isCancelled, self.sessionGeneration == expectedGen else { return }
+            self.cachedIsRateLimited = false
+            self.cachedRateLimitedUntil = nil
+            self.novelState.isRateLimited = false
+            self.illustCollectionView.reloadData()
         }
     }
 

@@ -448,21 +448,25 @@ function compareReleaseCandidatesDesc(a, b) {
 }
 
 function selectPlatformStreams(releases) {
-  // Strictly exclude macOS-tagged releases and Mac-only asset releases; never cross-leak Mac releases into iOS.
+  // Strictly exclude macOS-tagged releases, Mac-only asset releases, and entries whose iOS package explicitly 404'd.
   const iosCandidates = releases
     .filter((r) => {
       const tagPlatform = r.tag_platform ?? parsePlatformTag(r.tag_name).tagPlatform;
       if (tagPlatform === "macos") return false;
+      if (r._ios_asset_missing) return false;
       if (r.has_assets_list && r.mac_download_url && !r.ios_download_url) return false;
       return true;
     })
     .sort(compareReleaseCandidatesDesc)
     .slice(0, MAX_RECENT_RELEASES);
 
-  // Strictly exclude iOS-tagged releases; prefer releases with a macOS package, falling back only to non-iOS releases.
+  // Strictly exclude iOS-tagged releases and entries whose macOS package explicitly 404'd;
+  // prefer releases with a macOS package, falling back only to non-iOS releases.
   const macNonIOS = releases.filter((r) => {
     const tagPlatform = r.tag_platform ?? parsePlatformTag(r.tag_name).tagPlatform;
-    return tagPlatform !== "ios";
+    if (tagPlatform === "ios") return false;
+    if (r._mac_asset_missing) return false;
+    return true;
   });
   const macWithPackage = macNonIOS.filter((r) => Boolean(r.mac_download_url));
   const macPool = macWithPackage.length > 0 ? macWithPackage : macNonIOS;
@@ -837,6 +841,9 @@ async function probeFallbackAssetsIfMissing(releases) {
               rel.ios_asset_name = "PixAP-iOS.ipa";
             } else if (status === "missing") {
               missingProbes += 1;
+              rel._ios_asset_missing = true;
+            } else {
+              rel._ios_probe_unknown = true;
             }
           })
         );
@@ -851,6 +858,9 @@ async function probeFallbackAssetsIfMissing(releases) {
               rel.mac_asset_name = "PixAP-macOS.dmg";
             } else if (status === "missing") {
               missingProbes += 1;
+              rel._mac_asset_missing = true;
+            } else {
+              rel._mac_probe_unknown = true;
             }
           })
         );
@@ -943,7 +953,11 @@ async function refreshReleaseCache(env) {
   const macLocalizedMissing =
     macExpectsLocalized && !hasLocalizedTextMap(payloadObj.platforms?.macos?.localized_bodies);
   const expectedLocalizedMissing = rootLocalizedMissing || iosLocalizedMissing || macLocalizedMissing;
-  const isCompletePayload = hasNotes && !expectedLocalizedMissing;
+  const fallbackAssetUnknown = Boolean(
+    (iosRel && iosRel.has_assets_list === false && !iosRel.ios_download_url) ||
+      (macRel && macRel.has_assets_list === false && !macRel.mac_download_url)
+  );
+  const isCompletePayload = hasNotes && !expectedLocalizedMissing && !fallbackAssetUnknown;
   const nowSec = Math.floor(Date.now() / 1000);
 
   // Never downgrade an existing complete cache entry for the same release tags to a degraded payload.

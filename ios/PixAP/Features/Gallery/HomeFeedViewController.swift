@@ -854,9 +854,10 @@ final class HomeFeedViewController: UIViewController,
                             blockedIDs: blockedIDs,
                             idOf: \.id,
                             section: FeedSection.artworks.rawValue,
-                            items: &self.artworks,
+                            currentItems: self.artworks,
                             collectionView: self.collectionView,
-                            waterfallLayout: self.waterfallLayout
+                            waterfallLayout: self.waterfallLayout,
+                            commitItems: { self.artworks = $0 }
                         )
                         if !removed.isEmpty {
                             self.activePager?.updateItems(self.artworks)

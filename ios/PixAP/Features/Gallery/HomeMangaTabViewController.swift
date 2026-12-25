@@ -661,9 +661,10 @@ final class HomeMangaTabViewController: UIViewController,
                                     blockedIDs: blockedIDs,
                                     idOf: \.id,
                                     section: Section.artworks.rawValue,
-                                    items: &self.artworks,
+                                    currentItems: self.artworks,
                                     collectionView: self.collectionView,
-                                    waterfallLayout: self.waterfall
+                                    waterfallLayout: self.waterfall,
+                                    commitItems: { self.artworks = $0 }
                                 )
                                 if !removed.isEmpty {
                                     self.tabCache.store(key: "\(activeMode.rawValue)", items: self.artworks, nextUrl: self.nextURL, sourceEpoch: epoch)

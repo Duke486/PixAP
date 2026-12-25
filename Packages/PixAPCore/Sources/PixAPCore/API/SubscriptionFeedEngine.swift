@@ -446,6 +446,8 @@ public struct SubscriptionFeedSnapshot: Equatable, Sendable {
     public let hasMore: Bool
     /// True when Pixiv returned HTTP 429 and the engine is cooling down.
     public let isRateLimited: Bool
+    /// Absolute cooldown deadline when `isRateLimited == true`, allowing cached UI sessions to auto-recover.
+    public let rateLimitedUntil: Date?
     public let completedSourcesCount: Int
     public let totalSourcesCount: Int
     /// Up to 4 safe remote thumbnail URLs extracted from the freshest displayed works for cautious cover caching.
@@ -462,6 +464,7 @@ public struct SubscriptionFeedSnapshot: Equatable, Sendable {
         isPreparingContent: Bool,
         hasMore: Bool,
         isRateLimited: Bool,
+        rateLimitedUntil: Date? = nil,
         completedSourcesCount: Int,
         totalSourcesCount: Int,
         coverCandidateURLs: [String],
@@ -476,6 +479,7 @@ public struct SubscriptionFeedSnapshot: Equatable, Sendable {
         self.isPreparingContent = isPreparingContent
         self.hasMore = hasMore
         self.isRateLimited = isRateLimited
+        self.rateLimitedUntil = rateLimitedUntil
         self.completedSourcesCount = completedSourcesCount
         self.totalSourcesCount = totalSourcesCount
         self.coverCandidateURLs = coverCandidateURLs
@@ -1550,6 +1554,7 @@ public actor SubscriptionFeedEngine {
             isPreparingContent: isPreparing,
             hasMore: hasMore,
             isRateLimited: rateLimited,
+            rateLimitedUntil: rateLimited ? globalBackoffUntil : nil,
             completedSourcesCount: completed,
             totalSourcesCount: sourceStates.count,
             coverCandidateURLs: coverCandidates,

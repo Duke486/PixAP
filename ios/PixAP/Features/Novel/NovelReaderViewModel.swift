@@ -165,7 +165,6 @@ final class NovelReaderViewModel: ObservableObject {
     var initialPageOverride: Int?
     private var ephemeralSample: (novel: PixivNovel, webData: PixivNovelWebResponse)?
     let allowAI: Bool
-    let bypassContentFilter: Bool
 
     var isEphemeralPreview: Bool { ephemeralSample != nil }
     var isCloudMarked: Bool { cloudMarkedPage != nil }
@@ -320,13 +319,11 @@ final class NovelReaderViewModel: ObservableObject {
         startInReader: Bool = false,
         initialPage: Int? = nil,
         allowAI: Bool = false,
-        bypassContentFilter: Bool = false,
         ephemeralSample: (novel: PixivNovel, webData: PixivNovelWebResponse)? = nil
     ) {
         self.novelId = novelId
         self.activeScrollEpisodeID = novelId
         self.allowAI = allowAI
-        self.bypassContentFilter = bypassContentFilter
         let initialScope = NovelSeriesLastReadStore.currentScopeSnapshot()
         self.sessionAccountScope = initialScope
         self.sessionHistoryClearEpoch = NovelSeriesLastReadStore.currentClearEpoch(for: initialScope)
@@ -1922,7 +1919,7 @@ final class NovelReaderViewModel: ObservableObject {
 
         // Fast-path: hydrate off-main with 0ms loading spinner if preloaded in memory (still enforcing NovelContentFilter).
         if !force, let cached = NovelPreloadCache.shared.take(novelId: novelId) {
-            guard bypassContentFilter || NovelContentFilter.shouldDisplay(cached.novel, allowAI: allowAI) else {
+            guard NovelContentFilter.shouldDisplay(cached.novel, allowAI: allowAI) else {
                 self.novel = nil
                 self.webData = nil
                 self.isReadingModeActive = false
@@ -1994,7 +1991,7 @@ final class NovelReaderViewModel: ObservableObject {
                 return
             }
             if detailNovel.isBookmarked { NativeCoreService.shared.silentlyIndexBookmarkedNovelTags(novelId: detailNovel.id, tags: detailNovel.tags, isBookmarked: true, expectedScope: expectedScope) }
-            guard bypassContentFilter || NovelContentFilter.shouldDisplay(detailNovel, allowAI: allowAI) else {
+            guard NovelContentFilter.shouldDisplay(detailNovel, allowAI: allowAI) else {
                 self.novel = nil
                 self.webData = nil
                 self.isReadingModeActive = false
@@ -2733,7 +2730,7 @@ final class NovelReaderViewModel: ObservableObject {
                 async let detailTask = PixAPRuntime.shared.api.getNovelDetail(id: nextId)
                 async let webTask = PixAPRuntime.shared.api.getNovelWebData(id: nextId)
                 let (detail, web) = try await (detailTask, webTask)
-                guard !Task.isCancelled, (self?.bypassContentFilter == true || NovelContentFilter.shouldDisplay(detail, allowAI: self?.allowAI ?? false)) else { return }
+                guard !Task.isCancelled, NovelContentFilter.shouldDisplay(detail, allowAI: self?.allowAI ?? false) else { return }
                 NovelPreloadCache.shared.store(novelId: nextId, novel: detail, webData: web, expectedScope: expectedScope, expectedMutationToken: expectedToken)
             } catch {}
         }
@@ -2935,7 +2932,7 @@ final class NovelReaderViewModel: ObservableObject {
         }
 
         // Enforce the same NovelContentFilter rules during seamless episode switching as in Series TOC / Continue Reading.
-        guard bypassContentFilter || NovelContentFilter.shouldDisplay(loadedPair.novel, allowAI: allowAI) else {
+        guard NovelContentFilter.shouldDisplay(loadedPair.novel, allowAI: allowAI) else {
             NativeHUD.showInfo(novelReaderL10n("novel_content_filtered", fallback: "该章节已被当前内容过滤规则隐藏"))
             return false
         }
@@ -3278,7 +3275,7 @@ final class NovelReaderViewModel: ObservableObject {
                 self.scheduleScrollAppendCooldownRetry(expectedNovelId: expectedNovelId, expectedScope: expectedScope)
                 return
             }
-            guard self.bypassContentFilter || NovelContentFilter.shouldDisplay(loadedPair.novel, allowAI: self.allowAI) else {
+            guard NovelContentFilter.shouldDisplay(loadedPair.novel, allowAI: self.allowAI) else {
                 self.failedScrollAppendIDs.insert(nextId)
                 self.lastFailedScrollAppendNovelId = nil
                 return

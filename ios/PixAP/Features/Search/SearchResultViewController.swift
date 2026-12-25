@@ -2044,9 +2044,10 @@ final class SearchResultViewController: UIViewController,
                                     blockedIDs: blockedIDs,
                                     idOf: \.id,
                                     section: 0,
-                                    items: &self.mangaArtworks,
+                                    currentItems: self.mangaArtworks,
                                     collectionView: self.illustCollectionView,
-                                    waterfallLayout: self.waterfallLayout
+                                    waterfallLayout: self.waterfallLayout,
+                                    commitItems: { self.mangaArtworks = $0 }
                                 )
                                 if !removed.isEmpty {
                                     if self.activeArtistZoomID == nil { self.activePager?.updateItems(self.mangaArtworks) }
@@ -2062,9 +2063,10 @@ final class SearchResultViewController: UIViewController,
                                     blockedIDs: blockedIDs,
                                     idOf: \.id,
                                     section: 0,
-                                    items: &self.illustArtworks,
+                                    currentItems: self.illustArtworks,
                                     collectionView: self.illustCollectionView,
-                                    waterfallLayout: self.waterfallLayout
+                                    waterfallLayout: self.waterfallLayout,
+                                    commitItems: { self.illustArtworks = $0 }
                                 )
                                 if !removed.isEmpty {
                                     if self.activeArtistZoomID == nil { self.activePager?.updateItems(self.illustArtworks) }
@@ -2222,8 +2224,9 @@ final class SearchResultViewController: UIViewController,
                                     blockedIDs: blockedIDs,
                                     idOf: \.id,
                                     section: 0,
-                                    items: &self.novels,
-                                    collectionView: self.novelCollectionView
+                                    currentItems: self.novels,
+                                    collectionView: self.novelCollectionView,
+                                    commitItems: { self.novels = $0 }
                                 )
                                 if !removed.isEmpty {
                                     self.updateStatusViews()
