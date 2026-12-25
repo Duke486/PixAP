@@ -87,14 +87,38 @@ public enum JunkContentScorer {
     // MARK: - Compiled Regexes (Multi-Label Subdomains, `.cn` & Cheap TLDs, Bracket/Dot Obfuscation)
 
     private static let commonTLDs =
-        "com|cn|net|org|cc|vip|xyz|top|me|ai|app|site|fun|club|icu|live|pro|shop|online|link|click|gg|io|tv|to|gd|ly|pw|la|co|ws|bz|info|biz|win|work|buzz|cfd|sbs|cyou|store|ink|run|lol|ltd|pub|tw|hk|uk|su|ru|one|asia|moe|ac|vc|sh|fm|gs|ms|nu|kz|cx|sx|im"
+        "com|cn|net|org|cc|vip|xyz|top|me|ai|app|site|fun|club|icu|live|pro|shop|online|link|click|gg|io|tv|to|gd|ly|pw|la|co|ws|bz|info|biz|win|work|buzz|cfd|sbs|cyou|store|ink|run|lol|ltd|pub|tw|hk|uk|su|ru|one|asia|moe|ac|vc|sh|fm|gs|ms|nu|kz|cx|sx|im|surf|monster|quest|bond|lat|pics|cam|casa|rest|bar|uno|bio|wiki|tech|space|world|today|life|fit|wtf|zone|boats|homes|autos|skin|beauty|hair|makeup|press|stream|cloud|digital|network|dev|page"
 
     /// English-word TLDs that can collide with normal prose when preceded by a missing space or CJK punctuation.
     private static let wordLikeTLDSet: Set<String> = [
         "top", "me", "ai", "app", "site", "fun", "club", "live", "pro", "shop",
         "online", "link", "click", "to", "win", "work", "buzz", "store", "ink",
-        "run", "lol", "pub", "one", "moe", "im",
+        "run", "lol", "pub", "one", "moe", "im", "surf", "monster", "quest",
+        "bond", "rest", "bar", "life", "fit", "zone", "space", "world", "today",
+        "skin", "beauty", "hair", "makeup", "press", "stream", "cloud", "page",
     ]
+
+    /// Common file extensions excluded from generic `bareDomainWithPathRegex`.
+    private static let nonDomainFileExtensions: Set<String> = [
+        "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "ico",
+        "mp4", "mp3", "wav", "flac", "mov", "avi", "mkv", "webm",
+        "zip", "rar", "7z", "tar", "gz", "pdf", "txt", "csv", "md",
+        "html", "htm", "php", "js", "css", "json", "xml", "yaml", "yml",
+        "doc", "docx", "xls", "xlsx", "ppt", "pptx", "exe", "apk", "ipa", "dmg",
+        "psd", "clip", "sai", "swift", "py", "ts", "go", "rs", "java", "cpp",
+    ]
+
+    /// Matches any bare `<host>.<tld>/<path...>` (including exotic new gTLDs such as `runi.surf/newsmall?invite=OTHUOH`).
+    private static let bareDomainWithPathRegex = try! NSRegularExpression(
+        pattern: #"(?<![a-z0-9@./])((?:[a-z0-9](?:[a-z0-9\-]{0,28}[a-z0-9])?\.)+([a-z]{2,10}))(/[a-z0-9_\-./~%+?=&;#]{2,140})"#,
+        options: [.caseInsensitive]
+    )
+
+    /// Matches referral/invite query parameters on external links (e.g. `?invite=OTHUOH`, `&ref=abc123`).
+    private static let referralInviteQueryRegex = try! NSRegularExpression(
+        pattern: #"(?:\?|&)(?:invite|inv|ref|referral|aff|promo|code|invite_code|inviter|from_uid)=[a-z0-9_\-]{3,32}"#,
+        options: [.caseInsensitive]
+    )
 
     private static let bracketObfuscationRegex = try! NSRegularExpression(
         pattern: #"\[\.\]|\(\.\)|【\.】|\{\.\}|\(dot\)|\(点\)"#,
@@ -337,10 +361,15 @@ public enum JunkContentScorer {
 
         let isNovelSeries = hasSeries || !(seriesTitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         let isAuxiliaryChapter = isBenignAuxiliaryChapterTitle(title)
+        if urlSignals.hasReferralInviteURL {
+            score += 68
+            reasons.append("external_referral_url")
+        }
         let hasHardSpamSignal = storefrontHits > 0
             || blackMarketHits > 0
             || urlSignals.hasSuspiciousShortRandomDomain
             || urlSignals.hasObfuscatedDomain
+            || urlSignals.hasReferralInviteURL
             || tagAnalysis.severeMultiSegmentCount > 0
 
         // 4) Short novel ad stub boost (covers 50..650 char SEO/storefront spam novels).
@@ -410,6 +439,7 @@ public enum JunkContentScorer {
             || urlSignals.hasShortener
             || urlSignals.hasObfuscatedDomain
             || urlSignals.hasSuspiciousShortRandomDomain
+            || urlSignals.hasReferralInviteURL
         let storefrontHits = countPhraseHits(in: normalized, compact: compact, phrases: hardStorefrontPhrases)
         let blackMarketHits = countPhraseHits(in: normalized, compact: compact, phrases: explicitBlackMarketPhrases)
         let videoResourceHits = countPhraseHits(in: normalized, compact: compact, phrases: videoResourceCues)
@@ -421,6 +451,10 @@ public enum JunkContentScorer {
         if storefrontHits > 0 {
             score += 84
             reasons.append("comment_storefront")
+        }
+        if urlSignals.hasReferralInviteURL {
+            score += 82
+            reasons.append("comment_referral_invite_url")
         }
         if blackMarketHits > 0 && (hasExternalLink || videoResourceHits > 0 || promoHits > 0 || privateHits > 0 || blackMarketHits >= 2) {
             score += 82
@@ -475,6 +509,7 @@ public enum JunkContentScorer {
         var hasShortener = false
         var hasObfuscatedDomain = false
         var hasSuspiciousShortRandomDomain = false
+        var hasReferralInviteURL = false
     }
 
     private static func analyzeURLs(in raw: String) -> URLSignals {
@@ -487,7 +522,32 @@ public enum JunkContentScorer {
         var seenDomains: Set<String> = []
         for match in urlRegex.matches(in: cleaned, range: fullRange) {
             if match.numberOfRanges > 1, let r = Range(match.range(at: 1), in: cleaned) {
-                seenDomains.insert(String(cleaned[r]).lowercased())
+                let host = String(cleaned[r]).lowercased()
+                seenDomains.insert(host)
+                if !isWhitelistedDomain(host),
+                   let fullMatchRange = Range(match.range(at: 0), in: cleaned) {
+                    let fullURL = String(cleaned[fullMatchRange])
+                    if matches(referralInviteQueryRegex, in: fullURL) {
+                        signals.hasReferralInviteURL = true
+                    }
+                }
+            }
+        }
+        for match in bareDomainWithPathRegex.matches(in: cleaned, range: fullRange) {
+            guard match.numberOfRanges > 3,
+                  let hostRange = Range(match.range(at: 1), in: cleaned),
+                  let tldRange = Range(match.range(at: 2), in: cleaned),
+                  let pathRange = Range(match.range(at: 3), in: cleaned) else { continue }
+            let rawHost = String(cleaned[hostRange])
+            let lowerTLD = String(cleaned[tldRange]).lowercased()
+            guard !nonDomainFileExtensions.contains(lowerTLD) else { continue }
+            let host = rawHost.lowercased()
+            seenDomains.insert(host)
+            if !isWhitelistedDomain(host) {
+                let pathAndQuery = String(cleaned[pathRange])
+                if matches(referralInviteQueryRegex, in: pathAndQuery) {
+                    signals.hasReferralInviteURL = true
+                }
             }
         }
         for match in bareDomainRegex.matches(in: cleaned, range: fullRange) {

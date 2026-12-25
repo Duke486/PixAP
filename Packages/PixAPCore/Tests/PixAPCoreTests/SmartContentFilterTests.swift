@@ -736,4 +736,21 @@ final class SmartContentFilterTests: XCTestCase {
         XCTAssertEqual(store.snapshot.totalReviewed, 0)
         XCTAssertTrue(store.loadRecentBlockedRecordsFromDisk().isEmpty)
     }
+
+    func testCommentReferralInviteLinkWithExoticTLDIsDirectKilled() {
+        let localEval = JunkContentScorer.evaluateComment(
+            text: "runi.surf/newsmall?invite=OTHUOH",
+            aiEngineEnabled: false,
+            canUseRemoteAI: false
+        )
+        XCTAssertEqual(localEval.disposition, .blockLocal)
+        XCTAssertTrue(localEval.reasons.contains("comment_referral_invite_url"))
+
+        let aiEval = JunkContentScorer.evaluateComment(
+            text: "runi.surf/newsmall?invite=OTHUOH",
+            aiEngineEnabled: true,
+            canUseRemoteAI: true
+        )
+        XCTAssertEqual(aiEval.disposition, .blockLocal)
+    }
 }

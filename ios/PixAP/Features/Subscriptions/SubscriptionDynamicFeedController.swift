@@ -414,7 +414,7 @@ final class SubscriptionDynamicFeedController: UIViewController,
 
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
-        applyInsets()
+        applyInsets(deferSwiftUIState: true)
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -433,7 +433,7 @@ final class SubscriptionDynamicFeedController: UIViewController,
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        applyInsets()
+        applyInsets(deferSwiftUIState: true)
         updateListBarHorizontalAlignment()
     }
 
@@ -524,9 +524,6 @@ final class SubscriptionDynamicFeedController: UIViewController,
         illustRefreshControl.addTarget(self, action: #selector(handlePullToRefresh), for: .valueChanged)
         illustCollectionView.refreshControl = illustRefreshControl
         view.addSubview(illustCollectionView)
-        if isPreviewMode {
-            setContentScrollView(illustCollectionView, for: .all)
-        }
 
         let pf = ArtworkFeedPrefetcher(
             itemProvider: { [weak self] ip in
@@ -911,7 +908,7 @@ final class SubscriptionDynamicFeedController: UIViewController,
         }
     }
 
-    private func applyInsets() {
+    private func applyInsets(deferSwiftUIState: Bool = false) {
         guard isViewLoaded else { return }
         let effectiveTop: CGFloat
         let effectiveBottom: CGFloat
@@ -932,8 +929,14 @@ final class SubscriptionDynamicFeedController: UIViewController,
         }
         let showSwitcher = !isPreviewMode && !isSingleEmptyDefaultList && !lists.isEmpty
         let switcherHeight: CGFloat = showSwitcher ? 54 : 0
-        listBarTopConstraint?.constant = effectiveTop + 6
-        preparingTopConstraint?.constant = effectiveTop + switcherHeight + 24
+        let nextListBarTop = effectiveTop + 6
+        if let c = listBarTopConstraint, abs(c.constant - nextListBarTop) > 0.5 {
+            c.constant = nextListBarTop
+        }
+        let nextPreparingTop = effectiveTop + switcherHeight + 24
+        if let c = preparingTopConstraint, abs(c.constant - nextPreparingTop) > 0.5 {
+            c.constant = nextPreparingTop
+        }
 
         let topInset = effectiveTop + switcherHeight + (isPreviewMode ? 8 : 4)
         let illustInsets = UIEdgeInsets(top: topInset, left: 0, bottom: effectiveBottom + 16, right: 0)
@@ -947,28 +950,53 @@ final class SubscriptionDynamicFeedController: UIViewController,
             waterfallLayout.invalidateLayout()
         }
 
-        if abs(novelState.topInset - topInset) > 0.5 { novelState.topInset = topInset }
-        if abs(novelState.bottomInset - effectiveBottom) > 0.5 { novelState.bottomInset = effectiveBottom }
-        if abs(novelState.horizontalLeadingInset - effectiveLeading) > 0.5 { novelState.horizontalLeadingInset = effectiveLeading }
-        if abs(novelState.horizontalTrailingInset - effectiveTrailing) > 0.5 { novelState.horizontalTrailingInset = effectiveTrailing }
-        novelState.isWideLayout = view.bounds.width >= 680
+        let nextWide = view.bounds.width >= 680
+        let novelChanged = abs(novelState.topInset - topInset) > 0.5
+            || abs(novelState.bottomInset - effectiveBottom) > 0.5
+            || abs(novelState.horizontalLeadingInset - effectiveLeading) > 0.5
+            || abs(novelState.horizontalTrailingInset - effectiveTrailing) > 0.5
+            || novelState.isWideLayout != nextWide
+        let onboardingChanged = abs(onboardingState.topInset - effectiveTop) > 0.5
+            || abs(onboardingState.bottomInset - effectiveBottom) > 0.5
+            || abs(onboardingState.horizontalLeadingInset - effectiveLeading) > 0.5
+            || abs(onboardingState.horizontalTrailingInset - effectiveTrailing) > 0.5
 
-        if abs(onboardingState.topInset - effectiveTop) > 0.5 { onboardingState.topInset = effectiveTop }
-        if abs(onboardingState.bottomInset - effectiveBottom) > 0.5 { onboardingState.bottomInset = effectiveBottom }
-        if abs(onboardingState.horizontalLeadingInset - effectiveLeading) > 0.5 { onboardingState.horizontalLeadingInset = effectiveLeading }
-        if abs(onboardingState.horizontalTrailingInset - effectiveTrailing) > 0.5 { onboardingState.horizontalTrailingInset = effectiveTrailing }
+        if novelChanged || onboardingChanged {
+            let applySwiftUIStates = { [weak self] in
+                guard let self else { return }
+                if abs(self.novelState.topInset - topInset) > 0.5 { self.novelState.topInset = topInset }
+                if abs(self.novelState.bottomInset - effectiveBottom) > 0.5 { self.novelState.bottomInset = effectiveBottom }
+                if abs(self.novelState.horizontalLeadingInset - effectiveLeading) > 0.5 { self.novelState.horizontalLeadingInset = effectiveLeading }
+                if abs(self.novelState.horizontalTrailingInset - effectiveTrailing) > 0.5 { self.novelState.horizontalTrailingInset = effectiveTrailing }
+                if self.novelState.isWideLayout != nextWide { self.novelState.isWideLayout = nextWide }
+
+                if abs(self.onboardingState.topInset - effectiveTop) > 0.5 { self.onboardingState.topInset = effectiveTop }
+                if abs(self.onboardingState.bottomInset - effectiveBottom) > 0.5 { self.onboardingState.bottomInset = effectiveBottom }
+                if abs(self.onboardingState.horizontalLeadingInset - effectiveLeading) > 0.5 { self.onboardingState.horizontalLeadingInset = effectiveLeading }
+                if abs(self.onboardingState.horizontalTrailingInset - effectiveTrailing) > 0.5 { self.onboardingState.horizontalTrailingInset = effectiveTrailing }
+            }
+            if deferSwiftUIState {
+                DispatchQueue.main.async(execute: applySwiftUIStates)
+            } else {
+                applySwiftUIStates()
+            }
+        }
     }
 
     private func updateListBarHorizontalAlignment() {
         let isPadLayout = UIDevice.current.isPadOrMac(for: view.bounds.size)
         let intrinsicW = listSegmentedControl.intrinsicContentSize.width + 32
         let availW = max(1, view.bounds.width)
+        let targetInset: UIEdgeInsets
         if !isPadLayout && intrinsicW < availW {
             let pad = floor((availW - intrinsicW) * 0.5)
-            listBarScrollView.contentInset = UIEdgeInsets(top: 0, left: pad, bottom: 0, right: pad)
+            targetInset = UIEdgeInsets(top: 0, left: pad, bottom: 0, right: pad)
         } else {
             let lead = max(0, horizontalLeadingInset - 16)
-            listBarScrollView.contentInset = UIEdgeInsets(top: 0, left: lead, bottom: 0, right: horizontalTrailingInset)
+            targetInset = UIEdgeInsets(top: 0, left: lead, bottom: 0, right: horizontalTrailingInset)
+        }
+        if listBarScrollView.contentInset != targetInset {
+            listBarScrollView.contentInset = targetInset
         }
     }
 
