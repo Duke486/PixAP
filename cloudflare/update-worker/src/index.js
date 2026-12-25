@@ -948,21 +948,24 @@ async function refreshReleaseCache(env) {
   const macLocalizedMissing =
     macExpectsLocalized && !hasLocalizedTextMap(payloadObj.platforms?.macos?.localized_bodies);
   const expectedLocalizedMissing = rootLocalizedMissing || iosLocalizedMissing || macLocalizedMissing;
+  const hasUnresolvedProbe = releases.some((r) => Boolean(r?._ios_probe_unknown || r?._mac_probe_unknown));
   const fallbackAssetUnknown = Boolean(
-    (iosRel && iosRel.has_assets_list === false && !iosRel.ios_download_url) ||
+    hasUnresolvedProbe ||
+      (iosRel && iosRel.has_assets_list === false && !iosRel.ios_download_url) ||
       (macRel && macRel.has_assets_list === false && !macRel.mac_download_url)
   );
   const isCompletePayload = hasNotes && !expectedLocalizedMissing && !fallbackAssetUnknown;
   const nowSec = Math.floor(Date.now() / 1000);
 
-  // Never downgrade an existing complete cache entry for the same release tags to a degraded payload.
+  // Never downgrade an existing complete cache entry when the new payload is degraded
+  // (either matching tags with missing notes, or unresolved probe failure that could mask a newer release).
   if (!isCompletePayload && existingCache && existingCache.hasNotes) {
     const prevMeta = inspectPayloadMeta(existingCache.payload);
-    if (
+    const sameTags =
       prevMeta.tagName === latestTag &&
       prevMeta.iosTagName === iosLatestTag &&
-      prevMeta.macTagName === macLatestTag
-    ) {
+      prevMeta.macTagName === macLatestTag;
+    if (sameTags || hasUnresolvedProbe) {
       const backoffFetchedAt = Math.max(0, nowSec - CACHE_TTL_SECONDS + DEGRADED_CACHE_TTL_SECONDS);
       memoryReleaseCache = {
         payload: existingCache.payload,

@@ -641,6 +641,11 @@ public actor AIContentFilterEngine {
 
             do {
                 try await scheduler.acquireExternalAISlot(maxConcurrency: config.maxConcurrency)
+                guard !Task.isCancelled,
+                      isGenerationAndScopeStillValid(expectedGeneration: expectedGeneration, capturedScope: capturedScope) else {
+                    await scheduler.releaseExternalAISlot()
+                    break
+                }
                 let completion: (content: String, usage: TranslationUsageMetrics)
                 do {
                     completion = try await client.executeJSONFilterCompletion(
@@ -874,6 +879,11 @@ public actor AIContentFilterEngine {
 
             do {
                 try await scheduler.acquireExternalAISlot(maxConcurrency: config.maxConcurrency)
+                guard !Task.isCancelled,
+                      isGenerationAndScopeStillValid(expectedGeneration: expectedGeneration, capturedScope: capturedScope) else {
+                    await scheduler.releaseExternalAISlot()
+                    break
+                }
                 let completion: (content: String, usage: TranslationUsageMetrics)
                 do {
                     completion = try await client.executeJSONFilterCompletion(

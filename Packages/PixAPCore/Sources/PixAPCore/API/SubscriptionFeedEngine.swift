@@ -819,6 +819,7 @@ public actor SubscriptionFeedEngine {
     private var autoBackfillUsed: Int = 0
     private var activeTasks: [UUID: Task<Void, Never>] = [:]
     private var rateLimitWakeTask: Task<Void, Never>?
+    private var sourceBackoffWakeTask: Task<Void, Never>?
     private var lastRequestDispatchedAt: Date = .distantPast
     private var globalBackoffUntil: Date?
     private var consecutiveRateLimits: Int = 0
@@ -932,7 +933,9 @@ public actor SubscriptionFeedEngine {
         }
 
         let snap = buildSnapshot()
-        emit(snap)
+        if snap.isPreparingContent {
+            emit(snap)
+        }
         return snap
     }
 
@@ -1008,7 +1011,9 @@ public actor SubscriptionFeedEngine {
         }
 
         let snap = buildSnapshot()
-        emit(snap)
+        if snap.isPreparingContent {
+            emit(snap)
+        }
         return snap
     }
 
@@ -1050,7 +1055,9 @@ public actor SubscriptionFeedEngine {
             preferUnfetchedInitial: hasUnfetched
         )
         let snap = buildSnapshot()
-        emit(snap)
+        if snap.isPreparingContent {
+            emit(snap)
+        }
         return snap
     }
 
@@ -1078,6 +1085,8 @@ public actor SubscriptionFeedEngine {
     private func cancelAllTasks() {
         rateLimitWakeTask?.cancel()
         rateLimitWakeTask = nil
+        sourceBackoffWakeTask?.cancel()
+        sourceBackoffWakeTask = nil
         for (_, task) in activeTasks {
             task.cancel()
         }
@@ -1114,6 +1123,38 @@ public actor SubscriptionFeedEngine {
             globalBackoffUntil = nil
         }
         // Emit fresh snapshot with `isRateLimited == false` so UI immediately unlocks pagination.
+        emit(buildSnapshot())
+    }
+
+    private func scheduleSourceBackoffWakeup(after delay: TimeInterval, expectedEpoch: UInt64) {
+        sourceBackoffWakeTask?.cancel()
+        let sleepNs = UInt64(max(0.05, delay) * 1_000_000_000.0)
+        sourceBackoffWakeTask = Task<Void, Never> { [weak self] in
+            try? await Task.sleep(nanoseconds: sleepNs)
+            guard !Task.isCancelled else { return }
+            await self?.handleSourceBackoffCooldownElapsed(expectedEpoch: expectedEpoch)
+        }
+    }
+
+    private func handleSourceBackoffCooldownElapsed(expectedEpoch: UInt64) {
+        guard expectedEpoch == sessionEpoch else { return }
+        sourceBackoffWakeTask = nil
+        let now = Date()
+        var nextRemaining: TimeInterval?
+        for idx in sourceStates.indices {
+            if let until = sourceStates[idx].backoffUntil {
+                let rem = until.timeIntervalSince(now)
+                if rem <= 0.01 {
+                    sourceStates[idx].backoffUntil = nil
+                } else {
+                    nextRemaining = nextRemaining.map { min($0, rem) } ?? rem
+                }
+            }
+        }
+        if let nextRemaining {
+            scheduleSourceBackoffWakeup(after: nextRemaining, expectedEpoch: expectedEpoch)
+            return
+        }
         emit(buildSnapshot())
     }
 
@@ -1501,6 +1542,7 @@ public actor SubscriptionFeedEngine {
             sourceStates[sourceIndex].isExhausted = true
         } else {
             sourceStates[sourceIndex].backoffUntil = Date().addingTimeInterval(config.baseBackoffSeconds)
+            scheduleSourceBackoffWakeup(after: config.baseBackoffSeconds, expectedEpoch: sessionEpoch)
         }
     }
 

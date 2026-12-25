@@ -1727,11 +1727,13 @@ final class SubscriptionDynamicFeedController: UIViewController,
                   snap.hasMore,
                   emptyFilterBackfillRemaining > 0,
                   let activeEngine = engine {
-            emptyFilterBackfillRemaining -= 1
             let expectedGen = sessionGeneration
             Task { [weak self, weak activeEngine] in
                 guard let self, let activeEngine, self.sessionGeneration == expectedGen, self.engine === activeEngine else { return }
-                _ = await activeEngine.loadMore()
+                let nextSnap = await activeEngine.loadMore()
+                if nextSnap.isPreparingContent, self.sessionGeneration == expectedGen, self.emptyFilterBackfillRemaining > 0 {
+                    self.emptyFilterBackfillRemaining -= 1
+                }
             }
         }
 
