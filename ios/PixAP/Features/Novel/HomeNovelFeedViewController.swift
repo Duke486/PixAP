@@ -440,7 +440,8 @@ final class HomeNovelFeedViewController: UIViewController {
         let (p, u) = NativeCoreService.shared.resolveLocalOrRemote(user.profileImageUrls.medium)
         let profile = UserProfileViewController(
             userId: user.id, initialName: user.name,
-            initialAvatarPath: p, initialAvatarUrl: u, initialFollowed: user.isFollowed
+            initialAvatarPath: p, initialAvatarUrl: u, initialFollowed: user.isFollowed,
+            entrySourceMode: .novel
         )
         PixAPProfileZoomPresenter.present(profile, userId: user.id, from: self)
     }

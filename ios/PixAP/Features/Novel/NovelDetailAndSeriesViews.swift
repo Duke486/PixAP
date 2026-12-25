@@ -698,7 +698,7 @@ final class NovelSeriesViewController: UIViewController {
             },
             onOpenAuthor: { [weak self] uid in
                 guard let self else { return }
-                PixAPProfileZoomPresenter.present(UserProfileViewController(userId: uid), userId: uid, from: self)
+                PixAPProfileZoomPresenter.present(UserProfileViewController(userId: uid, entrySourceMode: .novel), userId: uid, from: self)
             },
             onOpenNovel: { [weak self] novel, startInReader in
                 guard let self else { return }

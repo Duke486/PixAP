@@ -12,7 +12,7 @@ enum MacNavigationDestination: Hashable, Sendable {
     case illust(id: Int, title: String?, initialPageIndex: Int = 0)
     case novel(id: Int, title: String?)
     case novelReader(id: Int, title: String?)
-    case artist(userId: Int, name: String?)
+    case artist(userId: Int, name: String?, sourceMode: SubscriptionListMode? = nil)
     case following
     case userFollowing(userId: Int, name: String?)
     case mangaSeries(id: Int, title: String?)
@@ -134,9 +134,9 @@ extension MacAppState {
         pushDestination(MacNavigationDestination.spotlightList)
     }
 
-    func openArtist(userId: Int, name: String? = nil) {
+    func openArtist(userId: Int, name: String? = nil, sourceMode: SubscriptionListMode? = nil) {
         guard userId > 0 else { return }
-        pushDestination(MacNavigationDestination.artist(userId: userId, name: name))
+        pushDestination(MacNavigationDestination.artist(userId: userId, name: name, sourceMode: sourceMode))
     }
 
     func openMangaSeries(id: Int, title: String? = nil) {
@@ -307,7 +307,7 @@ extension MacAppState {
         case let .download(illust):
             enqueueDownload(for: illust)
         case let .openArtist(userId, name):
-            openArtist(userId: userId, name: name)
+            openArtist(userId: userId, name: name, sourceMode: .illust)
         case let .copyLink(illust):
             copyIllustLink(illust)
         case let .muteUser(userId, name):
@@ -338,7 +338,7 @@ extension MacAppState {
                 onBookmarkChanged?(novel.id, state)
             }
         case let .openArtist(userId, name):
-            openArtist(userId: userId, name: name)
+            openArtist(userId: userId, name: name, sourceMode: .novel)
         case let .openSeries(id, title):
             openNovelSeries(id: id, title: title)
         case let .copyLink(novel):

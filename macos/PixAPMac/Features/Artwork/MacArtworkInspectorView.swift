@@ -447,9 +447,9 @@ struct MacArtworkInspectorView: View {
     private func navigateToArtist() {
         guard illust.user.id > 0 else { return }
         if let windowNavigator {
-            windowNavigator(.artist(userId: illust.user.id, name: illust.user.name))
+            windowNavigator(.artist(userId: illust.user.id, name: illust.user.name, sourceMode: .illust))
         } else {
-            appState.openArtist(userId: illust.user.id, name: illust.user.name)
+            appState.openArtist(userId: illust.user.id, name: illust.user.name, sourceMode: .illust)
         }
     }
 
@@ -631,7 +631,7 @@ struct MacArtworkInspectorView: View {
         if let windowNavigator { windowNavigator(destination); return }
         switch destination {
         case let .illust(id, title, initialPageIndex): appState.openIllust(id: id, title: title, initialPageIndex: initialPageIndex)
-        case let .artist(userId, name): appState.openArtist(userId: userId, name: name)
+        case let .artist(userId, name, sourceMode): appState.openArtist(userId: userId, name: name, sourceMode: sourceMode)
         case let .novel(id, title): appState.openNovel(id: id, title: title)
         default: appState.navigationPath.append(destination)
         }

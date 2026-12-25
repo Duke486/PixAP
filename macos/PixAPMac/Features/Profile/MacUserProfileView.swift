@@ -29,6 +29,7 @@ struct MacUserProfileView: View {
 
     let userId: Int
     let initialName: String?
+    let entrySourceMode: SubscriptionListMode?
 
     @State private var detail: PixivUserDetailResponse?; @State private var isLoadingDetail = false
     @State private var isFollowed = false; @State private var isUpdatingFollow = false
@@ -44,8 +45,8 @@ struct MacUserProfileView: View {
     @State private var isLoadingTab = false; @State private var isLoadingMoreTab = false
     @State private var tabError: String?; @State private var tabGen: UInt64 = 0; @State private var tabTask: Task<Void, Never>?
 
-    init(userId: Int, initialName: String? = nil) {
-        self.userId = userId; self.initialName = initialName
+    init(userId: Int, initialName: String? = nil, entrySourceMode: SubscriptionListMode? = nil) {
+        self.userId = userId; self.initialName = initialName; self.entrySourceMode = entrySourceMode
     }
 
     private var lang: AppLanguage { _ = appState.settingsRevision; return appState.language }
@@ -266,22 +267,27 @@ struct MacUserProfileView: View {
                     name: displayName,
                     avatarURL: detail?.user.profileImageUrls.medium
                 ),
-                sourceMode: selectedTab == .novel ? .novel : .illust
+                entrySourceMode: entrySourceMode,
+                createMode: selectedTab == .novel ? .novel : (entrySourceMode ?? .illust)
             )
         } label: {
-            Text(PixAPL10n.text("subscription_add_to_list_short", language: lang, fallback: "加入清单"))
-                .font(.system(size: 13.5, weight: .semibold))
-                .foregroundStyle(.primary)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 7)
-                .background(
-                    Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08),
-                    in: Capsule()
-                )
-                .overlay(
-                    Capsule()
-                        .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08), lineWidth: 0.75)
-                )
+            HStack(spacing: 4) {
+                Image(systemName: "plus")
+                    .font(.system(size: 11, weight: .bold))
+                Text(PixAPL10n.text("subscription_add_to_list_short", language: lang, fallback: "加入清单"))
+                    .font(.system(size: 13.5, weight: .semibold))
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
+            .background(
+                Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08),
+                in: Capsule()
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08), lineWidth: 0.75)
+            )
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
@@ -344,7 +350,8 @@ struct MacUserProfileView: View {
                         name: displayName,
                         avatarURL: detail?.user.profileImageUrls.medium
                     ),
-                    sourceMode: selectedTab == .novel ? .novel : .illust
+                    entrySourceMode: entrySourceMode,
+                    createMode: selectedTab == .novel ? .novel : (entrySourceMode ?? .illust)
                 )
                 Divider()
                 Button(role: .destructive) { appState.muteUser(userId: userId, name: displayName) } label: {

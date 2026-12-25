@@ -132,7 +132,7 @@ struct MacHomeArtistsView: View {
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 14) {
                 Button {
-                    appState.openArtist(userId: row.user.id, name: row.user.name)
+                    appState.openArtist(userId: row.user.id, name: row.user.name, sourceMode: .illust)
                 } label: {
                     MacAsyncImageView(
                         urlString: row.user.profileImageUrls.medium,
@@ -152,7 +152,7 @@ struct MacHomeArtistsView: View {
                     // Inline artist name, `>` chevron, and Follow button right next to the name.
                     HStack(alignment: .center, spacing: 8) {
                         Button {
-                            appState.openArtist(userId: row.user.id, name: row.user.name)
+                            appState.openArtist(userId: row.user.id, name: row.user.name, sourceMode: .illust)
                         } label: {
                             HStack(spacing: 4) {
                                 Text(row.user.name)
@@ -244,7 +244,7 @@ struct MacHomeArtistsView: View {
             }
             Divider()
             Button {
-                appState.openArtist(userId: user.id, name: user.name)
+                appState.openArtist(userId: user.id, name: user.name, sourceMode: .illust)
             } label: {
                 Label(PixAPL10n.text("artist_profile", language: lang, fallback: "查看画师主页"), systemImage: "person.crop.circle")
             }

@@ -131,9 +131,9 @@ struct MacNovelReadingCanvasView: View {
                 HStack(spacing: 14) {
                     Button {
                         if let windowNavigator {
-                            windowNavigator(.artist(userId: novel.user.id, name: novel.user.name))
+                            windowNavigator(.artist(userId: novel.user.id, name: novel.user.name, sourceMode: .novel))
                         } else {
-                            appState.openArtist(userId: novel.user.id, name: novel.user.name)
+                            appState.openArtist(userId: novel.user.id, name: novel.user.name, sourceMode: .novel)
                         }
                     } label: {
                         Text(novel.user.name)

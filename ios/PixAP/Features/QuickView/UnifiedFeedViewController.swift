@@ -419,7 +419,7 @@ final class UnifiedFeedViewController: UIViewController {
             model: novelModel,
             avatarStrip: novelAvatarStrip,
             onTapNovel: { [weak self] novel in self?.openNovel(novel) },
-            onTapAuthor: { [weak self] novel in self?.openAuthor(user: novel.user) },
+            onTapAuthor: { [weak self] novel in self?.openAuthor(user: novel.user, sourceMode: .novel) },
             onTapSeries: { [weak self] sid in self?.openNovelSeries(sid) },
             onToggleBookmark: { [weak self] novel, isPrivate in self?.toggleNovelBookmark(novel: novel, isPrivate: isPrivate) },
             onRefresh: { [weak self] in
@@ -491,7 +491,8 @@ final class UnifiedFeedViewController: UIViewController {
                 userId: user.id,
                 name: user.name,
                 avatarRef: user.profileImageUrls.medium,
-                initialFollowed: user.isFollowed ?? false
+                initialFollowed: user.isFollowed ?? false,
+                sourceMode: self?.subscriptionFeedController.activeListMode
             )
         }
         subscriptionFeedController.onOpenNovelSeries = { [weak self] sid in self?.openNovelSeries(sid) }
@@ -1454,7 +1455,8 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
             }
         }
         strip.onOpenArtistProfile = { [weak self, weak strip] artist in
-            self?.openAuthorProfile(userId: artist.userId, name: artist.name, avatarRef: artist.avatarURL) {
+            let mode: SubscriptionListMode = (media == .novel) ? .novel : .illust
+            self?.openAuthorProfile(userId: artist.userId, name: artist.name, avatarRef: artist.avatarURL, sourceMode: mode) {
                 strip?.sourceAvatarView(forUserId: artist.userId)
             }
         }
@@ -1480,8 +1482,8 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
         }
     }
 
-    func openAuthor(user: PixivUser, sourceProvider: (() -> UIView?)? = nil) {
-        openAuthorProfile(userId: user.id, name: user.name, avatarRef: user.profileImageUrls.medium, sourceProvider: sourceProvider)
+    func openAuthor(user: PixivUser, sourceMode: SubscriptionListMode? = nil, sourceProvider: (() -> UIView?)? = nil) {
+        openAuthorProfile(userId: user.id, name: user.name, avatarRef: user.profileImageUrls.medium, sourceMode: sourceMode, sourceProvider: sourceProvider)
     }
 
     private func openAuthorProfile(
@@ -1489,11 +1491,12 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
         name: String,
         avatarRef: String?,
         initialFollowed: Bool = true,
+        sourceMode: SubscriptionListMode? = nil,
         sourceProvider: (() -> UIView?)? = nil
     ) {
         guard userId > 0 else { return }
         let (p, u) = NativeCoreService.shared.resolveLocalOrRemote(avatarRef)
-        let vc = UserProfileViewController(userId: userId, initialName: name, initialAvatarPath: p, initialAvatarUrl: u, initialFollowed: initialFollowed)
+        let vc = UserProfileViewController(userId: userId, initialName: name, initialAvatarPath: p, initialAvatarUrl: u, initialFollowed: initialFollowed, entrySourceMode: sourceMode)
         PixAPProfileZoomPresenter.present(vc, userId: userId, from: self, explicitSourceProvider: sourceProvider)
     }
 
@@ -1691,7 +1694,7 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                     self?.openMangaSeries(seriesId: series.id, title: series.title) { cell?.shelfView.headerTransitionView }
                 }
                 cell.shelfView.onTapAvatar = { [weak self, weak cell] in
-                    self?.openAuthor(user: series.user) { cell?.shelfView.avatarTransitionView }
+                    self?.openAuthor(user: series.user, sourceMode: .illust) { cell?.shelfView.avatarTransitionView }
                 }
                 cell.shelfView.onToggleArtworkBookmark = { [weak self] art in
                     self?.toggleWatchlistArtworkBookmark(id: art.id)
@@ -1736,7 +1739,7 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                 }
                 if let user = series.user {
                     cell.shelfView.onTapAvatar = { [weak self, weak cell] in
-                        self?.openAuthor(user: user) { cell?.shelfView.avatarTransitionView }
+                        self?.openAuthor(user: user, sourceMode: .novel) { cell?.shelfView.avatarTransitionView }
                     }
                 }
                 cell.shelfView.onSelectNovel = { [weak self] card, _ in

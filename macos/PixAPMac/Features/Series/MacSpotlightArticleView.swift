@@ -725,7 +725,7 @@ struct MacSpotlightArticleView: View {
     private func openArtist(userId: Int, name: String?) {
         guard userId > 0 else { return }
         if let windowNavigator {
-            windowNavigator(.artist(userId: userId, name: name))
+            windowNavigator(.artist(userId: userId, name: name, sourceMode: .illust))
         } else {
             appState.openArtist(userId: userId, name: name)
         }

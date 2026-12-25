@@ -539,7 +539,8 @@ final class HomeArtistsShelfViewController: UIViewController,
             initialName: row.name,
             initialAvatarPath: row.avatarPath,
             initialAvatarUrl: row.avatarURL,
-            initialFollowed: row.isFollowed
+            initialFollowed: row.isFollowed,
+            entrySourceMode: .illust
         )
         PixAPProfileZoomPresenter.present(profileVC, userId: row.userId, from: self, explicitSourceProvider: sourceViewProvider)
     }

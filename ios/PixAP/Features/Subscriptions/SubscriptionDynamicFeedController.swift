@@ -256,6 +256,7 @@ final class SubscriptionDynamicFeedController: UIViewController,
     }
 
     // Callbacks provided by parent UnifiedFeedViewController (or handled internally in preview mode)
+    var activeListMode: SubscriptionListMode? { activeList?.mode }
     var onOpenNovel: ((PixivNovel, Bool) -> Void)?
     var onOpenAuthor: ((PixivUser) -> Void)?
     var onOpenNovelSeries: ((Int) -> Void)?
@@ -369,7 +370,8 @@ final class SubscriptionDynamicFeedController: UIViewController,
                     initialName: user.name,
                     initialAvatarPath: p,
                     initialAvatarUrl: u,
-                    initialFollowed: user.isFollowed ?? false
+                    initialFollowed: user.isFollowed ?? false,
+                    entrySourceMode: self.activeList?.mode ?? .novel
                 )
                 PixAPProfileZoomPresenter.present(vc, userId: user.id, from: self)
             }

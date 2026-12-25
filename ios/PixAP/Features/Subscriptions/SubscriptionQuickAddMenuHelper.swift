@@ -94,10 +94,12 @@ enum SubscriptionQuickAddMenuHelper {
             // Fail closed: cross-mode tag addition must NEVER execute without explicit user confirmation.
             guard let presenter else { return }
             let alert = UIAlertController(title: nil, message: msg, preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: l10n("cancel", fallback: "取消"), style: .cancel))
-            alert.addAction(UIAlertAction(title: l10n("ok", fallback: "好"), style: .default) { _ in
+            let okAction = UIAlertAction(title: l10n("ok", fallback: "好"), style: .default) { _ in
                 performAddTag(tag, toList: list)
-            })
+            }
+            alert.addAction(UIAlertAction(title: l10n("cancel", fallback: "取消"), style: .cancel))
+            alert.addAction(okAction)
+            alert.preferredAction = okAction
             presenter.present(alert, animated: true)
             return
         }
@@ -152,7 +154,42 @@ enum SubscriptionQuickAddMenuHelper {
         }
     }
 
-    static func addCreator(_ creator: SubscriptionCreatorItem, toList list: SubscriptionList) {
+    static func addCreator(
+        _ creator: SubscriptionCreatorItem,
+        toList list: SubscriptionList,
+        sourceMode: SubscriptionListMode? = nil,
+        from host: UIViewController? = nil
+    ) {
+        let alreadyIn = list.creators.contains { $0.userId == creator.userId }
+        if let sourceMode, sourceMode != list.mode, !alreadyIn {
+            let msg = String(
+                format: l10n(
+                    "subscription_cross_mode_creator_confirm",
+                    fallback: "你通过「%@」作品访问作者的主页，确定要将其加入「%@」清单中吗？"
+                ),
+                modeLabel(sourceMode),
+                modeLabel(list.mode)
+            )
+            var presenter = host ?? AppRootCoordinator.visibleViewController()
+            while let presented = presenter?.presentedViewController, !presented.isBeingDismissed {
+                presenter = presented
+            }
+            // Fail closed: cross-mode creator addition must NEVER execute without explicit user confirmation.
+            guard let presenter else { return }
+            let alert = UIAlertController(title: nil, message: msg, preferredStyle: .alert)
+            let okAction = UIAlertAction(title: l10n("ok", fallback: "好"), style: .default) { _ in
+                performAddCreator(creator, toList: list)
+            }
+            alert.addAction(UIAlertAction(title: l10n("cancel", fallback: "取消"), style: .cancel))
+            alert.addAction(okAction)
+            alert.preferredAction = okAction
+            presenter.present(alert, animated: true)
+            return
+        }
+        performAddCreator(creator, toList: list)
+    }
+
+    private static func performAddCreator(_ creator: SubscriptionCreatorItem, toList list: SubscriptionList) {
         let rt = PixAPRuntime.shared
         do {
             let res = try rt.subscriptionListStore.addCreator(creator, toListId: list.id, forAccountKey: rt.activeAccountKey)
@@ -293,7 +330,8 @@ enum SubscriptionQuickAddMenuHelper {
 
     private static func makeCreatorDeferredElement(
         creator: SubscriptionCreatorItem,
-        sourceModeProvider: @escaping () -> SubscriptionListMode,
+        entrySourceMode: SubscriptionListMode?,
+        createModeProvider: @escaping () -> SubscriptionListMode,
         presenterProvider: @escaping () -> UIViewController?
     ) -> UIDeferredMenuElement {
         UIDeferredMenuElement.uncached { completion in
@@ -314,14 +352,14 @@ enum SubscriptionQuickAddMenuHelper {
                         title: String(format: l10n("subscription_menu_add_to_format", fallback: "添加到「%@」"), list.name),
                         image: UIImage(systemName: alreadyIn ? "checkmark.circle.fill" : "square.stack.3d.up")
                     ) { _ in
-                        addCreator(creator, toList: list)
+                        addCreator(creator, toList: list, sourceMode: entrySourceMode, from: presenterProvider())
                     }
                 }
                 let createAction = UIAction(
                     title: l10n("subscription_menu_create_new", fallback: "新建订阅清单"),
                     image: UIImage(systemName: "plus.rectangle.on.folder")
                 ) { _ in
-                    createNewListWithCreator(creator, mode: sourceModeProvider(), from: presenterProvider())
+                    createNewListWithCreator(creator, mode: createModeProvider(), from: presenterProvider())
                 }
                 children.append(UIMenu(options: .displayInline, children: [createAction]))
                 completion(children)
@@ -332,7 +370,8 @@ enum SubscriptionQuickAddMenuHelper {
     /// Flat creator menu for the profile header's "加入清单" button.
     static func makeCreatorDirectMenu(
         creator: SubscriptionCreatorItem,
-        sourceModeProvider: @escaping () -> SubscriptionListMode,
+        entrySourceMode: SubscriptionListMode?,
+        createModeProvider: @escaping () -> SubscriptionListMode,
         presenterProvider: @escaping () -> UIViewController?
     ) -> UIMenu {
         UIMenu(
@@ -340,7 +379,8 @@ enum SubscriptionQuickAddMenuHelper {
             children: [
                 makeCreatorDeferredElement(
                     creator: creator,
-                    sourceModeProvider: sourceModeProvider,
+                    entrySourceMode: entrySourceMode,
+                    createModeProvider: createModeProvider,
                     presenterProvider: presenterProvider
                 )
             ]
@@ -350,7 +390,8 @@ enum SubscriptionQuickAddMenuHelper {
     /// Creator submenu for `UserProfileViewController` three-dot menu.
     static func makeCreatorMenuElement(
         creator: SubscriptionCreatorItem,
-        sourceMode: SubscriptionListMode,
+        entrySourceMode: SubscriptionListMode?,
+        createMode: SubscriptionListMode,
         presenterProvider: @escaping () -> UIViewController?
     ) -> UIMenuElement {
         UIMenu(
@@ -359,7 +400,8 @@ enum SubscriptionQuickAddMenuHelper {
             children: [
                 makeCreatorDeferredElement(
                     creator: creator,
-                    sourceModeProvider: { sourceMode },
+                    entrySourceMode: entrySourceMode,
+                    createModeProvider: { createMode },
                     presenterProvider: presenterProvider
                 )
             ]

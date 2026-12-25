@@ -353,9 +353,9 @@ struct MacNovelCommentsSection: View {
     private func openAuthor(_ user: PixivUser) {
         guard user.id > 0 else { return }
         if let windowNavigator {
-            windowNavigator(.artist(userId: user.id, name: user.name))
+            windowNavigator(.artist(userId: user.id, name: user.name, sourceMode: .novel))
         } else {
-            appState.openArtist(userId: user.id, name: user.name)
+            appState.openArtist(userId: user.id, name: user.name, sourceMode: .novel)
         }
     }
 }

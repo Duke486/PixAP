@@ -48503,6 +48503,41 @@
           }
         }
       }
+    },
+    "subscription_cross_mode_creator_confirm": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你通过「%@」作品访问作者的主页，确定要将其加入「%@」清单中吗？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你透過「%@」作品造訪作者的主頁，確定要將其加入「%@」清單中嗎？"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You opened this creator from a %@ work. Add them to the %@ list anyway?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」作品からこの作者のページを開きました。「%@」リストに追加してもよろしいですか？"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」 작품을 통해 방문한 작가입니다. 「%@」 목록에 추가할까요?"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

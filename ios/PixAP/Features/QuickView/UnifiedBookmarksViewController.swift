@@ -1631,7 +1631,8 @@ extension UnifiedBookmarksViewController {
         let (p, u) = NativeCoreService.shared.resolveLocalOrRemote(user.profileImageUrls.medium)
         let vc = UserProfileViewController(
             userId: user.id, initialName: user.name, initialAvatarPath: p,
-            initialAvatarUrl: u, initialFollowed: user.isFollowed
+            initialAvatarUrl: u, initialFollowed: user.isFollowed,
+            entrySourceMode: .novel
         )
         PixAPProfileZoomPresenter.present(vc, userId: user.id, from: self)
     }

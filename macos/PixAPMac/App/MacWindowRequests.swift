@@ -299,8 +299,8 @@ struct MacNavigationDestinationView: View {
 
     var body: some View {
         switch destination {
-        case let .artist(userId, name):
-            MacUserProfileView(userId: userId, initialName: name)
+        case let .artist(userId, name, sourceMode):
+            MacUserProfileView(userId: userId, initialName: name, entrySourceMode: sourceMode)
         case let .illust(id, title, initialPageIndex):
             MacArtworkWorkspaceView(
                 illustId: id,

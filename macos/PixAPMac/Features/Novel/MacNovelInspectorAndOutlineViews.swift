@@ -452,9 +452,9 @@ struct MacNovelInspectorView: View {
             Button {
                 guard novel.user.id > 0 else { return }
                 if let windowNavigator {
-                    windowNavigator(.artist(userId: novel.user.id, name: novel.user.name))
+                    windowNavigator(.artist(userId: novel.user.id, name: novel.user.name, sourceMode: .novel))
                 } else {
-                    appState.openArtist(userId: novel.user.id, name: novel.user.name)
+                    appState.openArtist(userId: novel.user.id, name: novel.user.name, sourceMode: .novel)
                 }
             } label: {
                 HStack(spacing: 8) {

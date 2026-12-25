@@ -376,7 +376,7 @@ struct MacBookmarksView: View {
                     MacTranslatedText(novel.title, priority: .normal, debounceMs: 30)
                         .font(.subheadline.weight(.semibold)).lineLimit(2)
                 }
-                Button { appState.openArtist(userId: novel.user.id, name: novel.user.name) } label: {
+                Button { appState.openArtist(userId: novel.user.id, name: novel.user.name, sourceMode: .novel) } label: {
                     Text(novel.user.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }.buttonStyle(.plain)
                 if let excerpt = localMarks.first?.excerpt, !excerpt.isEmpty {

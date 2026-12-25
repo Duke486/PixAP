@@ -209,7 +209,8 @@ struct MacFeedView: View {
             artists: illustArtists,
             selectedArtist: $selectedIllustArtist,
             transitionKey: "illust-\(illustScope.rawValue)-\(artistKey(illustArtists))",
-            selection: $illustScope
+            selection: $illustScope,
+            sourceMode: .illust
         ) { switchIllustFeedContext() }
     }
 
@@ -221,7 +222,8 @@ struct MacFeedView: View {
                 artists: novelArtists,
                 selectedArtist: $selectedNovelArtist,
                 transitionKey: "novel-\(novelScope.rawValue)-\(artistKey(novelArtists))",
-                selection: $novelScope
+                selection: $novelScope,
+                sourceMode: .novel
             ) { switchNovelFeedContext() }
 
             if isLoadingNovel && novels.isEmpty {
@@ -256,6 +258,7 @@ struct MacFeedView: View {
         selectedArtist: Binding<CachedFeedArtist?>,
         transitionKey: String,
         selection: Binding<MacFeedScopeFilter>,
+        sourceMode: SubscriptionListMode,
         onChange: @escaping () -> Void
     ) -> some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -273,7 +276,7 @@ struct MacFeedView: View {
                     onChange()
                 },
                 onOpenArtistProfile: { artist in
-                    appState.openArtist(userId: artist.userId, name: artist.name)
+                    appState.openArtist(userId: artist.userId, name: artist.name, sourceMode: sourceMode)
                 },
                 onTapAllFollowing: {
                     appState.openFollowing()
@@ -296,7 +299,7 @@ struct MacFeedView: View {
                     MacFeedSelectedArtistBanner(
                         artist: artist,
                         language: lang,
-                        onOpenProfile: { appState.openArtist(userId: artist.userId, name: artist.name) },
+                        onOpenProfile: { appState.openArtist(userId: artist.userId, name: artist.name, sourceMode: sourceMode) },
                         onClear: {
                             selectedArtist.wrappedValue = nil
                             onChange()
@@ -369,7 +372,7 @@ struct MacFeedView: View {
                 title: series.title,
                 updated: String(series.lastPublishedContentTimestamp.prefix(10)),
                 badge: PixAPL10n.text("home_tab_manga", language: lang, fallback: "漫画"),
-                onOpenArtist: { appState.openArtist(userId: $0, name: $1) },
+                onOpenArtist: { appState.openArtist(userId: $0, name: $1, sourceMode: .illust) },
                 onOpenSeries: { appState.openMangaSeries(id: series.id, title: series.title) }
             )
 
@@ -403,7 +406,7 @@ struct MacFeedView: View {
                 title: series.title,
                 updated: String(series.lastPublishedContentDatetime.prefix(10)),
                 badge: PixAPL10n.text("home_tab_novel", language: lang, fallback: "小说"),
-                onOpenArtist: { appState.openArtist(userId: $0, name: $1) },
+                onOpenArtist: { appState.openArtist(userId: $0, name: $1, sourceMode: .novel) },
                 onOpenSeries: { appState.openNovelSeries(id: series.id, title: series.title) }
             )
 

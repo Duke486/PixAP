@@ -44,6 +44,8 @@ final class UserProfileViewController: UIViewController,
     }
 
     private let userId: Int
+    /// Work-type context from which the user navigated to this profile (nil when no work-type context).
+    private let entrySourceMode: SubscriptionListMode?
     let waterfallLayout = WaterfallLayout()
     private var artworkPrefetcher: ArtworkFeedPrefetcher?
     private lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: waterfallLayout)
@@ -148,9 +150,11 @@ final class UserProfileViewController: UIViewController,
         initialName: String? = nil,
         initialAvatarPath: String? = nil,
         initialAvatarUrl: String? = nil,
-        initialFollowed: Bool? = nil
+        initialFollowed: Bool? = nil,
+        entrySourceMode: SubscriptionListMode? = nil
     ) {
         self.userId = userId
+        self.entrySourceMode = entrySourceMode
         let isPad = UIDevice.current.isPadOrMac
         let initialConfig = FeedDisplayConfig(
             columns: isPad ? 3 : 2,
@@ -999,11 +1003,12 @@ final class UserProfileViewController: UIViewController,
                 name: profile.name,
                 avatarURL: profile.avatarUrl.isEmpty ? profile.avatarPath : profile.avatarUrl
             )
-            let sourceMode: SubscriptionListMode = (primaryTab == PrimaryTab.novels.rawValue) ? .novel : .illust
+            let createMode: SubscriptionListMode = (primaryTab == PrimaryTab.novels.rawValue) ? .novel : (entrySourceMode ?? .illust)
             children.append(
                 SubscriptionQuickAddMenuHelper.makeCreatorMenuElement(
                     creator: creator,
-                    sourceMode: sourceMode,
+                    entrySourceMode: entrySourceMode,
+                    createMode: createMode,
                     presenterProvider: { [weak self] in self }
                 )
             )
@@ -1761,8 +1766,10 @@ final class UserProfileViewController: UIViewController,
             )
             addToListMenu = SubscriptionQuickAddMenuHelper.makeCreatorDirectMenu(
                 creator: creator,
-                sourceModeProvider: { [weak self] in
-                    (self?.primaryTab == PrimaryTab.novels.rawValue) ? .novel : .illust
+                entrySourceMode: entrySourceMode,
+                createModeProvider: { [weak self] in
+                    guard let self else { return .illust }
+                    return (self.primaryTab == PrimaryTab.novels.rawValue) ? .novel : (self.entrySourceMode ?? .illust)
                 },
                 presenterProvider: { [weak self] in self }
             )

@@ -112,7 +112,45 @@ enum MacSubscriptionQuickAddActions {
         }
     }
 
-    static func addCreator(_ creator: SubscriptionCreatorItem, toList list: SubscriptionList, appState: MacAppState) {
+    static func addCreator(
+        _ creator: SubscriptionCreatorItem,
+        toList list: SubscriptionList,
+        sourceMode: SubscriptionListMode? = nil,
+        appState: MacAppState
+    ) {
+        let lang = appState.language
+        let alreadyIn = list.creators.contains { $0.userId == creator.userId }
+        if let sourceMode, sourceMode != list.mode, !alreadyIn {
+            let alert = NSAlert()
+            alert.alertStyle = .informational
+            alert.messageText = String(
+                format: t(
+                    "subscription_cross_mode_creator_confirm",
+                    "你通过「%@」作品访问作者的主页，确定要将其加入「%@」清单中吗？",
+                    lang: lang
+                ),
+                modeLabel(sourceMode, lang: lang),
+                modeLabel(list.mode, lang: lang)
+            )
+            alert.addButton(withTitle: t("ok", "好", lang: lang))
+            alert.addButton(withTitle: t("cancel", "取消", lang: lang))
+            if let win = NSApp.keyWindow {
+                alert.beginSheetModal(for: win) { response in
+                    if response == .alertFirstButtonReturn {
+                        Task { @MainActor in
+                            performAddCreator(creator, toList: list, appState: appState)
+                        }
+                    }
+                }
+            } else if alert.runModal() == .alertFirstButtonReturn {
+                performAddCreator(creator, toList: list, appState: appState)
+            }
+            return
+        }
+        performAddCreator(creator, toList: list, appState: appState)
+    }
+
+    private static func performAddCreator(_ creator: SubscriptionCreatorItem, toList list: SubscriptionList, appState: MacAppState) {
         let rt = appState.runtime
         let lang = appState.language
         do {
@@ -291,7 +329,8 @@ struct MacSubscriptionCreatorDirectMenuItems: View {
     @Environment(\.macWindowNavigator) private var windowNavigator
 
     let creator: SubscriptionCreatorItem
-    let sourceMode: SubscriptionListMode
+    let entrySourceMode: SubscriptionListMode?
+    let createMode: SubscriptionListMode
 
     private var lang: AppLanguage { _ = appState.settingsRevision; return appState.language }
     private func t(_ key: String, _ fallback: String) -> String {
@@ -305,7 +344,7 @@ struct MacSubscriptionCreatorDirectMenuItems: View {
         ForEach(lists) { list in
             let alreadyIn = list.creators.contains { $0.userId == creator.userId }
             Button {
-                MacSubscriptionQuickAddActions.addCreator(creator, toList: list, appState: appState)
+                MacSubscriptionQuickAddActions.addCreator(creator, toList: list, sourceMode: entrySourceMode, appState: appState)
             } label: {
                 Label(
                     String(format: t("subscription_menu_add_to_format", "添加到「%@」"), list.name),
@@ -317,7 +356,7 @@ struct MacSubscriptionCreatorDirectMenuItems: View {
         Button {
             MacSubscriptionQuickAddActions.createNewListWithCreator(
                 creator,
-                mode: sourceMode,
+                mode: createMode,
                 appState: appState,
                 windowNavigator: windowNavigator
             )
@@ -334,7 +373,8 @@ struct MacSubscriptionCreatorMenuContent: View {
     @EnvironmentObject private var appState: MacAppState
 
     let creator: SubscriptionCreatorItem
-    let sourceMode: SubscriptionListMode
+    let entrySourceMode: SubscriptionListMode?
+    let createMode: SubscriptionListMode
 
     private var lang: AppLanguage { _ = appState.settingsRevision; return appState.language }
     private func t(_ key: String, _ fallback: String) -> String {
@@ -346,7 +386,11 @@ struct MacSubscriptionCreatorMenuContent: View {
         let _ = appState.settingsRevision
         if appState.runtime.settings.subscriptionListsEnabled {
             Menu {
-                MacSubscriptionCreatorDirectMenuItems(creator: creator, sourceMode: sourceMode)
+                MacSubscriptionCreatorDirectMenuItems(
+                    creator: creator,
+                    entrySourceMode: entrySourceMode,
+                    createMode: createMode
+                )
             } label: {
                 Label(
                     t("subscription_add_to_list_menu", "加入订阅清单"),

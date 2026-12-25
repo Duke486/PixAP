@@ -1227,7 +1227,8 @@ final class SpotlightArticleViewController: UIViewController,
             userId: authorId,
             initialName: name,
             initialAvatarPath: avatarPath,
-            initialAvatarUrl: avatarUrl
+            initialAvatarUrl: avatarUrl,
+            entrySourceMode: .illust
         )
         let nav = UINavigationController(rootViewController: profileVC)
         nav.setNavigationBarHidden(true, animated: false)

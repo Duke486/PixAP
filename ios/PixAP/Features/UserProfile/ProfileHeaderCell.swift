@@ -255,6 +255,12 @@ final class ProfileHeaderCell: UICollectionViewCell {
             var addCfg = UIButton.Configuration.gray()
             addCfg.cornerStyle = .capsule
             addCfg.baseForegroundColor = .label
+            addCfg.image = UIImage(
+                systemName: "plus",
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .bold)
+            )
+            addCfg.imagePlacement = .leading
+            addCfg.imagePadding = 4
             addCfg.title = PixAPL10n.text("subscription_add_to_list_short", language: lang, fallback: "加入清单")
             addCfg.contentInsets = PixAPLayoutTokens.followCapsuleContentInsets
             addCfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in

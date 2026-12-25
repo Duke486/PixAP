@@ -410,7 +410,8 @@ final class RankingContainerViewController: UIViewController,
                 let (p, u) = NativeCoreService.shared.resolveLocalOrRemote(novel.user.profileImageUrls.medium)
                 let profile = UserProfileViewController(
                     userId: novel.user.id, initialName: novel.user.name,
-                    initialAvatarPath: p, initialAvatarUrl: u, initialFollowed: novel.user.isFollowed
+                    initialAvatarPath: p, initialAvatarUrl: u, initialFollowed: novel.user.isFollowed,
+                    entrySourceMode: .novel
                 )
                 PixAPProfileZoomPresenter.present(profile, userId: novel.user.id, from: self)
             },

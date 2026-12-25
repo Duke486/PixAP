@@ -952,7 +952,8 @@ final class HistoryViewController: UIViewController,
                     guard let self else { return }
                     let vc = UserProfileViewController(
                         userId: raw.authorId,
-                        initialName: raw.authorName
+                        initialName: raw.authorName,
+                        entrySourceMode: .illust
                     )
                     let nav = UINavigationController(rootViewController: vc)
                     nav.setNavigationBarHidden(true, animated: false)

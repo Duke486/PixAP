@@ -265,8 +265,8 @@ struct MacNovelDetailView: View {
         HStack(spacing: 12) {
             Button {
                 guard novel.user.id > 0 else { return }
-                navigate(.artist(userId: novel.user.id, name: novel.user.name)) {
-                    appState.openArtist(userId: novel.user.id, name: novel.user.name)
+                navigate(.artist(userId: novel.user.id, name: novel.user.name, sourceMode: .novel)) {
+                    appState.openArtist(userId: novel.user.id, name: novel.user.name, sourceMode: .novel)
                 }
             } label: {
                 HStack(spacing: 11) {

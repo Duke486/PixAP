@@ -449,10 +449,11 @@ struct MacSeriesDetailView: View {
 
     private func openAuthor(_ user: PixivUser) {
         guard user.id > 0 else { return }
+        let mode: SubscriptionListMode = (kind == .novel) ? .novel : .illust
         if let windowNavigator {
-            windowNavigator(.artist(userId: user.id, name: user.name))
+            windowNavigator(.artist(userId: user.id, name: user.name, sourceMode: mode))
         } else {
-            appState.openArtist(userId: user.id, name: user.name)
+            appState.openArtist(userId: user.id, name: user.name, sourceMode: mode)
         }
     }
 
@@ -474,9 +475,9 @@ struct MacSeriesDetailView: View {
             }
         case let .openArtist(userId, name):
             if let windowNavigator {
-                windowNavigator(.artist(userId: userId, name: name))
+                windowNavigator(.artist(userId: userId, name: name, sourceMode: .illust))
             } else {
-                appState.openArtist(userId: userId, name: name)
+                appState.openArtist(userId: userId, name: name, sourceMode: .illust)
             }
         default:
             appState.handleArtworkAction(
@@ -499,9 +500,9 @@ struct MacSeriesDetailView: View {
             openNovel(novel, newWindow: openInNewWindow)
         case let .openArtist(userId, name):
             if let windowNavigator {
-                windowNavigator(.artist(userId: userId, name: name))
+                windowNavigator(.artist(userId: userId, name: name, sourceMode: .novel))
             } else {
-                appState.openArtist(userId: userId, name: name)
+                appState.openArtist(userId: userId, name: name, sourceMode: .novel)
             }
         case let .openSeries(id, title):
             guard id != seriesId else { return }

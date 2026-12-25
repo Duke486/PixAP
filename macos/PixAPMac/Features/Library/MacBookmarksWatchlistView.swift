@@ -186,6 +186,7 @@ struct MacBookmarksWatchlistView: View {
                 title: series.title,
                 badge: l10n("home_tab_manga", fallback: "漫画"),
                 user: series.user,
+                sourceMode: .illust,
                 count: series.publishedContentCount,
                 updated: String(series.lastPublishedContentTimestamp.prefix(10))
             )
@@ -227,6 +228,7 @@ struct MacBookmarksWatchlistView: View {
                 title: series.title,
                 badge: l10n("home_tab_novel", fallback: "小说"),
                 user: series.user,
+                sourceMode: .novel,
                 count: series.publishedContentCount,
                 updated: String(series.lastPublishedContentDatetime.prefix(10))
             )
@@ -246,12 +248,13 @@ struct MacBookmarksWatchlistView: View {
         title: String,
         badge: String,
         user: PixivUser?,
+        sourceMode: SubscriptionListMode,
         count: Int,
         updated: String
     ) -> some View {
         HStack(spacing: 10) {
             if let user, user.id > 0 {
-                Button { appState.openArtist(userId: user.id, name: user.name) } label: {
+                Button { appState.openArtist(userId: user.id, name: user.name, sourceMode: sourceMode) } label: {
                     MacAsyncImageView(urlString: user.profileImageUrls.medium, maxPixelSize: 120, contentMode: .fill)
                         .frame(width: 34, height: 34)
                         .clipShape(Circle())

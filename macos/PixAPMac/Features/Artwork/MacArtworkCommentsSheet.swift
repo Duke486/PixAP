@@ -825,9 +825,9 @@ struct MacArtworkCommentsSheet: View {
         guard user.id > 0 else { return }
         dismiss()
         if let windowNavigator {
-            windowNavigator(.artist(userId: user.id, name: user.name))
+            windowNavigator(.artist(userId: user.id, name: user.name, sourceMode: .illust))
         } else {
-            appState.openArtist(userId: user.id, name: user.name)
+            appState.openArtist(userId: user.id, name: user.name, sourceMode: .illust)
         }
     }
 

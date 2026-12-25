@@ -368,7 +368,7 @@ final class NovelReaderViewController: UIViewController,
             NativeHUD.showInfo(novelReaderL10n("novel_debug_sample_preview_only", fallback: "调试示例仅用于本地阅读预览"))
             return
         }
-        PixAPProfileZoomPresenter.present(UserProfileViewController(userId: userId), userId: userId, from: self)
+        PixAPProfileZoomPresenter.present(UserProfileViewController(userId: userId, entrySourceMode: .novel), userId: userId, from: self)
     }
 
     private func openSeries(_ seriesId: Int) {

@@ -2592,7 +2592,8 @@ final class ArtworkDetailViewController: UIViewController,
             initialName: detail.authorName,
             initialAvatarPath: detail.authorAvatarPath,
             initialAvatarUrl: detail.authorAvatarUrl,
-            initialFollowed: detail.isFollowed
+            initialFollowed: detail.isFollowed,
+            entrySourceMode: .illust
         )
         PixAPProfileZoomPresenter.present(profileVC, userId: detail.authorId, from: self) { [weak self] in
             self?.authorAvatar

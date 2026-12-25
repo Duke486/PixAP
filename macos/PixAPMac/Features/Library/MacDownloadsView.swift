@@ -217,7 +217,7 @@ struct MacDownloadsView: View {
                     if !job.userName.isEmpty {
                         Button {
                             if job.userId > 0 {
-                                appState.openArtist(userId: job.userId, name: job.userName)
+                                appState.openArtist(userId: job.userId, name: job.userName, sourceMode: .illust)
                             }
                         } label: {
                             Text(job.userName)

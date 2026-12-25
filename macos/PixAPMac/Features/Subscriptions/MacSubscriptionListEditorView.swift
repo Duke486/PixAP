@@ -93,10 +93,25 @@ struct MacSubscriptionListEditorView: View {
                         handleAttemptBack()
                     } label: {
                         if isModalSheet {
-                            Text(t("cancel", "取消"))
+                            Image(systemName: "xmark")
+                                .fontWeight(.semibold)
                         } else {
                             Label(t("back", "返回"), systemImage: "chevron.left")
                         }
+                    }
+                    .accessibilityLabel(isModalSheet ? t("cancel", "取消") : t("back", "返回"))
+                    .confirmationDialog(
+                        t("subscription_unsaved_changes_title", "是否保存更改？"),
+                        isPresented: $showUnsavedDialog,
+                        titleVisibility: .visible
+                    ) {
+                        Button(t("save", "保存")) {
+                            saveAndDismiss()
+                        }
+                        Button(t("subscription_discard_changes", "放弃更改"), role: .destructive) {
+                            dismiss()
+                        }
+                        Button(t("cancel", "取消"), role: .cancel) {}
                     }
                 }
             }
@@ -113,19 +128,6 @@ struct MacSubscriptionListEditorView: View {
                 .tint(Color.accentColor)
                 .disabled(draft == nil)
             }
-        }
-        .confirmationDialog(
-            t("subscription_unsaved_changes_title", "是否保存更改？"),
-            isPresented: $showUnsavedDialog,
-            titleVisibility: .visible
-        ) {
-            Button(t("save", "保存")) {
-                saveAndDismiss()
-            }
-            Button(t("subscription_discard_changes", "放弃更改"), role: .destructive) {
-                dismiss()
-            }
-            Button(t("cancel", "取消"), role: .cancel) {}
         }
         .task(id: listId) {
             if !hasLoadedOnce {

@@ -128,11 +128,27 @@ struct SubscriptionListEditorView: View {
                         handleAttemptBack()
                     } label: {
                         if isModalSheet {
-                            Text(t("cancel", "取消"))
+                            Image(systemName: "xmark")
+                                .fontWeight(.semibold)
                         } else {
                             Image(systemName: "chevron.left")
                                 .fontWeight(.semibold)
                         }
+                    }
+                    .accessibilityLabel(isModalSheet ? t("cancel", "取消") : t("back", "返回"))
+                    // 用户决策：是否保存的确认弹窗直接从左上角叉号/返回按钮气泡弹出。
+                    .confirmationDialog(
+                        t("subscription_unsaved_changes_title", "是否保存更改？"),
+                        isPresented: $showUnsavedDialog,
+                        titleVisibility: .visible
+                    ) {
+                        Button(t("save", "保存")) {
+                            saveAndDismiss()
+                        }
+                        Button(t("subscription_discard_changes", "放弃更改"), role: .destructive) {
+                            dismiss()
+                        }
+                        Button(t("cancel", "取消"), role: .cancel) {}
                     }
                 }
             }
@@ -149,19 +165,6 @@ struct SubscriptionListEditorView: View {
                 .tint(Color.accentColor)
                 .disabled(draft == nil)
             }
-        }
-        .confirmationDialog(
-            t("subscription_unsaved_changes_title", "是否保存更改？"),
-            isPresented: $showUnsavedDialog,
-            titleVisibility: .visible
-        ) {
-            Button(t("save", "保存")) {
-                saveAndDismiss()
-            }
-            Button(t("subscription_discard_changes", "放弃更改"), role: .destructive) {
-                dismiss()
-            }
-            Button(t("cancel", "取消"), role: .cancel) {}
         }
         .task(id: listId) {
             loadList()
