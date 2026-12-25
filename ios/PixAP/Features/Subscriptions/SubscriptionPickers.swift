@@ -358,12 +358,14 @@ struct SubscriptionTagPickerSheet: View {
                 guard !Task.isCancelled else { return }
                 let mapped = tags.map { SubscriptionTagItem(rawName: $0.name, displayName: $0.translatedName) }
                 await MainActor.run {
+                    guard !Task.isCancelled, self.trimmedQuery == q else { return }
                     self.autocompleteResults = SubscriptionList.deduplicatedTags(mapped)
                     self.isLoadingAutocomplete = false
                 }
             } catch {
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
+                    guard !Task.isCancelled, self.trimmedQuery == q else { return }
                     self.autocompleteResults = []
                     self.isLoadingAutocomplete = false
                 }
@@ -422,7 +424,12 @@ struct SubscriptionCreatorPickerSheet: View {
 
     @State private var followedCreators: [SubscriptionCreatorItem] = []
     @State private var isLoadingFollowed = false
+    @State private var isLoadingMoreFollowed = false
     @State private var isGuest = false
+    @State private var activeFollowUserId: Int?
+    @State private var publicNextURL: String?
+    @State private var privateNextURL: String?
+    @State private var followLoadTask: Task<Void, Never>?
 
     init(
         initialCreators: [SubscriptionCreatorItem],
@@ -657,6 +664,27 @@ struct SubscriptionCreatorPickerSheet: View {
                             ForEach(filteredFollowed) { creator in
                                 creatorRow(creator)
                             }
+                            if hasMoreFollowedCreators {
+                                Button {
+                                    loadMoreFollowedCreators()
+                                } label: {
+                                    HStack {
+                                        Spacer()
+                                        if isLoadingMoreFollowed {
+                                            ProgressView().controlSize(.small)
+                                        } else {
+                                            Text(t("load_more", "加载更多"))
+                                                .font(.subheadline.weight(.medium))
+                                                .foregroundStyle(Color.accentColor)
+                                        }
+                                        Spacer()
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(isLoadingMoreFollowed)
+                                .listRowBackground(Color.pixapCardBackground)
+                            }
                         }
                     } header: {
                         Text(t("subscription_section_followed_creators", "已关注的作者"))
@@ -690,6 +718,7 @@ struct SubscriptionCreatorPickerSheet: View {
         }
         .onDisappear {
             searchTask?.cancel()
+            followLoadTask?.cancel()
         }
     }
 
@@ -760,17 +789,23 @@ struct SubscriptionCreatorPickerSheet: View {
                     )
                 }
                 await MainActor.run {
+                    guard !Task.isCancelled, self.trimmedQuery == q else { return }
                     self.searchResults = SubscriptionList.deduplicatedCreators(mapped)
                     self.isSearching = false
                 }
             } catch {
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
+                    guard !Task.isCancelled, self.trimmedQuery == q else { return }
                     self.searchResults = []
                     self.isSearching = false
                 }
             }
         }
+    }
+
+    private var hasMoreFollowedCreators: Bool {
+        (publicNextURL?.isEmpty == false) || (privateNextURL?.isEmpty == false)
     }
 
     private func loadFollowedCreators() async {
@@ -781,43 +816,109 @@ struct SubscriptionCreatorPickerSheet: View {
                 self.isGuest = !rt.isDemoMode
             }
             if rt.isDemoMode {
-                await fetchFollowingPages(userId: 1)
+                await fetchInitialFollowedPages(userId: 1)
             }
             return
         }
-        await MainActor.run { self.isGuest = false }
-        await fetchFollowingPages(userId: uid)
+        await MainActor.run {
+            self.isGuest = false
+            self.activeFollowUserId = uid
+        }
+        await fetchInitialFollowedPages(userId: uid)
     }
 
-    private func fetchFollowingPages(userId: Int) async {
-        await MainActor.run { self.isLoadingFollowed = true }
+    private func fetchInitialFollowedPages(userId: Int) async {
+        await MainActor.run {
+            self.isLoadingFollowed = true
+            self.activeFollowUserId = userId
+        }
         let rt = PixAPRuntime.shared
         var collected: [SubscriptionCreatorItem] = []
-        var nextURL: String? = nil
-        var pagesFetched = 0
-        // Load up to 3 pages (~90 followed creators) gently so multi-select covers active follows without hammering API.
-        while pagesFetched < 3 {
-            do {
-                let resp = try await rt.api.getUserFollowing(userId: userId, restrict: "public", nextURL: nextURL)
-                let batch = resp.userPreviews.map {
-                    SubscriptionCreatorItem(
-                        userId: $0.user.id,
-                        name: $0.user.name,
-                        avatarURL: $0.user.profileImageUrls.medium
-                    )
+        var pubNext: String? = nil
+        var privNext: String? = nil
+
+        // Fetch initial pages of BOTH public and private ("悄悄关注") followed creators, honoring cancellation.
+        for restrict in ["public", "private"] {
+            guard !Task.isCancelled else { break }
+            var cursor: String? = nil
+            var pages = 0
+            while pages < 2, !Task.isCancelled {
+                do {
+                    let resp = try await rt.api.getUserFollowing(userId: userId, restrict: restrict, nextURL: cursor)
+                    guard !Task.isCancelled else { break }
+                    let batch = resp.userPreviews.map {
+                        SubscriptionCreatorItem(
+                            userId: $0.user.id,
+                            name: $0.user.name,
+                            avatarURL: $0.user.profileImageUrls.medium
+                        )
+                    }
+                    collected.append(contentsOf: batch)
+                    pages += 1
+                    cursor = (resp.nextUrl?.isEmpty == false && !batch.isEmpty) ? resp.nextUrl : nil
+                    if cursor == nil { break }
+                } catch {
+                    cursor = nil
+                    break
                 }
-                collected.append(contentsOf: batch)
-                pagesFetched += 1
-                nextURL = resp.nextUrl
-                if nextURL == nil || nextURL?.isEmpty == true || batch.isEmpty { break }
-            } catch {
-                break
+            }
+            if restrict == "public" {
+                pubNext = cursor
+            } else {
+                privNext = cursor
             }
         }
+        guard !Task.isCancelled else { return }
         let deduped = SubscriptionList.deduplicatedCreators(collected)
         await MainActor.run {
             self.followedCreators = deduped
+            self.publicNextURL = pubNext
+            self.privateNextURL = privNext
             self.isLoadingFollowed = false
+        }
+    }
+
+    private func loadMoreFollowedCreators() {
+        guard !isLoadingMoreFollowed, let uid = activeFollowUserId, hasMoreFollowedCreators else { return }
+        isLoadingMoreFollowed = true
+        followLoadTask?.cancel()
+        let pubCursor = publicNextURL
+        let privCursor = privateNextURL
+        followLoadTask = Task {
+            let rt = PixAPRuntime.shared
+            var extra: [SubscriptionCreatorItem] = []
+            var nextPub = pubCursor
+            var nextPriv = privCursor
+            if let pubCursor, !pubCursor.isEmpty, !Task.isCancelled {
+                do {
+                    let resp = try await rt.api.getUserFollowing(userId: uid, restrict: "public", nextURL: pubCursor)
+                    let batch = resp.userPreviews.map {
+                        SubscriptionCreatorItem(userId: $0.user.id, name: $0.user.name, avatarURL: $0.user.profileImageUrls.medium)
+                    }
+                    extra.append(contentsOf: batch)
+                    nextPub = (resp.nextUrl?.isEmpty == false && !batch.isEmpty) ? resp.nextUrl : nil
+                } catch {
+                    nextPub = nil
+                }
+            } else if let privCursor, !privCursor.isEmpty, !Task.isCancelled {
+                do {
+                    let resp = try await rt.api.getUserFollowing(userId: uid, restrict: "private", nextURL: privCursor)
+                    let batch = resp.userPreviews.map {
+                        SubscriptionCreatorItem(userId: $0.user.id, name: $0.user.name, avatarURL: $0.user.profileImageUrls.medium)
+                    }
+                    extra.append(contentsOf: batch)
+                    nextPriv = (resp.nextUrl?.isEmpty == false && !batch.isEmpty) ? resp.nextUrl : nil
+                } catch {
+                    nextPriv = nil
+                }
+            }
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                self.followedCreators = SubscriptionList.deduplicatedCreators(self.followedCreators + extra)
+                self.publicNextURL = nextPub
+                self.privateNextURL = nextPriv
+                self.isLoadingMoreFollowed = false
+            }
         }
     }
 }

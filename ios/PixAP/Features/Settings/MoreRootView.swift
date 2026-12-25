@@ -864,6 +864,8 @@ final class MoreSettingsModel: ObservableObject {
                         toast = self.l10n("full_settings_backup_imported", fallback: "已导入完整设置与数据备份")
                     } else if summary.importedBrowsingStats {
                         toast = self.l10n("stats_backup_imported", fallback: "已导入统计数据")
+                    } else if summary.importedIllustHistory && summary.importedNovelHistory {
+                        toast = self.l10n("history_imported", fallback: "已导入历史记录")
                     } else if summary.importedIllustHistory {
                         toast = self.l10n("illust_history_imported", fallback: "已导入插画浏览历史")
                     } else if summary.importedNovelHistory {

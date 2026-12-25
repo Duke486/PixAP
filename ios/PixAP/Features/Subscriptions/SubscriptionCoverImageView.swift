@@ -14,29 +14,24 @@ struct SubscriptionRemoteThumbnailView: View {
     @State private var loadedURL: String?
 
     var body: some View {
-        GeometryReader { geo in
-            ZStack {
-                Color(uiColor: .secondarySystemFill)
+        Color(uiColor: .secondarySystemFill)
+            .overlay {
                 if let image {
                     Image(uiImage: image)
                         .resizable()
                         .aspectRatio(contentMode: contentMode)
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .clipped()
                 }
             }
-            .frame(width: geo.size.width, height: geo.size.height)
             .clipped()
-        }
-        .onAppear {
-            loadIfNeeded()
-        }
-        .onChange(of: urlString) { _, _ in
-            loadIfNeeded()
-        }
-        .onDisappear {
-            cancelLoad()
-        }
+            .onAppear {
+                loadIfNeeded()
+            }
+            .onChange(of: urlString) { _, _ in
+                loadIfNeeded()
+            }
+            .onDisappear {
+                cancelLoad()
+            }
     }
 
     private func loadIfNeeded() {
@@ -65,6 +60,8 @@ struct SubscriptionRemoteThumbnailView: View {
             return
         }
 
+        // Clear stale bitmap from previous URL immediately so cells never flash wrong imagery.
+        image = nil
         let targetURL = trimmed
         loaderToken = NativeArtworkImageLoader.shared.loadImage(
             path: pathArg,
@@ -188,6 +185,8 @@ final class SubscriptionPreviewFeedViewModel: ObservableObject {
     private let list: SubscriptionList
     private let accountKey: String
     private var engine: SubscriptionFeedEngine?
+    private var startTask: Task<Void, Never>?
+    private var generation: UInt64 = 0
 
     init(list: SubscriptionList, accountKey: String) {
         self.list = list
@@ -196,6 +195,15 @@ final class SubscriptionPreviewFeedViewModel: ObservableObject {
 
     func start(force: Bool = false) {
         if !force, snapshot != nil { return }
+        generation &+= 1
+        let expectedGen = generation
+        startTask?.cancel()
+        startTask = nil
+        if let previous = engine {
+            engine = nil
+            Task { await previous.cancel() }
+        }
+
         guard !list.isEmptySources else {
             snapshot = SubscriptionFeedSnapshot(
                 sessionEpoch: 0,
@@ -221,18 +229,30 @@ final class SubscriptionPreviewFeedViewModel: ObservableObject {
         let newEngine = SubscriptionFeedEngine(dataSource: dataSource)
         engine = newEngine
 
-        Task { [weak self] in
+        startTask = Task { [weak self] in
             guard let self else { return }
             let muteSnapshot = await rt.makeMuteFilterSnapshot()
+            guard !Task.isCancelled, self.generation == expectedGen, self.engine === newEngine else {
+                await newEngine.cancel()
+                return
+            }
             await newEngine.setUpdateHandler { [weak self] snap in
                 Task { @MainActor [weak self] in
-                    guard let self else { return }
+                    guard let self, self.generation == expectedGen, self.engine === newEngine else { return }
                     self.snapshot = snap
                     self.isInitialLoading = snap.isPreparingContent && snap.itemCount == 0
                     self.cacheCoversIfEligible(from: snap)
                 }
             }
+            guard !Task.isCancelled, self.generation == expectedGen, self.engine === newEngine else {
+                await newEngine.cancel()
+                return
+            }
             let initial = await newEngine.start(list: self.list, muteSnapshot: muteSnapshot)
+            guard !Task.isCancelled, self.generation == expectedGen, self.engine === newEngine else {
+                await newEngine.cancel()
+                return
+            }
             self.snapshot = initial
             self.isInitialLoading = initial.isPreparingContent && initial.itemCount == 0
         }
@@ -254,6 +274,9 @@ final class SubscriptionPreviewFeedViewModel: ObservableObject {
     }
 
     func cancel() {
+        generation &+= 1
+        startTask?.cancel()
+        startTask = nil
         let current = engine
         engine = nil
         Task {
@@ -402,33 +425,33 @@ struct SubscriptionQuickPreviewView: View {
 
     @ViewBuilder
     private func illustGrid(_ illusts: [PixivIllust]) -> some View {
+        let allowAI = list.filter.aiFilterType == 2
+        let visibleIllusts = illusts.filter {
+            PixAPRuntime.shared.evaluateContentFilter(for: $0, allowAI: allowAI) != .hide
+        }
         let cols = sizeClass == .regular ? 3 : 2
         let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: cols)
         LazyVGrid(columns: columns, spacing: 10) {
-            ForEach(Array(illusts.enumerated()), id: \.element.id) { idx, illust in
-                let decision = PixAPRuntime.shared.evaluateContentFilter(
-                    for: illust,
-                    allowAI: list.filter.aiFilterType == 2
-                )
+            ForEach(Array(visibleIllusts.enumerated()), id: \.element.id) { idx, illust in
+                let decision = PixAPRuntime.shared.evaluateContentFilter(for: illust, allowAI: allowAI)
+                let maskMode: String = decision == .show ? "show" : (decision == .mask ? "mask" : "replace")
                 let thumbURL = illust.imageUrls.squareMedium.isEmpty ? illust.imageUrls.medium : illust.imageUrls.squareMedium
                 Button {
-                    openIllust(at: idx, in: illusts)
+                    openIllust(at: idx, in: visibleIllusts)
                 } label: {
                     VStack(alignment: .leading, spacing: 6) {
                         ZStack {
-                            if decision == .replace {
-                                ZStack {
-                                    Color(uiColor: .secondarySystemFill)
-                                    Image(systemName: "eye.slash")
-                                        .font(.title2)
-                                        .foregroundStyle(.secondary)
-                                }
-                            } else {
+                            if maskMode != "replace" {
                                 SubscriptionRemoteThumbnailView(
                                     urlString: thumbURL,
                                     maxPixelDimension: 420
                                 )
-                                .blur(radius: decision == .mask ? 18 : 0)
+                            } else {
+                                Color(uiColor: .secondarySystemFill)
+                            }
+                            if maskMode != "show" {
+                                NovelNsfwStarMaskOverlay(mode: maskMode, seed: illust.id)
+                                    .allowsHitTesting(false)
                             }
                         }
                         .aspectRatio(1, contentMode: .fit)
@@ -455,18 +478,33 @@ struct SubscriptionQuickPreviewView: View {
 
     @ViewBuilder
     private func novelList(_ novels: [PixivNovel]) -> some View {
+        let allowAI = list.filter.aiFilterType == 2
+        let visibleNovels = novels.filter {
+            NovelContentFilter.decision(for: $0, allowAI: allowAI) != .hide
+        }
         let cols = sizeClass == .regular ? 2 : 1
         let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: cols)
         LazyVGrid(columns: columns, spacing: 12) {
-            ForEach(Array(novels.enumerated()), id: \.element.id) { idx, novel in
+            ForEach(Array(visibleNovels.enumerated()), id: \.element.id) { idx, novel in
+                let maskMode = NovelContentFilter.coverMaskMode(for: novel, allowAI: allowAI)
                 Button {
                     openNovel(novel)
                 } label: {
                     HStack(alignment: .top, spacing: 12) {
-                        SubscriptionRemoteThumbnailView(
-                            urlString: novel.imageUrls.medium.isEmpty ? novel.imageUrls.squareMedium : novel.imageUrls.medium,
-                            maxPixelDimension: 260
-                        )
+                        ZStack {
+                            if maskMode != "replace" {
+                                SubscriptionRemoteThumbnailView(
+                                    urlString: novel.imageUrls.medium.isEmpty ? novel.imageUrls.squareMedium : novel.imageUrls.medium,
+                                    maxPixelDimension: 260
+                                )
+                            } else {
+                                Color(uiColor: .secondarySystemFill)
+                            }
+                            if maskMode != "show" {
+                                NovelNsfwStarMaskOverlay(mode: maskMode, seed: novel.id)
+                                    .allowsHitTesting(false)
+                            }
+                        }
                         .frame(width: 68, height: 96)
                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
@@ -534,35 +572,25 @@ struct SubscriptionQuickPreviewView: View {
                 isSpoiler: item.isSpoiler
             )
         }
-        dismiss()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
-            guard let host = AppRootCoordinator.visibleViewController(),
-                  cards.indices.contains(index) else { return }
-            let pager = ArtworkPagerViewController(
-                items: cards,
-                initialIndex: index,
-                nsfwMode: rt.settings.nsfwDisplayMode.rawValue,
-                zoomSource: nil
-            )
-            pager.modalPresentationStyle = .fullScreen
-            host.present(pager, animated: true)
-        }
+        guard let host = AppRootCoordinator.visibleViewController(),
+              cards.indices.contains(index) else { return }
+        let pager = ArtworkPagerViewController(
+            items: cards,
+            initialIndex: index,
+            nsfwMode: rt.settings.nsfwDisplayMode.rawValue,
+            zoomSource: nil
+        )
+        pager.modalPresentationStyle = .fullScreen
+        host.present(pager, animated: true)
     }
 
     private func openNovel(_ novel: PixivNovel) {
-        dismiss()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-            guard let host = AppRootCoordinator.visibleViewController() else { return }
-            let vc = NovelReaderViewController(novelId: novel.id, preloadedNovel: novel)
-            if let nav = host.navigationController {
-                nav.pushViewController(vc, animated: true)
-            } else {
-                let nav = UINavigationController(rootViewController: vc)
-                nav.setNavigationBarHidden(true, animated: false)
-                nav.enableSystemEdgeSwipeBack()
-                nav.modalPresentationStyle = .fullScreen
-                host.present(nav, animated: true)
-            }
-        }
+        guard let host = AppRootCoordinator.visibleViewController() else { return }
+        let vc = NovelReaderViewController(novelId: novel.id, preloadedNovel: novel)
+        let nav = UINavigationController(rootViewController: vc)
+        nav.setNavigationBarHidden(true, animated: false)
+        nav.enableSystemEdgeSwipeBack()
+        nav.modalPresentationStyle = .fullScreen
+        host.present(nav, animated: true)
     }
 }

@@ -76,8 +76,6 @@ struct SubscriptionListsManagerView: View {
             .padding(.bottom, 28)
         }
         .background(Color.pixapGroupedBackground.ignoresSafeArea())
-        .navigationTitle(t("subscription_lists", "订阅清单"))
-        .navigationBarTitleDisplayMode(.large)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if isMultiSelecting {
@@ -166,6 +164,9 @@ struct SubscriptionListsManagerView: View {
             reloadLists()
         }
         .onReceive(NotificationCenter.default.publisher(for: .pixapAccountDidChange)) { _ in
+            editingListId = nil
+            isMultiSelecting = false
+            selectedIds.removeAll()
             reloadLists()
         }
         .settingsSubpageStyle(

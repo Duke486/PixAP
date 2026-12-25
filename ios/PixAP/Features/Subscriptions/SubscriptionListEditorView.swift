@@ -10,6 +10,7 @@ struct SubscriptionListEditorView: View {
     var onDeleted: (() -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @State private var draft: SubscriptionList?
     @State private var blockedInput = ""
     @State private var mustIncludeInput = ""
@@ -18,6 +19,9 @@ struct SubscriptionListEditorView: View {
     @State private var showPreviewSheet = false
     @State private var showDeleteConfirm = false
     @State private var loadFailed = false
+    @State private var isDeleted = false
+    @State private var hasDirtyName = false
+    @State private var nameSaveTask: Task<Void, Never>?
 
     private var accountKey: String {
         PixAPRuntime.shared.activeAccountKey
@@ -91,6 +95,7 @@ struct SubscriptionListEditorView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
+                    flushDirtyNameIfNeeded()
                     showPreviewSheet = true
                 } label: {
                     Label(t("subscription_preview_action", "预览"), systemImage: "eye")
@@ -98,8 +103,22 @@ struct SubscriptionListEditorView: View {
                 .disabled(draft == nil)
             }
         }
-        .task {
+        .task(id: listId) {
             loadList()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active {
+                flushDirtyNameIfNeeded()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapAccountDidChange)) { _ in
+            isDeleted = true
+            nameSaveTask?.cancel()
+            dismiss()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapSubscriptionListsDidChange)) { _ in
+            guard !isDeleted, !hasDirtyName else { return }
+            syncFreshCoverAndEnrichment()
         }
         .sheet(isPresented: $showTagPicker) {
             if let list = draft {
@@ -129,6 +148,7 @@ struct SubscriptionListEditorView: View {
                     preferredColorScheme: preferredColorScheme
                 ) { updatedCreators in
                     mutateDraft { $0.creators = updatedCreators }
+                    enrichPlaceholderCreatorsIfNeeded(updatedCreators)
                 }
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
@@ -208,13 +228,15 @@ struct SubscriptionListEditorView: View {
                             get: { draft?.name ?? "" },
                             set: { newVal in
                                 draft?.name = newVal
+                                hasDirtyName = true
+                                scheduleDebouncedNameSave()
                             }
                         )
                     )
                     .multilineTextAlignment(.trailing)
                     .submitLabel(.done)
                     .onSubmit {
-                        persistCurrentDraft()
+                        flushDirtyNameIfNeeded()
                     }
                 }
                 .listRowBackground(Color.pixapCardBackground)
@@ -445,7 +467,7 @@ struct SubscriptionListEditorView: View {
         .scrollContentBackground(.hidden)
         .background(Color.pixapGroupedBackground.ignoresSafeArea())
         .onDisappear {
-            persistCurrentDraft()
+            flushDirtyNameIfNeeded()
         }
     }
 
@@ -507,10 +529,14 @@ struct SubscriptionListEditorView: View {
     }
 
     private func loadList() {
+        isDeleted = false
+        hasDirtyName = false
+        nameSaveTask?.cancel()
         do {
             if let loaded = try PixAPRuntime.shared.subscriptionListStore.list(id: listId, forAccountKey: accountKey) {
                 draft = loaded
                 loadFailed = false
+                enrichPlaceholderCreatorsIfNeeded(loaded.creators)
             } else {
                 loadFailed = true
             }
@@ -519,8 +545,63 @@ struct SubscriptionListEditorView: View {
         }
     }
 
+    private func syncFreshCoverAndEnrichment() {
+        guard let fresh = try? PixAPRuntime.shared.subscriptionListStore.list(id: listId, forAccountKey: accountKey) else {
+            return
+        }
+        if draft?.coverURLs != fresh.coverURLs || draft?.creators != fresh.creators {
+            draft?.coverURLs = fresh.coverURLs
+            draft?.coverUpdatedAtMs = fresh.coverUpdatedAtMs
+            draft?.creators = fresh.creators
+        }
+    }
+
+    private func scheduleDebouncedNameSave() {
+        nameSaveTask?.cancel()
+        nameSaveTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled else { return }
+            flushDirtyNameIfNeeded()
+        }
+    }
+
+    private func flushDirtyNameIfNeeded() {
+        nameSaveTask?.cancel()
+        nameSaveTask = nil
+        guard hasDirtyName, !isDeleted else { return }
+        hasDirtyName = false
+        persistCurrentDraft()
+    }
+
+    private func enrichPlaceholderCreatorsIfNeeded(_ creators: [SubscriptionCreatorItem]) {
+        let placeholders = creators.filter { $0.name == "ID \($0.userId)" || $0.avatarURL == nil }
+        guard !placeholders.isEmpty else { return }
+        let targetListId = listId
+        let targetAcc = accountKey
+        Task.detached(priority: .utility) {
+            let rt = PixAPRuntime.shared
+            for creator in placeholders {
+                if let detail = try? await rt.api.getUserDetail(userId: creator.userId) {
+                    let resolved = SubscriptionCreatorItem(
+                        userId: creator.userId,
+                        name: detail.user.name,
+                        avatarURL: detail.user.profileImageUrls.medium
+                    )
+                    _ = try? rt.subscriptionListStore.addCreator(
+                        resolved,
+                        toListId: targetListId,
+                        forAccountKey: targetAcc
+                    )
+                }
+            }
+        }
+    }
+
     private func mutateDraft(_ mutate: (inout SubscriptionList) -> Void) {
-        guard var current = draft else { return }
+        guard !isDeleted, var current = draft else { return }
+        nameSaveTask?.cancel()
+        nameSaveTask = nil
+        hasDirtyName = false
         mutate(&current)
         do {
             let saved = try PixAPRuntime.shared.subscriptionListStore.updateList(
@@ -535,7 +616,7 @@ struct SubscriptionListEditorView: View {
     }
 
     private func persistCurrentDraft() {
-        guard let current = draft else { return }
+        guard !isDeleted, let current = draft else { return }
         do {
             let saved = try PixAPRuntime.shared.subscriptionListStore.updateList(
                 current,
@@ -544,12 +625,16 @@ struct SubscriptionListEditorView: View {
             )
             draft = saved
         } catch {
-            // Preserve user's error feedback if name/sources violated a constraint.
             NativeHUD.showError(error.localizedDescription)
         }
     }
 
     private func deleteCurrentList() {
+        isDeleted = true
+        hasDirtyName = false
+        nameSaveTask?.cancel()
+        nameSaveTask = nil
+        draft = nil
         do {
             _ = try PixAPRuntime.shared.subscriptionListStore.deleteLists(
                 ids: [listId],
@@ -559,6 +644,8 @@ struct SubscriptionListEditorView: View {
             onDeleted?()
             dismiss()
         } catch {
+            isDeleted = false
+            loadList()
             NativeHUD.showError(error.localizedDescription)
         }
     }

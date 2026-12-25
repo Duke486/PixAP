@@ -34,7 +34,7 @@ struct AppDataSettingsView: View {
                 HStack(spacing: 8) {
                     SettingsRowLabel(
                         title: model.l10n("full_settings_backup", fallback: "完整设置与数据备份"),
-                        detail: model.l10n("full_settings_backup_detail", fallback: "偏好、标签、屏蔽与搜索历史"),
+                        detail: model.l10n("full_settings_backup_detail", fallback: "偏好、订阅清单、屏蔽与搜索历史"),
                         symbol: "externaldrive.badge.timemachine"
                     )
                     Spacer(minLength: 8)

@@ -391,17 +391,22 @@ public final class SubscriptionListStore: @unchecked Sendable {
                 } else {
                     sanitized.name = trimmedName
                 }
-                // Clear stale cached covers when switching between Illust and Novel mode.
-                if old.mode != sanitized.mode && sanitized.coverURLs == old.coverURLs {
+                // Preserve cached covers from SQLite so editing metadata/previewing never clobbers freshly cached covers.
+                if sanitized.isEmptySources || old.mode != sanitized.mode {
                     sanitized.coverURLs = []
                     sanitized.coverUpdatedAtMs = 0
-                } else if old.tags != sanitized.tags
-                    || old.creators != sanitized.creators
-                    || old.filter != sanitized.filter
-                    || old.blockedKeywords != sanitized.blockedKeywords {
-                    // Keep existing cover URLs as a visual placeholder while lifting the 6h cooldown
-                    // so the very next real browse updates the collage promptly.
-                    sanitized.coverUpdatedAtMs = 0
+                } else {
+                    sanitized.coverURLs = old.coverURLs
+                    if old.tags != sanitized.tags
+                        || old.creators != sanitized.creators
+                        || old.filter != sanitized.filter
+                        || old.blockedKeywords != sanitized.blockedKeywords {
+                        // Keep existing cover URLs as placeholder while lifting the 6h cooldown
+                        // so the very next real browse updates the collage promptly.
+                        sanitized.coverUpdatedAtMs = 0
+                    } else {
+                        sanitized.coverUpdatedAtMs = old.coverUpdatedAtMs
+                    }
                 }
                 try upsertListLocked(db: db, accountKey: key, list: sanitized)
                 return sanitized
