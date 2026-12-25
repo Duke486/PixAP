@@ -997,7 +997,7 @@ final class UserProfileViewController: UIViewController,
             let creator = SubscriptionCreatorItem(
                 userId: userId,
                 name: profile.name,
-                avatarURL: profile.avatarUrl
+                avatarURL: profile.avatarUrl.isEmpty ? profile.avatarPath : profile.avatarUrl
             )
             let sourceMode: SubscriptionListMode = (primaryTab == PrimaryTab.novels.rawValue) ? .novel : .illust
             children.append(

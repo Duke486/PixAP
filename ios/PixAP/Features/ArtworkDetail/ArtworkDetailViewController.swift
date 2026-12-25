@@ -1439,10 +1439,11 @@ final class ArtworkDetailViewController: UIViewController,
         tagsContainer.onSelectTag = { [weak self] tag in
             self?.navigateToTagSearch(tag)
         }
-        tagsContainer.makeTagMenu = { [weak self] tag, displayLabel in
+        tagsContainer.makeTagMenu = { [weak self] tag, chipLabel, bilingualTranslation in
             SubscriptionQuickAddMenuHelper.makeTagMenu(
                 rawTag: tag.name,
-                displayName: displayLabel,
+                displayName: bilingualTranslation,
+                menuTitle: chipLabel,
                 sourceMode: .illust,
                 onSearch: { [weak self] raw in self?.navigateToTagSearch(raw) },
                 presenterProvider: { [weak self] in self }

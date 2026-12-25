@@ -20,22 +20,38 @@ enum SubscriptionQuickAddMenuHelper {
 
     /// Presents `SubscriptionListEditorView` in a clean modal `NavigationStack` sheet from any UIKit/SwiftUI context.
     static func presentEditorSheet(forListId listId: UUID, from host: UIViewController? = nil) {
-        let presenter = host ?? AppRootCoordinator.visibleViewController()
-        guard let presenter else { return }
-        let lang = PixAPRuntime.shared.settings.language
-        let scheme = preferredColorScheme
-        let wrapper = SubscriptionModalEditorHost(
-            listId: listId,
-            language: lang,
-            preferredColorScheme: scheme
-        )
-        let hc = UIHostingController(rootView: wrapper)
-        hc.modalPresentationStyle = .pageSheet
-        if let sheet = hc.sheetPresentationController {
-            sheet.detents = [.large()]
-            sheet.prefersGrabberVisible = true
+        let presentBlock: @MainActor () -> Void = {
+            var presenter = host ?? AppRootCoordinator.visibleViewController()
+            while let presented = presenter?.presentedViewController, !presented.isBeingDismissed {
+                presenter = presented
+            }
+            guard let presenter, presenter.presentedViewController == nil, !presenter.isBeingDismissed else { return }
+            let lang = PixAPRuntime.shared.settings.language
+            let scheme = preferredColorScheme
+            let wrapper = SubscriptionModalEditorHost(
+                listId: listId,
+                language: lang,
+                preferredColorScheme: scheme
+            )
+            let hc = UIHostingController(rootView: wrapper)
+            hc.modalPresentationStyle = .pageSheet
+            if let sheet = hc.sheetPresentationController {
+                sheet.detents = [.large()]
+                sheet.prefersGrabberVisible = true
+            }
+            presenter.present(hc, animated: true)
         }
-        presenter.present(hc, animated: true)
+
+        let initialPresenter = host ?? AppRootCoordinator.visibleViewController()
+        if let initialPresenter,
+           (initialPresenter.presentedViewController != nil || initialPresenter.isBeingDismissed) {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 180_000_000)
+                presentBlock()
+            }
+        } else {
+            presentBlock()
+        }
     }
 
     // MARK: - Actions
@@ -140,14 +156,21 @@ enum SubscriptionQuickAddMenuHelper {
     static func makeTagMenu(
         rawTag: String,
         displayName: String?,
+        menuTitle: String? = nil,
         sourceMode: SubscriptionListMode,
         onSearch: @escaping (String) -> Void,
         presenterProvider: @escaping () -> UIViewController?
     ) -> UIMenu {
         let cleanRaw = rawTag.trimmingCharacters(in: .whitespacesAndNewlines)
-        let displayLabel = (displayName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
-            ? displayName!.trimmingCharacters(in: .whitespacesAndNewlines)
-            : cleanRaw
+        let displayLabel: String = {
+            if let m = menuTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !m.isEmpty {
+                return m
+            }
+            if let d = displayName?.trimmingCharacters(in: .whitespacesAndNewlines), !d.isEmpty {
+                return d
+            }
+            return cleanRaw
+        }()
         let tagItem = SubscriptionTagItem(rawName: cleanRaw, displayName: displayName)
 
         let deferred = UIDeferredMenuElement.uncached { completion in
@@ -348,6 +371,8 @@ struct SubscriptionSwiftUITagMenuContent: View {
     let onSearch: () -> Void
     var onCopy: (() -> Void)? = nil
 
+    @State private var refreshTick: UInt64 = 0
+
     private var rt: PixAPRuntime { PixAPRuntime.shared }
     private var lang: AppLanguage { rt.settings.language }
 
@@ -363,53 +388,79 @@ struct SubscriptionSwiftUITagMenuContent: View {
     }
 
     var body: some View {
+        let _ = refreshTick
         let tagItem = SubscriptionTagItem(rawName: rawTag, displayName: displayName)
-        Button {
-            onSearch()
-        } label: {
-            Label(
-                String(format: t("subscription_menu_search_tag_format", "搜索「%@」"), displayLabel),
-                systemImage: "magnifyingglass"
-            )
-        }
+        Group {
+            Button {
+                onSearch()
+            } label: {
+                Label(
+                    String(format: t("subscription_menu_search_tag_format", "搜索「%@」"), displayLabel),
+                    systemImage: "magnifyingglass"
+                )
+            }
 
-        if rt.settings.subscriptionListsEnabled {
-            let lists = (try? rt.subscriptionListStore.lists(
-                forAccountKey: rt.activeAccountKey,
-                defaultListName: t("subscription_default_list_name", "默认清单")
-            )) ?? []
+            if rt.settings.subscriptionListsEnabled {
+                let lists = (try? rt.subscriptionListStore.lists(
+                    forAccountKey: rt.activeAccountKey,
+                    defaultListName: t("subscription_default_list_name", "默认清单")
+                )) ?? []
 
-            Divider()
+                Divider()
 
-            ForEach(lists) { list in
-                let alreadyIn = list.tags.contains { $0.id == tagItem.id }
+                if lists.count <= 4 {
+                    ForEach(lists) { list in
+                        listAddButton(tagItem: tagItem, list: list)
+                    }
+                } else {
+                    Menu {
+                        ForEach(lists) { list in
+                            listAddButton(tagItem: tagItem, list: list)
+                        }
+                    } label: {
+                        Label(
+                            t("subscription_menu_add_to_existing", "添加到订阅清单"),
+                            systemImage: "square.stack.3d.up"
+                        )
+                    }
+                }
+
                 Button {
-                    SubscriptionQuickAddMenuHelper.addTag(tagItem, toList: list)
+                    SubscriptionQuickAddMenuHelper.createNewListWithTag(tagItem, mode: sourceMode)
                 } label: {
                     Label(
-                        String(format: t("subscription_menu_add_to_format", "添加到「%@」"), list.name),
-                        systemImage: alreadyIn ? "checkmark.circle.fill" : "plus.circle"
+                        t("subscription_menu_create_new", "+ 新建订阅清单"),
+                        systemImage: "plus.rectangle.on.folder"
                     )
                 }
             }
 
-            Button {
-                SubscriptionQuickAddMenuHelper.createNewListWithTag(tagItem, mode: sourceMode)
-            } label: {
-                Label(
-                    t("subscription_menu_create_new", "+ 新建订阅清单"),
-                    systemImage: "plus.rectangle.on.folder"
-                )
+            if let onCopy {
+                Divider()
+                Button {
+                    onCopy()
+                } label: {
+                    Label(t("novel_copy_tag_action", "复制标签"), systemImage: "doc.on.doc")
+                }
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapSubscriptionListsDidChange)) { _ in
+            refreshTick &+= 1
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapSettingsDidChange)) { _ in
+            refreshTick &+= 1
+        }
+    }
 
-        if let onCopy {
-            Divider()
-            Button {
-                onCopy()
-            } label: {
-                Label(t("novel_copy_tag_action", "复制标签"), systemImage: "doc.on.doc")
-            }
+    private func listAddButton(tagItem: SubscriptionTagItem, list: SubscriptionList) -> some View {
+        let alreadyIn = list.tags.contains { $0.id == tagItem.id }
+        return Button {
+            SubscriptionQuickAddMenuHelper.addTag(tagItem, toList: list)
+        } label: {
+            Label(
+                String(format: t("subscription_menu_add_to_format", "添加到「%@」"), list.name),
+                systemImage: alreadyIn ? "checkmark.circle.fill" : "plus.circle"
+            )
         }
     }
 }

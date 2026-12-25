@@ -476,14 +476,31 @@ final class UnifiedFeedViewController: UIViewController {
     }
 
     private func buildSubscriptionsView() {
-        subscriptionFeedController.onOpenNovel = { [weak self] novel in
+        subscriptionFeedController.onOpenNovel = { [weak self] novel, allowAI in
             guard let self else { return }
-            PixAPNovelZoomPresenter.present(novelId: novel.id, preloadedNovel: novel, from: self, sourceGroup: "sub_feed_novel")
+            PixAPNovelZoomPresenter.present(
+                novelId: novel.id,
+                preloadedNovel: novel,
+                allowAI: allowAI,
+                from: self,
+                sourceGroup: "sub_feed_novel"
+            )
         }
-        subscriptionFeedController.onOpenAuthor = { [weak self] user in self?.openAuthor(user: user) }
+        subscriptionFeedController.onOpenAuthor = { [weak self] user in
+            self?.openAuthorProfile(
+                userId: user.id,
+                name: user.name,
+                avatarRef: user.profileImageUrls.medium,
+                initialFollowed: user.isFollowed ?? false
+            )
+        }
         subscriptionFeedController.onOpenNovelSeries = { [weak self] sid in self?.openNovelSeries(sid) }
         subscriptionFeedController.onToggleNovelBookmark = { [weak self] novel, isPrivate in
             self?.toggleNovelBookmark(novel: novel, isPrivate: isPrivate)
+        }
+        subscriptionFeedController.onActiveScrollViewChanged = { [weak self] in
+            guard let self, self.isLoggedIn, self.selectedTab == .subscriptions else { return }
+            self.topTabBar.attach(to: self.activeScrollView())
         }
         addChild(subscriptionFeedController)
         subscriptionFeedController.view.translatesAutoresizingMaskIntoConstraints = false
@@ -615,9 +632,7 @@ final class UnifiedFeedViewController: UIViewController {
         let lang = PixAPRuntime.shared.settings.language
         let tabs = availableTabs
         if !tabs.contains(selectedTab) {
-            selectedTab = .illustManga
-            subscriptionFeedController.setActive(false)
-            updateVisibleCanvas()
+            switchTab(to: .illustManga)
         }
         let titles: [String] = tabs.map { tab in
             switch tab {
@@ -1467,10 +1482,16 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
         openAuthorProfile(userId: user.id, name: user.name, avatarRef: user.profileImageUrls.medium, sourceProvider: sourceProvider)
     }
 
-    private func openAuthorProfile(userId: Int, name: String, avatarRef: String?, sourceProvider: (() -> UIView?)? = nil) {
+    private func openAuthorProfile(
+        userId: Int,
+        name: String,
+        avatarRef: String?,
+        initialFollowed: Bool = true,
+        sourceProvider: (() -> UIView?)? = nil
+    ) {
         guard userId > 0 else { return }
         let (p, u) = NativeCoreService.shared.resolveLocalOrRemote(avatarRef)
-        let vc = UserProfileViewController(userId: userId, initialName: name, initialAvatarPath: p, initialAvatarUrl: u, initialFollowed: true)
+        let vc = UserProfileViewController(userId: userId, initialName: name, initialAvatarPath: p, initialAvatarUrl: u, initialFollowed: initialFollowed)
         PixAPProfileZoomPresenter.present(vc, userId: userId, from: self, explicitSourceProvider: sourceProvider)
     }
 

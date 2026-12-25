@@ -1085,8 +1085,14 @@ final class SearchResultViewController: UIViewController,
             && selectedTab != 3
             && !trimmed.isEmpty
         subscribeQueryButton.isHidden = !shouldShow
-        searchRowTrailingConstraint?.isActive = !shouldShow
-        queryTrailingToSubscribeConstraint?.isActive = shouldShow
+        // Always deactivate the outgoing trailing constraint before activating the incoming one to prevent AutoLayout conflicts.
+        if shouldShow {
+            searchRowTrailingConstraint?.isActive = false
+            queryTrailingToSubscribeConstraint?.isActive = true
+        } else {
+            queryTrailingToSubscribeConstraint?.isActive = false
+            searchRowTrailingConstraint?.isActive = true
+        }
         guard shouldShow else {
             subscribeQueryButton.menu = nil
             return
@@ -1107,9 +1113,13 @@ final class SearchResultViewController: UIViewController,
             default: return .all
             }
         }()
+        // Snap onto supported `users入り` presets in SubscriptionListEditorView so we never emit invalid `50users入り` or unmatched Picker tags.
+        let supportedThresholds = [0, 100, 500, 1000, 5000, 10000]
+        let rawThreshold = max(filterState.minBookmarks, filterState.starValue)
+        let snappedMinBookmarks = supportedThresholds.last(where: { $0 <= rawThreshold }) ?? 0
         let filterCfg = SubscriptionFilterConfig(
             mustIncludeKeywords: [],
-            minBookmarks: max(filterState.minBookmarks, filterState.starValue),
+            minBookmarks: snappedMinBookmarks,
             aiFilterType: filterState.searchAIType,
             dateRange: datePreset,
             searchTarget: filterState.searchTarget

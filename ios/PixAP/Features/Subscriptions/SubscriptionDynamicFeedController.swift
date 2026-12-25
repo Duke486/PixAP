@@ -71,11 +71,22 @@ final class SubscriptionDynamicFeedController: UIViewController,
         @Published var revision: Int = 0
     }
 
+    @MainActor
+    final class OnboardingHostStateModel: ObservableObject {
+        @Published var language: AppLanguage = PixAPRuntime.shared.settings.language
+        @Published var topInset: CGFloat = 96
+        @Published var bottomInset: CGFloat = 12
+        @Published var horizontalLeadingInset: CGFloat = PixAPLayoutTokens.pageSideInsetPhone
+        @Published var horizontalTrailingInset: CGFloat = PixAPLayoutTokens.pageSideInsetPhone
+        @Published var revision: UInt64 = 0
+    }
+
     // Callbacks provided by parent UnifiedFeedViewController
-    var onOpenNovel: ((PixivNovel) -> Void)?
+    var onOpenNovel: ((PixivNovel, Bool) -> Void)?
     var onOpenAuthor: ((PixivUser) -> Void)?
     var onOpenNovelSeries: ((Int) -> Void)?
     var onToggleNovelBookmark: ((PixivNovel, Bool) -> Void)?
+    var onActiveScrollViewChanged: (() -> Void)?
 
     // Layout insets forwarded from parent UnifiedFeedViewController
     var topBarBottomInset: CGFloat = 96 { didSet { if isViewLoaded { applyInsets() } } }
@@ -103,6 +114,7 @@ final class SubscriptionDynamicFeedController: UIViewController,
     private var novelHostController: UIHostingController<SubscriptionNovelFeedSwiftUIView>?
 
     // Onboarding empty guide host (when user has only 1 empty default list)
+    private let onboardingState = OnboardingHostStateModel()
     private var onboardingHostController: UIHostingController<SubscriptionDynamicOnboardingHostView>?
 
     // Endless spotlight-style horizontal progress bar overlay (for initial wave & fast-scroll footer)
@@ -127,6 +139,11 @@ final class SubscriptionDynamicFeedController: UIViewController,
     }
     private var isActiveTab = false
     private var artworks: [ArtworkCardItem] = []
+    private var displayedToEngineIndex: [Int] = []
+    private var illustBookmarkOverrides: [Int: Bool] = [:]
+    private var novelBookmarkOverrides: [Int: Bool] = [:]
+    private var emptyFilterBackfillRemaining = 0
+    private var pendingRefreshContinuations: [(gen: UInt64, cont: CheckedContinuation<Void, Never>)] = []
     private var currentSnapshot: SubscriptionFeedSnapshot?
     private var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
     private var bookmarkSync = FeedBookmarkSyncTracker()
@@ -139,6 +156,10 @@ final class SubscriptionDynamicFeedController: UIViewController,
 
     deinit {
         cancellationBox.cancelAll()
+        for entry in pendingRefreshContinuations {
+            entry.cont.resume()
+        }
+        pendingRefreshContinuations.removeAll()
         for obs in observers {
             NotificationCenter.default.removeObserver(obs)
         }
@@ -159,6 +180,11 @@ final class SubscriptionDynamicFeedController: UIViewController,
         applyInsets()
     }
 
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        artworkPrefetcher?.cancelAll()
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         applyInsets()
@@ -173,7 +199,8 @@ final class SubscriptionDynamicFeedController: UIViewController,
         if active {
             reloadDisplayConfig()
             reloadListsFromStore(restartIfNeeded: true)
-            if currentSnapshot == nil, let list = activeList, !list.isEmptySources {
+            if let list = activeList, !list.isEmptySources,
+               (engine == nil || currentSnapshot == nil || currentSnapshot?.isPreparingContent == true) {
                 startFeed(for: list, force: true)
             }
         } else {
@@ -194,6 +221,8 @@ final class SubscriptionDynamicFeedController: UIViewController,
 
     func refreshLocalizedChrome() {
         reloadDisplayConfig()
+        onboardingState.language = PixAPRuntime.shared.settings.language
+        onboardingState.revision &+= 1
         reloadListsFromStore(restartIfNeeded: false)
         preparingLabel.text = l10n("subscription_preparing_content", fallback: "准备清单内容…")
         updateEmptyOrPreparingViews()
@@ -244,7 +273,7 @@ final class SubscriptionDynamicFeedController: UIViewController,
 
         let pf = ArtworkFeedPrefetcher(
             itemProvider: { [weak self] ip in
-                guard let self, self.artworks.indices.contains(ip.item) else { return nil }
+                guard let self, ip.section == 0, self.artworks.indices.contains(ip.item) else { return nil }
                 return self.artworks[ip.item]
             },
             nsfwModeProvider: { [weak self] in self?.config.effectiveNsfwMode ?? "mask" },
@@ -254,7 +283,7 @@ final class SubscriptionDynamicFeedController: UIViewController,
         illustCollectionView.prefetchDataSource = pf
 
         directDownloadHandler = ArtworkCardDirectDownloadLongPressHandler(collectionView: illustCollectionView) { [weak self] ip in
-            guard let self, self.artworks.indices.contains(ip.item) else { return nil }
+            guard let self, ip.section == 0, self.artworks.indices.contains(ip.item) else { return nil }
             return self.artworks[ip.item]
         }
 
@@ -269,13 +298,17 @@ final class SubscriptionDynamicFeedController: UIViewController,
     private func buildNovelHost() {
         let root = SubscriptionNovelFeedSwiftUIView(
             state: novelState,
-            onTapNovel: { [weak self] novel in self?.onOpenNovel?(novel) },
+            onTapNovel: { [weak self] novel in
+                guard let self else { return }
+                let allowAI = (self.activeList?.filter.aiFilterType == 2)
+                self.onOpenNovel?(novel, allowAI)
+            },
             onTapAuthor: { [weak self] novel in self?.onOpenAuthor?(novel.user) },
             onTapSeries: { [weak self] sid in self?.onOpenNovelSeries?(sid) },
             onToggleBookmark: { [weak self] novel, isPrivate in self?.onToggleNovelBookmark?(novel, isPrivate) },
             onRefresh: { [weak self] in
                 guard let self, let list = self.activeList else { return }
-                self.startFeed(for: list, force: true)
+                await self.refreshAndAwaitSettlement(for: list)
             },
             onItemAppear: { [weak self] idx in
                 self?.handleItemVisible(index: idx)
@@ -285,6 +318,7 @@ final class SubscriptionDynamicFeedController: UIViewController,
             }
         )
         let host = UIHostingController(rootView: root)
+        host.safeAreaRegions = []
         host.view.backgroundColor = .clear
         host.view.translatesAutoresizingMaskIntoConstraints = false
         addChild(host)
@@ -302,12 +336,14 @@ final class SubscriptionDynamicFeedController: UIViewController,
 
     private func buildOnboardingHost() {
         let root = SubscriptionDynamicOnboardingHostView(
+            state: onboardingState,
             onEditDefault: { [weak self] in
                 guard let self, let first = self.lists.first else { return }
                 SubscriptionQuickAddMenuHelper.presentEditorSheet(forListId: first.id, from: self)
             }
         )
         let host = UIHostingController(rootView: root)
+        host.safeAreaRegions = []
         host.view.backgroundColor = .clear
         host.view.translatesAutoresizingMaskIntoConstraints = false
         addChild(host)
@@ -444,6 +480,9 @@ final class SubscriptionDynamicFeedController: UIViewController,
                     guard let self else { return }
                     self.selectedListId = nil
                     self.lastLoadedSignature = nil
+                    self.illustBookmarkOverrides.removeAll()
+                    self.novelBookmarkOverrides.removeAll()
+                    self.displayedToEngineIndex.removeAll()
                     self.cancelEngine()
                     self.artworks = []
                     self.novelState.novels = []
@@ -454,9 +493,25 @@ final class SubscriptionDynamicFeedController: UIViewController,
             }
         )
         observers.append(
-            nc.addObserver(forName: .pixapSettingsDidChange, object: nil, queue: .main) { [weak self] _ in
+            nc.addObserver(forName: .pixapMuteDidChange, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    self?.reloadDisplayConfig()
+                    self?.invalidateAndReloadForPolicyChange()
+                }
+            }
+        )
+        observers.append(
+            nc.addObserver(forName: .pixapSettingsDidChange, object: nil, queue: .main) { [weak self] note in
+                let cat = AppSettingsStore.changeCategory(from: note)
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if cat.contains(.language) {
+                        self.onboardingState.language = PixAPRuntime.shared.settings.language
+                        self.onboardingState.revision &+= 1
+                    }
+                    self.reloadDisplayConfig()
+                    if cat.requiresFeedRefetch {
+                        self.invalidateAndReloadForPolicyChange()
+                    }
                 }
             }
         )
@@ -484,6 +539,7 @@ final class SubscriptionDynamicFeedController: UIViewController,
                       let bookmarked = note.userInfo?["bookmarked"] as? Bool else { return }
                 Task { @MainActor [weak self] in
                     guard let self else { return }
+                    self.novelBookmarkOverrides[nid] = bookmarked
                     for idx in self.novelState.novels.indices where self.novelState.novels[idx].id == nid {
                         self.novelState.novels[idx].isBookmarked = bookmarked
                     }
@@ -493,8 +549,24 @@ final class SubscriptionDynamicFeedController: UIViewController,
         FeedBookmarkSyncTracker.observe(target: self, selector: #selector(handleBookmarkDidChange(_:)))
     }
 
+    private func invalidateAndReloadForPolicyChange() {
+        lastLoadedSignature = nil
+        currentSnapshot = nil
+        if isActiveTab, let list = activeList, !list.isEmptySources {
+            startFeed(for: list, force: true)
+        } else {
+            cancelEngine()
+            artworks = []
+            displayedToEngineIndex = []
+            novelState.novels = []
+            illustCollectionView.reloadData()
+            updateEmptyOrPreparingViews()
+        }
+    }
+
     @objc private func handleBookmarkDidChange(_ note: Notification) {
         guard isViewLoaded, let event = bookmarkSync.acceptExternalEvent(from: note) else { return }
+        illustBookmarkOverrides[event.illustId] = event.isBookmarked
         if FeedBookmarkSyncTracker.patch(
             items: &artworks,
             id: event.illustId,
@@ -603,10 +675,10 @@ final class SubscriptionDynamicFeedController: UIViewController,
         if abs(novelState.horizontalTrailingInset - horizontalTrailingInset) > 0.5 { novelState.horizontalTrailingInset = horizontalTrailingInset }
         novelState.isWideLayout = view.bounds.width >= 680
 
-        onboardingHostController?.additionalSafeAreaInsets.top = topBarBottomInset
-        onboardingHostController?.additionalSafeAreaInsets.bottom = bottomSafeInset
-        onboardingHostController?.additionalSafeAreaInsets.left = max(0, horizontalLeadingInset - PixAPLayoutTokens.pageSideInsetPhone)
-        onboardingHostController?.additionalSafeAreaInsets.right = max(0, horizontalTrailingInset - PixAPLayoutTokens.pageSideInsetPhone)
+        if abs(onboardingState.topInset - topBarBottomInset) > 0.5 { onboardingState.topInset = topBarBottomInset }
+        if abs(onboardingState.bottomInset - bottomSafeInset) > 0.5 { onboardingState.bottomInset = bottomSafeInset }
+        if abs(onboardingState.horizontalLeadingInset - horizontalLeadingInset) > 0.5 { onboardingState.horizontalLeadingInset = horizontalLeadingInset }
+        if abs(onboardingState.horizontalTrailingInset - horizontalTrailingInset) > 0.5 { onboardingState.horizontalTrailingInset = horizontalTrailingInset }
     }
 
     private func updateListBarHorizontalAlignment() {
@@ -632,6 +704,7 @@ final class SubscriptionDynamicFeedController: UIViewController,
         novelHostController?.view.isHidden = onboarding || mode != .novel
         applyInsets()
         updateEmptyOrPreparingViews()
+        onActiveScrollViewChanged?()
     }
 
     private func updateEmptyOrPreparingViews() {
@@ -641,7 +714,7 @@ final class SubscriptionDynamicFeedController: UIViewController,
             emptyStateStack.isHidden = true
             return
         }
-        let isPreparingInitial = (currentSnapshot?.isPreparingContent ?? false) && (currentSnapshot?.itemCount ?? 0) == 0
+        let isPreparingInitial = (currentSnapshot?.isPreparingContent ?? false) && artworks.isEmpty
         if isPreparingInitial && list.mode == .illust {
             preparingOverlay.isHidden = false
             preparingProgressBar.startAnimating()
@@ -675,11 +748,51 @@ final class SubscriptionDynamicFeedController: UIViewController,
 
     // MARK: - Feed Engine Lifecycle
 
+    private func resumePendingRefreshContinuations(matchingGen gen: UInt64? = nil) {
+        if let gen {
+            let matching = pendingRefreshContinuations.filter { $0.gen == gen }
+            pendingRefreshContinuations.removeAll { $0.gen == gen }
+            for entry in matching {
+                entry.cont.resume()
+            }
+        } else {
+            let all = pendingRefreshContinuations
+            pendingRefreshContinuations.removeAll()
+            for entry in all {
+                entry.cont.resume()
+            }
+        }
+    }
+
     private func cancelEngine() {
         sessionGeneration &+= 1
         engine = nil
         cancellationBox.cancelAll()
+        resumePendingRefreshContinuations()
+        if currentSnapshot?.isPreparingContent == true || (currentSnapshot?.itemCount ?? 0) == 0 {
+            currentSnapshot = nil
+            lastLoadedSignature = nil
+        }
         illustRefreshControl.endRefreshing()
+    }
+
+    private func refreshAndAwaitSettlement(for list: SubscriptionList) async {
+        guard !list.isEmptySources else { return }
+        startFeed(for: list, force: true)
+        let targetGen = sessionGeneration
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                if Task.isCancelled || self.sessionGeneration != targetGen || (self.currentSnapshot != nil && self.currentSnapshot?.isPreparingContent == false) {
+                    cont.resume()
+                    return
+                }
+                self.pendingRefreshContinuations.append((gen: targetGen, cont: cont))
+            }
+        } onCancel: { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.resumePendingRefreshContinuations(matchingGen: targetGen)
+            }
+        }
     }
 
     private func startFeed(for list: SubscriptionList, force: Bool) {
@@ -692,7 +805,12 @@ final class SubscriptionDynamicFeedController: UIViewController,
         let expectedGen = sessionGeneration
         engine = nil
         cancellationBox.cancelAll()
+        resumePendingRefreshContinuations()
         artworks = []
+        displayedToEngineIndex = []
+        illustBookmarkOverrides.removeAll()
+        novelBookmarkOverrides.removeAll()
+        emptyFilterBackfillRemaining = 3
         currentSnapshot = nil
         illustCollectionView.reloadData()
 
@@ -748,49 +866,89 @@ final class SubscriptionDynamicFeedController: UIViewController,
         currentSnapshot = snap
         if !snap.isPreparingContent {
             illustRefreshControl.endRefreshing()
+            resumePendingRefreshContinuations(matchingGen: sessionGeneration)
         }
+
+        var indexMap: [Int] = []
+        let displayedCount: Int
 
         if list.mode == .illust {
             let rt = PixAPRuntime.shared
             let allowAI = list.filter.aiFilterType == 2
-            let mapped: [ArtworkCardItem] = snap.illusts.compactMap { item in
+            var mapped: [ArtworkCardItem] = []
+            mapped.reserveCapacity(snap.illusts.count)
+            indexMap.reserveCapacity(snap.illusts.count)
+            for (engineIdx, item) in snap.illusts.enumerated() {
                 let decision = rt.evaluateContentFilter(for: item, allowAI: allowAI)
-                guard decision != .hide else { return nil }
+                guard decision != .hide else { continue }
                 let previewURL = item.feedPreviewURL(quality: rt.settings.feedPreviewQuality)
                 let isDemoAsset = previewURL.hasPrefix("assets/demo/")
                 let maskMode = decision == .show ? "show" : (decision == .mask ? "mask" : "replace")
-                return ArtworkCardItem(
-                    id: item.id,
-                    title: item.title,
-                    authorName: item.user.name,
-                    authorId: item.user.id,
-                    imagePath: isDemoAsset ? previewURL : nil,
-                    imageUrl: isDemoAsset ? nil : previewURL,
-                    width: max(1, item.width),
-                    height: max(1, item.height),
-                    pageCount: max(1, item.pageCount),
-                    isBookmarked: item.isBookmarked,
-                    isAI: item.isAI,
-                    isUgoira: item.isUgoira,
-                    isMuted: item.isMuted,
-                    isNsfw: item.xRestrict > 0 || item.isR18Only || item.isR18G,
-                    tags: item.tags.map(\.name),
-                    maskMode: maskMode,
-                    totalBookmarks: item.totalBookmarks,
-                    isManga: item.type == "manga",
-                    isR18G: item.isR18G,
-                    isSpoiler: item.isSpoiler
+                let resolvedBookmarked = illustBookmarkOverrides[item.id] ?? item.isBookmarked
+                mapped.append(
+                    ArtworkCardItem(
+                        id: item.id,
+                        title: item.title,
+                        authorName: item.user.name,
+                        authorId: item.user.id,
+                        imagePath: isDemoAsset ? previewURL : nil,
+                        imageUrl: isDemoAsset ? nil : previewURL,
+                        width: max(1, item.width),
+                        height: max(1, item.height),
+                        pageCount: max(1, item.pageCount),
+                        isBookmarked: resolvedBookmarked,
+                        isAI: item.isAI,
+                        isUgoira: item.isUgoira,
+                        isMuted: item.isMuted,
+                        isNsfw: item.xRestrict > 0 || item.isR18Only || item.isR18G,
+                        tags: item.tags.map(\.name),
+                        maskMode: maskMode,
+                        totalBookmarks: item.totalBookmarks,
+                        isManga: item.type == "manga",
+                        isR18G: item.isR18G,
+                        isSpoiler: item.isSpoiler
+                    )
                 )
+                indexMap.append(engineIdx)
             }
+            displayedToEngineIndex = indexMap
             artworks = mapped
+            displayedCount = mapped.count
             illustCollectionView.reloadData()
             activePager?.updateItems(mapped)
         } else {
             let allowAI = list.filter.aiFilterType == 2
-            novelState.novels = snap.novels.filter { NovelContentFilter.decision(for: $0, allowAI: allowAI) != .hide }
+            var mappedNovels: [PixivNovel] = []
+            mappedNovels.reserveCapacity(snap.novels.count)
+            indexMap.reserveCapacity(snap.novels.count)
+            for (engineIdx, novel) in snap.novels.enumerated() {
+                guard NovelContentFilter.decision(for: novel, allowAI: allowAI) != .hide else { continue }
+                var patched = novel
+                if let override = novelBookmarkOverrides[novel.id] {
+                    patched.isBookmarked = override
+                }
+                mappedNovels.append(patched)
+                indexMap.append(engineIdx)
+            }
+            displayedToEngineIndex = indexMap
+            novelState.novels = mappedNovels
+            displayedCount = mappedNovels.count
             novelState.isPreparingContent = snap.isPreparingContent
             novelState.isRateLimited = snap.isRateLimited
             novelState.hasMore = snap.hasMore
+        }
+
+        if displayedCount > 0 {
+            emptyFilterBackfillRemaining = 0
+        } else if !snap.isPreparingContent,
+                  !snap.isRateLimited,
+                  snap.hasMore,
+                  emptyFilterBackfillRemaining > 0,
+                  let activeEngine = engine {
+            emptyFilterBackfillRemaining -= 1
+            Task {
+                _ = await activeEngine.loadMore()
+            }
         }
 
         updateEmptyOrPreparingViews()
@@ -811,11 +969,13 @@ final class SubscriptionDynamicFeedController: UIViewController,
 
     private func handleItemVisible(index: Int) {
         guard let engine else { return }
+        let engineIndex = displayedToEngineIndex.indices.contains(index) ? displayedToEngineIndex[index] : index
         Task {
-            await engine.markVisibleMaxIndex(index)
+            await engine.markVisibleMaxIndex(engineIndex)
         }
         guard let snap = currentSnapshot, snap.hasMore, !snap.isPreparingContent, !snap.isRateLimited else { return }
-        let threshold = max(0, snap.itemCount - 6)
+        let displayedCount = (activeList?.mode == .novel) ? novelState.novels.count : artworks.count
+        let threshold = max(0, displayedCount - 6)
         if index >= threshold {
             Task {
                 _ = await engine.loadMore()
@@ -1012,6 +1172,7 @@ final class SubscriptionDynamicFeedController: UIViewController,
         let next = forcePrivate == true ? true : !old.isBookmarked
         let scope = PixAPRuntime.shared.auth.activeScopeSnapshot
         let ticket = bookmarkSync.beginLocalRequest(id: id, baseline: old.isBookmarked)
+        illustBookmarkOverrides[id] = next
         artworks[idx] = old.withBookmarked(next)
         let ip = IndexPath(item: idx, section: 0)
         (illustCollectionView.cellForItem(at: ip) as? ArtworkGridCell)?.updateBookmarked(next, animated: true)
@@ -1027,6 +1188,7 @@ final class SubscriptionDynamicFeedController: UIViewController,
             guard PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(scope) else { return }
             let decision = self.bookmarkSync.finishLocalRequest(ticket, confirmed: confirmed)
             guard decision.shouldApply else { return }
+            self.illustBookmarkOverrides[id] = decision.targetState
             if !decision.showError {
                 if showPrivateTip && forcePrivate == true && decision.targetState {
                     PrivateBookmarkFeedback.showPrivateBookmarkedTip()
@@ -1231,16 +1393,20 @@ private struct SubscriptionNovelFeedSwiftUIView: View {
 // MARK: - SwiftUI Empty Onboarding Host for Dynamic -> Subscriptions
 
 private struct SubscriptionDynamicOnboardingHostView: View {
+    @ObservedObject var state: SubscriptionDynamicFeedController.OnboardingHostStateModel
     let onEditDefault: () -> Void
 
     var body: some View {
+        let _ = state.revision
         ScrollView {
             SubscriptionEmptyOnboardingCard(
-                language: PixAPRuntime.shared.settings.language,
+                language: state.language,
                 onPrimaryAction: onEditDefault
             )
-            .padding(.horizontal, 18)
-            .padding(.top, 20)
+            .padding(.top, state.topInset + 16)
+            .padding(.bottom, state.bottomInset + 20)
+            .padding(.leading, state.horizontalLeadingInset)
+            .padding(.trailing, state.horizontalTrailingInset)
         }
     }
 }

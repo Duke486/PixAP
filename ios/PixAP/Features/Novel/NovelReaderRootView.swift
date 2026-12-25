@@ -113,6 +113,7 @@ struct NovelReaderRootView: View {
     @State private var isScrubbingProgress = false
     @State private var scrubFraction: Double = 0
     @State private var screenBrightness: Double = 0.5
+    @State private var subscriptionMenuRevision: UInt64 = 0
 
     private var effectiveReaderDark: Bool {
         switch viewModel.readerTheme {
@@ -342,6 +343,12 @@ struct NovelReaderRootView: View {
             )
         }
         .preferredColorScheme(viewModel.isReadingModeActive ? viewModel.readerTheme.preferredColorScheme : nil)
+        .onReceive(NotificationCenter.default.publisher(for: .pixapSettingsDidChange)) { _ in
+            subscriptionMenuRevision &+= 1
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapSubscriptionListsDidChange)) { _ in
+            subscriptionMenuRevision &+= 1
+        }
         .onAppear {
             edgeExitState.hasPresentedSheet = showSettingsSheet || showTOCSheet || showSearchSheet
         }
@@ -1508,6 +1515,7 @@ struct NovelReaderRootView: View {
 
     @ViewBuilder
     private func novelTagChip(_ tag: PixivTag) -> some View {
+        let _ = subscriptionMenuRevision
         let displayText: String = {
             if viewModel.showTranslation {
                 if let tr = tag.translatedName?.trimmingCharacters(in: .whitespacesAndNewlines), !tr.isEmpty {

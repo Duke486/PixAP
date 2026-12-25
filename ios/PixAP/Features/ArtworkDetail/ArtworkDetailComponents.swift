@@ -109,7 +109,8 @@ final class CommentCountBarButton: UIControl {
 final class TagWrapView: UIView {
     var onSelectTag: ((String) -> Void)?
     /// Optional unified menu builder triggered on tap / press / long-press / right-click.
-    var makeTagMenu: ((_ tag: ArtworkDetailPayload.TagItem, _ displayLabel: String) -> UIMenu)?
+    /// Parameters: `(tag, visibleChipLabel, bilingualTranslation)`.
+    var makeTagMenu: ((_ tag: ArtworkDetailPayload.TagItem, _ chipLabel: String, _ bilingualTranslation: String?) -> UIMenu)?
     private var buttons: [UIButton] = []
     private var currentTags: [ArtworkDetailPayload.TagItem] = []
     private var currentAITranslations: [String: String] = [:]
@@ -148,9 +149,10 @@ final class TagWrapView: UIView {
             let btn = UIButton(type: .system)
             btn.configuration = makeTagConfiguration(for: tag, palette: palette, traitCollection: traitCollection)
             if subMenuEnabled, let makeTagMenu {
-                let display = resolvedDisplayLabel(for: tag)
+                let chip = resolvedDisplayLabel(for: tag)
+                let bilingual = resolvedBilingualTranslation(for: tag)
                 btn.showsMenuAsPrimaryAction = true
-                btn.menu = makeTagMenu(tag, display)
+                btn.menu = makeTagMenu(tag, chip, bilingual)
             } else {
                 btn.addAction(UIAction { [weak self] _ in
                     self?.onSelectTag?(tag.name)
@@ -197,7 +199,7 @@ final class TagWrapView: UIView {
             for (i, pair) in zip(buttons, currentTags).enumerated() {
                 pair.0.configuration = makeTagConfiguration(for: pair.1, palette: palette, traitCollection: traitCollection)
                 if lastSubscriptionMenuEnabled, let makeTagMenu {
-                    pair.0.menu = makeTagMenu(pair.1, resolvedDisplayLabel(for: pair.1))
+                    pair.0.menu = makeTagMenu(pair.1, resolvedDisplayLabel(for: pair.1), resolvedBilingualTranslation(for: pair.1))
                 }
                 let intrinsic = pair.0.intrinsicContentSize
                 let measured = CGSize(
@@ -212,7 +214,8 @@ final class TagWrapView: UIView {
             let button = buttons[idx]
             let updatedConfig = makeTagConfiguration(for: currentTags[idx], palette: palette, traitCollection: traitCollection)
             if lastSubscriptionMenuEnabled, let makeTagMenu {
-                button.menu = makeTagMenu(currentTags[idx], resolvedDisplayLabel(for: currentTags[idx]))
+                let t = currentTags[idx]
+                button.menu = makeTagMenu(t, resolvedDisplayLabel(for: t), resolvedBilingualTranslation(for: t))
             }
             if window != nil && !UIAccessibility.isReduceMotionEnabled {
                 UIView.transition(
@@ -247,12 +250,16 @@ final class TagWrapView: UIView {
         }
     }
 
-    private func resolvedDisplayLabel(for tag: ArtworkDetailPayload.TagItem) -> String {
+    private func resolvedBilingualTranslation(for tag: ArtworkDetailPayload.TagItem) -> String? {
         let official = tag.translatedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !official.isEmpty { return official }
         let ai = currentAITranslations[tag.name]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let resolvedTranslated = !official.isEmpty ? official : ai
-        if preferTranslatedOnly && !resolvedTranslated.isEmpty {
-            return resolvedTranslated
+        return ai.isEmpty ? nil : ai
+    }
+
+    private func resolvedDisplayLabel(for tag: ArtworkDetailPayload.TagItem) -> String {
+        if preferTranslatedOnly, let tr = resolvedBilingualTranslation(for: tag) {
+            return tr
         }
         return tag.name
     }
