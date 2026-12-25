@@ -343,8 +343,11 @@ struct NovelReaderRootView: View {
             )
         }
         .preferredColorScheme(viewModel.isReadingModeActive ? viewModel.readerTheme.preferredColorScheme : nil)
-        .onReceive(NotificationCenter.default.publisher(for: .pixapSettingsDidChange)) { _ in
-            subscriptionMenuRevision &+= 1
+        .onReceive(NotificationCenter.default.publisher(for: .pixapSettingsDidChange)) { note in
+            let cat = AppSettingsStore.changeCategory(from: note)
+            if cat.contains(.other) || cat.contains(.language) {
+                subscriptionMenuRevision &+= 1
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .pixapSubscriptionListsDidChange)) { _ in
             subscriptionMenuRevision &+= 1

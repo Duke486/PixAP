@@ -199,8 +199,7 @@ final class SubscriptionDynamicFeedController: UIViewController,
         if active {
             reloadDisplayConfig()
             reloadListsFromStore(restartIfNeeded: true)
-            if let list = activeList, !list.isEmptySources,
-               (engine == nil || currentSnapshot == nil || currentSnapshot?.isPreparingContent == true) {
+            if engine == nil, let list = activeList, !list.isEmptySources {
                 startFeed(for: list, force: true)
             }
         } else {
@@ -946,7 +945,9 @@ final class SubscriptionDynamicFeedController: UIViewController,
                   emptyFilterBackfillRemaining > 0,
                   let activeEngine = engine {
             emptyFilterBackfillRemaining -= 1
-            Task {
+            let expectedGen = sessionGeneration
+            Task { [weak self] in
+                guard let self, self.sessionGeneration == expectedGen, self.engine === activeEngine else { return }
                 _ = await activeEngine.loadMore()
             }
         }
