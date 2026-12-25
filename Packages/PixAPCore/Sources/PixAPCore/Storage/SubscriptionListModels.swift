@@ -129,9 +129,18 @@ public enum SubscriptionDateRangePreset: String, Codable, CaseIterable, Sendable
     }
 }
 
-/// Per-list filter settings aligned with PixAP search filters plus "must include" keywords
-/// (compensating for OR semantics across multiple tags/creators in a subscription list).
+/// Controls how multiple tags in a subscription list are combined during search and filtering.
+public enum SubscriptionTagMatchMode: String, Codable, Equatable, Hashable, Sendable, CaseIterable {
+    /// Default: match any tag (each tag is queried with AND `mustIncludeKeywords`, then OR-mixed across sources).
+    case any
+    /// Match all tags (all tags and `mustIncludeKeywords` form a single unified AND query & filter).
+    case all
+}
+
+/// Per-list filter settings aligned with PixAP search filters plus "must include" keywords.
 public struct SubscriptionFilterConfig: Codable, Equatable, Hashable, Sendable {
+    /// How multiple tags in the list combine (`any` = OR across tags with AND must-include; `all` = AND across all tags + must-include).
+    public var tagMatchMode: SubscriptionTagMatchMode
     /// All listed keywords must appear in the work's title or tags (case-insensitive NFKC match).
     public var mustIncludeKeywords: [String]
     /// Minimum bookmark count threshold (`users入り`, 0 = no limit).
@@ -144,12 +153,14 @@ public struct SubscriptionFilterConfig: Codable, Equatable, Hashable, Sendable {
     public var searchTarget: String
 
     public init(
+        tagMatchMode: SubscriptionTagMatchMode = .any,
         mustIncludeKeywords: [String] = [],
         minBookmarks: Int = 0,
         aiFilterType: Int = 0,
         dateRange: SubscriptionDateRangePreset = .all,
         searchTarget: String = "partial_match_for_tags"
     ) {
+        self.tagMatchMode = tagMatchMode
         self.mustIncludeKeywords = Self.sanitizedKeywords(mustIncludeKeywords)
         self.minBookmarks = max(0, minBookmarks)
         self.aiFilterType = (0...2).contains(aiFilterType) ? aiFilterType : 0
@@ -158,8 +169,36 @@ public struct SubscriptionFilterConfig: Codable, Equatable, Hashable, Sendable {
         self.searchTarget = allowedTargets.contains(searchTarget) ? searchTarget : "partial_match_for_tags"
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case tagMatchMode
+        case mustIncludeKeywords
+        case minBookmarks
+        case aiFilterType
+        case dateRange
+        case searchTarget
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let tagMatchMode = try c.decodeIfPresent(SubscriptionTagMatchMode.self, forKey: .tagMatchMode) ?? .any
+        let mustIncludeKeywords = try c.decodeIfPresent([String].self, forKey: .mustIncludeKeywords) ?? []
+        let minBookmarks = try c.decodeIfPresent(Int.self, forKey: .minBookmarks) ?? 0
+        let aiFilterType = try c.decodeIfPresent(Int.self, forKey: .aiFilterType) ?? 0
+        let dateRange = try c.decodeIfPresent(SubscriptionDateRangePreset.self, forKey: .dateRange) ?? .all
+        let searchTarget = try c.decodeIfPresent(String.self, forKey: .searchTarget) ?? "partial_match_for_tags"
+        self.init(
+            tagMatchMode: tagMatchMode,
+            mustIncludeKeywords: mustIncludeKeywords,
+            minBookmarks: minBookmarks,
+            aiFilterType: aiFilterType,
+            dateRange: dateRange,
+            searchTarget: searchTarget
+        )
+    }
+
     public var isDefault: Bool {
-        mustIncludeKeywords.isEmpty
+        tagMatchMode == .any
+            && mustIncludeKeywords.isEmpty
             && minBookmarks == 0
             && aiFilterType == 0
             && dateRange == .all

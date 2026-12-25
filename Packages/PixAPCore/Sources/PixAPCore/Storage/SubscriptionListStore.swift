@@ -112,6 +112,7 @@ public final class SubscriptionListStore: @unchecked Sendable {
         )
         let cappedCreators = Array(cleanCreators.prefix(remainingSlots))
         let cleanFilter = SubscriptionFilterConfig(
+            tagMatchMode: raw.filter.tagMatchMode,
             mustIncludeKeywords: raw.filter.mustIncludeKeywords,
             minBookmarks: raw.filter.minBookmarks,
             aiFilterType: raw.filter.aiFilterType,
@@ -464,6 +465,7 @@ public final class SubscriptionListStore: @unchecked Sendable {
         }
         sanitized.blockedKeywords = SubscriptionFilterConfig.sanitizedKeywords(list.blockedKeywords)
         sanitized.filter = SubscriptionFilterConfig(
+            tagMatchMode: list.filter.tagMatchMode,
             mustIncludeKeywords: list.filter.mustIncludeKeywords,
             minBookmarks: list.filter.minBookmarks,
             aiFilterType: list.filter.aiFilterType,

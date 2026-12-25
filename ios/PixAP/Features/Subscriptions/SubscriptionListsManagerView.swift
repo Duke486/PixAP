@@ -189,7 +189,7 @@ struct SubscriptionListsManagerView: View {
         } message: {
             Text(
                 String(
-                    format: t("subscription_batch_delete_message", "确定删除已选的 %d 个清单吗？若已没有剩余清单，将自动创建一个空白的默认清单。"),
+                    format: t("subscription_batch_delete_message", "确定删除已选的 %d 个清单吗？全部删除后会保留一个空白的默认清单。"),
                     selectedIds.count
                 )
             )
@@ -211,7 +211,7 @@ struct SubscriptionListsManagerView: View {
                 deletingList = nil
             }
         } message: {
-            Text(t("subscription_delete_confirm_message", "确定删除这个清单吗？若已没有剩余清单，将自动创建一个空白的默认清单。"))
+            Text(t("subscription_delete_confirm_message", "确定删除这个清单吗？全部删除后会保留一个空白的默认清单。"))
         }
         .onAppear { reloadLists() }
         .onReceive(NotificationCenter.default.publisher(for: .pixapSubscriptionListsDidChange)) { _ in
@@ -449,19 +449,19 @@ struct SubscriptionGuideSheetView: View {
                     featureRow(
                         symbol: "number.circle.fill",
                         title: t("subscription_guide_tag_title", "点按标签，直接订阅"),
-                        detail: t("subscription_guide_tag_body", "在作品页点按任意标签，就能直接加入订阅或新建分组，刷图时随手追角色、作品与题材。")
+                        detail: t("subscription_guide_tag_body", "在作品页点按任意标签，即可直接加入订阅清单或新建清单，刷图时随手追角色、作品与题材。")
                     )
 
                     featureRow(
                         symbol: "person.crop.circle.badge.plus",
                         title: t("subscription_guide_creator_title", "作者主页一键加入"),
-                        detail: t("subscription_guide_creator_body", "在作者主页点按「加入清单」，把喜欢的画师和作者放进同一个订阅里一起追更。")
+                        detail: t("subscription_guide_creator_body", "在作者主页点按「加入清单」，把喜欢的作者放进同一个订阅清单里一起追更。")
                     )
 
                     featureRow(
                         symbol: "square.grid.2x2.fill",
-                        title: t("subscription_guide_feed_title", "像刷动态一样看订阅"),
-                        detail: t("subscription_guide_feed_body", "在「动态 → 订阅」随时切换不同主题，插画与小说分开浏览；需要时还能加上筛选和屏蔽词。")
+                        title: t("subscription_guide_feed_title", "打造专属动态"),
+                        detail: t("subscription_guide_feed_body", "在动态中随时切换不同订阅主题，插画与小说分开浏览，还支持筛选与屏蔽词。")
                     )
                 }
                 .frame(maxWidth: 440, alignment: .leading)

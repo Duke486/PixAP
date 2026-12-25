@@ -94,7 +94,7 @@ struct MacSubscriptionListsManagerView: View {
                 }
             }
         } message: {
-            Text(t("subscription_delete_confirm_message", "确定删除这个清单吗？若已没有剩余清单，将自动创建一个空白的默认清单。"))
+            Text(t("subscription_delete_confirm_message", "确定删除这个清单吗？全部删除后会保留一个空白的默认清单。"))
         }
         .alert(
             t("subscription_batch_delete_title", "删除所选清单"),
@@ -107,7 +107,7 @@ struct MacSubscriptionListsManagerView: View {
         } message: {
             Text(
                 String(
-                    format: t("subscription_batch_delete_message", "确定删除已选的 %d 个清单吗？若已没有剩余清单，将自动创建一个空白的默认清单。"),
+                    format: t("subscription_batch_delete_message", "确定删除已选的 %d 个清单吗？全部删除后会保留一个空白的默认清单。"),
                     selectedIds.count
                 )
             )

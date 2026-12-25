@@ -19,6 +19,8 @@ struct MacSubscriptionListEditorView: View {
     @State private var draft: SubscriptionList?
     @State private var hasLoadedOnce = false
     @State private var newBlockedKeyword = ""
+    @State private var blockedSuggestions: [SubscriptionTagItem] = []
+    @State private var blockedAutocompleteTask: Task<Void, Never>?
     @State private var newMustIncludeKeyword = ""
     @State private var mustIncludeSuggestions: [SubscriptionTagItem] = []
     @State private var mustIncludeAutocompleteTask: Task<Void, Never>?
@@ -99,7 +101,7 @@ struct MacSubscriptionListEditorView: View {
                 }
             }
 
-            // 用户决策：清单编辑页右上角是主题色的保存。
+            // 用户决策：清单编辑页右上角保存按钮整个按主题色着色。
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     saveAndDismiss()
@@ -107,7 +109,8 @@ struct MacSubscriptionListEditorView: View {
                     Text(t("save", "保存"))
                         .fontWeight(.semibold)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.glassProminent)
+                .tint(Color.accentColor)
                 .disabled(draft == nil)
             }
         }
@@ -130,12 +133,17 @@ struct MacSubscriptionListEditorView: View {
             }
         }
         .onDisappear {
+            blockedAutocompleteTask?.cancel()
             mustIncludeAutocompleteTask?.cancel()
+        }
+        .onChange(of: newBlockedKeyword) { _, next in
+            scheduleBlockedAutocomplete(for: next)
         }
         .onChange(of: newMustIncludeKeyword) { _, next in
             scheduleMustIncludeAutocomplete(for: next)
         }
         .onChange(of: appState.sessionIdentity) { _, _ in
+            blockedAutocompleteTask?.cancel()
             mustIncludeAutocompleteTask?.cancel()
             isDeleted = true
             dismiss()
@@ -208,6 +216,11 @@ struct MacSubscriptionListEditorView: View {
                 editorCard(
                     title: t("tags", "标签"),
                     count: list.tags.isEmpty ? nil : list.tags.count,
+                    headerAccessory: {
+                        macTagMatchModeSwitcher(selection: list.filter.tagMatchMode) { next in
+                            draft?.filter.tagMatchMode = next
+                        }
+                    },
                     trailing: {
                         Button { showTagPicker = true } label: {
                             Label(t("add", "添加"), systemImage: "plus")
@@ -314,6 +327,42 @@ struct MacSubscriptionListEditorView: View {
                         Button(t("add", "添加")) { appendBlockedKeyword() }
                             .buttonStyle(.bordered)
                             .disabled(newBlockedKeyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+
+                    if !blockedSuggestions.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(blockedSuggestions) { item in
+                                    let distinctTr: String? = {
+                                        guard let tr = item.displayName?.trimmingCharacters(in: .whitespacesAndNewlines),
+                                              !tr.isEmpty,
+                                              tr.caseInsensitiveCompare(item.rawName) != .orderedSame else { return nil }
+                                        return tr
+                                    }()
+                                    Button {
+                                        appendBlockedKeyword(item.rawName)
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Image(systemName: "plus")
+                                                .font(.system(size: 9, weight: .bold))
+                                                .foregroundStyle(.red)
+                                            Text(distinctTr ?? item.rawName)
+                                                .font(.caption.weight(.medium))
+                                                .foregroundStyle(.primary)
+                                            if distinctTr != nil {
+                                                Text(item.rawName)
+                                                    .font(.caption2)
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                        }
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 4)
+                                        .background(Color.primary.opacity(0.06), in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
                     }
 
                     if !list.blockedKeywords.isEmpty {
@@ -529,7 +578,7 @@ struct MacSubscriptionListEditorView: View {
                 deleteCurrentList()
             }
         } message: {
-            Text(t("subscription_delete_confirm_message", "确定删除这个清单吗？若已没有剩余清单，将自动创建一个空白的默认清单。"))
+            Text(t("subscription_delete_confirm_message", "确定删除这个清单吗？全部删除后会保留一个空白的默认清单。"))
         }
     }
 
@@ -591,16 +640,57 @@ struct MacSubscriptionListEditorView: View {
         }
     }
 
-    private func editorCard<Trailing: View, Content: View>(
+    private func macTagMatchModeSwitcher(
+        selection: SubscriptionTagMatchMode,
+        onSelect: @escaping (SubscriptionTagMatchMode) -> Void
+    ) -> some View {
+        HStack(spacing: 2) {
+            macTagMatchPill(
+                title: t("subscription_tag_match_any", "满足任一"),
+                isSelected: selection == .any
+            ) {
+                onSelect(.any)
+            }
+            macTagMatchPill(
+                title: t("subscription_tag_match_all", "满足全部"),
+                isSelected: selection == .all
+            ) {
+                onSelect(.all)
+            }
+        }
+        .padding(2)
+        .background(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06), in: Capsule())
+    }
+
+    private func macTagMatchPill(
+        title: String,
+        isSelected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption2.weight(isSelected ? .semibold : .medium))
+                .foregroundStyle(isSelected ? Color.white : Color.secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(isSelected ? Color.accentColor : Color.clear, in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func editorCard<HeaderAccessory: View, Trailing: View, Content: View>(
         title: String,
         count: Int? = nil,
+        @ViewBuilder headerAccessory: () -> HeaderAccessory,
         @ViewBuilder trailing: () -> Trailing,
         @ViewBuilder content: () -> Content
     ) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 Text(title)
                     .font(.subheadline.weight(.semibold))
+                headerAccessory()
                 if let count {
                     Text("\(count)")
                         .font(.caption.monospacedDigit())
@@ -614,6 +704,15 @@ struct MacSubscriptionListEditorView: View {
         .padding(14)
         .background(cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(subtleBorder, lineWidth: 0.75))
+    }
+
+    private func editorCard<Trailing: View, Content: View>(
+        title: String,
+        count: Int? = nil,
+        @ViewBuilder trailing: () -> Trailing,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        editorCard(title: title, count: count, headerAccessory: { EmptyView() }, trailing: trailing, content: content)
     }
 
     private func loadList() {
@@ -690,6 +789,7 @@ struct MacSubscriptionListEditorView: View {
             original = saved
             draft = saved
             newBlockedKeyword = ""
+            blockedSuggestions = []
             newMustIncludeKeyword = ""
             mustIncludeSuggestions = []
             enrichCreatorsIfNeeded(saved.creators)
@@ -701,12 +801,38 @@ struct MacSubscriptionListEditorView: View {
         }
     }
 
-    private func appendBlockedKeyword() {
-        let trimmed = newBlockedKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func appendBlockedKeyword(_ explicit: String? = nil) {
+        let trimmed = (explicit ?? newBlockedKeyword).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         newBlockedKeyword = ""
+        blockedSuggestions = []
+        blockedAutocompleteTask?.cancel()
         if draft?.blockedKeywords.contains(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) == false {
             draft?.blockedKeywords.append(trimmed)
+        }
+    }
+
+    private func scheduleBlockedAutocomplete(for raw: String) {
+        blockedAutocompleteTask?.cancel()
+        let q = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else {
+            blockedSuggestions = []
+            return
+        }
+        let api = appState.runtime.api
+        blockedAutocompleteTask = Task {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled else { return }
+            let tags = (try? await api.getSearchAutocomplete(word: q)) ?? []
+            guard !Task.isCancelled else { return }
+            let mapped = SubscriptionList.deduplicatedTags(
+                tags.prefix(8).map { SubscriptionTagItem(rawName: $0.name, displayName: $0.translatedName) }
+            )
+            await MainActor.run {
+                guard !Task.isCancelled,
+                      self.newBlockedKeyword.trimmingCharacters(in: .whitespacesAndNewlines) == q else { return }
+                self.blockedSuggestions = mapped
+            }
         }
     }
 

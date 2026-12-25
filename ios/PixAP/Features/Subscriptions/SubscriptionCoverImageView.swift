@@ -60,7 +60,7 @@ struct SubscriptionRemoteThumbnailView: View {
             path: pathArg,
             url: urlArg,
             blurred: false,
-            priority: false,
+            priority: true,
             maxPixelDimension: maxPixelDimension
         ) { loaded in
             guard loadedURL == targetURL else { return }
@@ -93,17 +93,21 @@ struct SubscriptionSquareCoverView: View {
                     VStack(spacing: 1.5) {
                         HStack(spacing: 1.5) {
                             SubscriptionRemoteThumbnailView(urlString: urls[0], maxPixelDimension: 260)
+                                .id(urls[0])
                                 .frame(width: half, height: half)
                                 .clipped()
                             SubscriptionRemoteThumbnailView(urlString: urls[1], maxPixelDimension: 260)
+                                .id(urls[1])
                                 .frame(width: half, height: half)
                                 .clipped()
                         }
                         HStack(spacing: 1.5) {
                             SubscriptionRemoteThumbnailView(urlString: urls[2], maxPixelDimension: 260)
+                                .id(urls[2])
                                 .frame(width: half, height: half)
                                 .clipped()
                             SubscriptionRemoteThumbnailView(urlString: urls[3], maxPixelDimension: 260)
+                                .id(urls[3])
                                 .frame(width: half, height: half)
                                 .clipped()
                         }
@@ -113,6 +117,7 @@ struct SubscriptionSquareCoverView: View {
 
                 case .single(let url):
                     SubscriptionRemoteThumbnailView(urlString: url, maxPixelDimension: 420)
+                        .id(url)
                         .frame(width: side, height: side)
                         .clipped()
 
@@ -303,7 +308,7 @@ struct SubscriptionDynamicEmptyHeroView: View {
                 .multilineTextAlignment(.center)
                 .padding(.bottom, 8)
 
-            Text(t("subscription_empty_dynamic_body", "在作品页点按标签就能直接订阅，\n也可以在订阅清单里自由组合。"))
+            Text(t("subscription_empty_dynamic_body", "在作品页点按标签即可直接订阅，\n也可以在订阅清单里自由组合。"))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -427,7 +432,6 @@ struct SubscriptionPreviewContainerView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var currentList: SubscriptionList
     @State private var refreshTrigger: Int = 0
-    @State private var showEditorSheet = false
 
     init(list: SubscriptionList, language: AppLanguage, preferredColorScheme: ColorScheme?) {
         self.initialList = list
@@ -463,7 +467,7 @@ struct SubscriptionPreviewContainerView: View {
                 }
             }
 
-            ToolbarItemGroup(placement: .topBarTrailing) {
+            ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     PixAPHaptics.impact(.light)
                     refreshTrigger &+= 1
@@ -471,24 +475,7 @@ struct SubscriptionPreviewContainerView: View {
                     Image(systemName: "arrow.clockwise")
                 }
                 .accessibilityLabel(t("refresh", "刷新"))
-
-                Button {
-                    PixAPHaptics.impact(.light)
-                    showEditorSheet = true
-                } label: {
-                    Image(systemName: "pencil")
-                }
-                .accessibilityLabel(t("edit", "编辑"))
             }
-        }
-        .sheet(isPresented: $showEditorSheet) {
-            SubscriptionModalEditorHost(
-                listId: currentList.id,
-                language: language,
-                preferredColorScheme: preferredColorScheme
-            )
-            .presentationDetents([.large])
-            .presentationDragIndicator(.visible)
         }
         .onReceive(NotificationCenter.default.publisher(for: .pixapSubscriptionListsDidChange)) { _ in
             reloadListFromStore()

@@ -16,6 +16,8 @@ struct SubscriptionListEditorView: View {
     @State private var original: SubscriptionList?
     @State private var draft: SubscriptionList?
     @State private var blockedInput = ""
+    @State private var blockedSuggestions: [SubscriptionTagItem] = []
+    @State private var blockedAutocompleteTask: Task<Void, Never>?
     @State private var mustIncludeInput = ""
     @State private var mustIncludeSuggestions: [SubscriptionTagItem] = []
     @State private var mustIncludeAutocompleteTask: Task<Void, Never>?
@@ -135,15 +137,15 @@ struct SubscriptionListEditorView: View {
                 }
             }
 
-            // 用户决策：清单编辑页右上角是主题色的保存。
-            ToolbarItem(placement: .topBarTrailing) {
+            // 用户决策：清单编辑页右上角保存按钮整个按主题色着色。
+            ToolbarItem(placement: .confirmationAction) {
                 Button {
                     saveAndDismiss()
                 } label: {
                     Text(t("save", "保存"))
                         .fontWeight(.semibold)
-                        .foregroundStyle(Color.accentColor)
                 }
+                .buttonStyle(.glassProminent)
                 .tint(Color.accentColor)
                 .disabled(draft == nil)
             }
@@ -165,7 +167,11 @@ struct SubscriptionListEditorView: View {
             loadList()
         }
         .onDisappear {
+            blockedAutocompleteTask?.cancel()
             mustIncludeAutocompleteTask?.cancel()
+        }
+        .onChange(of: blockedInput) { _, next in
+            scheduleBlockedAutocomplete(for: next)
         }
         .onChange(of: mustIncludeInput) { _, next in
             scheduleMustIncludeAutocomplete(for: next)
@@ -216,7 +222,7 @@ struct SubscriptionListEditorView: View {
             }
             Button(t("cancel", "取消"), role: .cancel) {}
         } message: {
-            Text(t("subscription_delete_confirm_message", "确定删除这个清单吗？若已没有剩余清单，将自动创建一个空白的默认清单。"))
+            Text(t("subscription_delete_confirm_message", "确定删除这个清单吗？全部删除后会保留一个空白的默认清单。"))
         }
         .preferredColorScheme(preferredColorScheme)
     }
@@ -304,15 +310,21 @@ struct SubscriptionListEditorView: View {
                 }
                 .listRowBackground(Color.pixapCardBackground)
             } header: {
-                HStack {
+                HStack(spacing: 8) {
                     Text(t("tags", "标签"))
+                    tagMatchModeSwitcher(selection: list.filter.tagMatchMode) { next in
+                        guard draft?.filter.tagMatchMode != next else { return }
+                        PixAPHaptics.selection()
+                        draft?.filter.tagMatchMode = next
+                    }
+                    Spacer()
                     if !list.tags.isEmpty {
-                        Spacer()
                         Text("\(list.tags.count)")
                             .font(.footnote.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
                 }
+                .textCase(nil)
             }
 
             // Creators
@@ -386,6 +398,40 @@ struct SubscriptionListEditorView: View {
                     }
                 }
                 .listRowBackground(Color.pixapCardBackground)
+
+                ForEach(blockedSuggestions.prefix(5)) { item in
+                    let distinctTr: String? = {
+                        guard let tr = item.displayName?.trimmingCharacters(in: .whitespacesAndNewlines),
+                              !tr.isEmpty,
+                              tr.caseInsensitiveCompare(item.rawName) != .orderedSame else { return nil }
+                        return tr
+                    }()
+                    Button {
+                        addBlockedKeyword(item.rawName)
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "plus.circle")
+                                .font(.subheadline)
+                                .foregroundStyle(.red)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(distinctTr ?? item.rawName)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                if distinctTr != nil {
+                                    Text(item.rawName)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            Spacer()
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .listRowBackground(Color.pixapCardBackground)
+                }
 
                 if !list.blockedKeywords.isEmpty {
                     PixAPFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
@@ -520,6 +566,45 @@ struct SubscriptionListEditorView: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(Color.pixapGroupedBackground.ignoresSafeArea())
+    }
+
+    private func tagMatchModeSwitcher(
+        selection: SubscriptionTagMatchMode,
+        onSelect: @escaping (SubscriptionTagMatchMode) -> Void
+    ) -> some View {
+        HStack(spacing: 2) {
+            tagMatchPill(
+                title: t("subscription_tag_match_any", "满足任一"),
+                isSelected: selection == .any
+            ) {
+                onSelect(.any)
+            }
+            tagMatchPill(
+                title: t("subscription_tag_match_all", "满足全部"),
+                isSelected: selection == .all
+            ) {
+                onSelect(.all)
+            }
+        }
+        .padding(2)
+        .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+    }
+
+    private func tagMatchPill(
+        title: String,
+        isSelected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption2.weight(isSelected ? .semibold : .medium))
+                .foregroundStyle(isSelected ? Color.white : Color.secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(isSelected ? Color.accentColor : Color.clear, in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     private func listTypeChoiceButton(
@@ -670,6 +755,7 @@ struct SubscriptionListEditorView: View {
             original = saved
             draft = saved
             blockedInput = ""
+            blockedSuggestions = []
             mustIncludeInput = ""
             mustIncludeSuggestions = []
             enrichPlaceholderCreatorsIfNeeded(saved.creators)
@@ -682,12 +768,37 @@ struct SubscriptionListEditorView: View {
         }
     }
 
-    private func addBlockedKeyword() {
-        let kw = blockedInput.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func addBlockedKeyword(_ explicit: String? = nil) {
+        let kw = (explicit ?? blockedInput).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !kw.isEmpty else { return }
         blockedInput = ""
+        blockedSuggestions = []
+        blockedAutocompleteTask?.cancel()
         if draft?.blockedKeywords.contains(where: { $0.caseInsensitiveCompare(kw) == .orderedSame }) == false {
             draft?.blockedKeywords.append(kw)
+        }
+    }
+
+    private func scheduleBlockedAutocomplete(for raw: String) {
+        blockedAutocompleteTask?.cancel()
+        let q = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else {
+            blockedSuggestions = []
+            return
+        }
+        blockedAutocompleteTask = Task {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled else { return }
+            let tags = (try? await PixAPRuntime.shared.api.getSearchAutocomplete(word: q)) ?? []
+            guard !Task.isCancelled else { return }
+            let mapped = SubscriptionList.deduplicatedTags(
+                tags.prefix(8).map { SubscriptionTagItem(rawName: $0.name, displayName: $0.translatedName) }
+            )
+            await MainActor.run {
+                guard !Task.isCancelled,
+                      self.blockedInput.trimmingCharacters(in: .whitespacesAndNewlines) == q else { return }
+                self.blockedSuggestions = mapped
+            }
         }
     }
 

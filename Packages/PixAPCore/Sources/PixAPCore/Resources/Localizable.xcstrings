@@ -39576,31 +39576,31 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "确定删除已选的 %d 个清单吗？若已没有剩余清单，将自动创建一个空白的默认清单。"
+            "value": "确定删除已选的 %d 个清单吗？全部删除后会保留一个空白的默认清单。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "確定刪除已選的 %d 個清單嗎？若已沒有剩餘清單，將自動建立一個空白的預設清單。"
+            "value": "確定刪除已選的 %d 個清單嗎？全部刪除後會保留一個空白的預設清單。"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Delete the %d selected lists? If no lists remain, a blank Default List will be created automatically."
+            "value": "Delete the %d selected lists? An empty default list will remain when all lists are deleted."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "選択した %d 件のリストを削除しますか？リストがすべてなくなった場合は、空のデフォルトリストが自動作成されます。"
+            "value": "選択した %d 件のリストを削除しますか？すべて削除すると、空のデフォルトリストが1つ残ります。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "선택한 %d개의 목록을 삭제할까요? 남은 목록이 없으면 빈 기본 목록이 자동으로 생성됩니다."
+            "value": "선택한 %d개의 목록을 삭제할까요? 모두 삭제하면 빈 기본 목록이 하나 남습니다."
           }
         }
       }
@@ -39986,31 +39986,31 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "确定删除这个清单吗？若已没有剩余清单，将自动创建一个空白的默认清单。"
+            "value": "确定删除这个清单吗？全部删除后会保留一个空白的默认清单。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "確定刪除這個清單嗎？若已沒有剩餘清單，將自動建立一個空白的預設清單。"
+            "value": "確定刪除這個清單嗎？全部刪除後會保留一個空白的預設清單。"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Delete this list? If no lists remain, a blank Default List will be created automatically."
+            "value": "Delete this list? An empty default list will remain when all lists are deleted."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このリストを削除しますか？リストがすべてなくなった場合は、空のデフォルトリストが自動作成されます。"
+            "value": "このリストを削除しますか？すべて削除すると、空のデフォルトリストが1つ残ります。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "이 목록을 삭제할까요? 남은 목록이 없으면 빈 기본 목록이 자동으로 생성됩니다."
+            "value": "이 목록을 삭제할까요? 모두 삭제하면 빈 기본 목록이 하나 남습니다."
           }
         }
       }
@@ -48090,25 +48090,25 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在作品页点按标签就能直接订阅，\n也可以在订阅清单里自由组合。"
+            "value": "在作品页点按标签即可直接订阅，\n也可以在订阅清单里自由组合。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "在作品頁點按標籤就能直接訂閱，\n也可以在訂閱清單裡自由組合。"
+            "value": "在作品頁點按標籤即可直接訂閱，\n也可以在訂閱清單裡自由組合。"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Select any tag on a work to subscribe right away,\nor build custom feeds in Subscription Lists."
+            "value": "Select any tag on a work to subscribe right away,\nor combine tags and creators in Subscription Lists."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "作品ページのタグを選ぶだけでそのまま購読、\n購読リストで自由に組み合わせることもできます。"
+            "value": "作品ページのタグを選ぶだけですぐ購読でき、\n購読リストで自由に組み合わせることもできます。"
           }
         },
         "ko": {
@@ -48265,31 +48265,31 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在作品页点按任意标签，就能直接加入订阅或新建分组，刷图时随手追角色、作品与题材。"
+            "value": "在作品页点按任意标签，即可直接加入订阅清单或新建清单，刷图时随手追角色、作品与题材。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "在作品頁點按任意標籤，就能直接加入訂閱或新建分組，看圖時隨手追角色、作品與題材。"
+            "value": "在作品頁點按任意標籤，即可直接加入訂閱清單或新建清單，看圖時隨手追角色、作品與題材。"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Select any tag on a work to subscribe right away or start a new list—great for following characters, series, and themes."
+            "value": "Select any tag on a work to add it to a subscription list or create a new list—follow characters, series, and themes as you browse."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "作品ページのタグを選ぶだけでそのまま購読に追加・新規作成。推しキャラや作品、ジャンルを気軽に追えます。"
+            "value": "作品ページのタグを選ぶだけで購読リストに追加・新規作成。推しキャラや作品、ジャンルを気軽に追えます。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "작품 페이지에서 태그를 선택해 바로 구독에 추가하거나 새 목록을 만들 수 있어, 캐릭터·작품·장르를 손쉽게 모아볼 수 있습니다."
+            "value": "작품 페이지에서 태그를 선택해 구독 목록에 바로 추가하거나 새 목록을 만들어, 캐릭터·작품·장르를 손쉽게 모아볼 수 있습니다."
           }
         }
       }
@@ -48335,31 +48335,31 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在作者主页点按「加入清单」，把喜欢的画师和作者放进同一个订阅里一起追更。"
+            "value": "在作者主页点按「加入清单」，把喜欢的作者放进同一个订阅清单里一起追更。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "在作者主頁點按「加入清單」，把喜歡的畫師和作者放進同一個訂閱裡一起追更。"
+            "value": "在作者主頁點按「加入清單」，把喜歡的作者放進同一個訂閱清單裡一起追更。"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Use \"Add to List\" on any creator's profile to group favorite artists and writers into the same subscription."
+            "value": "Use \"Add to List\" on any creator's profile to follow your favorite creators together in one subscription list."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "作者ページの「リストに追加」から、お気に入りの絵師や作家を同じ購読にまとめて追えます。"
+            "value": "作者ページの「リストに追加」から、お気に入りの作者を同じ購読リストにまとめて追えます。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "작가 페이지의 「목록에 추가」로 좋아하는 일러스트레이터와 작가를 같은 구독에 모아 함께 챙겨볼 수 있습니다."
+            "value": "작가 페이지의 「목록에 추가」로 좋아하는 작가를 같은 구독 목록에 모아 함께 챙겨볼 수 있습니다."
           }
         }
       }
@@ -48370,31 +48370,31 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "像刷动态一样看订阅"
+            "value": "打造专属动态"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "像滑動態一樣看訂閱"
+            "value": "打造專屬動態"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Browse Like Your Own Feeds"
+            "value": "Build Your Own Feed"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "フィード感覚でまとめて閲覧"
+            "value": "自分だけのフィードを作る"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "피드처럼 편하게 모아보기"
+            "value": "나만의 피드 만들기"
           }
         }
       }
@@ -48405,31 +48405,101 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在「动态 → 订阅」随时切换不同主题，插画与小说分开浏览；需要时还能加上筛选和屏蔽词。"
+            "value": "在动态中随时切换不同订阅主题，插画与小说分开浏览，还支持筛选与屏蔽词。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "在「動態 → 訂閱」隨時切換不同主題，插畫與小說分開瀏覽；需要時還能加上篩選與屏蔽詞。"
+            "value": "在動態中隨時切換不同訂閱主題，插畫與小說分開瀏覽，還支援篩選與屏蔽詞。"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Switch between themed subscriptions anytime in Feed → Subscriptions, with illustrations and novels separated plus optional filters."
+            "value": "Switch between subscription themes anytime in Feed, browse illustrations and novels separately, with filters and muted words."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "「フィード → 購読」でテーマごとにいつでも切り替え。イラストと小説を分けて楽しめ、絞り込みやミュートも使えます。"
+            "value": "フィードでさまざまな購読テーマをいつでも切り替え。イラストと小説を分けて楽しめ、絞り込みやミュートにも対応しています。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "「피드 → 구독」에서 테마별 구독을 언제든 전환해 볼 수 있으며, 일러스트와 소설이 분리되고 필터와 뮤트도 함께 쓸 수 있습니다."
+            "value": "피드에서 다양한 구독 주제를 언제든 전환하고 일러스트와 소설을 나누어 볼 수 있으며, 필터와 뮤트도 지원합니다."
+          }
+        }
+      }
+    },
+    "subscription_tag_match_any": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "满足任一"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "滿足任一"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Any"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "いずれか"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "하나 이상"
+          }
+        }
+      }
+    },
+    "subscription_tag_match_all": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "满足全部"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "滿足全部"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべて"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "모두 일치"
           }
         }
       }

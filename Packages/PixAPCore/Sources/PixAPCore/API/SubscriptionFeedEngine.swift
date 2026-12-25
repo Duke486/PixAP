@@ -339,7 +339,8 @@ public struct PixivSubscriptionFeedDataSource: SubscriptionFeedDataSource {
     private var modePrefix: String { isDemo ? "demo" : "live" }
 
     private func filterCacheFragment(_ filter: SubscriptionFilterConfig) -> String {
-        "\(filter.searchTarget)|\(filter.minBookmarks)|\(filter.aiFilterType)|\(filter.dateRange.rawValue)"
+        let mustKey = filter.mustIncludeKeywords.map(SubscriptionTagItem.canonicalKey).joined(separator: ",")
+        return "\(filter.tagMatchMode.rawValue)|\(mustKey)|\(filter.searchTarget)|\(filter.minBookmarks)|\(filter.aiFilterType)|\(filter.dateRange.rawValue)"
     }
 
     public func fetchIllustTagPage(
@@ -527,6 +528,29 @@ public enum SubscriptionFeedFilterAndMixer {
         return searchable.tags.contains { $0.contains(needle) }
     }
 
+    private static func matchesTag(_ tag: SubscriptionTagItem, in searchable: (title: String, tags: [String])) -> Bool {
+        if matchesKeyword(tag.rawName, in: searchable) { return true }
+        if let display = tag.displayName, !display.isEmpty, matchesKeyword(display, in: searchable) {
+            return true
+        }
+        return false
+    }
+
+    /// Combines primary search tokens with `mustIncludeKeywords` into a deduplicated space-separated Pixiv AND query.
+    public static func combinedSearchWord(primaryTokens: [String], mustIncludeKeywords: [String]) -> String {
+        var seen = Set<String>()
+        var tokens: [String] = []
+        for raw in primaryTokens + mustIncludeKeywords {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let key = SubscriptionTagItem.canonicalKey(trimmed)
+            if seen.insert(key).inserted {
+                tokens.append(trimmed)
+            }
+        }
+        return tokens.joined(separator: " ")
+    }
+
     public static func shouldIncludeIllust(
         _ illust: PixivIllust,
         list: SubscriptionList,
@@ -550,6 +574,11 @@ public enum SubscriptionFeedFilterAndMixer {
         let searchable = normalizedSearchableTokens(title: illust.title, tags: illust.tags)
         for blocked in list.blockedKeywords where matchesKeyword(blocked, in: searchable) {
             return false
+        }
+        if list.filter.tagMatchMode == .all {
+            for tag in list.tags where !matchesTag(tag, in: searchable) {
+                return false
+            }
         }
         for required in list.filter.mustIncludeKeywords where !matchesKeyword(required, in: searchable) {
             return false
@@ -581,6 +610,11 @@ public enum SubscriptionFeedFilterAndMixer {
         let searchable = normalizedSearchableTokens(title: novel.title, tags: novel.tags)
         for blocked in list.blockedKeywords where matchesKeyword(blocked, in: searchable) {
             return false
+        }
+        if list.filter.tagMatchMode == .all {
+            for tag in list.tags where !matchesTag(tag, in: searchable) {
+                return false
+            }
         }
         for required in list.filter.mustIncludeKeywords where !matchesKeyword(required, in: searchable) {
             return false
@@ -771,6 +805,50 @@ public actor SubscriptionFeedEngine {
         self.onUpdate = handler
     }
 
+    private static func buildSources(for list: SubscriptionList, shuffle: Bool) -> [SubscriptionFeedSource] {
+        let cleanTags = SubscriptionList.deduplicatedTags(list.tags)
+        let cleanCreators = SubscriptionList.deduplicatedCreators(list.creators)
+        let mustInclude = list.filter.mustIncludeKeywords
+
+        var tagSources: [SubscriptionFeedSource] = []
+        if !cleanTags.isEmpty {
+            switch list.filter.tagMatchMode {
+            case .all:
+                // All tags + mustIncludeKeywords share identical AND semantics -> one combined Pixiv AND query.
+                let combinedWord = SubscriptionFeedFilterAndMixer.combinedSearchWord(
+                    primaryTokens: cleanTags.map(\.rawName),
+                    mustIncludeKeywords: mustInclude
+                )
+                if !combinedWord.isEmpty {
+                    tagSources.append(.tag(SubscriptionTagItem(rawName: combinedWord)))
+                }
+            case .any:
+                // AND-first then OR: push `mustIncludeKeywords` into each tag query so Pixiv returns matching works directly.
+                var seenQueryKeys = Set<String>()
+                for tag in cleanTags {
+                    let combinedWord = SubscriptionFeedFilterAndMixer.combinedSearchWord(
+                        primaryTokens: [tag.rawName],
+                        mustIncludeKeywords: mustInclude
+                    )
+                    guard !combinedWord.isEmpty else { continue }
+                    let queryItem = SubscriptionTagItem(
+                        rawName: combinedWord,
+                        displayName: mustInclude.isEmpty ? tag.displayName : nil
+                    )
+                    if seenQueryKeys.insert(queryItem.id).inserted {
+                        tagSources.append(.tag(queryItem))
+                    }
+                }
+            }
+        }
+
+        var sources: [SubscriptionFeedSource] = tagSources + cleanCreators.map { .creator($0) }
+        if shuffle && sources.count > 1 {
+            sources.shuffle()
+        }
+        return sources
+    }
+
     /// Starts (or restarts) a session for the given subscription list.
     /// Immediately cancels all previous in-flight work and launches a random 2–3 source first wave.
     @discardableResult
@@ -794,13 +872,7 @@ public actor SubscriptionFeedEngine {
         consecutiveRateLimits = 0
         lastRequestDispatchedAt = min(lastRequestDispatchedAt, Date())
 
-        let cleanTags = SubscriptionList.deduplicatedTags(list.tags)
-        let cleanCreators = SubscriptionList.deduplicatedCreators(list.creators)
-        var sources: [SubscriptionFeedSource] =
-            cleanTags.map { .tag($0) } + cleanCreators.map { .creator($0) }
-        if shuffleSources && sources.count > 1 {
-            sources.shuffle()
-        }
+        let sources = Self.buildSources(for: list, shuffle: shuffleSources)
         sourceStates = sources.map { SourceRuntimeState(source: $0) }
 
         if !sourceStates.isEmpty {
@@ -883,13 +955,7 @@ public actor SubscriptionFeedEngine {
             lockedPrefixCount = novelEntries.count
         }
 
-        let cleanTags = SubscriptionList.deduplicatedTags(list.tags)
-        let cleanCreators = SubscriptionList.deduplicatedCreators(list.creators)
-        var sources: [SubscriptionFeedSource] =
-            cleanTags.map { .tag($0) } + cleanCreators.map { .creator($0) }
-        if shuffleSources && sources.count > 1 {
-            sources.shuffle()
-        }
+        let sources = Self.buildSources(for: list, shuffle: shuffleSources)
         sourceStates = sources.map { SourceRuntimeState(source: $0) }
         initialWaveTarget = 0
 
@@ -1389,14 +1455,17 @@ public actor SubscriptionFeedEngine {
         let completed = sourceStates.filter(\.hasFetchedInitial).count
         let rateLimited = isInGlobalBackoff()
 
-        // Early-exit scan: stop as soon as 4 safe, unmasked (`.show`) remote cover URLs are gathered.
+        // Early-exit scan: stop as soon as 4 visible (`.show` under user's content filter) remote cover URLs are gathered.
         var coverCandidates: [String] = []
         coverCandidates.reserveCapacity(SubscriptionListLimits.maxCoverURLs)
         var seenCovers = Set<String>()
         if mode == .illust {
             for item in illusts {
-                if item.xRestrict > 0 || item.isR18Only || item.isR18G { continue }
-                if let muteSnapshot, muteSnapshot.evaluateContentFilter(for: item, allowAI: allowAI) != .show {
+                if let muteSnapshot {
+                    if muteSnapshot.evaluateContentFilter(for: item, allowAI: allowAI) != .show {
+                        continue
+                    }
+                } else if item.xRestrict > 0 || item.isR18Only || item.isR18G {
                     continue
                 }
                 let raw = item.imageUrls.squareMedium.isEmpty ? item.imageUrls.medium : item.imageUrls.squareMedium
@@ -1409,8 +1478,11 @@ public actor SubscriptionFeedEngine {
             }
         } else {
             for item in novels {
-                if item.xRestrict > 0 || item.isXRestricted || item.isR18Only || item.isR18G { continue }
-                if let muteSnapshot, muteSnapshot.evaluateContentFilter(for: item, allowAI: allowAI) != .show {
+                if let muteSnapshot {
+                    if muteSnapshot.evaluateContentFilter(for: item, allowAI: allowAI) != .show {
+                        continue
+                    }
+                } else if item.xRestrict > 0 || item.isXRestricted || item.isR18Only || item.isR18G {
                     continue
                 }
                 let raw = item.imageUrls.medium.isEmpty ? item.imageUrls.squareMedium : item.imageUrls.medium

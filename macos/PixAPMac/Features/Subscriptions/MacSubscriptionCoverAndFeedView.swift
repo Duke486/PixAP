@@ -258,19 +258,19 @@ struct MacSubscriptionGuidePopoverView: View {
             featureRow(
                 symbol: "number.circle.fill",
                 title: t("subscription_guide_tag_title", "点按标签，直接订阅"),
-                detail: t("subscription_guide_tag_body", "在作品页点按任意标签，就能直接加入订阅或新建分组，刷图时随手追角色、作品与题材。")
+                detail: t("subscription_guide_tag_body", "在作品页点按任意标签，即可直接加入订阅清单或新建清单，刷图时随手追角色、作品与题材。")
             )
 
             featureRow(
                 symbol: "person.crop.circle.badge.plus",
                 title: t("subscription_guide_creator_title", "作者主页一键加入"),
-                detail: t("subscription_guide_creator_body", "在作者主页点按「加入清单」，把喜欢的画师和作者放进同一个订阅里一起追更。")
+                detail: t("subscription_guide_creator_body", "在作者主页点按「加入清单」，把喜欢的作者放进同一个订阅清单里一起追更。")
             )
 
             featureRow(
                 symbol: "square.grid.2x2.fill",
-                title: t("subscription_guide_feed_title", "像刷动态一样看订阅"),
-                detail: t("subscription_guide_feed_body", "在「动态 → 订阅」随时切换不同主题，插画与小说分开浏览；需要时还能加上筛选和屏蔽词。")
+                title: t("subscription_guide_feed_title", "打造专属动态"),
+                detail: t("subscription_guide_feed_body", "在动态中随时切换不同订阅主题，插画与小说分开浏览，还支持筛选与屏蔽词。")
             )
         }
         .padding(24)
@@ -345,7 +345,7 @@ struct MacSubscriptionDynamicEmptyHeroView: View {
                 .foregroundStyle(.primary)
                 .padding(.bottom, 8)
 
-            Text(t("subscription_empty_dynamic_body", "在作品页点按标签就能直接订阅，\n也可以在订阅清单里自由组合。"))
+            Text(t("subscription_empty_dynamic_body", "在作品页点按标签即可直接订阅，\n也可以在订阅清单里自由组合。"))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -711,6 +711,7 @@ final class MacSubscriptionFeedModel: ObservableObject {
     private var activeListForResume: SubscriptionList?
     private var activeRuntimeForResume: PixAPRuntime?
     private var isShowingCachedSnapshot = false
+    private var isExplicitRefreshSession = false
     private var illustIdToEngineIndex: [Int: Int] = [:]
     private var novelIdToEngineIndex: [Int: Int] = [:]
     private var illustBookmarkOverrides: [Int: Bool] = [:]
@@ -783,6 +784,44 @@ final class MacSubscriptionFeedModel: ObservableObject {
                     isRateLimited = mem.isRateLimited
                     isPreparingContent = false
                     hasLoadedAtLeastOnce = true
+                    if list.coverURLs.count < SubscriptionListLimits.maxCoverURLs {
+                        var candidates: [String] = []
+                        var seen = Set<String>()
+                        if list.mode == .illust {
+                            for item in filteredIllusts {
+                                guard runtime.evaluateContentFilter(for: item, allowAI: allowAI) == .show else { continue }
+                                let raw = item.imageUrls.squareMedium.isEmpty ? item.imageUrls.medium : item.imageUrls.squareMedium
+                                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                                guard !trimmed.isEmpty, SubscriptionCreatorItem.isAllowedRemoteCoverURL(trimmed), seen.insert(trimmed).inserted else { continue }
+                                candidates.append(trimmed)
+                                if candidates.count >= SubscriptionListLimits.maxCoverURLs { break }
+                            }
+                        } else {
+                            for item in filteredNovels {
+                                guard MacHomeNovelFilter.contentFilterDecision(for: item, allowAI: allowAI, runtime: runtime) == .show else { continue }
+                                let raw = item.imageUrls.medium.isEmpty ? item.imageUrls.squareMedium : item.imageUrls.medium
+                                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                                guard !trimmed.isEmpty, SubscriptionCreatorItem.isAllowedRemoteCoverURL(trimmed), seen.insert(trimmed).inserted else { continue }
+                                candidates.append(trimmed)
+                                if candidates.count >= SubscriptionListLimits.maxCoverURLs { break }
+                            }
+                        }
+                        if !candidates.isEmpty {
+                            let capturedStore = runtime.subscriptionListStore
+                            let capturedCoverEpoch = capturedStore.currentCoverEpoch()
+                            let listId = list.id
+                            let expectedSig = list.contentSignature
+                            Task.detached(priority: .utility) {
+                                _ = try? capturedStore.updateCoverURLsIfEligible(
+                                    listId: listId,
+                                    forAccountKey: accountKey,
+                                    candidateURLs: candidates,
+                                    expectedSignature: expectedSig,
+                                    expectedCoverEpoch: capturedCoverEpoch
+                                )
+                            }
+                        }
+                    }
                     return
                 }
             }
@@ -812,6 +851,7 @@ final class MacSubscriptionFeedModel: ObservableObject {
         emptyFilterBackfillRemaining = 3
         isRateLimited = false
         hasMore = false
+        isExplicitRefreshSession = force
 
         guard !list.isEmptySources else {
             isShowingCachedSnapshot = false
@@ -1110,6 +1150,7 @@ final class MacSubscriptionFeedModel: ObservableObject {
             let listId = list.id
             let expectedSig = list.contentSignature
             let candidates = snap.coverCandidateURLs
+            let forceCover = isExplicitRefreshSession && !snap.coverCandidateURLs.isEmpty
             Task.detached(priority: .utility) {
                 _ = try? store.updateCoverURLsIfEligible(
                     listId: listId,
@@ -1117,7 +1158,8 @@ final class MacSubscriptionFeedModel: ObservableObject {
                     candidateURLs: candidates,
                     expectedSignature: expectedSig,
                     expectedCoverEpoch: coverEpoch,
-                    allowClearWhenEmpty: allowClearEmptyCovers
+                    allowClearWhenEmpty: allowClearEmptyCovers,
+                    force: forceCover
                 )
             }
         }
@@ -1481,7 +1523,7 @@ struct MacSubscriptionSingleListFeedView: View {
                     allowGlobalRefresh: isPreviewMode || appState.navigationPath.isEmpty,
                     refreshToken: isPreviewMode ? 0 : appState.pinnedSubscriptionRefreshRevision,
                     headerView: AnyView(headerStrip(for: list)),
-                    onEditList: {
+                    onEditList: isPreviewMode ? nil : {
                         appState.pushDestination(.subscriptionEditor(listId: list.id))
                     }
                 )
@@ -1542,14 +1584,16 @@ struct MacSubscriptionSingleListFeedView: View {
             .buttonStyle(.glass)
             .controlSize(.small)
 
-            Button {
-                appState.pushDestination(.subscriptionEditor(listId: list.id))
-            } label: {
-                Label(t("edit", "编辑"), systemImage: "pencil")
-                    .font(.caption.weight(.medium))
+            if !isPreviewMode {
+                Button {
+                    appState.pushDestination(.subscriptionEditor(listId: list.id))
+                } label: {
+                    Label(t("edit", "编辑"), systemImage: "pencil")
+                        .font(.caption.weight(.medium))
+                }
+                .buttonStyle(.glass)
+                .controlSize(.small)
             }
-            .buttonStyle(.glass)
-            .controlSize(.small)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)

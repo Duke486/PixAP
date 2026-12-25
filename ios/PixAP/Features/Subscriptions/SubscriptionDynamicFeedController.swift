@@ -322,6 +322,7 @@ final class SubscriptionDynamicFeedController: UIViewController,
     private var currentSnapshot: SubscriptionFeedSnapshot?
     private var cachedHasMore = false
     private var cachedIsRateLimited = false
+    private var isExplicitRefreshSession = false
     private var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
     private var bookmarkSync = FeedBookmarkSyncTracker()
     private var engine: SubscriptionFeedEngine?
@@ -992,7 +993,7 @@ final class SubscriptionDynamicFeedController: UIViewController,
                 emptyKaomojiLabel.text = list.emptyKaomoji
                 emptyMessageLabel.text = l10n("subscription_preview_empty_sources", fallback: "暂未添加标签或作者")
                 emptyActionButton.configuration?.title = l10n("edit", fallback: "编辑")
-                emptyActionButton.isHidden = false
+                emptyActionButton.isHidden = isPreviewMode
             } else if artworks.isEmpty && !isPreparingInitial {
                 emptyStateStack.isHidden = false
                 emptyKaomojiLabel.text = list.emptyKaomoji
@@ -1000,7 +1001,7 @@ final class SubscriptionDynamicFeedController: UIViewController,
                     ? l10n("subscription_rate_limited_hint", fallback: "请求过于频繁，请稍后再试")
                     : l10n("subscription_preview_no_results", fallback: "这里什么也没有喵")
                 emptyActionButton.configuration?.title = l10n("edit", fallback: "编辑")
-                emptyActionButton.isHidden = false
+                emptyActionButton.isHidden = isPreviewMode
             } else {
                 emptyStateStack.isHidden = true
             }
@@ -1214,6 +1215,45 @@ final class SubscriptionDynamicFeedController: UIViewController,
                     novelState.hasMore = cached.hasMore
                     illustRefreshControl.endRefreshing()
                     updateEmptyOrPreparingViews()
+                    if list.coverURLs.count < SubscriptionListLimits.maxCoverURLs {
+                        let allowAI = list.filter.aiFilterType == 2
+                        var candidates: [String] = []
+                        var seen = Set<String>()
+                        if list.mode == .illust {
+                            for item in cached.rawIllusts {
+                                guard rt.evaluateContentFilter(for: item, allowAI: allowAI) == .show else { continue }
+                                let raw = item.imageUrls.squareMedium.isEmpty ? item.imageUrls.medium : item.imageUrls.squareMedium
+                                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                                guard !trimmed.isEmpty, SubscriptionCreatorItem.isAllowedRemoteCoverURL(trimmed), seen.insert(trimmed).inserted else { continue }
+                                candidates.append(trimmed)
+                                if candidates.count >= SubscriptionListLimits.maxCoverURLs { break }
+                            }
+                        } else {
+                            for item in cached.novels {
+                                guard NovelContentFilter.decision(for: item, allowAI: allowAI) == .show else { continue }
+                                let raw = item.imageUrls.medium.isEmpty ? item.imageUrls.squareMedium : item.imageUrls.medium
+                                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                                guard !trimmed.isEmpty, SubscriptionCreatorItem.isAllowedRemoteCoverURL(trimmed), seen.insert(trimmed).inserted else { continue }
+                                candidates.append(trimmed)
+                                if candidates.count >= SubscriptionListLimits.maxCoverURLs { break }
+                            }
+                        }
+                        if !candidates.isEmpty {
+                            let capturedStore = rt.subscriptionListStore
+                            let capturedCoverEpoch = capturedStore.currentCoverEpoch()
+                            let listId = list.id
+                            let expectedSig = list.contentSignature
+                            Task.detached(priority: .utility) {
+                                _ = try? capturedStore.updateCoverURLsIfEligible(
+                                    listId: listId,
+                                    forAccountKey: accountKey,
+                                    candidateURLs: candidates,
+                                    expectedSignature: expectedSig,
+                                    expectedCoverEpoch: capturedCoverEpoch
+                                )
+                            }
+                        }
+                    }
                     return
                 }
             }
@@ -1235,6 +1275,7 @@ final class SubscriptionDynamicFeedController: UIViewController,
         currentSnapshot = nil
         cachedHasMore = false
         cachedIsRateLimited = false
+        isExplicitRefreshSession = (loadMode == .explicitRefresh)
 
         if !keepExistingForRefresh {
             artworks = []
@@ -1369,6 +1410,12 @@ final class SubscriptionDynamicFeedController: UIViewController,
         store: SubscriptionListStore,
         coverEpoch: UInt64
     ) {
+        // Snapshot the ACTUAL committed UICollectionView section counts BEFORE mutating `currentSnapshot`
+        // or `artworks`, so Section 1 footer visibility changes can never desync `performBatchUpdates`.
+        let priorSections = illustCollectionView.numberOfSections
+        let priorItemCount = priorSections == 2 ? illustCollectionView.numberOfItems(inSection: 0) : -1
+        let priorFooterCount = priorSections == 2 ? illustCollectionView.numberOfItems(inSection: 1) : -1
+
         currentSnapshot = snap
         cachedHasMore = snap.hasMore
         cachedIsRateLimited = snap.isRateLimited
@@ -1424,6 +1471,10 @@ final class SubscriptionDynamicFeedController: UIViewController,
             }
             // Keep cached items on screen while fresh wave is still preparing (or if rate-limited with 0 results).
             if mapped.isEmpty && isShowingCachedSnapshot && !artworks.isEmpty && (snap.isPreparingContent || snap.isRateLimited) {
+                let targetFooterCount = shouldShowIllustFooter ? 1 : 0
+                if priorFooterCount != targetFooterCount {
+                    illustCollectionView.reloadData()
+                }
                 updateEmptyOrPreparingViews()
                 return
             }
@@ -1431,18 +1482,19 @@ final class SubscriptionDynamicFeedController: UIViewController,
                 isShowingCachedSnapshot = false
             }
             let oldArtworks = artworks
-            let oldFooterVisible = shouldShowIllustFooter
             displayedToEngineIndex = indexMap
             artworks = mapped
             rawLoadedIllusts = keptRaw
             displayedCount = mapped.count
-            let newFooterVisible = shouldShowIllustFooter
+            let newFooterCount = shouldShowIllustFooter ? 1 : 0
 
             // Prefix-preserving incremental append keeps already-displayed cells intact so their
             // images and in-flight AI title translations are never cancelled by subsequent waves.
-            let isPureAppend = !oldArtworks.isEmpty
+            let isPureAppend = illustCollectionView.window != nil
+                && priorSections == 2
+                && priorItemCount == oldArtworks.count
+                && !oldArtworks.isEmpty
                 && mapped.count > oldArtworks.count
-                && oldFooterVisible == newFooterVisible
                 && zip(oldArtworks, mapped).allSatisfy {
                     $0.id == $1.id && $0.isBookmarked == $1.isBookmarked && $0.maskMode == $1.maskMode
                 }
@@ -1450,6 +1502,11 @@ final class SubscriptionDynamicFeedController: UIViewController,
                 let inserted = (oldArtworks.count..<mapped.count).map { IndexPath(item: $0, section: 0) }
                 illustCollectionView.performBatchUpdates {
                     illustCollectionView.insertItems(at: inserted)
+                    if priorFooterCount == 0 && newFooterCount == 1 {
+                        illustCollectionView.insertItems(at: [IndexPath(item: 0, section: 1)])
+                    } else if priorFooterCount == 1 && newFooterCount == 0 {
+                        illustCollectionView.deleteItems(at: [IndexPath(item: 0, section: 1)])
+                    }
                 }
             } else {
                 illustCollectionView.reloadData()
@@ -1524,6 +1581,7 @@ final class SubscriptionDynamicFeedController: UIViewController,
             let listId = list.id
             let expectedSig = list.contentSignature
             let candidates = snap.coverCandidateURLs
+            let forceCover = isExplicitRefreshSession && !snap.coverCandidateURLs.isEmpty
             Task.detached(priority: .utility) {
                 _ = try? store.updateCoverURLsIfEligible(
                     listId: listId,
@@ -1531,7 +1589,8 @@ final class SubscriptionDynamicFeedController: UIViewController,
                     candidateURLs: candidates,
                     expectedSignature: expectedSig,
                     expectedCoverEpoch: coverEpoch,
-                    allowClearWhenEmpty: allowClearEmptyCovers
+                    allowClearWhenEmpty: allowClearEmptyCovers,
+                    force: forceCover
                 )
             }
         }
@@ -1590,7 +1649,7 @@ final class SubscriptionDynamicFeedController: UIViewController,
     }
 
     @objc private func handleEditActiveList() {
-        guard let list = activeList else { return }
+        guard !isPreviewMode, let list = activeList else { return }
         SubscriptionQuickAddMenuHelper.presentEditorSheet(forListId: list.id, from: self)
     }
 

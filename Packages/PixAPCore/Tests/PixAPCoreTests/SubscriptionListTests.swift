@@ -317,10 +317,10 @@ final class SubscriptionListTests: XCTestCase {
         ]
         await mock.configure(
             illustTags: [
-                "fast": [SubscriptionFeedPageResult(items: fastItems, nextURL: nil)],
-                "slow": [SubscriptionFeedPageResult(items: slowItems, nextURL: nil)],
+                "fast 少女": [SubscriptionFeedPageResult(items: fastItems, nextURL: nil)],
+                "slow 少女": [SubscriptionFeedPageResult(items: slowItems, nextURL: nil)],
             ],
-            delays: ["slow": 80_000_000] // 80ms slower than fast
+            delays: ["slow 少女": 80_000_000] // 80ms slower than fast
         )
 
         let list = SubscriptionList(
@@ -1154,6 +1154,68 @@ final class SubscriptionListTests: XCTestCase {
         XCTAssertEqual(afterRollback.count, 2, "Pre-existing illust history records must stay completely intact after rollback")
         XCTAssertEqual(afterRollback.first(where: { $0.illustId == 777 })?.time, 2000)
         XCTAssertEqual(afterRollback.first(where: { $0.illustId == 778 })?.time, 1500)
+    }
+
+    func testTagMatchModeAnyAndAllQueriesAndFiltering() async throws {
+        // 1. Legacy JSON without `tagMatchMode` decodes cleanly as `.any`
+        let legacyFilterJSON = """
+        {"mustIncludeKeywords":["水着"],"minBookmarks":100,"aiFilterType":1,"dateRange":"all","searchTarget":"partial_match_for_tags"}
+        """.data(using: .utf8)!
+        let decodedLegacy = try JSONDecoder().decode(SubscriptionFilterConfig.self, from: legacyFilterJSON)
+        XCTAssertEqual(decodedLegacy.tagMatchMode, .any)
+        XCTAssertEqual(decodedLegacy.mustIncludeKeywords, ["水着"])
+
+        // 2. `.any` pushes `mustIncludeKeywords` into each tag query (AND-first, then OR across tags)
+        let mockAny = MockFeedDataSource()
+        let itemA = makeIllust(id: 5001, title: "Beach A", tags: [PixivTag(name: "TagA"), PixivTag(name: "水着")])
+        let itemB = makeIllust(id: 5002, title: "Beach B", tags: [PixivTag(name: "TagB"), PixivTag(name: "水着")])
+        await mockAny.configure(
+            illustTags: [
+                "TagA 水着": [SubscriptionFeedPageResult(items: [itemA], nextURL: nil)],
+                "TagB 水着": [SubscriptionFeedPageResult(items: [itemB], nextURL: nil)],
+            ]
+        )
+
+        let anyList = SubscriptionList(
+            name: "AnyMode",
+            mode: .illust,
+            tags: [SubscriptionTagItem(rawName: "TagA"), SubscriptionTagItem(rawName: "TagB")],
+            filter: SubscriptionFilterConfig(tagMatchMode: .any, mustIncludeKeywords: ["水着"])
+        )
+        let engineAny = SubscriptionFeedEngine(
+            dataSource: mockAny,
+            configuration: .init(maxConcurrency: 2, interRequestThrottleNs: 0, initialWaveMinSources: 2, initialWaveMaxSources: 2)
+        )
+        _ = await engineAny.start(list: anyList, muteSnapshot: nil, shuffleSources: false)
+        await engineAny.waitForIdle()
+        let anySnap = await engineAny.currentSnapshot()
+        XCTAssertEqual(Set(anySnap.illusts.map(\.id)), [5001, 5002])
+
+        // 3. `.all` merges all tags + `mustIncludeKeywords` into ONE single combined AND query & post-filter
+        let mockAll = MockFeedDataSource()
+        let itemBoth = makeIllust(id: 6001, title: "Both", tags: [PixivTag(name: "TagA"), PixivTag(name: "TagB"), PixivTag(name: "水着")])
+        let itemMissingB = makeIllust(id: 6002, title: "OnlyA", tags: [PixivTag(name: "TagA"), PixivTag(name: "水着")])
+        await mockAll.configure(
+            illustTags: [
+                "TagA TagB 水着": [SubscriptionFeedPageResult(items: [itemBoth, itemMissingB], nextURL: nil)],
+            ]
+        )
+
+        let allList = SubscriptionList(
+            name: "AllMode",
+            mode: .illust,
+            tags: [SubscriptionTagItem(rawName: "TagA"), SubscriptionTagItem(rawName: "TagB")],
+            filter: SubscriptionFilterConfig(tagMatchMode: .all, mustIncludeKeywords: ["水着"])
+        )
+        let engineAll = SubscriptionFeedEngine(
+            dataSource: mockAll,
+            configuration: .init(maxConcurrency: 2, interRequestThrottleNs: 0, initialWaveMinSources: 2, initialWaveMaxSources: 2)
+        )
+        _ = await engineAll.start(list: allList, muteSnapshot: nil, shuffleSources: false)
+        await engineAll.waitForIdle()
+        let allSnap = await engineAll.currentSnapshot()
+        XCTAssertEqual(allSnap.totalSourcesCount, 1, "`.all` mode must collapse all tags + mustIncludeKeywords into one combined AND source")
+        XCTAssertEqual(allSnap.illusts.map(\.id), [6001], "Post-filter in `.all` mode must reject works missing any required tag")
     }
 }
 
