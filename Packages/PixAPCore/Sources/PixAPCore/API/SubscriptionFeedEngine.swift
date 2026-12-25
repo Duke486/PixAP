@@ -1,0 +1,906 @@
+import Foundation
+
+// MARK: - Subscription Feed Mixing Engine (Rate-Limited, Viewport-Locked, Dual-Mode)
+
+public enum SubscriptionFeedSourceKey: Hashable, Sendable {
+    case tag(String)
+    case creator(Int)
+}
+
+public enum SubscriptionFeedSource: Equatable, Hashable, Sendable {
+    case tag(SubscriptionTagItem)
+    case creator(SubscriptionCreatorItem)
+
+    public var key: SubscriptionFeedSourceKey {
+        switch self {
+        case .tag(let item): return .tag(item.id)
+        case .creator(let item): return .creator(item.userId)
+        }
+    }
+}
+
+public struct SubscriptionFeedPageResult<Item: Sendable>: Sendable {
+    public let items: [Item]
+    public let nextURL: String?
+
+    public init(items: [Item], nextURL: String?) {
+        self.items = items
+        self.nextURL = nextURL
+    }
+}
+
+/// Abstract data source so `SubscriptionFeedEngine` runs identically against `PixivAPIClient` in
+/// production and deterministic fake sources in unit tests.
+public protocol SubscriptionFeedDataSource: Sendable {
+    func fetchIllustTagPage(
+        tag: SubscriptionTagItem,
+        filter: SubscriptionFilterConfig,
+        nextURL: String?
+    ) async throws -> SubscriptionFeedPageResult<PixivIllust>
+
+    func fetchIllustCreatorPage(
+        creator: SubscriptionCreatorItem,
+        nextURL: String?
+    ) async throws -> SubscriptionFeedPageResult<PixivIllust>
+
+    func fetchNovelTagPage(
+        tag: SubscriptionTagItem,
+        filter: SubscriptionFilterConfig,
+        nextURL: String?
+    ) async throws -> SubscriptionFeedPageResult<PixivNovel>
+
+    func fetchNovelCreatorPage(
+        creator: SubscriptionCreatorItem,
+        nextURL: String?
+    ) async throws -> SubscriptionFeedPageResult<PixivNovel>
+}
+
+/// Production `PixivAPIClient` adapter.
+public struct PixivSubscriptionFeedDataSource: SubscriptionFeedDataSource {
+    private let api: PixivAPIClient
+
+    public init(api: PixivAPIClient) {
+        self.api = api
+    }
+
+    public func fetchIllustTagPage(
+        tag: SubscriptionTagItem,
+        filter: SubscriptionFilterConfig,
+        nextURL: String?
+    ) async throws -> SubscriptionFeedPageResult<PixivIllust> {
+        let query = SearchIllustQuery(
+            word: tag.rawName,
+            sort: "date_desc",
+            searchTarget: filter.searchTarget,
+            starValue: filter.minBookmarks,
+            searchAIType: filter.aiFilterType,
+            startDate: filter.dateRange.startDate(),
+            endDate: nil,
+            nextUrl: nextURL
+        )
+        let resp = try await api.searchIllusts(query)
+        return SubscriptionFeedPageResult(items: resp.illusts, nextURL: resp.nextUrl)
+    }
+
+    public func fetchIllustCreatorPage(
+        creator: SubscriptionCreatorItem,
+        nextURL: String?
+    ) async throws -> SubscriptionFeedPageResult<PixivIllust> {
+        let resp = try await api.getUserIllusts(userId: creator.userId, type: "illust", nextURL: nextURL)
+        return SubscriptionFeedPageResult(items: resp.illusts, nextURL: resp.nextUrl)
+    }
+
+    public func fetchNovelTagPage(
+        tag: SubscriptionTagItem,
+        filter: SubscriptionFilterConfig,
+        nextURL: String?
+    ) async throws -> SubscriptionFeedPageResult<PixivNovel> {
+        let effectiveWord = filter.minBookmarks > 0 ? "\(tag.rawName) \(filter.minBookmarks)users入り" : tag.rawName
+        let resp = try await api.searchNovels(
+            word: effectiveWord,
+            sort: "date_desc",
+            searchTarget: filter.searchTarget,
+            searchAIType: filter.aiFilterType,
+            startDate: filter.dateRange.startDate(),
+            endDate: nil,
+            nextURL: nextURL
+        )
+        return SubscriptionFeedPageResult(items: resp.novels, nextURL: resp.nextUrl)
+    }
+
+    public func fetchNovelCreatorPage(
+        creator: SubscriptionCreatorItem,
+        nextURL: String?
+    ) async throws -> SubscriptionFeedPageResult<PixivNovel> {
+        let resp = try await api.getUserNovels(userId: creator.userId, nextURL: nextURL)
+        return SubscriptionFeedPageResult(items: resp.novels, nextURL: resp.nextUrl)
+    }
+}
+
+public struct SubscriptionFeedSnapshot: Equatable, Sendable {
+    public let sessionEpoch: UInt64
+    public let listId: UUID
+    public let mode: SubscriptionListMode
+    public let illusts: [PixivIllust]
+    public let novels: [PixivNovel]
+    /// Number of leading items strictly frozen so already-rendered viewports never shift or reorder.
+    public let lockedPrefixCount: Int
+    /// True while initial wave or load-more fetches are actively running (drives endless horizontal progress bar).
+    public let isPreparingContent: Bool
+    /// True when at least one source still has unfetched pages or unfetched initial wave.
+    public let hasMore: Bool
+    /// True when Pixiv returned HTTP 429 and the engine is cooling down.
+    public let isRateLimited: Bool
+    public let completedSourcesCount: Int
+    public let totalSourcesCount: Int
+    /// Up to 4 safe remote thumbnail URLs extracted from the freshest displayed works for cautious cover caching.
+    public let coverCandidateURLs: [String]
+    public let lastErrorMessage: String?
+
+    public var itemCount: Int {
+        mode == .illust ? illusts.count : novels.count
+    }
+}
+
+/// Pure-Swift post-filtering & time-weighted micro-random mixing helper (exposed for deterministic unit tests).
+public enum SubscriptionFeedFilterAndMixer {
+    private static let isoFormatterWithFraction: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+
+    private static let isoFormatterStandard: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+
+    private static let isoLock = NSLock()
+
+    public static func parseCreateDate(_ raw: String) -> Date? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return isoLock.withLock {
+            isoFormatterStandard.date(from: trimmed) ?? isoFormatterWithFraction.date(from: trimmed)
+        }
+    }
+
+    private static func normalizedSearchableTokens(title: String, tags: [PixivTag]) -> (title: String, tags: [String]) {
+        let normTitle = SubscriptionTagItem.canonicalKey(title)
+        var normTags: [String] = []
+        normTags.reserveCapacity(tags.count * 2)
+        for tag in tags {
+            let n = SubscriptionTagItem.canonicalKey(tag.name)
+            if !n.isEmpty { normTags.append(n) }
+            if let tr = tag.translatedName {
+                let nt = SubscriptionTagItem.canonicalKey(tr)
+                if !nt.isEmpty { normTags.append(nt) }
+            }
+        }
+        return (normTitle, normTags)
+    }
+
+    private static func matchesKeyword(_ keyword: String, in searchable: (title: String, tags: [String])) -> Bool {
+        let needle = SubscriptionTagItem.canonicalKey(keyword)
+        guard !needle.isEmpty else { return false }
+        if searchable.title.contains(needle) { return true }
+        return searchable.tags.contains { $0.contains(needle) }
+    }
+
+    public static func shouldIncludeIllust(
+        _ illust: PixivIllust,
+        list: SubscriptionList,
+        muteSnapshot: MuteFilterSnapshot?,
+        now: Date = Date()
+    ) -> Bool {
+        let allowAI = list.filter.aiFilterType == 2
+        if let muteSnapshot, muteSnapshot.isMuted(illust, allowAI: allowAI) {
+            return false
+        }
+        if list.filter.aiFilterType == 1 && illust.isAI { return false }
+        if list.filter.aiFilterType == 2 && !illust.isAI { return false }
+        if list.filter.minBookmarks > 0 && illust.totalBookmarks < list.filter.minBookmarks {
+            return false
+        }
+        if let cutoff = list.filter.dateRange.startDate(relativeTo: now),
+           let created = parseCreateDate(illust.createDate),
+           created < cutoff {
+            return false
+        }
+        let searchable = normalizedSearchableTokens(title: illust.title, tags: illust.tags)
+        for blocked in list.blockedKeywords where matchesKeyword(blocked, in: searchable) {
+            return false
+        }
+        for required in list.filter.mustIncludeKeywords where !matchesKeyword(required, in: searchable) {
+            return false
+        }
+        return true
+    }
+
+    public static func shouldIncludeNovel(
+        _ novel: PixivNovel,
+        list: SubscriptionList,
+        muteSnapshot: MuteFilterSnapshot?,
+        now: Date = Date()
+    ) -> Bool {
+        if let muteSnapshot {
+            if novel.isR18 && muteSnapshot.r18Rule == .hide { return false }
+            if novel.xRestrict >= 2 && muteSnapshot.r18gRule == .hide { return false }
+            if muteSnapshot.isUserMuted(userId: novel.user.id) { return false }
+            for tag in novel.tags where muteSnapshot.isTagMuted(name: tag.name, translatedName: tag.translatedName) {
+                return false
+            }
+            if list.filter.aiFilterType != 2 && (muteSnapshot.banAIEnabled || muteSnapshot.aiRule == .hide) && novel.isAI {
+                return false
+            }
+        }
+        if list.filter.aiFilterType == 1 && novel.isAI { return false }
+        if list.filter.aiFilterType == 2 && !novel.isAI { return false }
+        if list.filter.minBookmarks > 0 && novel.totalBookmarks < list.filter.minBookmarks {
+            return false
+        }
+        if let cutoff = list.filter.dateRange.startDate(relativeTo: now),
+           let created = parseCreateDate(novel.createDate),
+           created < cutoff {
+            return false
+        }
+        let searchable = normalizedSearchableTokens(title: novel.title, tags: novel.tags)
+        for blocked in list.blockedKeywords where matchesKeyword(blocked, in: searchable) {
+            return false
+        }
+        for required in list.filter.mustIncludeKeywords where !matchesKeyword(required, in: searchable) {
+            return false
+        }
+        return true
+    }
+
+    /// Time-weighted, gently randomized, source-diversified mixer for the UNLOCKED tail buffer.
+    /// Newer works trend toward the front, while avoiding any single prolific source flooding consecutive slots.
+    public struct MixEntry<Item: Sendable>: Sendable {
+        public let item: Item
+        public let workId: Int
+        public let authorId: Int
+        public let sourceKey: SubscriptionFeedSourceKey
+        public let timestamp: TimeInterval
+        public let jitter: Double
+
+        public init(
+            item: Item,
+            workId: Int,
+            authorId: Int,
+            sourceKey: SubscriptionFeedSourceKey,
+            timestamp: TimeInterval,
+            jitter: Double
+        ) {
+            self.item = item
+            self.workId = workId
+            self.authorId = authorId
+            self.sourceKey = sourceKey
+            self.timestamp = timestamp
+            self.jitter = jitter
+        }
+    }
+
+    public static func mixUnlockedTail<Item: Sendable>(
+        _ entries: [MixEntry<Item>],
+        previousSourceKey: SubscriptionFeedSourceKey? = nil,
+        previousAuthorId: Int? = nil,
+        now: Date = Date()
+    ) -> [MixEntry<Item>] {
+        guard entries.count > 1 else { return entries }
+        let nowTs = now.timeIntervalSince1970
+
+        func baseScore(_ entry: MixEntry<Item>) -> Double {
+            let ageDays = max(0.0, (nowTs - entry.timestamp) / 86_400.0)
+            // Smooth recency weight: recent items (days) score near 1.0, older items decay gracefully.
+            let recency = 1.0 / (1.0 + log2(1.0 + ageDays / 7.0))
+            // Keep gentle micro-randomness (±0.11) so multi-source feeds feel organic while staying fresh-first.
+            return recency + entry.jitter * 0.11
+        }
+
+        var remaining = entries.map { (entry: $0, score: baseScore($0)) }
+        remaining.sort { $0.score > $1.score }
+
+        var result: [MixEntry<Item>] = []
+        result.reserveCapacity(entries.count)
+        var lastSource = previousSourceKey
+        var lastAuthor = previousAuthorId
+        var sourceRunCount = 0
+
+        while !remaining.isEmpty {
+            // Look ahead over the top window to pick the best candidate with source/author diversity penalty.
+            let windowSize = min(remaining.count, 10)
+            var bestIdx = 0
+            var bestEffective = -Double.greatestFiniteMagnitude
+            for idx in 0..<windowSize {
+                let cand = remaining[idx]
+                var penalty = 0.0
+                if let lastSource, cand.entry.sourceKey == lastSource {
+                    penalty += 0.16 * Double(min(sourceRunCount + 1, 3))
+                }
+                if let lastAuthor, cand.entry.authorId == lastAuthor {
+                    penalty += 0.22
+                }
+                let effective = cand.score - penalty
+                if effective > bestEffective {
+                    bestEffective = effective
+                    bestIdx = idx
+                }
+            }
+            let picked = remaining.remove(at: bestIdx).entry
+            if picked.sourceKey == lastSource {
+                sourceRunCount += 1
+            } else {
+                sourceRunCount = 1
+                lastSource = picked.sourceKey
+            }
+            lastAuthor = picked.authorId
+            result.append(picked)
+        }
+        return result
+    }
+}
+
+/// Stateful, cancellation-safe, rate-limited feed engine for a single active Subscription List.
+/// Guarantees:
+/// 1. Random 2–3 source fast first-screen start.
+/// 2. Strict concurrency cap (2–3) + inter-request spacing + 429 exponential backoff.
+/// 3. Already-viewed prefix (`0..<lockedPrefixCount`) is NEVER reordered or mutated.
+/// 4. Unviewed tail (`lockedPrefixCount...`) smoothly remixes as in-flight sources arrive.
+public actor SubscriptionFeedEngine {
+    public struct Configuration: Sendable {
+        public var maxConcurrency: Int
+        public var interRequestThrottleNs: UInt64
+        public var initialWaveMinSources: Int
+        public var initialWaveMaxSources: Int
+        public var firstScreenMaxItems: Int
+        public var baseBackoffSeconds: TimeInterval
+
+        public init(
+            maxConcurrency: Int = SubscriptionListLimits.maxConcurrentSourceRequests,
+            interRequestThrottleNs: UInt64 = SubscriptionListLimits.interRequestThrottleNanoseconds,
+            initialWaveMinSources: Int = SubscriptionListLimits.initialWaveMinSources,
+            initialWaveMaxSources: Int = SubscriptionListLimits.initialWaveMaxSources,
+            firstScreenMaxItems: Int = SubscriptionListLimits.firstScreenMaxItems,
+            baseBackoffSeconds: TimeInterval = 2.0
+        ) {
+            self.maxConcurrency = max(1, min(maxConcurrency, 4))
+            self.interRequestThrottleNs = interRequestThrottleNs
+            self.initialWaveMinSources = max(1, initialWaveMinSources)
+            self.initialWaveMaxSources = max(self.initialWaveMinSources, initialWaveMaxSources)
+            self.firstScreenMaxItems = max(6, firstScreenMaxItems)
+            self.baseBackoffSeconds = max(0.1, baseBackoffSeconds)
+        }
+    }
+
+    private struct SourceRuntimeState {
+        let source: SubscriptionFeedSource
+        var nextURL: String?
+        var hasFetchedInitial: Bool = false
+        var isExhausted: Bool = false
+        var inFlight: Bool = false
+        var failureCount: Int = 0
+        var backoffUntil: Date?
+    }
+
+    private enum StoredItem {
+        case illust(SubscriptionFeedFilterAndMixer.MixEntry<PixivIllust>)
+        case novel(SubscriptionFeedFilterAndMixer.MixEntry<PixivNovel>)
+
+        var workId: Int {
+            switch self {
+            case .illust(let e): return e.workId
+            case .novel(let e): return e.workId
+            }
+        }
+    }
+
+    private let dataSource: any SubscriptionFeedDataSource
+    private let config: Configuration
+
+    private var sessionEpoch: UInt64 = 0
+    private var activeList: SubscriptionList?
+    private var muteSnapshot: MuteFilterSnapshot?
+    private var sourceStates: [SourceRuntimeState] = []
+    private var roundRobinIndex: Int = 0
+    private var initialWaveTarget: Int = 0
+    private var activeTasks: [UUID: Task<Void, Never>] = [:]
+    private var lastRequestDispatchedAt: Date = .distantPast
+    private var globalBackoffUntil: Date?
+    private var consecutiveRateLimits: Int = 0
+
+    private var seenWorkIds = Set<Int>()
+    private var illustEntries: [SubscriptionFeedFilterAndMixer.MixEntry<PixivIllust>] = []
+    private var novelEntries: [SubscriptionFeedFilterAndMixer.MixEntry<PixivNovel>] = []
+    private var lockedPrefixCount: Int = 0
+    private var lastErrorMessage: String?
+
+    private var onUpdate: (@Sendable (SubscriptionFeedSnapshot) -> Void)?
+
+    public init(
+        dataSource: any SubscriptionFeedDataSource,
+        configuration: Configuration = Configuration()
+    ) {
+        self.dataSource = dataSource
+        self.config = configuration
+    }
+
+    public func setUpdateHandler(_ handler: (@Sendable (SubscriptionFeedSnapshot) -> Void)?) {
+        self.onUpdate = handler
+    }
+
+    /// Starts (or restarts) a session for the given subscription list.
+    /// Immediately cancels all previous in-flight work and launches a random 2–3 source first wave.
+    @discardableResult
+    public func start(
+        list: SubscriptionList,
+        muteSnapshot: MuteFilterSnapshot?,
+        shuffleSources: Bool = true
+    ) -> SubscriptionFeedSnapshot {
+        cancelAllTasks()
+        sessionEpoch &+= 1
+        activeList = list
+        self.muteSnapshot = muteSnapshot
+        seenWorkIds.removeAll()
+        illustEntries.removeAll()
+        novelEntries.removeAll()
+        lockedPrefixCount = 0
+        roundRobinIndex = 0
+        lastErrorMessage = nil
+        globalBackoffUntil = nil
+        consecutiveRateLimits = 0
+
+        var sources: [SubscriptionFeedSource] =
+            list.tags.map { .tag($0) } + list.creators.map { .creator($0) }
+        if sources.count > SubscriptionListLimits.maxSourcesPerList {
+            sources = Array(sources.prefix(SubscriptionListLimits.maxSourcesPerList))
+        }
+        if shuffleSources && sources.count > 1 {
+            sources.shuffle()
+        }
+        sourceStates = sources.map { SourceRuntimeState(source: $0) }
+
+        if !sourceStates.isEmpty {
+            let waveTarget = min(
+                sourceStates.count,
+                config.initialWaveMinSources == config.initialWaveMaxSources
+                    ? config.initialWaveMinSources
+                    : Int.random(in: config.initialWaveMinSources...config.initialWaveMaxSources)
+            )
+            initialWaveTarget = waveTarget
+            scheduleFetches(upToCount: waveTarget, expectedEpoch: sessionEpoch, preferUnfetchedInitial: true)
+        } else {
+            initialWaveTarget = 0
+        }
+
+        let snap = buildSnapshot()
+        emit(snap)
+        return snap
+    }
+
+    /// Cancels all in-flight work and freezes the engine (e.g., when navigating away or switching accounts).
+    public func cancel() {
+        cancelAllTasks()
+        sessionEpoch &+= 1
+    }
+
+    /// Advances the frozen viewport prefix monotonically as the user scrolls.
+    /// Items at indices `0..<lockedPrefixCount` will NEVER be reordered or replaced.
+    public func markVisibleMaxIndex(_ maxVisibleIndex: Int) {
+        guard maxVisibleIndex >= 0 else { return }
+        let total = currentItemCount
+        let target = min(total, maxVisibleIndex + 1)
+        if target > lockedPrefixCount {
+            lockedPrefixCount = target
+        }
+    }
+
+    /// Requests more content when the user approaches the bottom of the feed.
+    /// Lazily activates unfetched sources first, then round-robins `nextURL` pagination under strict rate limits.
+    @discardableResult
+    public func loadMore() -> SubscriptionFeedSnapshot {
+        guard activeList != nil, !sourceStates.isEmpty else {
+            return buildSnapshot()
+        }
+        let hasUnfetched = sourceStates.contains { !$0.hasFetchedInitial && !$0.inFlight && !$0.isExhausted }
+        scheduleFetches(
+            upToCount: config.maxConcurrency,
+            expectedEpoch: sessionEpoch,
+            preferUnfetchedInitial: hasUnfetched
+        )
+        let snap = buildSnapshot()
+        emit(snap)
+        return snap
+    }
+
+    public func currentSnapshot() -> SubscriptionFeedSnapshot {
+        buildSnapshot()
+    }
+
+    /// Waits for all currently active in-flight tasks in the current session to settle (helpful for deterministic tests).
+    public func waitForIdle() async {
+        while !activeTasks.isEmpty {
+            let tasks = Array(activeTasks.values)
+            for t in tasks {
+                await t.value
+            }
+        }
+    }
+
+    // MARK: - Scheduling & Rate Limiting
+
+    private var currentItemCount: Int {
+        guard let list = activeList else { return 0 }
+        return list.mode == .illust ? illustEntries.count : novelEntries.count
+    }
+
+    private func cancelAllTasks() {
+        for (_, task) in activeTasks {
+            task.cancel()
+        }
+        activeTasks.removeAll()
+        for idx in sourceStates.indices {
+            sourceStates[idx].inFlight = false
+        }
+    }
+
+    private func scheduleFetches(upToCount desired: Int, expectedEpoch: UInt64, preferUnfetchedInitial: Bool) {
+        guard expectedEpoch == sessionEpoch, let list = activeList else { return }
+        let availableSlots = max(0, config.maxConcurrency - activeTasks.count)
+        let budget = min(desired, availableSlots)
+        guard budget > 0 else { return }
+
+        let now = Date()
+        var pickedIndices: [Int] = []
+        pickedIndices.reserveCapacity(budget)
+
+        func isEligible(_ state: SourceRuntimeState) -> Bool {
+            guard !state.inFlight, !state.isExhausted else { return false }
+            if let until = state.backoffUntil, until > now { return false }
+            return true
+        }
+
+        if preferUnfetchedInitial {
+            for idx in sourceStates.indices where pickedIndices.count < budget {
+                if !sourceStates[idx].hasFetchedInitial && isEligible(sourceStates[idx]) {
+                    pickedIndices.append(idx)
+                }
+            }
+        }
+
+        if pickedIndices.count < budget && !sourceStates.isEmpty {
+            let count = sourceStates.count
+            for step in 0..<count where pickedIndices.count < budget {
+                let idx = (roundRobinIndex + step) % count
+                if !pickedIndices.contains(idx) && isEligible(sourceStates[idx]) {
+                    pickedIndices.append(idx)
+                }
+            }
+            roundRobinIndex = (roundRobinIndex + max(1, pickedIndices.count)) % count
+        }
+
+        for idx in pickedIndices {
+            sourceStates[idx].inFlight = true
+            let source = sourceStates[idx].source
+            let nextURL = sourceStates[idx].nextURL
+            let taskId = UUID()
+            let task = Task<Void, Never> { [weak self] in
+                await self?.runSourceFetch(
+                    taskId: taskId,
+                    sourceIndex: idx,
+                    source: source,
+                    list: list,
+                    nextURL: nextURL,
+                    expectedEpoch: expectedEpoch
+                )
+            }
+            activeTasks[taskId] = task
+        }
+    }
+
+    private func acquireThrottleSlot(expectedEpoch: UInt64) async -> Bool {
+        guard expectedEpoch == sessionEpoch, !Task.isCancelled else { return false }
+        let now = Date()
+        var waitSeconds: TimeInterval = 0
+        if let globalBackoffUntil, globalBackoffUntil > now {
+            waitSeconds = max(waitSeconds, globalBackoffUntil.timeIntervalSince(now))
+        }
+        let minSpacing = TimeInterval(config.interRequestThrottleNs) / 1_000_000_000.0
+        let sinceLast = now.timeIntervalSince(lastRequestDispatchedAt)
+        if sinceLast < minSpacing {
+            waitSeconds = max(waitSeconds, minSpacing - sinceLast)
+        }
+        lastRequestDispatchedAt = now.addingTimeInterval(waitSeconds)
+        if waitSeconds > 0 {
+            let ns = UInt64(waitSeconds * 1_000_000_000.0)
+            try? await Task.sleep(nanoseconds: ns)
+        }
+        return expectedEpoch == sessionEpoch && !Task.isCancelled
+    }
+
+    private func finishTaskBookkeeping(taskId: UUID, sourceIndex: Int, expectedEpoch: UInt64) {
+        guard expectedEpoch == sessionEpoch else { return }
+        activeTasks.removeValue(forKey: taskId)
+        if sourceStates.indices.contains(sourceIndex) {
+            sourceStates[sourceIndex].inFlight = false
+        }
+    }
+
+    private func runSourceFetch(
+        taskId: UUID,
+        sourceIndex: Int,
+        source: SubscriptionFeedSource,
+        list: SubscriptionList,
+        nextURL: String?,
+        expectedEpoch: UInt64
+    ) async {
+        defer {
+            finishTaskBookkeeping(taskId: taskId, sourceIndex: sourceIndex, expectedEpoch: expectedEpoch)
+        }
+
+        guard await acquireThrottleSlot(expectedEpoch: expectedEpoch) else { return }
+
+        do {
+            switch list.mode {
+            case .illust:
+                let page: SubscriptionFeedPageResult<PixivIllust>
+                switch source {
+                case .tag(let tag):
+                    page = try await dataSource.fetchIllustTagPage(tag: tag, filter: list.filter, nextURL: nextURL)
+                case .creator(let creator):
+                    page = try await dataSource.fetchIllustCreatorPage(creator: creator, nextURL: nextURL)
+                }
+                guard expectedEpoch == sessionEpoch, !Task.isCancelled else { return }
+                handleIllustSuccess(sourceIndex: sourceIndex, source: source, page: page)
+
+            case .novel:
+                let page: SubscriptionFeedPageResult<PixivNovel>
+                switch source {
+                case .tag(let tag):
+                    page = try await dataSource.fetchNovelTagPage(tag: tag, filter: list.filter, nextURL: nextURL)
+                case .creator(let creator):
+                    page = try await dataSource.fetchNovelCreatorPage(creator: creator, nextURL: nextURL)
+                }
+                guard expectedEpoch == sessionEpoch, !Task.isCancelled else { return }
+                handleNovelSuccess(sourceIndex: sourceIndex, source: source, page: page)
+            }
+
+            // Release slot BEFORE scheduling follow-up wave & emitting snapshot so `isPreparingContent` is exact.
+            finishTaskBookkeeping(taskId: taskId, sourceIndex: sourceIndex, expectedEpoch: expectedEpoch)
+
+            let completedInitial = sourceStates.filter(\.hasFetchedInitial).count
+            let activeInitial = sourceStates.filter { !$0.hasFetchedInitial && $0.inFlight }.count
+            if consecutiveRateLimits == 0 {
+                if completedInitial + activeInitial < initialWaveTarget {
+                    scheduleFetches(
+                        upToCount: initialWaveTarget - (completedInitial + activeInitial),
+                        expectedEpoch: expectedEpoch,
+                        preferUnfetchedInitial: true
+                    )
+                } else if currentItemCount == 0 {
+                    scheduleFetches(upToCount: 1, expectedEpoch: expectedEpoch, preferUnfetchedInitial: true)
+                }
+            }
+            emit(buildSnapshot())
+        } catch is CancellationError {
+            return
+        } catch {
+            guard expectedEpoch == sessionEpoch, !Task.isCancelled else { return }
+            handleSourceFailure(sourceIndex: sourceIndex, error: error)
+            finishTaskBookkeeping(taskId: taskId, sourceIndex: sourceIndex, expectedEpoch: expectedEpoch)
+            if currentItemCount == 0 && consecutiveRateLimits == 0 {
+                scheduleFetches(upToCount: 1, expectedEpoch: expectedEpoch, preferUnfetchedInitial: true)
+            }
+            emit(buildSnapshot())
+        }
+    }
+
+    private func handleIllustSuccess(
+        sourceIndex: Int,
+        source: SubscriptionFeedSource,
+        page: SubscriptionFeedPageResult<PixivIllust>
+    ) {
+        guard let list = activeList, sourceStates.indices.contains(sourceIndex) else { return }
+        consecutiveRateLimits = 0
+        globalBackoffUntil = nil
+        sourceStates[sourceIndex].hasFetchedInitial = true
+        sourceStates[sourceIndex].failureCount = 0
+        sourceStates[sourceIndex].backoffUntil = nil
+        sourceStates[sourceIndex].nextURL = page.nextURL
+        if page.nextURL == nil || page.nextURL?.isEmpty == true || page.items.isEmpty {
+            sourceStates[sourceIndex].isExhausted = true
+        }
+
+        let now = Date()
+        var incoming: [SubscriptionFeedFilterAndMixer.MixEntry<PixivIllust>] = []
+        for illust in page.items {
+            guard !seenWorkIds.contains(illust.id) else { continue }
+            guard SubscriptionFeedFilterAndMixer.shouldIncludeIllust(
+                illust,
+                list: list,
+                muteSnapshot: muteSnapshot,
+                now: now
+            ) else { continue }
+            seenWorkIds.insert(illust.id)
+            let ts = SubscriptionFeedFilterAndMixer.parseCreateDate(illust.createDate)?.timeIntervalSince1970 ?? 0
+            let jitter = Double.random(in: -1.0...1.0)
+            incoming.append(
+                SubscriptionFeedFilterAndMixer.MixEntry(
+                    item: illust,
+                    workId: illust.id,
+                    authorId: illust.user.id,
+                    sourceKey: source.key,
+                    timestamp: ts,
+                    jitter: jitter
+                )
+            )
+        }
+
+        guard !incoming.isEmpty else { return }
+        mergeIntoIllustBuffer(incoming, now: now)
+    }
+
+    private func handleNovelSuccess(
+        sourceIndex: Int,
+        source: SubscriptionFeedSource,
+        page: SubscriptionFeedPageResult<PixivNovel>
+    ) {
+        guard let list = activeList, sourceStates.indices.contains(sourceIndex) else { return }
+        consecutiveRateLimits = 0
+        globalBackoffUntil = nil
+        sourceStates[sourceIndex].hasFetchedInitial = true
+        sourceStates[sourceIndex].failureCount = 0
+        sourceStates[sourceIndex].backoffUntil = nil
+        sourceStates[sourceIndex].nextURL = page.nextURL
+        if page.nextURL == nil || page.nextURL?.isEmpty == true || page.items.isEmpty {
+            sourceStates[sourceIndex].isExhausted = true
+        }
+
+        let now = Date()
+        var incoming: [SubscriptionFeedFilterAndMixer.MixEntry<PixivNovel>] = []
+        for novel in page.items {
+            guard !seenWorkIds.contains(novel.id) else { continue }
+            guard SubscriptionFeedFilterAndMixer.shouldIncludeNovel(
+                novel,
+                list: list,
+                muteSnapshot: muteSnapshot,
+                now: now
+            ) else { continue }
+            seenWorkIds.insert(novel.id)
+            let ts = SubscriptionFeedFilterAndMixer.parseCreateDate(novel.createDate)?.timeIntervalSince1970 ?? 0
+            let jitter = Double.random(in: -1.0...1.0)
+            incoming.append(
+                SubscriptionFeedFilterAndMixer.MixEntry(
+                    item: novel,
+                    workId: novel.id,
+                    authorId: novel.user.id,
+                    sourceKey: source.key,
+                    timestamp: ts,
+                    jitter: jitter
+                )
+            )
+        }
+
+        guard !incoming.isEmpty else { return }
+        mergeIntoNovelBuffer(incoming, now: now)
+    }
+
+    private func mergeIntoIllustBuffer(
+        _ incoming: [SubscriptionFeedFilterAndMixer.MixEntry<PixivIllust>],
+        now: Date
+    ) {
+        let lockCount = min(lockedPrefixCount, illustEntries.count)
+        let frozenPrefix = Array(illustEntries.prefix(lockCount))
+        let existingUnlocked = Array(illustEntries.dropFirst(lockCount))
+        let mixedTail = SubscriptionFeedFilterAndMixer.mixUnlockedTail(
+            existingUnlocked + incoming,
+            previousSourceKey: frozenPrefix.last?.sourceKey,
+            previousAuthorId: frozenPrefix.last?.authorId,
+            now: now
+        )
+        illustEntries = frozenPrefix + mixedTail
+        // Once the very first screen arrives, freeze a conservative initial screen slice so
+        // the user's current viewport stays rock-solid while later in-flight sources remix below it.
+        if lockedPrefixCount == 0 && !illustEntries.isEmpty {
+            lockedPrefixCount = min(illustEntries.count, min(config.firstScreenMaxItems, 8))
+        }
+    }
+
+    private func mergeIntoNovelBuffer(
+        _ incoming: [SubscriptionFeedFilterAndMixer.MixEntry<PixivNovel>],
+        now: Date
+    ) {
+        let lockCount = min(lockedPrefixCount, novelEntries.count)
+        let frozenPrefix = Array(novelEntries.prefix(lockCount))
+        let existingUnlocked = Array(novelEntries.dropFirst(lockCount))
+        let mixedTail = SubscriptionFeedFilterAndMixer.mixUnlockedTail(
+            existingUnlocked + incoming,
+            previousSourceKey: frozenPrefix.last?.sourceKey,
+            previousAuthorId: frozenPrefix.last?.authorId,
+            now: now
+        )
+        novelEntries = frozenPrefix + mixedTail
+        if lockedPrefixCount == 0 && !novelEntries.isEmpty {
+            lockedPrefixCount = min(novelEntries.count, min(config.firstScreenMaxItems, 6))
+        }
+    }
+
+    private func handleSourceFailure(sourceIndex: Int, error: Error) {
+        guard sourceStates.indices.contains(sourceIndex) else { return }
+        sourceStates[sourceIndex].failureCount += 1
+        lastErrorMessage = error.localizedDescription
+
+        let is429: Bool
+        if let apiErr = error as? PixivAPIError, case .apiError(let code, _) = apiErr, code == 429 {
+            is429 = true
+        } else {
+            is429 = false
+        }
+
+        if is429 {
+            consecutiveRateLimits += 1
+            let delay = min(30.0, config.baseBackoffSeconds * pow(2.0, Double(consecutiveRateLimits - 1)))
+            let until = Date().addingTimeInterval(delay)
+            globalBackoffUntil = until
+            sourceStates[sourceIndex].backoffUntil = until
+        } else if sourceStates[sourceIndex].failureCount >= 2 {
+            // Avoid infinite retry loops on a broken/deleted creator ID or unsupported source.
+            sourceStates[sourceIndex].isExhausted = true
+        } else {
+            sourceStates[sourceIndex].backoffUntil = Date().addingTimeInterval(config.baseBackoffSeconds)
+        }
+    }
+
+    // MARK: - Snapshot Construction
+
+    private func buildSnapshot() -> SubscriptionFeedSnapshot {
+        let list = activeList
+        let mode = list?.mode ?? .illust
+        let illusts = illustEntries.map(\.item)
+        let novels = novelEntries.map(\.item)
+        let isPreparing = !activeTasks.isEmpty
+        let hasMore = sourceStates.contains { !$0.isExhausted }
+        let completed = sourceStates.filter(\.hasFetchedInitial).count
+        let now = Date()
+        let rateLimited = (globalBackoffUntil.map { $0 > now } ?? false)
+
+        let coverCandidates: [String]
+        if mode == .illust {
+            // Extract up to 4 safe (SFW, non-restricted) canonical thumbnail URLs for the square collage cover.
+            coverCandidates = SubscriptionList.sanitizedCoverURLs(
+                illusts.compactMap { item -> String? in
+                    if item.xRestrict > 0 || item.isR18Only || item.isR18G { return nil }
+                    return item.imageUrls.squareMedium.isEmpty ? item.imageUrls.medium : item.imageUrls.squareMedium
+                }
+            )
+        } else {
+            coverCandidates = SubscriptionList.sanitizedCoverURLs(
+                novels.compactMap { item -> String? in
+                    if item.isR18 { return nil }
+                    return item.imageUrls.medium.isEmpty ? item.imageUrls.squareMedium : item.imageUrls.medium
+                }
+            )
+        }
+
+        return SubscriptionFeedSnapshot(
+            sessionEpoch: sessionEpoch,
+            listId: list?.id ?? UUID(),
+            mode: mode,
+            illusts: illusts,
+            novels: novels,
+            lockedPrefixCount: min(lockedPrefixCount, mode == .illust ? illusts.count : novels.count),
+            isPreparingContent: isPreparing,
+            hasMore: hasMore,
+            isRateLimited: rateLimited,
+            completedSourcesCount: completed,
+            totalSourcesCount: sourceStates.count,
+            coverCandidateURLs: coverCandidates,
+            lastErrorMessage: lastErrorMessage
+        )
+    }
+
+    private func emit(_ snapshot: SubscriptionFeedSnapshot) {
+        onUpdate?(snapshot)
+    }
+}

@@ -169,6 +169,7 @@ public final class PixAPRuntime: @unchecked Sendable {
     public let novelViewerStore: NovelViewerStore
     public let novelBookmarkStore: NovelLocalBookmarkStore
     public let bookmarkTagIndexStore: LocalBookmarkTagIndexStore
+    public let subscriptionListStore: SubscriptionListStore
     public let feedArtistCacheStore: FeedArtistCacheStore
     public let mangaContinueReadingStore: MangaContinueReadingStore
     public let browsingStatsStore: BrowsingStatsStore
@@ -228,6 +229,7 @@ public final class PixAPRuntime: @unchecked Sendable {
         self.novelViewerStore = NovelViewerStore(locations: locations)
         self.novelBookmarkStore = NovelLocalBookmarkStore(locations: locations)
         self.bookmarkTagIndexStore = LocalBookmarkTagIndexStore(locations: locations)
+        self.subscriptionListStore = SubscriptionListStore(locations: locations)
         self.feedArtistCacheStore = FeedArtistCacheStore(defaults: defaults)
         self.mangaContinueReadingStore = MangaContinueReadingStore(defaults: defaults)
         self.browsingStatsStore = BrowsingStatsStore(locations: locations)
@@ -297,6 +299,8 @@ public final class PixAPRuntime: @unchecked Sendable {
                 muteStore.seedDemoSamplesIfNeeded(settings: settings)
                 browsingStatsStore.seedDemoStatsIfNeeded()
                 browsingStatsStore.seedDemoStatsIfNeeded(targetAccountKey: BrowsingStatsAccountScope.guestKey)
+                self?.subscriptionListStore.seedDemoListsIfNeeded(accountKey: BrowsingStatsAccountScope.key(forUserId: "1"))
+                self?.subscriptionListStore.seedDemoListsIfNeeded(accountKey: BrowsingStatsAccountScope.guestKey)
                 await imagePipeline.pruneDemoGalleryCacheIfNeeded()
             } else {
                 Task.detached(priority: .utility) {
@@ -324,6 +328,8 @@ public final class PixAPRuntime: @unchecked Sendable {
                 browsingStatsStore.seedDemoStatsIfNeeded()
                 guard self?.isRetired != true else { return }
                 browsingStatsStore.seedDemoStatsIfNeeded(targetAccountKey: BrowsingStatsAccountScope.guestKey)
+                self?.subscriptionListStore.seedDemoListsIfNeeded(accountKey: BrowsingStatsAccountScope.key(forUserId: "1"))
+                self?.subscriptionListStore.seedDemoListsIfNeeded(accountKey: BrowsingStatsAccountScope.guestKey)
                 await imagePipeline.pruneDemoGalleryCacheIfNeeded()
             }
         } else {
@@ -350,6 +356,7 @@ public final class PixAPRuntime: @unchecked Sendable {
         novelHistoryStore.close()
         novelViewerStore.close()
         bookmarkTagIndexStore.close()
+        subscriptionListStore.close()
         novelBookmarkStore.close()
         browsingStatsStore.close()
         mockBrowsingStatsStore.close()
@@ -358,6 +365,11 @@ public final class PixAPRuntime: @unchecked Sendable {
     /// Store presented by the Statistics UI (transparently switches to isolated mock DB when Debug toggle is ON).
     public var activeStatsDisplayStore: BrowsingStatsStore {
         settings.debugMockBrowsingStatsEnabled ? mockBrowsingStatsStore : browsingStatsStore
+    }
+
+    /// Canonical account scope key for account-isolated stores (logged-in user ID or guest key).
+    public var activeAccountKey: String {
+        BrowsingStatsAccountScope.key(forUserId: auth.activeScopeSnapshot.userId)
     }
 
     // MARK: - High-Level Actions Used Across All Native Screens

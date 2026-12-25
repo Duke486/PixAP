@@ -1,0 +1,351 @@
+import Foundation
+
+// MARK: - Subscription Lists Domain Models (`PixAPCore`, platform-agnostic)
+
+public extension Notification.Name {
+    static let pixapSubscriptionListsDidChange = Notification.Name("com.duke486.pixap.subscriptionListsDidChange")
+}
+
+/// Hard & soft safety limits preventing excessive Pixiv API load or 429 storms.
+public enum SubscriptionListLimits {
+    /// Show an elevated slow-loading warning once a list exceeds this many sources.
+    public static let softWarningSourceCount = 8
+    /// Absolute maximum combined tags + creators allowed in a single subscription list.
+    public static let maxSourcesPerList = 25
+    /// Absolute maximum subscription lists per account.
+    public static let maxListsPerAccount = 50
+    /// Minimum interval between automatic cover refreshes for an already-populated 4-grid cover.
+    public static let coverRefreshCooldownSeconds: TimeInterval = 6 * 3600
+    /// Initial first-screen fast-start randomly samples 2–3 sources.
+    public static let initialWaveMinSources = 2
+    public static let initialWaveMaxSources = 3
+    /// Global concurrency ceiling inside the feed engine.
+    public static let maxConcurrentSourceRequests = 2
+    /// Minimum spacing between consecutive source requests (200 ms).
+    public static let interRequestThrottleNanoseconds: UInt64 = 200_000_000
+    /// Soft cap for the very first screen emission so the viewport locks crisply while the rest mixes below.
+    public static let firstScreenMaxItems = 24
+    /// Maximum cached cover URLs per list (2x2 grid).
+    public static let maxCoverURLs = 4
+}
+
+public enum SubscriptionListMode: String, Codable, CaseIterable, Sendable {
+    case illust = "illust"
+    case novel = "novel"
+}
+
+public struct SubscriptionTagItem: Codable, Equatable, Hashable, Sendable, Identifiable {
+    /// Stored canonical raw tag name (Japanese tag name or user's raw custom query).
+    public var rawName: String
+    /// Optional cached translated/bilingual display label.
+    public var displayName: String?
+
+    public var id: String { Self.canonicalKey(rawName) }
+
+    public init(rawName: String, displayName: String? = nil) {
+        let trimmedRaw = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedDisplay = displayName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.rawName = trimmedRaw
+        if let trimmedDisplay, !trimmedDisplay.isEmpty, trimmedDisplay.caseInsensitiveCompare(trimmedRaw) != .orderedSame {
+            self.displayName = trimmedDisplay
+        } else {
+            self.displayName = nil
+        }
+    }
+
+    public static func canonicalKey(_ text: String) -> String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .precomposedStringWithCompatibilityMapping
+            .lowercased()
+    }
+}
+
+public struct SubscriptionCreatorItem: Codable, Equatable, Hashable, Sendable, Identifiable {
+    public var userId: Int
+    public var name: String
+    public var avatarURL: String?
+
+    public var id: Int { userId }
+
+    public init(userId: Int, name: String, avatarURL: String? = nil) {
+        self.userId = userId
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.name = trimmedName.isEmpty ? "ID \(userId)" : trimmedName
+        let trimmedAvatar = avatarURL?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let trimmedAvatar, Self.isAllowedRemoteCoverURL(trimmedAvatar) {
+            self.avatarURL = trimmedAvatar
+        } else {
+            self.avatarURL = nil
+        }
+    }
+
+    public static func isAllowedRemoteCoverURL(_ raw: String) -> Bool {
+        let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return lower.hasPrefix("https://")
+            || lower.hasPrefix("http://")
+            || lower.hasPrefix("demo://")
+            || lower.hasPrefix("assets/demo/")
+    }
+}
+
+public enum SubscriptionDateRangePreset: String, Codable, CaseIterable, Sendable {
+    case all = "all"
+    case withinDay = "day"
+    case withinWeek = "week"
+    case withinMonth = "month"
+    case withinHalfYear = "half_year"
+    case withinYear = "year"
+
+    public func startDate(relativeTo now: Date = Date()) -> Date? {
+        let cal = Calendar(identifier: .gregorian)
+        switch self {
+        case .all:
+            return nil
+        case .withinDay:
+            return cal.date(byAdding: .day, value: -1, to: now)
+        case .withinWeek:
+            return cal.date(byAdding: .day, value: -7, to: now)
+        case .withinMonth:
+            return cal.date(byAdding: .month, value: -1, to: now)
+        case .withinHalfYear:
+            return cal.date(byAdding: .month, value: -6, to: now)
+        case .withinYear:
+            return cal.date(byAdding: .year, value: -1, to: now)
+        }
+    }
+}
+
+/// Per-list filter settings aligned with PixAP search filters plus "must include" keywords
+/// (compensating for OR semantics across multiple tags/creators in a subscription list).
+public struct SubscriptionFilterConfig: Codable, Equatable, Sendable {
+    /// All listed keywords must appear in the work's title or tags (case-insensitive NFKC match).
+    public var mustIncludeKeywords: [String]
+    /// Minimum bookmark count threshold (`users入り`, 0 = no limit).
+    public var minBookmarks: Int
+    /// AI three-state filter: `0` = all (incl. AI), `1` = human only, `2` = AI only.
+    public var aiFilterType: Int
+    /// Relative publish-date window.
+    public var dateRange: SubscriptionDateRangePreset
+    /// Search target passed to Pixiv tag search (`partial_match_for_tags` / `exact_match_for_tags` / `title_and_caption`).
+    public var searchTarget: String
+
+    public init(
+        mustIncludeKeywords: [String] = [],
+        minBookmarks: Int = 0,
+        aiFilterType: Int = 0,
+        dateRange: SubscriptionDateRangePreset = .all,
+        searchTarget: String = "partial_match_for_tags"
+    ) {
+        self.mustIncludeKeywords = Self.sanitizedKeywords(mustIncludeKeywords)
+        self.minBookmarks = max(0, minBookmarks)
+        self.aiFilterType = (0...2).contains(aiFilterType) ? aiFilterType : 0
+        self.dateRange = dateRange
+        let allowedTargets: Set<String> = ["partial_match_for_tags", "exact_match_for_tags", "title_and_caption"]
+        self.searchTarget = allowedTargets.contains(searchTarget) ? searchTarget : "partial_match_for_tags"
+    }
+
+    public var isDefault: Bool {
+        mustIncludeKeywords.isEmpty
+            && minBookmarks == 0
+            && aiFilterType == 0
+            && dateRange == .all
+            && searchTarget == "partial_match_for_tags"
+    }
+
+    public static func sanitizedKeywords(_ raw: [String]) -> [String] {
+        var seen = Set<String>()
+        var out: [String] = []
+        for item in raw {
+            let trimmed = item.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let key = SubscriptionTagItem.canonicalKey(trimmed)
+            if seen.insert(key).inserted {
+                out.append(trimmed)
+            }
+        }
+        return out
+    }
+}
+
+public enum SubscriptionCoverDisplay: Equatable, Sendable {
+    case quad([String])
+    case single(String)
+    case emptyKaomoji(String)
+}
+
+public struct SubscriptionList: Codable, Equatable, Sendable, Identifiable {
+    public var id: UUID
+    public var name: String
+    public var mode: SubscriptionListMode
+    public var tags: [SubscriptionTagItem]
+    public var creators: [SubscriptionCreatorItem]
+    public var blockedKeywords: [String]
+    public var filter: SubscriptionFilterConfig
+    /// Up to 4 canonical remote cover URLs (`https://` / `http://` / `demo://`), never local sandbox file paths.
+    public var coverURLs: [String]
+    public var coverUpdatedAtMs: Int64
+    /// macOS-only sidebar pinning state (persisted across launches & backups).
+    public var isPinnedToMacSidebar: Bool
+    public var sortOrder: Int
+    public var isDefaultSeed: Bool
+    public var createdAtMs: Int64
+    public var updatedAtMs: Int64
+
+    public init(
+        id: UUID = UUID(),
+        name: String,
+        mode: SubscriptionListMode = .illust,
+        tags: [SubscriptionTagItem] = [],
+        creators: [SubscriptionCreatorItem] = [],
+        blockedKeywords: [String] = [],
+        filter: SubscriptionFilterConfig = SubscriptionFilterConfig(),
+        coverURLs: [String] = [],
+        coverUpdatedAtMs: Int64 = 0,
+        isPinnedToMacSidebar: Bool = false,
+        sortOrder: Int = 0,
+        isDefaultSeed: Bool = false,
+        createdAtMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
+        updatedAtMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+    ) {
+        self.id = id
+        self.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.mode = mode
+        self.tags = Self.deduplicatedTags(tags)
+        self.creators = Self.deduplicatedCreators(creators)
+        self.blockedKeywords = SubscriptionFilterConfig.sanitizedKeywords(blockedKeywords)
+        self.filter = filter
+        self.coverURLs = Self.sanitizedCoverURLs(coverURLs)
+        self.coverUpdatedAtMs = coverUpdatedAtMs
+        self.isPinnedToMacSidebar = isPinnedToMacSidebar
+        self.sortOrder = sortOrder
+        self.isDefaultSeed = isDefaultSeed
+        self.createdAtMs = createdAtMs
+        self.updatedAtMs = updatedAtMs
+    }
+
+    public var sourceCount: Int { tags.count + creators.count }
+    public var isEmptySources: Bool { tags.isEmpty && creators.isEmpty }
+    public var isOverSoftWarningLimit: Bool { sourceCount > SubscriptionListLimits.softWarningSourceCount }
+    public var isAtHardLimit: Bool { sourceCount >= SubscriptionListLimits.maxSourcesPerList }
+
+    public static let emptyKaomojis: [String] = [
+        "(・ω・)",
+        "(´・ω・`)",
+        "(=・ω・=)",
+        "(｡･ω･｡)",
+        "( ˘ω˘ )",
+    ]
+
+    public var emptyKaomoji: String {
+        let bytes = id.uuid
+        let hash = Int(bytes.0) ^ Int(bytes.1) ^ Int(bytes.15)
+        return Self.emptyKaomojis[abs(hash) % Self.emptyKaomojis.count]
+    }
+
+    /// Square cover rule:
+    /// - >= 4 valid covers -> 2x2 quad collage
+    /// - 1...3 valid covers -> single cover image
+    /// - 0 covers (or empty list) -> cute kaomoji
+    public var coverDisplay: SubscriptionCoverDisplay {
+        guard !isEmptySources else { return .emptyKaomoji(emptyKaomoji) }
+        let valid = Self.sanitizedCoverURLs(coverURLs)
+        if valid.count >= 4 {
+            return .quad(Array(valid.prefix(4)))
+        }
+        if let first = valid.first {
+            return .single(first)
+        }
+        return .emptyKaomoji(emptyKaomoji)
+    }
+
+    public static func deduplicatedTags(_ items: [SubscriptionTagItem]) -> [SubscriptionTagItem] {
+        var seen = Set<String>()
+        var result: [SubscriptionTagItem] = []
+        for item in items where !item.rawName.isEmpty {
+            let key = item.id
+            if seen.insert(key).inserted {
+                result.append(item)
+            }
+        }
+        return result
+    }
+
+    public static func deduplicatedCreators(_ items: [SubscriptionCreatorItem]) -> [SubscriptionCreatorItem] {
+        var seen = Set<Int>()
+        var result: [SubscriptionCreatorItem] = []
+        for item in items where item.userId > 0 {
+            if seen.insert(item.userId).inserted {
+                result.append(item)
+            }
+        }
+        return result
+    }
+
+    public static func sanitizedCoverURLs(_ urls: [String]) -> [String] {
+        var seen = Set<String>()
+        var out: [String] = []
+        for raw in urls {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, SubscriptionCreatorItem.isAllowedRemoteCoverURL(trimmed) else { continue }
+            if seen.insert(trimmed).inserted {
+                out.append(trimmed)
+                if out.count >= SubscriptionListLimits.maxCoverURLs {
+                    break
+                }
+            }
+        }
+        return out
+    }
+}
+
+public enum SubscriptionListStoreError: Error, LocalizedError, Equatable, Sendable {
+    case listNotFound
+    case listLimitReached(max: Int)
+    case sourceLimitReached(max: Int)
+    case emptyTagName
+    case invalidCreatorId
+
+    public var errorDescription: String? {
+        switch self {
+        case .listNotFound:
+            return "Subscription list not found"
+        case .listLimitReached(let max):
+            return "Maximum \(max) subscription lists reached"
+        case .sourceLimitReached(let max):
+            return "Maximum \(max) tags and creators per list reached"
+        case .emptyTagName:
+            return "Tag cannot be empty"
+        case .invalidCreatorId:
+            return "Invalid creator ID"
+        }
+    }
+}
+
+/// Portable JSON snapshot used by `AppSettingsBackup` full backup export/import.
+public struct SubscriptionListsBackupSnapshot: Codable, Equatable, Sendable {
+    public static let formatIdentifier = "pixap_subscription_lists_v1"
+
+    public struct AccountLists: Codable, Equatable, Sendable {
+        public let accountKey: String
+        public let lists: [SubscriptionList]
+
+        public init(accountKey: String, lists: [SubscriptionList]) {
+            self.accountKey = accountKey
+            self.lists = lists
+        }
+    }
+
+    public let backupFormat: String
+    public let schemaVersion: Int
+    public let accounts: [AccountLists]
+
+    public init(
+        backupFormat: String = Self.formatIdentifier,
+        schemaVersion: Int = 1,
+        accounts: [AccountLists]
+    ) {
+        self.backupFormat = backupFormat
+        self.schemaVersion = schemaVersion
+        self.accounts = accounts
+    }
+}

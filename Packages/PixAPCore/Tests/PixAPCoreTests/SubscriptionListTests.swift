@@ -1,0 +1,521 @@
+import Foundation
+import XCTest
+@testable import PixAPCore
+
+final class SubscriptionListTests: XCTestCase {
+
+    private func makeTempDir() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pixap_sub_tests_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private func makeIllust(
+        id: Int,
+        title: String = "Artwork",
+        userId: Int = 100,
+        tags: [PixivTag] = [],
+        bookmarks: Int = 50,
+        aiType: Int = 1,
+        xRestrict: Int = 0,
+        createDate: String = "2026-12-24T10:00:00+09:00",
+        thumbURL: String = "https://i.pximg.net/c/360x360_70/img-master/img/1.jpg"
+    ) -> PixivIllust {
+        PixivIllust(
+            id: id,
+            title: title,
+            type: "illust",
+            imageUrls: PixivImageUrls(squareMedium: thumbURL, medium: thumbURL, large: thumbURL),
+            caption: "",
+            restrict: 0,
+            user: PixivUser(id: userId, name: "Artist \(userId)"),
+            tags: tags,
+            tools: [],
+            createDate: createDate,
+            pageCount: 1,
+            width: 1000,
+            height: 1200,
+            sanityLevel: 2,
+            xRestrict: xRestrict,
+            totalView: 1000,
+            totalBookmarks: bookmarks,
+            isBookmarked: false,
+            visible: true,
+            isMuted: false,
+            illustAIType: aiType
+        )
+    }
+
+    private func makeNovel(
+        id: Int,
+        title: String = "Novel",
+        userId: Int = 200,
+        tags: [PixivTag] = [],
+        bookmarks: Int = 30,
+        aiType: Int = 1,
+        xRestrict: Int = 0,
+        createDate: String = "2026-12-24T10:00:00+09:00",
+        coverURL: String = "https://i.pximg.net/c/240x480_80/novel-cover-master/img/1.jpg"
+    ) -> PixivNovel {
+        PixivNovel(
+            id: id,
+            title: title,
+            caption: "",
+            restrict: 0,
+            xRestrict: xRestrict,
+            isOriginal: true,
+            imageUrls: PixivImageUrls(squareMedium: coverURL, medium: coverURL, large: coverURL),
+            createDate: createDate,
+            tags: tags,
+            pageCount: 1,
+            textLength: 2000,
+            user: PixivUser(id: userId, name: "Author \(userId)"),
+            totalBookmarks: bookmarks,
+            novelAIType: aiType
+        )
+    }
+
+    // MARK: - Store Invariants, Default List Lifecycle, Hard Limits & Account Isolation
+
+    func testDefaultListAutoCreationRenameDeleteAndRecreation() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SubscriptionListStore(path: dir.appendingPathComponent("sub.db").path)
+        defer { store.close() }
+
+        let acc = "user:1001"
+        XCTAssertTrue(try store.isSingleEmptyDefaultList(forAccountKey: acc))
+        let initial = try store.lists(forAccountKey: acc)
+        XCTAssertEqual(initial.count, 1)
+        XCTAssertTrue(initial[0].isEmptySources)
+        XCTAssertEqual(initial[0].coverDisplay, .emptyKaomoji(initial[0].emptyKaomoji))
+
+        // Default list CAN be renamed and mutated.
+        var renamed = initial[0]
+        renamed.name = "My Renamed Default"
+        renamed.tags = [SubscriptionTagItem(rawName: "風景", displayName: "风景")]
+        let saved = try store.updateList(renamed, forAccountKey: acc)
+        XCTAssertEqual(saved.name, "My Renamed Default")
+        XCTAssertFalse(try store.isSingleEmptyDefaultList(forAccountKey: acc))
+
+        // Deleting the last remaining list atomically recreates a fresh empty default list.
+        let afterDelete = try store.deleteLists(ids: [saved.id], forAccountKey: acc)
+        XCTAssertEqual(afterDelete.count, 1)
+        XCTAssertNotEqual(afterDelete[0].id, saved.id)
+        XCTAssertTrue(afterDelete[0].isEmptySources)
+        XCTAssertTrue(try store.isSingleEmptyDefaultList(forAccountKey: acc))
+    }
+
+    func testUntitledNamingSequenceAndAccountIsolation() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SubscriptionListStore(path: dir.appendingPathComponent("sub.db").path)
+        defer { store.close() }
+
+        let u1 = try store.createList(forAccountKey: "user:1", mode: .novel, initialTags: [SubscriptionTagItem(rawName: "異世界")])
+        let u2 = try store.createList(forAccountKey: "user:1", mode: .illust)
+        XCTAssertEqual(u1.name, "未命名清单 (1)")
+        XCTAssertEqual(u1.mode, .novel)
+        XCTAssertEqual(u2.name, "未命名清单 (2)")
+
+        // Deleting (1) reuses smallest unused slot (1) on next creation.
+        _ = try store.deleteLists(ids: [u1.id], forAccountKey: "user:1")
+        let u3 = try store.createList(forAccountKey: "user:1")
+        XCTAssertEqual(u3.name, "未命名清单 (1)")
+
+        // Account 2 is completely isolated from Account 1.
+        let acc2Lists = try store.lists(forAccountKey: "user:2")
+        XCTAssertEqual(acc2Lists.count, 1)
+        XCTAssertTrue(acc2Lists[0].isEmptySources)
+    }
+
+    func testHardSourceLimitAndCrossListTagsAggregation() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SubscriptionListStore(path: dir.appendingPathComponent("sub.db").path)
+        defer { store.close() }
+
+        let acc = "user:42"
+        let base = try store.lists(forAccountKey: acc)[0]
+        for i in 1...SubscriptionListLimits.maxSourcesPerList {
+            _ = try store.addTag(SubscriptionTagItem(rawName: "tag_\(i)", displayName: "标签\(i)"), toListId: base.id, forAccountKey: acc)
+        }
+        // Adding the 26th source MUST fail with .sourceLimitReached
+        XCTAssertThrowsError(
+            try store.addTag(SubscriptionTagItem(rawName: "overflow_tag"), toListId: base.id, forAccountKey: acc)
+        ) { error in
+            XCTAssertEqual(error as? SubscriptionListStoreError, .sourceLimitReached(max: SubscriptionListLimits.maxSourcesPerList))
+        }
+        XCTAssertThrowsError(
+            try store.addCreator(SubscriptionCreatorItem(userId: 999, name: "Extra"), toListId: base.id, forAccountKey: acc)
+        ) { error in
+            XCTAssertEqual(error as? SubscriptionListStoreError, .sourceLimitReached(max: SubscriptionListLimits.maxSourcesPerList))
+        }
+
+        // Duplicate tag is idempotent and does not violate limit
+        let dupOutcome = try store.addTag(SubscriptionTagItem(rawName: "TAG_1", displayName: "新译名"), toListId: base.id, forAccountKey: acc)
+        XCTAssertFalse(dupOutcome.added)
+        XCTAssertEqual(dupOutcome.list.tags.first?.displayName, "新译名")
+
+        // Another list sees tags from `base` via `tagsFromOtherLists`
+        let other = try store.createList(forAccountKey: acc, name: "Second")
+        let otherTags = try store.tagsFromOtherLists(excludingListId: other.id, forAccountKey: acc)
+        XCTAssertEqual(otherTags.count, SubscriptionListLimits.maxSourcesPerList)
+    }
+
+    func testCoverCollageRulesAndCautiousCooldown() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SubscriptionListStore(path: dir.appendingPathComponent("sub.db").path)
+        defer { store.close() }
+
+        let acc = "user:7"
+        let list = try store.createList(forAccountKey: acc, name: "Covers", initialTags: [SubscriptionTagItem(rawName: "青空")])
+
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        // Reject local paths; keep only valid remote/demo URLs
+        let wrote2 = try store.updateCoverURLsIfEligible(
+            listId: list.id,
+            forAccountKey: acc,
+            candidateURLs: [
+                "/var/mobile/Containers/bad.jpg",
+                "https://i.pximg.net/a.jpg",
+                "https://i.pximg.net/b.jpg",
+            ],
+            now: t0
+        )
+        XCTAssertTrue(wrote2)
+        // 2 covers -> rule says "< 4 shows single cover"
+        let after2 = try XCTUnwrap(try store.list(id: list.id, forAccountKey: acc))
+        XCTAssertEqual(after2.coverDisplay, .single("https://i.pximg.net/a.jpg"))
+
+        // Upgrading from 2 -> 4 covers is allowed immediately
+        let four = ["https://i.pximg.net/1.jpg", "https://i.pximg.net/2.jpg", "https://i.pximg.net/3.jpg", "https://i.pximg.net/4.jpg"]
+        XCTAssertTrue(try store.updateCoverURLsIfEligible(listId: list.id, forAccountKey: acc, candidateURLs: four, now: t0.addingTimeInterval(60)))
+        let after4 = try XCTUnwrap(try store.list(id: list.id, forAccountKey: acc))
+        XCTAssertEqual(after4.coverDisplay, .quad(four))
+
+        // Within 6h cooldown with 4 covers already cached -> MUST skip write
+        let newerFour = ["https://i.pximg.net/5.jpg", "https://i.pximg.net/6.jpg", "https://i.pximg.net/7.jpg", "https://i.pximg.net/8.jpg"]
+        XCTAssertFalse(try store.updateCoverURLsIfEligible(listId: list.id, forAccountKey: acc, candidateURLs: newerFour, now: t0.addingTimeInterval(3600)))
+
+        // After 6h cooldown -> allowed to refresh
+        XCTAssertTrue(try store.updateCoverURLsIfEligible(listId: list.id, forAccountKey: acc, candidateURLs: newerFour, now: t0.addingTimeInterval(7 * 3600)))
+    }
+
+    // MARK: - Feed Engine: Viewport Prefix Lock, Filtering, Dedup, Dual-Mode & 429 Backoff
+
+    private final actor MockFeedDataSource: SubscriptionFeedDataSource {
+        var illustTagPages: [String: [SubscriptionFeedPageResult<PixivIllust>]] = [:]
+        var illustCreatorPages: [Int: [SubscriptionFeedPageResult<PixivIllust>]] = [:]
+        var novelTagPages: [String: [SubscriptionFeedPageResult<PixivNovel>]] = [:]
+        var novelCreatorPages: [Int: [SubscriptionFeedPageResult<PixivNovel>]] = [:]
+        var delaysByTag: [String: UInt64] = [:]
+        var errorByTag: [String: Error] = [:]
+        private var currentConcurrent = 0
+        private(set) var maxObservedConcurrency = 0
+        private(set) var fetchCount = 0
+
+        func configure(
+            illustTags: [String: [SubscriptionFeedPageResult<PixivIllust>]] = [:],
+            illustCreators: [Int: [SubscriptionFeedPageResult<PixivIllust>]] = [:],
+            novelTags: [String: [SubscriptionFeedPageResult<PixivNovel>]] = [:],
+            delays: [String: UInt64] = [:],
+            errors: [String: Error] = [:]
+        ) {
+            self.illustTagPages = illustTags
+            self.illustCreatorPages = illustCreators
+            self.novelTagPages = novelTags
+            self.delaysByTag = delays
+            self.errorByTag = errors
+        }
+
+        private func enter() {
+            currentConcurrent += 1
+            maxObservedConcurrency = max(maxObservedConcurrency, currentConcurrent)
+            fetchCount += 1
+        }
+
+        private func leave() {
+            currentConcurrent = max(0, currentConcurrent - 1)
+        }
+
+        func fetchIllustTagPage(
+            tag: SubscriptionTagItem,
+            filter: SubscriptionFilterConfig,
+            nextURL: String?
+        ) async throws -> SubscriptionFeedPageResult<PixivIllust> {
+            enter()
+            defer { leave() }
+            if let delay = delaysByTag[tag.rawName], delay > 0 {
+                try await Task.sleep(nanoseconds: delay)
+            }
+            if let err = errorByTag[tag.rawName] {
+                throw err
+            }
+            let pages = illustTagPages[tag.rawName] ?? []
+            let idx = nextURL.flatMap(Int.init) ?? 0
+            return pages.indices.contains(idx) ? pages[idx] : SubscriptionFeedPageResult(items: [], nextURL: nil)
+        }
+
+        func fetchIllustCreatorPage(
+            creator: SubscriptionCreatorItem,
+            nextURL: String?
+        ) async throws -> SubscriptionFeedPageResult<PixivIllust> {
+            enter()
+            defer { leave() }
+            let pages = illustCreatorPages[creator.userId] ?? []
+            let idx = nextURL.flatMap(Int.init) ?? 0
+            return pages.indices.contains(idx) ? pages[idx] : SubscriptionFeedPageResult(items: [], nextURL: nil)
+        }
+
+        func fetchNovelTagPage(
+            tag: SubscriptionTagItem,
+            filter: SubscriptionFilterConfig,
+            nextURL: String?
+        ) async throws -> SubscriptionFeedPageResult<PixivNovel> {
+            enter()
+            defer { leave() }
+            let pages = novelTagPages[tag.rawName] ?? []
+            let idx = nextURL.flatMap(Int.init) ?? 0
+            return pages.indices.contains(idx) ? pages[idx] : SubscriptionFeedPageResult(items: [], nextURL: nil)
+        }
+
+        func fetchNovelCreatorPage(
+            creator: SubscriptionCreatorItem,
+            nextURL: String?
+        ) async throws -> SubscriptionFeedPageResult<PixivNovel> {
+            enter()
+            defer { leave() }
+            return SubscriptionFeedPageResult(items: [], nextURL: nil)
+        }
+    }
+
+    func testEngineLocksViewedPrefixWhileRemixingUnlockedTailAndFiltering() async {
+        let mock = MockFeedDataSource()
+        let fastItems = (1...10).map { i in
+            makeIllust(
+                id: i,
+                title: "Fast Blue \(i)",
+                userId: 10 + i,
+                tags: [PixivTag(name: "青空"), PixivTag(name: "少女")],
+                bookmarks: 1200,
+                aiType: 1,
+                createDate: "2026-12-20T10:00:00+09:00"
+            )
+        }
+        // Slow tag returns NEWER items (would outrank fastItems if prefix wasn't locked!) plus blocked/duplicate/AI items
+        let slowItems = [
+            makeIllust(id: 1, title: "Dup of 1", tags: [PixivTag(name: "青空"), PixivTag(name: "少女")], bookmarks: 2000, createDate: "2026-12-25T10:00:00+09:00"),
+            makeIllust(id: 101, title: "Blocked spoiler", tags: [PixivTag(name: "青空"), PixivTag(name: "剧透"), PixivTag(name: "少女")], bookmarks: 2000, createDate: "2026-12-25T10:00:00+09:00"),
+            makeIllust(id: 102, title: "AI work", tags: [PixivTag(name: "青空"), PixivTag(name: "少女")], bookmarks: 2000, aiType: 2, createDate: "2026-12-25T10:00:00+09:00"),
+            makeIllust(id: 103, title: "Missing required keyword", tags: [PixivTag(name: "青空")], bookmarks: 2000, createDate: "2026-12-25T10:00:00+09:00"),
+            makeIllust(id: 104, title: "Low bookmarks", tags: [PixivTag(name: "青空"), PixivTag(name: "少女")], bookmarks: 100, createDate: "2026-12-25T10:00:00+09:00"),
+            makeIllust(id: 105, title: "Valid fresh 1", tags: [PixivTag(name: "風景"), PixivTag(name: "少女")], bookmarks: 3000, createDate: "2026-12-25T11:00:00+09:00"),
+            makeIllust(id: 106, title: "Valid fresh 2", tags: [PixivTag(name: "風景"), PixivTag(name: "少女")], bookmarks: 3000, createDate: "2026-12-25T12:00:00+09:00"),
+        ]
+        await mock.configure(
+            illustTags: [
+                "fast": [SubscriptionFeedPageResult(items: fastItems, nextURL: nil)],
+                "slow": [SubscriptionFeedPageResult(items: slowItems, nextURL: nil)],
+            ],
+            delays: ["slow": 80_000_000] // 80ms slower than fast
+        )
+
+        let list = SubscriptionList(
+            name: "Mixed",
+            mode: .illust,
+            tags: [SubscriptionTagItem(rawName: "fast"), SubscriptionTagItem(rawName: "slow")],
+            creators: [],
+            blockedKeywords: ["剧透"],
+            filter: SubscriptionFilterConfig(
+                mustIncludeKeywords: ["少女"],
+                minBookmarks: 500,
+                aiFilterType: 1
+            )
+        )
+
+        let engine = SubscriptionFeedEngine(
+            dataSource: mock,
+            configuration: .init(
+                maxConcurrency: 2,
+                interRequestThrottleNs: 0,
+                initialWaveMinSources: 2,
+                initialWaveMaxSources: 2,
+                firstScreenMaxItems: 8
+            )
+        )
+
+        actor SnapshotCollector {
+            var list: [SubscriptionFeedSnapshot] = []
+            func append(_ s: SubscriptionFeedSnapshot) { list.append(s) }
+        }
+        let collector = SnapshotCollector()
+        await engine.setUpdateHandler { snap in
+            Task { await collector.append(snap) }
+        }
+
+        _ = await engine.start(list: list, muteSnapshot: nil, shuffleSources: false)
+        // Let fast finish first, then wait for slow
+        try? await Task.sleep(nanoseconds: 25_000_000)
+        let midSnap = await engine.currentSnapshot()
+        XCTAssertEqual(midSnap.illusts.count, 10)
+        let lockedBeforeSlow = Array(midSnap.illusts.prefix(midSnap.lockedPrefixCount)).map(\.id)
+        XCTAssertGreaterThan(lockedBeforeSlow.count, 0)
+
+        await engine.waitForIdle()
+        let finalSnap = await engine.currentSnapshot()
+
+        // 1. Already-locked prefix MUST remain 100% identical in order!
+        XCTAssertEqual(Array(finalSnap.illusts.prefix(lockedBeforeSlow.count)).map(\.id), lockedBeforeSlow)
+
+        // 2. Filtered items (dup 1, blocked 101, AI 102, missing-mustInclude 103, low-bm 104) MUST be excluded; 105 & 106 MUST appear in unlocked tail
+        let finalIds = Set(finalSnap.illusts.map(\.id))
+        XCTAssertEqual(finalSnap.illusts.count, 12)
+        XCTAssertTrue(finalIds.contains(105))
+        XCTAssertTrue(finalIds.contains(106))
+        XCTAssertFalse(finalIds.contains(101))
+        XCTAssertFalse(finalIds.contains(102))
+        XCTAssertFalse(finalIds.contains(103))
+        XCTAssertFalse(finalIds.contains(104))
+        XCTAssertFalse(finalSnap.isPreparingContent)
+        let maxConc = await mock.maxObservedConcurrency
+        XCTAssertLessThanOrEqual(maxConc, 2)
+    }
+
+    func testEngineNovelModeAnd429RateLimitBackoff() async {
+        let mock = MockFeedDataSource()
+        let novel1 = makeNovel(id: 501, title: "Fantasy Tale", tags: [PixivTag(name: "ファンタジー")], bookmarks: 600)
+        let novelBlocked = makeNovel(id: 502, title: "Forbidden Word Story", tags: [PixivTag(name: "ファンタジー")], bookmarks: 900)
+        await mock.configure(
+            novelTags: [
+                "ok": [SubscriptionFeedPageResult(items: [novel1, novelBlocked], nextURL: nil)],
+            ],
+            errors: ["rate": PixivAPIError.apiError(statusCode: 429, message: "Rate Limited")]
+        )
+
+        let list = SubscriptionList(
+            name: "Novels",
+            mode: .novel,
+            tags: [SubscriptionTagItem(rawName: "ok"), SubscriptionTagItem(rawName: "rate")],
+            blockedKeywords: ["Forbidden"],
+            filter: SubscriptionFilterConfig(minBookmarks: 100)
+        )
+
+        let engine = SubscriptionFeedEngine(
+            dataSource: mock,
+            configuration: .init(maxConcurrency: 2, interRequestThrottleNs: 0, initialWaveMinSources: 2, initialWaveMaxSources: 2, baseBackoffSeconds: 1.0)
+        )
+        _ = await engine.start(list: list, muteSnapshot: nil, shuffleSources: false)
+        await engine.waitForIdle()
+        let snap = await engine.currentSnapshot()
+        XCTAssertEqual(snap.mode, .novel)
+        XCTAssertEqual(snap.novels.map(\.id), [501])
+        XCTAssertFalse(snap.isPreparingContent)
+    }
+
+    // MARK: - Unified Browsing History Export / Import & Full Backup Integration
+
+    func testCombinedHistoryExportImportAndLegacyBackwardCompatibility() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let locA = StorageLocations(documentsDirectory: dir.appendingPathComponent("a"), demoMode: false)
+        let illustA = IllustHistoryStore(locations: locA)
+        let novelA = NovelHistoryStore(locations: locA)
+        defer { illustA.close(); novelA.close() }
+
+        try illustA.insert(IllustHistoryRecord(illustId: 777, userId: 11, pictureUrl: "https://i.pximg.net/777.jpg", title: "Illust 777", userName: "U11"))
+        try novelA.insert(NovelHistoryRecord(novelId: 888, userId: 22, pictureUrl: "https://i.pximg.net/888.jpg", title: "Novel 888", userName: "U22"))
+
+        // 1. Export combined JSON & import into clean stores
+        let combinedData = try BrowsingHistoryBackupCodec.exportCombinedJSON(illustStore: illustA, novelStore: novelA)
+        let locB = StorageLocations(documentsDirectory: dir.appendingPathComponent("b"), demoMode: false)
+        let illustB = IllustHistoryStore(locations: locB)
+        let novelB = NovelHistoryStore(locations: locB)
+        defer { illustB.close(); novelB.close() }
+
+        let outcome = try BrowsingHistoryBackupCodec.importHistoryJSON(combinedData, illustStore: illustB, novelStore: novelB)
+        XCTAssertTrue(outcome.importedIllust)
+        XCTAssertTrue(outcome.importedNovel)
+        XCTAssertEqual(try illustB.all().map(\.illustId), [777])
+        XCTAssertEqual(try novelB.all().map(\.novelId), [888])
+
+        // 2. Legacy standalone illust-only & novel-only JSON arrays remain 100% importable
+        let legacyIllustJSON = try illustA.exportJSON()
+        let legacyNovelJSON = try novelA.exportJSON()
+        let locC = StorageLocations(documentsDirectory: dir.appendingPathComponent("c"), demoMode: false)
+        let illustC = IllustHistoryStore(locations: locC)
+        let novelC = NovelHistoryStore(locations: locC)
+        defer { illustC.close(); novelC.close() }
+
+        let legacyIllustRes = try BrowsingHistoryBackupCodec.importHistoryJSON(legacyIllustJSON, illustStore: illustC, novelStore: novelC)
+        XCTAssertTrue(legacyIllustRes.importedIllust)
+        XCTAssertFalse(legacyIllustRes.importedNovel)
+        XCTAssertEqual(try illustC.all().map(\.illustId), [777])
+
+        let legacyNovelRes = try BrowsingHistoryBackupCodec.importHistoryJSON(legacyNovelJSON, illustStore: illustC, novelStore: novelC)
+        XCTAssertFalse(legacyNovelRes.importedIllust)
+        XCTAssertTrue(legacyNovelRes.importedNovel)
+        XCTAssertEqual(try novelC.all().map(\.novelId), [888])
+    }
+
+    func testFullBackupRoundTripsSubscriptionListsAndCombinedHistory() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let suiteA = "pixap_sub_backup_a_\(UUID().uuidString)"
+        let suiteB = "pixap_sub_backup_b_\(UUID().uuidString)"
+        let defaultsA = try XCTUnwrap(UserDefaults(suiteName: suiteA))
+        let defaultsB = try XCTUnwrap(UserDefaults(suiteName: suiteB))
+        defer {
+            defaultsA.removePersistentDomain(forName: suiteA)
+            defaultsB.removePersistentDomain(forName: suiteB)
+        }
+
+        let settingsA = AppSettingsStore(defaults: defaultsA, appGroupDefaults: nil)
+        let settingsB = AppSettingsStore(defaults: defaultsB, appGroupDefaults: nil)
+        let subA = SubscriptionListStore(path: dir.appendingPathComponent("sub_a.db").path)
+        let subB = SubscriptionListStore(path: dir.appendingPathComponent("sub_b.db").path)
+        defer { subA.close(); subB.close() }
+
+        settingsA.subscriptionListsEnabled = false
+        let created = try subA.createList(
+            forAccountKey: "user:99",
+            name: "Pinned Mac List",
+            mode: .novel,
+            initialTags: [SubscriptionTagItem(rawName: "SF", displayName: "科幻")],
+            initialCreators: [SubscriptionCreatorItem(userId: 12345, name: "Author X")]
+        )
+        _ = try subA.setPinnedToMacSidebar(true, listId: created.id, forAccountKey: "user:99")
+
+        let backup = try settingsA.exportFullBackupJSON(subscriptionListStore: subA)
+        _ = try settingsB.importFullBackupJSON(backup, subscriptionListStore: subB)
+
+        XCTAssertFalse(settingsB.subscriptionListsEnabled)
+        let restored = try subB.lists(forAccountKey: "user:99")
+        let match = try XCTUnwrap(restored.first(where: { $0.id == created.id }))
+        XCTAssertEqual(match.name, "Pinned Mac List")
+        XCTAssertEqual(match.mode, .novel)
+        XCTAssertTrue(match.isPinnedToMacSidebar)
+        XCTAssertEqual(match.tags.map(\.rawName), ["SF"])
+        XCTAssertEqual(match.creators.map(\.userId), [12345])
+
+        // Also verify `importFullBackupJSON` accepts standalone `CombinedBrowsingHistoryPayload`
+        let locA = StorageLocations(documentsDirectory: dir.appendingPathComponent("hist_a"), demoMode: false)
+        let illustA = IllustHistoryStore(locations: locA)
+        let novelA = NovelHistoryStore(locations: locA)
+        let locB = StorageLocations(documentsDirectory: dir.appendingPathComponent("hist_b"), demoMode: false)
+        let illustB = IllustHistoryStore(locations: locB)
+        let novelB = NovelHistoryStore(locations: locB)
+        defer { illustA.close(); novelA.close(); illustB.close(); novelB.close() }
+
+        try illustA.insert(IllustHistoryRecord(illustId: 321, userId: 1, pictureUrl: "https://i.pximg.net/321.jpg"))
+        try novelA.insert(NovelHistoryRecord(novelId: 654, userId: 2, pictureUrl: "https://i.pximg.net/654.jpg", title: "Novel 654", userName: "Author 2"))
+        let combined = try BrowsingHistoryBackupCodec.exportCombinedJSON(illustStore: illustA, novelStore: novelA)
+        let summary = try settingsB.importFullBackupJSON(combined, illustHistoryStore: illustB, novelHistoryStore: novelB)
+        XCTAssertTrue(summary.importedIllustHistory)
+        XCTAssertTrue(summary.importedNovelHistory)
+        XCTAssertEqual(try illustB.all().map(\.illustId), [321])
+        XCTAssertEqual(try novelB.all().map(\.novelId), [654])
+    }
+}

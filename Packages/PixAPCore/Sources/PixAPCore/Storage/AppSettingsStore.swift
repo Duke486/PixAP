@@ -2140,6 +2140,22 @@ extension AppSettingsStore {
         }
     }
 
+    // 用户决策：订阅清单（实验性功能）默认开启；偏好设置允许禁用（仅隐藏入口 或 隐藏并清空订阅清单）。
+    public var subscriptionListsEnabled: Bool {
+        get {
+            let key = k("subscription_lists_enabled")
+            if defaults.object(forKey: key) != nil {
+                return defaults.bool(forKey: key)
+            }
+            return true
+        }
+        set {
+            guard newValue != subscriptionListsEnabled else { return }
+            defaults.set(newValue, forKey: k("subscription_lists_enabled"))
+            notifyChange(.other)
+        }
+    }
+
     /// Optional Infuse-style "Continue Reading" shelf on the 3.0 Manga Home tab.
     public var mangaContinueReadingEnabled: Bool {
         get {
@@ -2223,10 +2239,14 @@ extension AppSettingsStore {
         }
     }
 
-    internal func makeV3BackupFields(bookmarkTagIndexStore: LocalBookmarkTagIndexStore?) throws -> AppSettingsV3BackupFields {
+    internal func makeV3BackupFields(
+        bookmarkTagIndexStore: LocalBookmarkTagIndexStore?,
+        subscriptionListStore: SubscriptionListStore? = nil
+    ) throws -> AppSettingsV3BackupFields {
         // Security invariant: never export `aiSecondaryBaseURL` so importing a third-party backup
         // can never redirect a local Keychain API key to an untrusted host.
         let bmIdxB64 = try bookmarkTagIndexStore.map { try $0.exportJSON().base64EncodedString() }
+        let subListsB64 = try subscriptionListStore.map { try $0.exportJSON().base64EncodedString() }
         return AppSettingsV3BackupFields(
             illustRankingModeList: illustRankingModeList,
             mangaRankingModeList: mangaRankingModeList,
@@ -2239,13 +2259,16 @@ extension AppSettingsStore {
             aiSecondaryBaseURL: nil,
             aiSecondaryModel: aiSecondaryModel.isEmpty ? nil : aiSecondaryModel,
             bookmarkTagIndexJSONBase64: bmIdxB64,
-            welcomeLaunchDestination: welcomeLaunchDestination.rawCode
+            welcomeLaunchDestination: welcomeLaunchDestination.rawCode,
+            subscriptionListsEnabled: subscriptionListsEnabled,
+            subscriptionListsJSONBase64: subListsB64
         )
     }
 
     internal func applyV3BackupFields(
         _ v3: AppSettingsV3BackupFields?,
-        bookmarkTagIndexStore: LocalBookmarkTagIndexStore?
+        bookmarkTagIndexStore: LocalBookmarkTagIndexStore?,
+        subscriptionListStore: SubscriptionListStore? = nil
     ) throws {
         if let rawLaunch = v3?.welcomeLaunchDestination,
            let parsed = WelcomeLaunchDestination(rawCode: rawLaunch) {
@@ -2272,6 +2295,10 @@ extension AppSettingsStore {
         if let secModel = v3.aiSecondaryModel { aiSecondaryModel = secModel }
         if let bmIdxB64 = v3.bookmarkTagIndexJSONBase64, let bmIdxData = Data(base64Encoded: bmIdxB64) {
             try bookmarkTagIndexStore?.importJSON(bmIdxData)
+        }
+        if let subEnabled = v3.subscriptionListsEnabled { subscriptionListsEnabled = subEnabled }
+        if let subB64 = v3.subscriptionListsJSONBase64, let subData = Data(base64Encoded: subB64) {
+            try subscriptionListStore?.importJSON(subData)
         }
     }
 }

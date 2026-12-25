@@ -17,6 +17,8 @@ public struct AppSettingsV3BackupFields: Codable, Equatable, Sendable {
     public var aiSecondaryModel: String?
     public var bookmarkTagIndexJSONBase64: String?
     public var welcomeLaunchDestination: String?
+    public var subscriptionListsEnabled: Bool?
+    public var subscriptionListsJSONBase64: String?
 
     public init(
         illustRankingModeList: [String]? = nil,
@@ -30,7 +32,9 @@ public struct AppSettingsV3BackupFields: Codable, Equatable, Sendable {
         aiSecondaryBaseURL: String? = nil,
         aiSecondaryModel: String? = nil,
         bookmarkTagIndexJSONBase64: String? = nil,
-        welcomeLaunchDestination: String? = nil
+        welcomeLaunchDestination: String? = nil,
+        subscriptionListsEnabled: Bool? = nil,
+        subscriptionListsJSONBase64: String? = nil
     ) {
         self.illustRankingModeList = illustRankingModeList
         self.mangaRankingModeList = mangaRankingModeList
@@ -44,6 +48,8 @@ public struct AppSettingsV3BackupFields: Codable, Equatable, Sendable {
         self.aiSecondaryModel = aiSecondaryModel
         self.bookmarkTagIndexJSONBase64 = bookmarkTagIndexJSONBase64
         self.welcomeLaunchDestination = welcomeLaunchDestination
+        self.subscriptionListsEnabled = subscriptionListsEnabled
+        self.subscriptionListsJSONBase64 = subscriptionListsJSONBase64
     }
 }
 
@@ -510,7 +516,9 @@ extension AppSettingsStore {
         tagHistoryStore: TagHistoryStore? = nil,
         illustHistoryStore: IllustHistoryStore? = nil,
         novelHistoryStore: NovelHistoryStore? = nil,
-        browsingStatsStore: BrowsingStatsStore? = nil, bookmarkTagIndexStore: LocalBookmarkTagIndexStore? = nil,
+        browsingStatsStore: BrowsingStatsStore? = nil,
+        bookmarkTagIndexStore: LocalBookmarkTagIndexStore? = nil,
+        subscriptionListStore: SubscriptionListStore? = nil,
         options: FullBackupExportOptions = FullBackupExportOptions()
     ) throws -> Data {
         let muteBase64 = try muteStore.map { try $0.exportJSON().base64EncodedString() }
@@ -603,7 +611,11 @@ extension AppSettingsStore {
             tagHistoryJSONBase64: tagHistBase64,
             illustHistoryJSONBase64: illustHistBase64,
             novelHistoryJSONBase64: novelHistBase64,
-            browsingStatsJSONBase64: statsBase64, v3Fields: try makeV3BackupFields(bookmarkTagIndexStore: bookmarkTagIndexStore)
+            browsingStatsJSONBase64: statsBase64,
+            v3Fields: try makeV3BackupFields(
+                bookmarkTagIndexStore: bookmarkTagIndexStore,
+                subscriptionListStore: subscriptionListStore
+            )
         )
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -621,7 +633,9 @@ extension AppSettingsStore {
         tagHistoryStore: TagHistoryStore? = nil,
         illustHistoryStore: IllustHistoryStore? = nil,
         novelHistoryStore: NovelHistoryStore? = nil,
-        browsingStatsStore: BrowsingStatsStore? = nil, bookmarkTagIndexStore: LocalBookmarkTagIndexStore? = nil,
+        browsingStatsStore: BrowsingStatsStore? = nil,
+        bookmarkTagIndexStore: LocalBookmarkTagIndexStore? = nil,
+        subscriptionListStore: SubscriptionListStore? = nil,
         canEnableAppLock: (() -> Bool)? = nil
     ) throws -> FullBackupImportSummary {
         let dec = JSONDecoder()
@@ -699,7 +713,12 @@ extension AppSettingsStore {
                 swipeChangeArtwork = full.swipeChangeArtwork
                 artworkRightEdgeBack = full.artworkRightEdgeBack
                 mangaZoomRTL = full.mangaZoomRTL
-                applyIssue67BackupFields(from: full); try applyV3BackupFields(full.v3Fields, bookmarkTagIndexStore: bookmarkTagIndexStore)
+                applyIssue67BackupFields(from: full)
+                try applyV3BackupFields(
+                    full.v3Fields,
+                    bookmarkTagIndexStore: bookmarkTagIndexStore,
+                    subscriptionListStore: subscriptionListStore
+                )
                 feedAIBadge = full.feedAIBadge
                 hapticFeedback = full.hapticFeedback
                 if !full.rankingModeList.isEmpty { rankingModeList = full.rankingModeList }
@@ -772,7 +791,7 @@ extension AppSettingsStore {
             return summary
         }
 
-        // 2. Standalone browsing statistics or local bookmark tag index backup payload
+        // 2. Standalone browsing statistics, bookmark tag index, subscription lists, or unified history payload
         if let statsPayload = try? dec.decode(BrowsingStatsExportPayload.self, from: data),
            statsPayload.backupFormat == BrowsingStatsExportPayload.formatIdentifier, let browsingStatsStore {
             try browsingStatsStore.importJSON(data)
@@ -781,6 +800,35 @@ extension AppSettingsStore {
         }
         if (try? dec.decode(LocalBookmarkTagIndexSnapshot.self, from: data)) != nil, let bookmarkTagIndexStore {
             try bookmarkTagIndexStore.importJSON(data); return FullBackupImportSummary()
+        }
+        if let subSnap = try? dec.decode(SubscriptionListsBackupSnapshot.self, from: data),
+           subSnap.backupFormat == SubscriptionListsBackupSnapshot.formatIdentifier,
+           let subscriptionListStore {
+            try subscriptionListStore.importJSON(data)
+            return FullBackupImportSummary()
+        }
+        if let combinedHistory = try? dec.decode(CombinedBrowsingHistoryPayload.self, from: data),
+           combinedHistory.backupFormat == CombinedBrowsingHistoryPayload.formatIdentifier {
+            var importedIllust = false
+            var importedNovel = false
+            if let illustHistoryStore {
+                if !combinedHistory.illustHistory.isEmpty {
+                    let encoded = try JSONEncoder().encode(combinedHistory.illustHistory)
+                    try illustHistoryStore.importJSON(encoded)
+                }
+                importedIllust = true
+            }
+            if let novelHistoryStore {
+                if !combinedHistory.novelHistory.isEmpty {
+                    let encoded = try JSONEncoder().encode(combinedHistory.novelHistory)
+                    try novelHistoryStore.importJSON(encoded)
+                }
+                importedNovel = true
+            }
+            return FullBackupImportSummary(
+                importedIllustHistory: importedIllust,
+                importedNovelHistory: importedNovel
+            )
         }
 
         // 3. Standalone illust / novel browsing history JSON arrays (including valid empty `[]` exports)
