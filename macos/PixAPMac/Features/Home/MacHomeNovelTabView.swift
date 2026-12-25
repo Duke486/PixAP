@@ -95,7 +95,9 @@ struct MacHomeNovelTabView: View {
             loadNovels(reset: true)
         }
         .onChange(of: appState.settingsRevision) { _, _ in
+            cachedByMode.removeAll()
             novels = MacHomeNovelFilter.filterNovels(novels, allowAI: false, runtime: appState.runtime)
+            if !novels.isEmpty { cachedByMode[mode] = novels }
         }
         .onReceive(NotificationCenter.default.publisher(for: .pixapAccountDidChange)) { _ in
             cachedByMode.removeAll()
@@ -110,7 +112,9 @@ struct MacHomeNovelTabView: View {
             reloadContinueReading(preserveOrder: false, animated: false)
         }
         .onReceive(NotificationCenter.default.publisher(for: .pixapMuteDidChange)) { _ in
+            cachedByMode.removeAll()
             novels = MacHomeNovelFilter.filterNovels(novels, allowAI: false, runtime: appState.runtime)
+            if !novels.isEmpty { cachedByMode[mode] = novels }
         }
     }
 

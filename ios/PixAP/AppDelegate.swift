@@ -10,6 +10,9 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     ) -> Bool {
         PixAPRuntime.shared.bootstrapBackground()
         IllustBookmarkSyncCoordinator.shared.start()
+        // Warm TranslationSnapshotBridge on launch so cold-start novel/artwork local junk scoring
+        // immediately sees the accurate AI-filter threshold (78 vs 60) on Frame 0.
+        _ = TranslationSettingsStore.shared.snapshot
         Task { @MainActor in
             TranslationService.shared.onCircuitBreakNotice = { friendly in
                 guard let window = UIApplication.shared.connectedScenes

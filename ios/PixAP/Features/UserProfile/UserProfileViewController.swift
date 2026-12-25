@@ -123,6 +123,7 @@ final class UserProfileViewController: UIViewController,
     private var isLoadingMoreNovels = false
     private var novelsLoaded = false
     private var novelsGeneration = 0
+    private let novelAIFilterTasks = SmartWorkAIFilterTaskBag()
 
     var config: FeedDisplayConfig
     private weak var activePager: ArtworkPagerViewController?
@@ -203,6 +204,7 @@ final class UserProfileViewController: UIViewController,
 
     deinit {
         bioTranslationHandle?.cancel()
+        novelAIFilterTasks.cancelAll()
         NotificationCenter.default.removeObserver(self)
     }
 
@@ -1321,6 +1323,7 @@ final class UserProfileViewController: UIViewController,
         let novelsTab = PrimaryTab.novels.rawValue
         if reset {
             novelsGeneration += 1
+            novelAIFilterTasks.cancelAll()
             isLoadingMoreNovels = true
             novelsNextUrl = nil
             novelsLoaded = false
@@ -1339,21 +1342,48 @@ final class UserProfileViewController: UIViewController,
             do {
                 let resp = try await PixAPRuntime.shared.api.getUserNovels(userId: uid, nextURL: cursor)
                 guard self.novelsGeneration == gen else { return }
-                let visibleNovels = NovelContentFilter.filterNovels(resp.novels)
+                let visibleNovels = NovelContentFilter.filterDiscoveryNovels(resp.novels, allowAI: true)
                 self.isLoadingMoreNovels = false
                 self.tabErrors[novelsTab] = nil
                 self.novelsLoaded = true
                 self.novelsNextUrl = resp.nextUrl
                 let oldCount = self.novelsItems.count
+                let newlyAdded: [PixivNovel]
                 if reset {
                     self.novelsItems = visibleNovels
+                    newlyAdded = visibleNovels
                 } else {
                     let seen = Set(self.novelsItems.map(\.id))
-                    self.novelsItems.append(contentsOf: visibleNovels.filter { !seen.contains($0.id) })
+                    let fresh = visibleNovels.filter { !seen.contains($0.id) }
+                    newlyAdded = fresh
+                    self.novelsItems.append(contentsOf: fresh)
                 }
                 if self.primaryTab == novelsTab {
                     self.applyContentSectionUpdate(oldCount: oldCount, newCount: self.novelsItems.count, isPureTailAppend: !reset)
                     self.updateContentStatusViews()
+                }
+                if !newlyAdded.isEmpty {
+                    self.novelAIFilterTasks.track(
+                        SmartWorkAIFilterRunner.schedule(novels: newlyAdded) { [weak self] blockedIDs in
+                            guard let self, self.novelsGeneration == gen else { return }
+                            if self.primaryTab == novelsTab {
+                                let removed = ViewportSafeCollectionRemoval.apply(
+                                    blockedIDs: blockedIDs,
+                                    idOf: \.id,
+                                    section: Section.content.rawValue,
+                                    currentItems: self.novelsItems,
+                                    collectionView: self.collectionView,
+                                    waterfallLayout: self.waterfallLayout,
+                                    commitItems: { self.novelsItems = $0 }
+                                )
+                                if !removed.isEmpty {
+                                    self.updateContentStatusViews()
+                                }
+                            } else {
+                                self.novelsItems.removeAll { blockedIDs.contains($0.id) }
+                            }
+                        }
+                    )
                 }
             } catch {
                 guard self.novelsGeneration == gen else { return }

@@ -338,6 +338,30 @@ final class HomeNovelFeedViewController: UIViewController {
             model.hasMore = (nextURLByMode[next] ?? nil)?.isEmpty == false
             model.errorMessage = nil
             model.isLoading = false
+            let gen = fetchGeneration
+            aiFilterTasks.track(
+                SmartWorkAIFilterRunner.schedule(novels: cached) { [weak self] blockedIDs in
+                    guard let self, self.fetchGeneration == gen, self.mode == next else { return }
+                    let plan = self.model.viewportTracker.planRemoval(
+                        blockedIDs: blockedIDs,
+                        orderedIDs: self.model.novels.map(\.id)
+                    )
+                    let removable = plan.allRemovable
+                    guard !removable.isEmpty else { return }
+                    if plan.shouldAnimate && !UIAccessibility.isReduceMotionEnabled {
+                        withAnimation(.easeInOut(duration: 0.25)) {
+                            self.model.novels.removeAll { removable.contains($0.id) }
+                        }
+                    } else {
+                        var tx = Transaction()
+                        tx.disablesAnimations = true
+                        withTransaction(tx) {
+                            self.model.novels.removeAll { removable.contains($0.id) }
+                        }
+                    }
+                    self.cachedNovelsByMode[next] = self.model.novels
+                }
+            )
             return
         }
         model.novels = []

@@ -125,6 +125,18 @@ struct MacSearchView: View {
             loadHistory()
             if hasActiveSearch { executeSearch(query: submittedQuery, reset: true) } else { loadTrendingTagsIfNeeded() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapSettingsDidChange)) { note in
+            let cat = AppSettingsStore.changeCategory(from: note)
+            guard cat.requiresFeedRefetch else { return }
+            if !novelResults.isEmpty {
+                novelResults = MacHomeNovelFilter.filterNovels(novelResults, allowAI: true, runtime: appState.runtime)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapMuteDidChange)) { _ in
+            if !novelResults.isEmpty {
+                novelResults = MacHomeNovelFilter.filterNovels(novelResults, allowAI: true, runtime: appState.runtime)
+            }
+        }
     }
 
     // MARK: - Search Header Row
@@ -646,7 +658,7 @@ struct MacSearchView: View {
                     await MainActor.run {
                         guard searchGen == gen else { return }
                         isSearching = false; isLoadingMore = false
-                        nextURL = (!filtered.isEmpty && resp.nextUrl?.isEmpty == false) ? resp.nextUrl : nil
+                        nextURL = (!resp.novels.isEmpty && resp.nextUrl?.isEmpty == false) ? resp.nextUrl : nil
                         if reset { novelResults = filtered }
                         else { let s = Set(novelResults.map(\.id)); novelResults.append(contentsOf: filtered.filter { !s.contains($0.id) }) }
                     }

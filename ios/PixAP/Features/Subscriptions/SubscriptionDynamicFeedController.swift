@@ -221,7 +221,7 @@ final class SubscriptionDynamicFeedController: UIViewController,
         var novels: [PixivNovel]
 
         mutating func reapplyLiveContentFilter(allowAI: Bool) {
-            novels = novels.filter { NovelContentFilter.decision(for: $0, allowAI: allowAI) != .hide }
+            novels = NovelContentFilter.filterDiscoveryNovels(novels, allowAI: allowAI)
         }
     }
 
@@ -1250,10 +1250,18 @@ final class SubscriptionDynamicFeedController: UIViewController,
                 listId: list.id,
                 signature: sig
             ) {
-                let hasCachedItems = (list.mode == .novel) ? !cached.novels.isEmpty : !cached.artworks.isEmpty
+                let allowAI = list.filter.aiFilterType == 2
+                let restoredArtworks = list.mode == .illust
+                    ? NativeFeedDiskCache.reapplyLiveContentFilter(to: cached.artworks, allowAI: allowAI)
+                    : cached.artworks
+                let restoredNovels = list.mode == .novel
+                    ? NovelContentFilter.filterDiscoveryNovels(cached.novels, allowAI: allowAI)
+                    : cached.novels
+                let hasCachedItems = (list.mode == .novel) ? !restoredNovels.isEmpty : !restoredArtworks.isEmpty
                 if hasCachedItems {
                     lastLoadedSignature = sig
                     sessionGeneration &+= 1
+                    let expectedGen = sessionGeneration
                     engine = nil
                     cancellationBox.cancelAll()
                     aiFilterTasks.cancelAll()
@@ -1268,8 +1276,9 @@ final class SubscriptionDynamicFeedController: UIViewController,
                     emptyFilterBackfillRemaining = 3
                     resumePendingRefreshContinuations()
                     isShowingCachedSnapshot = false
-                    artworks = IllustBookmarkSyncCoordinator.shared.overlayConfirmedStates(on: cached.artworks)
-                    rawLoadedIllusts = cached.rawIllusts
+                    artworks = IllustBookmarkSyncCoordinator.shared.overlayConfirmedStates(on: restoredArtworks)
+                    let restoredArtIDs = Set(artworks.map(\.id))
+                    rawLoadedIllusts = cached.rawIllusts.filter { restoredArtIDs.contains($0.id) }
                     displayedToEngineIndex = Array(0..<artworks.count)
                     currentSnapshot = nil
                     cachedHasMore = cached.hasMore
@@ -1289,14 +1298,14 @@ final class SubscriptionDynamicFeedController: UIViewController,
                         illustCollectionView.layoutIfNeeded()
                         illustCollectionView.setContentOffset(CGPoint(x: 0, y: savedOffset), animated: false)
                     }
-                    novelState.novels = NovelBookmarkSyncRegistry.shared.overlay(cached.novels, since: 0).map { item -> PixivNovel in
+                    novelState.novels = NovelBookmarkSyncRegistry.shared.overlay(restoredNovels, since: 0).map { item -> PixivNovel in
                         var patched = item
                         if let override = novelBookmarkOverrides[item.id] {
                             patched.isBookmarked = override
                         }
                         return patched
                     }
-                    novelState.allowAI = list.filter.aiFilterType == 2
+                    novelState.allowAI = allowAI
                     novelState.emptyKaomoji = list.emptyKaomoji
                     novelState.isEmptySources = list.isEmptySources
                     novelState.isPreparingContent = false
@@ -1304,6 +1313,61 @@ final class SubscriptionDynamicFeedController: UIViewController,
                     novelState.hasMore = cached.hasMore
                     illustRefreshControl.endRefreshing()
                     updateEmptyOrPreparingViews()
+                    if list.mode == .illust, !artworks.isEmpty {
+                        if let task = SmartWorkAIFilterRunner.schedule(artworks: artworks) { [weak self] blockedIDs in
+                            guard let self, self.sessionGeneration == expectedGen else { return }
+                            let removed = ViewportSafeCollectionRemoval.apply(
+                                blockedIDs: blockedIDs,
+                                idOf: \.id,
+                                section: 0,
+                                currentItems: self.artworks,
+                                collectionView: self.illustCollectionView,
+                                waterfallLayout: self.waterfallLayout,
+                                commitItems: { nextItems in
+                                    self.artworks = nextItems
+                                    let keep = Set(nextItems.map(\.id))
+                                    self.rawLoadedIllusts.removeAll { !keep.contains($0.id) }
+                                }
+                            )
+                            if !removed.isEmpty {
+                                self.aiBlockedIllustIDs.formUnion(removed)
+                                self.displayedToEngineIndex = Array(0..<self.artworks.count)
+                                self.updateEmptyOrPreparingViews()
+                                self.saveCurrentListToSessionCache()
+                            }
+                        } {
+                            for item in artworks { aiSubmittedIllustIDs.insert(item.id) }
+                            aiFilterTasks.track(task)
+                        }
+                    } else if list.mode == .novel, !novelState.novels.isEmpty {
+                        if let task = SmartWorkAIFilterRunner.schedule(novels: novelState.novels) { [weak self] blockedIDs in
+                            guard let self, self.sessionGeneration == expectedGen else { return }
+                            let plan = self.novelState.viewportTracker.planRemoval(
+                                blockedIDs: blockedIDs,
+                                orderedIDs: self.novelState.novels.map(\.id)
+                            )
+                            let removable = plan.allRemovable
+                            guard !removable.isEmpty else { return }
+                            self.aiBlockedNovelIDs.formUnion(removable)
+                            if plan.shouldAnimate && !UIAccessibility.isReduceMotionEnabled {
+                                withAnimation(.easeInOut(duration: 0.24)) {
+                                    self.novelState.novels.removeAll { removable.contains($0.id) }
+                                }
+                            } else {
+                                var tx = Transaction()
+                                tx.disablesAnimations = true
+                                withTransaction(tx) {
+                                    self.novelState.novels.removeAll { removable.contains($0.id) }
+                                }
+                            }
+                            self.displayedToEngineIndex = Array(0..<self.novelState.novels.count)
+                            self.updateEmptyOrPreparingViews()
+                            self.saveCurrentListToSessionCache()
+                        } {
+                            for item in novelState.novels { aiSubmittedNovelIDs.insert(item.id) }
+                            aiFilterTasks.track(task)
+                        }
+                    }
                     if list.coverURLs.count < SubscriptionListLimits.maxCoverURLs {
                         let allowAI = list.filter.aiFilterType == 2
                         var candidates: [String] = []

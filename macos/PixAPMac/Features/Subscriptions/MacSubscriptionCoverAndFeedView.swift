@@ -862,9 +862,7 @@ final class MacSubscriptionFeedModel: ObservableObject {
             ) {
                 let allowAI = list.filter.aiFilterType == 2
                 let filteredIllusts = mem.illusts.filter { runtime.evaluateContentFilter(for: $0, allowAI: allowAI) != .hide }
-                let filteredNovels = mem.novels.filter {
-                    MacHomeNovelFilter.contentFilterDecision(for: $0, allowAI: allowAI, runtime: runtime) != .hide
-                }
+                let filteredNovels = MacHomeNovelFilter.filterNovels(mem.novels, allowAI: allowAI, runtime: runtime)
                 let hasMemItems = (list.mode == .novel) ? !filteredNovels.isEmpty : !filteredIllusts.isEmpty
                 if hasMemItems {
                     lastLoadedSignature = sig

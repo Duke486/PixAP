@@ -727,6 +727,7 @@ final class RankingContainerViewController: UIViewController,
         }
         let idx = min(max(0, selectedModeIndexByMedia[selectedMedia] ?? 0), modes.count - 1)
         let key = "\(selectedMedia.rawValue)|\(modes[idx])|\(formattedDate(selectedDate) ?? "latest")"
+        let gen = fetchGeneration
         if selectedMedia == .novel {
             if let cached = novelCache[key], !cached.0.isEmpty {
                 novelRankModel.novels = cached.0
@@ -734,17 +735,61 @@ final class RankingContainerViewController: UIViewController,
                 novelRankModel.hasMore = cached.1?.isEmpty == false
                 novelRankModel.errorMessage = nil
                 updateEmptyState()
+                aiFilterTasks.track(
+                    SmartWorkAIFilterRunner.schedule(novels: cached.0) { [weak self] blockedIDs in
+                        guard let self, self.fetchGeneration == gen, self.activeSelectionCacheKey() == key else { return }
+                        let plan = self.novelRankModel.viewportTracker.planRemoval(
+                            blockedIDs: blockedIDs,
+                            orderedIDs: self.novelRankModel.novels.map(\.id)
+                        )
+                        let removable = plan.allRemovable
+                        guard !removable.isEmpty else { return }
+                        if plan.shouldAnimate && !UIAccessibility.isReduceMotionEnabled {
+                            withAnimation(.easeInOut(duration: 0.25)) {
+                                self.novelRankModel.novels.removeAll { removable.contains($0.id) }
+                            }
+                        } else {
+                            var tx = Transaction()
+                            tx.disablesAnimations = true
+                            withTransaction(tx) {
+                                self.novelRankModel.novels.removeAll { removable.contains($0.id) }
+                            }
+                        }
+                        self.novelCache[key] = (self.novelRankModel.novels, self.novelNextURL)
+                        self.updateEmptyState()
+                    }
+                )
                 return
             }
             novelRankModel.novels = []
             fetchRanking(reset: true)
         } else {
             if let cached = artworkCache.load(key: key), !cached.items.isEmpty {
+                let epoch = PixAPRuntime.shared.auth.activeScopeSnapshot.epoch
                 artworks = cached.items
                 artworkNextURL = cached.nextUrl
                 waterfallLayout.invalidateLayout()
                 artworkCollectionView.reloadData()
                 updateEmptyState()
+                aiFilterTasks.track(
+                    SmartWorkAIFilterRunner.schedule(artworks: cached.items) { [weak self] blockedIDs in
+                        guard let self, self.fetchGeneration == gen, self.activeSelectionCacheKey() == key else { return }
+                        let removed = ViewportSafeCollectionRemoval.apply(
+                            blockedIDs: blockedIDs,
+                            idOf: \.id,
+                            section: 0,
+                            currentItems: self.artworks,
+                            collectionView: self.artworkCollectionView,
+                            waterfallLayout: self.waterfallLayout,
+                            commitItems: { self.artworks = $0 }
+                        )
+                        if !removed.isEmpty {
+                            self.artworkCache.store(key: key, items: self.artworks, nextUrl: self.artworkNextURL, sourceEpoch: epoch)
+                            self.activePager?.updateItems(self.artworks)
+                            self.updateEmptyState()
+                        }
+                    }
+                )
                 return
             }
             artworks = []

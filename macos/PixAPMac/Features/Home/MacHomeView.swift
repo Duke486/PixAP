@@ -324,9 +324,14 @@ enum MacHomeNovelFilter {
     }
 
     @MainActor
-    static func filterNovels(_ novels: [PixivNovel], allowAI: Bool, runtime: PixAPRuntime) -> [PixivNovel] {
+    static func filterNovels(
+        _ novels: [PixivNovel],
+        allowAI: Bool,
+        runtime: PixAPRuntime,
+        includeSmartJunk: Bool = true
+    ) -> [PixivNovel] {
         let mute = runtime.muteStore.snapshot()
-        let filterJunk = runtime.settings.filterJunkContentEnabled
+        let filterJunk = includeSmartJunk && runtime.settings.filterJunkContentEnabled
         let transSnap = TranslationSettingsStore.shared.snapshot
         let aiActive = filterJunk && runtime.settings.isAIFilterEngineEffectivelyEnabled(translationSnapshot: transSnap)
         return novels.filter { novel in

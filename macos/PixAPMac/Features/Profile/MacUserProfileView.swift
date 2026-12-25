@@ -386,7 +386,7 @@ struct MacUserProfileView: View {
                         profileHeaderSection
                         MacNovelCardGridView(
                             novels: novels, rankOffset: nil, isLoadingMore: isLoadingMoreTab,
-                            enableAIFilter: false,
+                            enableAIFilter: true,
                             onReachEnd: { fetchTab(.novel, reset: false) },
                             onAction: { action in
                                 appState.handleNovelAction(action) { id, state in
@@ -494,10 +494,11 @@ struct MacUserProfileView: View {
                     guard !Task.isCancelled else { return }
                     await MainActor.run {
                         guard tabGen == gen else { return }
+                        let visible = MacHomeNovelFilter.filterNovels(resp.novels, allowAI: true, runtime: rt)
                         isLoadingTab = false; isLoadingMoreTab = false; novelLoaded = true
                         novelNextURL = (!resp.novels.isEmpty && resp.nextUrl?.isEmpty == false) ? resp.nextUrl : nil
-                        if reset { novels = resp.novels }
-                        else { let s = Set(novels.map(\.id)); novels.append(contentsOf: resp.novels.filter { !s.contains($0.id) }) }
+                        if reset { novels = visible }
+                        else { let s = Set(novels.map(\.id)); novels.append(contentsOf: visible.filter { !s.contains($0.id) }) }
                     }
                 case .bookmarks:
                     let resp = try await rt.api.getUserBookmarks(userId: uid, restrict: restrict, nextURL: cursor)

@@ -75,6 +75,7 @@ final class UnifiedFeedViewController: UIViewController {
         @Published var gridSpacing: CGFloat = PixAPLayoutTokens.gridSpacingPhone
         @Published var isWideLayout: Bool = false
         @Published var scrollToTopToken: Int = 0
+        let viewportTracker = VerticalViewportVisibilityTracker()
     }
 
     private let topTabBar = ProgressiveBlurTopTabBar()
@@ -163,6 +164,8 @@ final class UnifiedFeedViewController: UIViewController {
     var illustFetchTask: Task<Void, Never>?
     var novelFetchTask: Task<Void, Never>?
     var watchlistFetchTask: Task<Void, Never>?
+    private let illustAIFilterTasks = SmartWorkAIFilterTaskBag()
+    private let novelAIFilterTasks = SmartWorkAIFilterTaskBag()
     var bookmarkSync = FeedBookmarkSyncTracker()
     private var subTabSwipeCoordinator: SubTabHorizontalSwipeCoordinator?
     private var lastSyncedBoundsSize: CGSize = .zero
@@ -202,6 +205,8 @@ final class UnifiedFeedViewController: UIViewController {
         illustFetchTask?.cancel()
         novelFetchTask?.cancel()
         watchlistFetchTask?.cancel()
+        illustAIFilterTasks.cancelAll()
+        novelAIFilterTasks.cancelAll()
         NotificationCenter.default.removeObserver(self)
     }
 
@@ -1037,6 +1042,7 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
     func fetchIllustFeed(reset: Bool) {
         if reset {
             illustFetchTask?.cancel()
+            illustAIFilterTasks.cancelAll()
             illustFetchGen += 1
             isFetchingIllust = true
             errorStateView.hide()
@@ -1087,11 +1093,15 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                     if self.selectedTab == .illustManga { self.loadingIndicator.stopAnimating() }
                     self.illustRefreshControl.endRefreshing()
                     self.artworkNextURL = nextURL
+                    let newlyAdded: [ArtworkCardItem]
                     if reset {
                         self.artworks = mapped
+                        newlyAdded = mapped
                     } else {
                         let existing = Set(self.artworks.map(\.id))
-                        self.artworks.append(contentsOf: mapped.filter { !existing.contains($0.id) })
+                        let fresh = mapped.filter { !existing.contains($0.id) }
+                        newlyAdded = fresh
+                        self.artworks.append(contentsOf: fresh)
                     }
                     var shouldCrossfadeAvatars = false
                     if artistFilter == nil {
@@ -1120,6 +1130,33 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                     }
                     self.activePager?.updateItems(self.artworks)
                     self.updateEmptyState()
+                    if !newlyAdded.isEmpty {
+                        self.illustAIFilterTasks.track(
+                            SmartWorkAIFilterRunner.schedule(artworks: newlyAdded) { [weak self] blockedIDs in
+                                guard let self, self.illustFetchGen == gen else { return }
+                                if self.selectedTab == .illustManga {
+                                    let removed = ViewportSafeCollectionRemoval.apply(
+                                        blockedIDs: blockedIDs,
+                                        idOf: \.id,
+                                        section: IllustSection.artworks.rawValue,
+                                        currentItems: self.artworks,
+                                        collectionView: self.illustCollectionView,
+                                        waterfallLayout: self.waterfallLayout,
+                                        commitItems: { self.artworks = $0 }
+                                    )
+                                    if !removed.isEmpty {
+                                        self.activePager?.updateItems(self.artworks)
+                                        self.updateEmptyState()
+                                    }
+                                } else {
+                                    self.artworks.removeAll { blockedIDs.contains($0.id) }
+                                    self.waterfallLayout.invalidateLayout()
+                                    self.illustCollectionView.reloadData()
+                                    self.activePager?.updateItems(self.artworks)
+                                }
+                            }
+                        )
+                    }
                 }
             } catch {
                 guard !Task.isCancelled else { return }
@@ -1141,6 +1178,7 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
     func fetchNovelFeed(reset: Bool) {
         if reset {
             novelFetchTask?.cancel()
+            novelAIFilterTasks.cancelAll()
             novelFetchGen += 1
             isFetchingNovel = true
             novelModel.isLoading = true
@@ -1174,18 +1212,23 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                 let liveArtists = resp.novels.map {
                     CachedFeedArtist(userId: $0.user.id, name: $0.user.name, avatarURL: $0.user.profileImageUrls.medium)
                 }
-                let visible = NovelContentFilter.filterNovels(resp.novels, allowAI: false)
+                let visible = NovelContentFilter.filterDiscoveryNovels(resp.novels, allowAI: false)
                 await MainActor.run {
                     guard self.novelFetchGen == gen else { return }
                     self.isFetchingNovel = false
                     self.novelModel.isLoading = false
                     self.novelNextURL = resp.nextUrl
-                    self.novelModel.hasMore = !visible.isEmpty && (resp.nextUrl?.isEmpty == false)
+                    self.novelModel.hasMore = !resp.novels.isEmpty && (resp.nextUrl?.isEmpty == false)
+                    let newlyAdded: [PixivNovel]
                     if reset {
+                        self.novelModel.viewportTracker.reset()
                         self.novelModel.novels = visible
+                        newlyAdded = visible
                     } else {
                         let existing = Set(self.novelModel.novels.map(\.id))
-                        self.novelModel.novels.append(contentsOf: visible.filter { !existing.contains($0.id) })
+                        let fresh = visible.filter { !existing.contains($0.id) }
+                        newlyAdded = fresh
+                        self.novelModel.novels.append(contentsOf: fresh)
                     }
                     if artistFilter == nil {
                         self.novelArtists = PixAPRuntime.shared.feedArtistCacheStore.resolvedAvatars(
@@ -1200,6 +1243,31 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                         animated: true
                     )
                     self.updateEmptyState()
+                    if !newlyAdded.isEmpty {
+                        self.novelAIFilterTasks.track(
+                            SmartWorkAIFilterRunner.schedule(novels: newlyAdded) { [weak self] blockedIDs in
+                                guard let self, self.novelFetchGen == gen else { return }
+                                let plan = self.novelModel.viewportTracker.planRemoval(
+                                    blockedIDs: blockedIDs,
+                                    orderedIDs: self.novelModel.novels.map(\.id)
+                                )
+                                let removable = plan.allRemovable
+                                guard !removable.isEmpty else { return }
+                                if plan.shouldAnimate && !UIAccessibility.isReduceMotionEnabled {
+                                    withAnimation(.easeInOut(duration: 0.25)) {
+                                        self.novelModel.novels.removeAll { removable.contains($0.id) }
+                                    }
+                                } else {
+                                    var tx = Transaction()
+                                    tx.disablesAnimations = true
+                                    withTransaction(tx) {
+                                        self.novelModel.novels.removeAll { removable.contains($0.id) }
+                                    }
+                                }
+                                self.updateEmptyState()
+                            }
+                        )
+                    }
                 }
             } catch {
                 guard !Task.isCancelled else { return }

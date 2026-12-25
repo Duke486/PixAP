@@ -873,7 +873,11 @@ struct UnifiedNovelFeedListView: View {
                                         onTapSeries: onTapSeries, onToggleBookmark: { onToggleBookmark(novel, $0) }
                                     )
                                     .onAppear {
+                                        model.viewportTracker.didAppear(novel.id)
                                         if novel.id == model.novels.last?.id && model.hasMore && !model.isLoading { onLoadMore() }
+                                    }
+                                    .onDisappear {
+                                        model.viewportTracker.didDisappear(novel.id)
                                     }
                                 }
                             }

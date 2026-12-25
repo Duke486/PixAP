@@ -649,7 +649,12 @@ struct MacBookmarksView: View {
             do {
                 let resp = try await rt.api.getUserBookmarkNovels(userId: uid, restrict: restrict, nextURL: cursor, expectedScope: expected)
                 guard !Task.isCancelled else { return }
-                let filtered = MacHomeNovelFilter.filterNovels(resp.novels, allowAI: true, runtime: rt)
+                let filtered = MacHomeNovelFilter.filterNovels(
+                    resp.novels,
+                    allowAI: true,
+                    runtime: rt,
+                    includeSmartJunk: false
+                )
                 await MainActor.run {
                     guard novelGen == gen, rt.auth.activeScopeSnapshot.matchesActiveSession(expected) else { return }
                     let surviving = filtered.filter { novel in

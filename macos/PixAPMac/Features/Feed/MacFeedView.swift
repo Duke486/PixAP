@@ -161,6 +161,39 @@ struct MacFeedView: View {
         .onChange(of: appState.refreshRevision) { _, _ in reloadActiveTab() }
         .onChange(of: appState.activeAccount?.userId) { _, _ in resetAllTabsAndReload() }
         .onChange(of: appState.isDemoMode) { _, _ in resetAllTabsAndReload() }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapSettingsDidChange)) { note in
+            let cat = AppSettingsStore.changeCategory(from: note)
+            guard cat.requiresFeedRefetch else { return }
+            refilterVisibleFeedsForPolicyChange()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapMuteDidChange)) { _ in
+            refilterVisibleFeedsForPolicyChange()
+        }
+    }
+
+    private func refilterVisibleFeedsForPolicyChange() {
+        illustCache.removeAll()
+        novelCache.removeAll()
+        let rt = appState.runtime
+        if !novels.isEmpty {
+            novels = MacHomeNovelFilter.filterNovels(novels, allowAI: false, runtime: rt)
+            novelCache[currentNovelCacheKey] = NovelPageCache(items: novels, nextURL: novelNextURL)
+        }
+        if !illusts.isEmpty {
+            let currentIllusts = illusts
+            let expectedGen = illustGen
+            let cacheKey = currentIllustCacheKey
+            Task {
+                let filtered = await rt.filterMuted(currentIllusts, allowAI: false)
+                await MainActor.run {
+                    guard illustGen == expectedGen else { return }
+                    if filtered != illusts {
+                        illusts = filtered
+                    }
+                    illustCache[cacheKey] = IllustPageCache(items: illusts, nextURL: illustNextURL)
+                }
+            }
+        }
     }
 
     // MARK: - Illust / Manga Feed
@@ -671,7 +704,7 @@ struct MacFeedView: View {
                 await MainActor.run {
                     guard novelGen == gen, rt.auth.activeScopeSnapshot.matchesActiveSession(expected) else { return }
                     isLoadingNovel = false; isLoadingMoreNovel = false; novelHasLoaded = true
-                    novelNextURL = (!visible.isEmpty && resp.nextUrl?.isEmpty == false) ? resp.nextUrl : nil
+                    novelNextURL = (!resp.novels.isEmpty && resp.nextUrl?.isEmpty == false) ? resp.nextUrl : nil
                     if reset {
                         novels = visible
                         if let resolved {
