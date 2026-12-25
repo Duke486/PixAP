@@ -338,14 +338,28 @@ public enum JunkContentScorer {
             reasons.append("dense_video_resource_cues")
         }
 
-        // 3) Tag stuffing analysis (e.g. `#AA/BB/CCC/DD` with >= 3 separators in a single tag)
+        // 3) Tag stuffing analysis: distinguish real SEO/promo multi-segment tags from benign
+        //    multilingual/synonym slash tags (e.g. `#中文/中国语/Chinese/中國語/中国語`).
         let tagAnalysis = analyzeTags(tags)
-        if tagAnalysis.severeMultiSegmentCount >= 2 {
+        let hasCorroboratingSpamContext = hasExternalLink
+            || storefrontHits > 0
+            || blackMarketHits > 0
+            || promoHits > 0
+            || scamHits > 0
+            || privateHits > 0
+            || videoResourceHits >= 2
+        if tagAnalysis.spamStuffedMultiSegmentCount >= 2 {
             score += 68
             reasons.append("multi_stuffed_tags")
-        } else if tagAnalysis.severeMultiSegmentCount == 1 {
-            score += tagAnalysis.maxSegments >= 5 ? 62 : 50
+        } else if tagAnalysis.spamStuffedMultiSegmentCount == 1 {
+            score += (tagAnalysis.benignMultiSegmentCount >= 1 || tagAnalysis.maxSpamSegments >= 5) ? 62 : 50
             reasons.append("stuffed_multi_segment_tag")
+        } else if tagAnalysis.benignMultiSegmentCount >= 2 && hasCorroboratingSpamContext {
+            score += 48
+            reasons.append("cooccurring_multi_stuffed_tags")
+        } else if tagAnalysis.benignMultiSegmentCount == 1 && hasCorroboratingSpamContext {
+            score += 32
+            reasons.append("cooccurring_stuffed_tag")
         } else if tagAnalysis.suspiciousTripleSegmentWithPromo {
             score += 28
             reasons.append("promo_triple_segment_tag")
@@ -370,14 +384,14 @@ public enum JunkContentScorer {
             || urlSignals.hasSuspiciousShortRandomDomain
             || urlSignals.hasObfuscatedDomain
             || urlSignals.hasReferralInviteURL
-            || tagAnalysis.severeMultiSegmentCount > 0
+            || tagAnalysis.spamStuffedMultiSegmentCount > 0
 
         // 4) Short novel ad stub boost (covers 50..650 char SEO/storefront spam novels).
         // Never penalize legitimate novel series auxiliary/bonus/epilogue chapters for being short.
         if let textLength, textLength > 0, textLength <= 650,
            !(isNovelSeries && !hasHardSpamSignal),
            (hasExternalLink || storefrontHits > 0 || blackMarketHits > 0 || promoHits > 0
-            || privateHits > 0 || scamHits > 0 || tagAnalysis.severeMultiSegmentCount > 0) {
+            || privateHits > 0 || scamHits > 0 || tagAnalysis.spamStuffedMultiSegmentCount > 0) {
             score += textLength <= 350 ? 26 : 16
             reasons.append("short_novel_promo")
         }
@@ -681,10 +695,35 @@ public enum JunkContentScorer {
     }
 
     private struct TagAnalysis {
-        var severeMultiSegmentCount = 0
-        var maxSegments = 0
+        var spamStuffedMultiSegmentCount = 0
+        var benignMultiSegmentCount = 0
+        var maxSpamSegments = 0
         var suspiciousTripleSegmentWithPromo = false
         var toolTagHits = 0
+    }
+
+    private static let benignLanguageSynonymTokens: Set<String> = [
+        "中文", "中国语", "中國語", "中国語", "chinese", "简体", "簡體", "繁体", "繁體",
+        "简体中文", "繁體中文", "汉语", "漢語", "国语", "國語", "华语", "華語",
+        "日本語", "日本语", "japanese", "jp", "english", "en", "英文", "英语", "英語",
+        "한국어", "korean", "kr", "韩文", "韓文", "韩语", "韓語",
+    ]
+
+    private static func tagContainsSpamCue(_ normalizedTag: String, segments: [String]) -> Bool {
+        let compactTag = stripInterstitialPunctuation(normalizedTag)
+        for seg in segments {
+            if toolSpamTags.contains(seg) || toolSpamTags.contains(where: { $0.count >= 3 && seg.contains($0) }) {
+                return true
+            }
+        }
+        if countPhraseHits(in: normalizedTag, compact: compactTag, phrases: hardStorefrontPhrases) > 0
+            || countPhraseHits(in: normalizedTag, compact: compactTag, phrases: explicitBlackMarketPhrases) > 0
+            || countPhraseHits(in: normalizedTag, compact: compactTag, phrases: promoCTAPhrases) > 0
+            || countPhraseHits(in: normalizedTag, compact: compactTag, phrases: privateChannelPhrases) > 0
+            || countPhraseHits(in: normalizedTag, compact: compactTag, phrases: resourceScamPhrases) > 0 {
+            return true
+        }
+        return false
     }
 
     private static func analyzeTags(_ tags: [String]) -> TagAnalysis {
@@ -702,11 +741,18 @@ public enum JunkContentScorer {
                 .components(separatedBy: tagSeparatorSet)
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
-            if segments.count > result.maxSegments {
-                result.maxSegments = segments.count
-            }
             if segments.count >= 4 {
-                result.severeMultiSegmentCount += 1
+                // Multilingual language-synonym tags (e.g. `中文/中国语/Chinese/中國語/中国語`) are always benign.
+                let languageMatches = segments.filter { benignLanguageSynonymTokens.contains($0) }.count
+                if languageMatches * 2 >= segments.count {
+                    continue
+                }
+                if tagContainsSpamCue(normalized, segments: segments) {
+                    result.spamStuffedMultiSegmentCount += 1
+                    result.maxSpamSegments = max(result.maxSpamSegments, segments.count)
+                } else {
+                    result.benignMultiSegmentCount += 1
+                }
             } else if segments.count == 3, normalized.count >= 20 {
                 let hasPromoSegment = segments.contains { seg in
                     toolSpamTags.contains(seg) || promoCTAPhrases.contains(where: { seg.contains($0) })

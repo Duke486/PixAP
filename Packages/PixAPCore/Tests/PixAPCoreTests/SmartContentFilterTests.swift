@@ -753,4 +753,44 @@ final class SmartContentFilterTests: XCTestCase {
         )
         XCTAssertEqual(aiEval.disposition, .blockLocal)
     }
+
+    func testMultilingualSlashLanguageTagOnNovelSeriesAuxiliaryChaptersIsNeverBlocked() {
+        let cases: [(title: String, length: Int, bookmarks: Int)] = [
+            ("結語", 305, 1),
+            ("插畫桌布 2", 25, 0),
+        ]
+        for c in cases {
+            let localEval = JunkContentScorer.evaluateWork(
+                title: c.title,
+                caption: "",
+                tags: ["純愛", "中文/中国语/Chinese/中國語/中国語", "蘿莉"],
+                authorName: "萌新陶嘉君",
+                textLength: c.length,
+                totalBookmarks: c.bookmarks,
+                isFollowed: false,
+                hasSeries: true,
+                seriesTitle: "只爲途中與妳相見",
+                aiEngineEnabled: false,
+                canUseRemoteAI: false
+            )
+            XCTAssertEqual(localEval.disposition, .allow, "Must allow \(c.title) locally (score=\(localEval.score), reasons=\(localEval.reasons))")
+            XCTAssertEqual(localEval.score, 0)
+
+            let aiEval = JunkContentScorer.evaluateWork(
+                title: c.title,
+                caption: "",
+                tags: ["純愛", "中文/中国语/Chinese/中國語/中国語", "蘿莉"],
+                authorName: "萌新陶嘉君",
+                textLength: c.length,
+                totalBookmarks: c.bookmarks,
+                isFollowed: false,
+                hasSeries: true,
+                seriesTitle: "只爲途中與妳相見",
+                aiEngineEnabled: true,
+                canUseRemoteAI: true
+            )
+            XCTAssertEqual(aiEval.disposition, .allow, "Must allow \(c.title) without wasting AI tokens (score=\(aiEval.score))")
+            XCTAssertEqual(aiEval.score, 0)
+        }
+    }
 }
