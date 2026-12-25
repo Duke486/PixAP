@@ -15,6 +15,8 @@ enum MacNavigationDestination: Hashable, Sendable {
     case novelSeries(id: Int, title: String?)
     case spotlight(articleId: String, title: String?)
     case spotlightList
+    case subscriptionEditor(listId: UUID)
+    case subscriptionPreview(listId: UUID)
 }
 
 /// Active share payload exposed by the top-most detail view to the main window's top-right toolbar.

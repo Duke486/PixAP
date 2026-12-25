@@ -201,6 +201,14 @@ struct MacSearchView: View {
                 if width > 0 { searchCapsuleWidth = width }
             }
 
+            if hasActiveSearch {
+                MacSubscriptionSearchQueryButton(
+                    query: submittedQuery,
+                    scope: scope,
+                    filter: filter
+                )
+            }
+
             Button { openReverseImageSearchPanel() } label: {
                 Image(systemName: "photo.badge.magnifyingglass")
                     .font(.system(size: 15, weight: .medium))

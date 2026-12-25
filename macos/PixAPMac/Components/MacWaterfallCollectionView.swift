@@ -74,6 +74,7 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
     let allowAI: Bool
     let headerView: AnyView?
     let onReachEnd: (() -> Void)?
+    let onVisibleMaxIllustIDChanged: ((Int) -> Void)?
     let onAction: (MacArtworkCardAction) -> Void
 
     init(
@@ -83,6 +84,7 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
         allowAI: Bool = false,
         headerView: AnyView? = nil,
         onReachEnd: (() -> Void)? = nil,
+        onVisibleMaxIllustIDChanged: ((Int) -> Void)? = nil,
         onAction: @escaping (MacArtworkCardAction) -> Void
     ) {
         self.illusts = illusts
@@ -91,6 +93,7 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
         self.allowAI = allowAI
         self.headerView = headerView
         self.onReachEnd = onReachEnd
+        self.onVisibleMaxIllustIDChanged = onVisibleMaxIllustIDChanged
         self.onAction = onAction
     }
 
@@ -149,6 +152,7 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
             headerView: headerView,
             colorScheme: colorScheme,
             onReachEnd: onReachEnd,
+            onVisibleMaxIllustIDChanged: onVisibleMaxIllustIDChanged,
             onAction: onAction
         )
         return scrollView
@@ -163,6 +167,7 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
             headerView: headerView,
             colorScheme: colorScheme,
             onReachEnd: onReachEnd,
+            onVisibleMaxIllustIDChanged: onVisibleMaxIllustIDChanged,
             onAction: onAction
         )
     }
@@ -202,6 +207,7 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
         private var lastPrefetchedRange: Range<Int>?
 
         private var onReachEnd: (() -> Void)?
+        private var onVisibleMaxIllustIDChanged: ((Int) -> Void)?
         private var onAction: ((MacArtworkCardAction) -> Void)?
         private var notificationObservers: [NSObjectProtocol] = []
 
@@ -280,6 +286,7 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
             headerView: AnyView?,
             colorScheme: ColorScheme,
             onReachEnd: (() -> Void)?,
+            onVisibleMaxIllustIDChanged: ((Int) -> Void)?,
             onAction: @escaping (MacArtworkCardAction) -> Void
         ) {
             self.rawIllusts = illusts
@@ -287,6 +294,7 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
             self.isLoadingMore = isLoadingMore
             self.allowAI = allowAI
             self.onReachEnd = onReachEnd
+            self.onVisibleMaxIllustIDChanged = onVisibleMaxIllustIDChanged
             self.onAction = onAction
 
             let bg = MacWaterfallCollectionView.resolvedCanvasColor(for: colorScheme)
@@ -515,6 +523,9 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
             guard let collectionView, !entries.isEmpty else { return }
             let visibleIndexPaths = collectionView.indexPathsForVisibleItems()
             let maxVisibleIndex = visibleIndexPaths.map(\.item).max() ?? -1
+            if entries.indices.contains(maxVisibleIndex) {
+                onVisibleMaxIllustIDChanged?(entries[maxVisibleIndex].illust.id)
+            }
             let start = max(0, maxVisibleIndex + 1)
             let end = min(entries.count, start + 12)
             guard start < end else { return }
@@ -566,6 +577,7 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
                entries.indices.contains(indexPath.item),
                let onAction {
                 let entry = entries[indexPath.item]
+                onVisibleMaxIllustIDChanged?(entry.illust.id)
                 artworkItem.configure(
                     illust: entry.illust,
                     rank: entry.rank,

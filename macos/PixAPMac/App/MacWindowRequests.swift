@@ -32,6 +32,7 @@ enum MacSidebarSection: String, CaseIterable, Identifiable, Hashable {
     case history
     case downloads
     case stats
+    case subscriptions
     case reverseSearch
 
     var id: String { rawValue }
@@ -40,7 +41,7 @@ enum MacSidebarSection: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .home, .ranking, .feed, .search:
             return .explore
-        case .bookmarks, .following, .history, .downloads, .stats:
+        case .bookmarks, .following, .history, .downloads, .stats, .subscriptions:
             return .library
         case .reverseSearch:
             return .tools
@@ -58,6 +59,7 @@ enum MacSidebarSection: String, CaseIterable, Identifiable, Hashable {
         case .history: return "clock"
         case .downloads: return "arrow.down.circle"
         case .stats: return "chart.xyaxis.line"
+        case .subscriptions: return "square.stack.3d.up"
         case .reverseSearch: return "photo.badge.magnifyingglass"
         }
     }
@@ -73,6 +75,7 @@ enum MacSidebarSection: String, CaseIterable, Identifiable, Hashable {
         case .history: return "7"
         case .downloads: return "8"
         case .stats: return "9"
+        case .subscriptions: return nil
         case .reverseSearch: return nil
         }
     }
@@ -101,13 +104,19 @@ enum MacSidebarSection: String, CaseIterable, Identifiable, Hashable {
             return PixAPL10n.text("me_tile_downloads", language: language, fallback: "下载")
         case .stats:
             return PixAPL10n.text("me_tile_stats", language: language, fallback: "统计")
+        case .subscriptions:
+            return PixAPL10n.text("subscription_lists_title", language: language, fallback: "订阅清单")
         case .reverseSearch:
             return PixAPL10n.text("reverse_image_search", language: language, fallback: "以图搜图")
         }
     }
 
-    static func sections(in group: MacSidebarGroup) -> [MacSidebarSection] {
-        allCases.filter { $0.group == group }
+    static func sections(in group: MacSidebarGroup, subscriptionsEnabled: Bool = true) -> [MacSidebarSection] {
+        allCases.filter { section in
+            guard section.group == group else { return false }
+            if section == .subscriptions && !subscriptionsEnabled { return false }
+            return true
+        }
     }
 }
 
@@ -158,17 +167,26 @@ enum MacFeedTab: String, CaseIterable, Identifiable, Hashable {
     case illustManga
     case novel
     case watchlist
+    case subscriptions
 
     var id: String { rawValue }
+
+    static func visibleTabs(subscriptionsEnabled: Bool) -> [MacFeedTab] {
+        subscriptionsEnabled
+            ? [.illustManga, .novel, .watchlist, .subscriptions]
+            : [.illustManga, .novel, .watchlist]
+    }
 
     func title(language: AppLanguage) -> String {
         switch self {
         case .illustManga:
-            return PixAPL10n.text("tab_illust_manga", language: language, fallback: "插画·漫画")
+            return PixAPL10n.text("tab_illust", language: language, fallback: "插画")
         case .novel:
             return PixAPL10n.text("home_tab_novel", language: language, fallback: "小说")
         case .watchlist:
             return PixAPL10n.text("tab_watchlist", language: language, fallback: "追更")
+        case .subscriptions:
+            return PixAPL10n.text("tab_subscriptions", language: language, fallback: "订阅")
         }
     }
 }
@@ -183,7 +201,7 @@ enum MacBookmarksTab: String, CaseIterable, Identifiable, Hashable {
     func title(language: AppLanguage) -> String {
         switch self {
         case .illustManga:
-            return PixAPL10n.text("tab_illust_manga", language: language, fallback: "插画·漫画")
+            return PixAPL10n.text("tab_illust", language: language, fallback: "插画")
         case .novel:
             return PixAPL10n.text("home_tab_novel", language: language, fallback: "小说")
         case .watchlist:
@@ -306,6 +324,10 @@ struct MacNavigationDestinationView: View {
             MacSpotlightArticleView(articleId: articleId, initialTitle: title)
         case .spotlightList:
             MacSpotlightListView()
+        case let .subscriptionEditor(listId):
+            MacSubscriptionListEditorView(listId: listId)
+        case let .subscriptionPreview(listId):
+            MacSubscriptionSingleListFeedView(listId: listId, isPreviewMode: true)
         }
     }
 }

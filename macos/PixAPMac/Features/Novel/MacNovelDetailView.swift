@@ -369,9 +369,16 @@ struct MacNovelDetailView: View {
         return MacFlowLayout(horizontalSpacing: 7, verticalSpacing: 7) {
             ForEach(Array(novel.tags.enumerated()), id: \.offset) { _, tag in
                 let pixivTranslated = tag.translatedName?.trimmingCharacters(in: .whitespacesAndNewlines)
-                Button {
-                    appState.searchQuery = tag.name; appState.selectedSection = .search; appState.submitSearch()
-                } label: {
+                MacSubscriptionTagChipMenu(
+                    rawTag: tag.name,
+                    displayName: (pixivTranslated?.isEmpty == false) ? pixivTranslated : nil,
+                    sourceMode: .novel,
+                    onSearch: {
+                        appState.searchQuery = tag.name
+                        appState.selectedSection = .search
+                        appState.submitSearch()
+                    }
+                ) {
                     HStack(spacing: 4) {
                         if let tr = pixivTranslated, !tr.isEmpty {
                             Text("#\(tag.name)").font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor)
@@ -388,7 +395,6 @@ struct MacNovelDetailView: View {
                     .background(cardSurface, in: Capsule())
                     .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.75))
                 }
-                .buttonStyle(.plain)
                 .help("#\(tag.name)")
             }
         }

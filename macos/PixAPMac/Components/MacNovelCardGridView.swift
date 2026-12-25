@@ -14,6 +14,7 @@ struct MacNovelCardGridView: View {
     let rankOffset: Int?
     let isLoadingMore: Bool
     let onReachEnd: (() -> Void)?
+    let onItemAppear: ((Int) -> Void)?
     let onAction: (MacNovelCardAction) -> Void
 
     @State private var lastTriggeredEndCount: Int = -1
@@ -27,12 +28,14 @@ struct MacNovelCardGridView: View {
         rankOffset: Int? = nil,
         isLoadingMore: Bool = false,
         onReachEnd: (() -> Void)? = nil,
+        onItemAppear: ((Int) -> Void)? = nil,
         onAction: @escaping (MacNovelCardAction) -> Void
     ) {
         self.novels = novels
         self.rankOffset = rankOffset
         self.isLoadingMore = isLoadingMore
         self.onReachEnd = onReachEnd
+        self.onItemAppear = onItemAppear
         self.onAction = onAction
     }
 
@@ -45,6 +48,9 @@ struct MacNovelCardGridView: View {
                         rank: rankOffset.map { $0 + index },
                         onAction: onAction
                     )
+                    .onAppear {
+                        onItemAppear?(index)
+                    }
                 }
             }
 

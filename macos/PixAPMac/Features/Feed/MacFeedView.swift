@@ -109,6 +109,15 @@ struct MacFeedView: View {
                     .allowsHitTesting(appState.feedTab == .watchlist)
                     .zIndex(appState.feedTab == .watchlist ? 1 : 0)
             }
+            if mountedTabs.contains(.subscriptions) && appState.runtime.settings.subscriptionListsEnabled {
+                let subActive = appState.feedTab == .subscriptions
+                    && appState.selectedSection == .feed
+                    && appState.selectedPinnedSubscriptionId == nil
+                MacSubscriptionDynamicTabView(isActive: subActive)
+                    .opacity(appState.feedTab == .subscriptions ? 1 : 0)
+                    .allowsHitTesting(appState.feedTab == .subscriptions)
+                    .zIndex(appState.feedTab == .subscriptions ? 1 : 0)
+            }
         }
         .onAppear {
             mountedTabs.insert(appState.feedTab)
@@ -444,6 +453,7 @@ struct MacFeedView: View {
         case .illustManga: if !illustHasLoaded && !isLoadingIllust { fetchIllustFeed(reset: true) }
         case .novel: if !novelHasLoaded && !isLoadingNovel { fetchNovelFeed(reset: true) }
         case .watchlist: if !watchlistHasLoaded && !isLoadingWatchlist { fetchWatchlist(reset: true) }
+        case .subscriptions: break
         }
     }
 
@@ -452,6 +462,7 @@ struct MacFeedView: View {
         case .illustManga: fetchIllustFeed(reset: true)
         case .novel: fetchNovelFeed(reset: true)
         case .watchlist: fetchWatchlist(reset: true)
+        case .subscriptions: break
         }
     }
 

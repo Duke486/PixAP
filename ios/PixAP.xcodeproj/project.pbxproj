@@ -180,6 +180,11 @@
 		D30200000000000300000008 /* MacWaterfallLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30200000000000200000008 /* MacWaterfallLayout.swift */; };
 		D30200000000000300000009 /* MacFeedArtistStripView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30200000000000200000009 /* MacFeedArtistStripView.swift */; };
 		D3020000000000030000000A /* MacFeedView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3020000000000020000000A /* MacFeedView.swift */; };
+		D30900000000000300000001 /* MacSubscriptionCoverAndFeedView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30900000000000200000001 /* MacSubscriptionCoverAndFeedView.swift */; };
+		D30900000000000300000002 /* MacSubscriptionPickers.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30900000000000200000002 /* MacSubscriptionPickers.swift */; };
+		D30900000000000300000003 /* MacSubscriptionListEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30900000000000200000003 /* MacSubscriptionListEditorView.swift */; };
+		D30900000000000300000004 /* MacSubscriptionListsManagerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30900000000000200000004 /* MacSubscriptionListsManagerView.swift */; };
+		D30900000000000300000005 /* MacSubscriptionQuickAddMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30900000000000200000005 /* MacSubscriptionQuickAddMenu.swift */; };
 		D3020000000000030000000B /* MacHomeArtistsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3020000000000020000000B /* MacHomeArtistsView.swift */; };
 		D3020000000000030000000C /* MacHomeMangaTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3020000000000020000000C /* MacHomeMangaTabView.swift */; };
 		D3020000000000030000000D /* MacHomeNovelTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3020000000000020000000D /* MacHomeNovelTabView.swift */; };
@@ -423,6 +428,11 @@
 		D30200000000000200000008 /* MacWaterfallLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacWaterfallLayout.swift; sourceTree = "<group>"; };
 		D30200000000000200000009 /* MacFeedArtistStripView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacFeedArtistStripView.swift; sourceTree = "<group>"; };
 		D3020000000000020000000A /* MacFeedView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacFeedView.swift; sourceTree = "<group>"; };
+		D30900000000000200000001 /* MacSubscriptionCoverAndFeedView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSubscriptionCoverAndFeedView.swift; sourceTree = "<group>"; };
+		D30900000000000200000002 /* MacSubscriptionPickers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSubscriptionPickers.swift; sourceTree = "<group>"; };
+		D30900000000000200000003 /* MacSubscriptionListEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSubscriptionListEditorView.swift; sourceTree = "<group>"; };
+		D30900000000000200000004 /* MacSubscriptionListsManagerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSubscriptionListsManagerView.swift; sourceTree = "<group>"; };
+		D30900000000000200000005 /* MacSubscriptionQuickAddMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSubscriptionQuickAddMenu.swift; sourceTree = "<group>"; };
 		D3020000000000020000000B /* MacHomeArtistsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacHomeArtistsView.swift; sourceTree = "<group>"; };
 		D3020000000000020000000C /* MacHomeMangaTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacHomeMangaTabView.swift; sourceTree = "<group>"; };
 		D3020000000000020000000D /* MacHomeNovelTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacHomeNovelTabView.swift; sourceTree = "<group>"; };
@@ -777,6 +787,7 @@
 				D30400000000000100000003 /* Library */,
 				D30400000000000100000004 /* Tools */,
 				D30400000000000100000005 /* Stats */,
+				D30900000000000100000001 /* Subscriptions */,
 			);
 			path = Features;
 			sourceTree = "<group>";
@@ -808,6 +819,18 @@
 				D3020000000000020000000A /* MacFeedView.swift */,
 			);
 			path = Feed;
+			sourceTree = "<group>";
+		};
+		D30900000000000100000001 /* Subscriptions */ = {
+			isa = PBXGroup;
+			children = (
+				D30900000000000200000001 /* MacSubscriptionCoverAndFeedView.swift */,
+				D30900000000000200000002 /* MacSubscriptionPickers.swift */,
+				D30900000000000200000003 /* MacSubscriptionListEditorView.swift */,
+				D30900000000000200000004 /* MacSubscriptionListsManagerView.swift */,
+				D30900000000000200000005 /* MacSubscriptionQuickAddMenu.swift */,
+			);
+			path = Subscriptions;
 			sourceTree = "<group>";
 		};
 		D30200000000000100000006 /* Search */ = {
@@ -1221,6 +1244,11 @@
 				D30200000000000300000008 /* MacWaterfallLayout.swift in Sources */,
 				D30200000000000300000009 /* MacFeedArtistStripView.swift in Sources */,
 				D3020000000000030000000A /* MacFeedView.swift in Sources */,
+				D30900000000000300000001 /* MacSubscriptionCoverAndFeedView.swift in Sources */,
+				D30900000000000300000002 /* MacSubscriptionPickers.swift in Sources */,
+				D30900000000000300000003 /* MacSubscriptionListEditorView.swift in Sources */,
+				D30900000000000300000004 /* MacSubscriptionListsManagerView.swift in Sources */,
+				D30900000000000300000005 /* MacSubscriptionQuickAddMenu.swift in Sources */,
 				D3020000000000030000000B /* MacHomeArtistsView.swift in Sources */,
 				D3020000000000030000000C /* MacHomeMangaTabView.swift in Sources */,
 				D3020000000000030000000D /* MacHomeNovelTabView.swift in Sources */,

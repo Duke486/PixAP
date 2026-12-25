@@ -97,7 +97,8 @@ private struct PixAPMacCommands: Commands {
 
     var body: some Commands {
         CommandMenu(appState.l10n("mac_menu_navigate", fallback: "前往")) {
-            ForEach(MacSidebarSection.allCases) { section in
+            let subEnabled = appState.runtime.settings.subscriptionListsEnabled
+            ForEach(MacSidebarSection.allCases.filter { $0 != .subscriptions || subEnabled }) { section in
                 if let key = section.shortcutKey {
                     Button(section.title(language: lang)) {
                         selectOrPopToRoot(section)

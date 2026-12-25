@@ -276,14 +276,19 @@ struct MacArtworkInspectorView: View {
     private var tagsSection: some View {
         MacFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
             ForEach(Array(illust.tags.enumerated()), id: \.offset) { _, tag in
-                Button {
-                    appState.searchQuery = tag.name
-                    appState.selectedSection = .search
-                    appState.submitSearch()
-                } label: {
+                let officialTranslation = tag.translatedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                MacSubscriptionTagChipMenu(
+                    rawTag: tag.name,
+                    displayName: officialTranslation.isEmpty ? nil : officialTranslation,
+                    sourceMode: .illust,
+                    onSearch: {
+                        appState.searchQuery = tag.name
+                        appState.selectedSection = .search
+                        appState.submitSearch()
+                    }
+                ) {
                     HStack(spacing: 4) {
                         Text("#\(tag.name)").font(.caption.weight(.medium)).foregroundStyle(Color.accentColor)
-                        let officialTranslation = tag.translatedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                         if !officialTranslation.isEmpty {
                             if officialTranslation.caseInsensitiveCompare(tag.name) != .orderedSame {
                                 Text(officialTranslation).font(.caption).foregroundStyle(.secondary)
@@ -308,7 +313,6 @@ struct MacArtworkInspectorView: View {
                     .background(cardBackground, in: Capsule())
                     .overlay(Capsule().strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06), lineWidth: 0.6))
                 }
-                .buttonStyle(.plain)
             }
         }
     }

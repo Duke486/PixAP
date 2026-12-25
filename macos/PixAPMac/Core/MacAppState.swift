@@ -4,6 +4,10 @@ import Foundation
 import PixAPCore
 import SwiftUI
 
+struct MacModalSubscriptionEditorTarget: Identifiable, Equatable, Sendable {
+    let id: UUID
+}
+
 /// Central `@MainActor` application state for native macOS 26 PixAP.
 /// Shared across the main window, secondary artwork/novel windows, and Settings scene.
 @MainActor
@@ -13,6 +17,7 @@ final class MacAppState: ObservableObject {
     @Published var selectedSection: MacSidebarSection = .home {
         didSet {
             if oldValue != selectedSection {
+                selectedPinnedSubscriptionId = nil
                 navigationPath = NavigationPath()
                 activeToolbarSharePayload = nil
                 activeToolbarSupportsInspector = false
@@ -20,6 +25,9 @@ final class MacAppState: ObservableObject {
             appLockManager.handleSectionChange(to: selectedSection)
         }
     }
+    @Published var selectedPinnedSubscriptionId: UUID? = nil
+    @Published var subscriptionListsRevision: Int = 0
+    @Published var modalSubscriptionEditorTarget: MacModalSubscriptionEditorTarget? = nil
     @Published var navigationPath = NavigationPath()
     @Published var sessionIdentity: UUID = UUID()
     @Published var sectionResetRevision: Int = 0
@@ -361,6 +369,18 @@ final class MacAppState: ObservableObject {
     }
 
     func selectOrResetSection(_ section: MacSidebarSection) {
+        if selectedPinnedSubscriptionId != nil {
+            selectedPinnedSubscriptionId = nil
+            navigationPath = NavigationPath()
+            activeToolbarSharePayload = nil
+            activeToolbarSupportsInspector = false
+            if selectedSection != section {
+                selectedSection = section
+                return
+            }
+            appLockManager.handleSectionChange(to: section)
+            return
+        }
         if selectedSection != section {
             selectedSection = section
             return
@@ -386,7 +406,56 @@ final class MacAppState: ObservableObject {
         sectionResetRevision &+= 1
     }
 
+    func selectPinnedSubscription(_ listId: UUID) {
+        let same = selectedPinnedSubscriptionId == listId
+        selectedPinnedSubscriptionId = listId
+        navigationPath = NavigationPath()
+        activeToolbarSharePayload = nil
+        activeToolbarSupportsInspector = false
+        // Leave history/stats lock scope immediately when switching to a pinned list.
+        appLockManager.handleSectionChange(to: .subscriptions)
+        if same {
+            refreshRevision &+= 1
+        }
+    }
+
+    func presentModalSubscriptionEditor(listId: UUID) {
+        modalSubscriptionEditorTarget = MacModalSubscriptionEditorTarget(id: listId)
+    }
+
+    func pinnedSubscriptionLists() -> [SubscriptionList] {
+        _ = subscriptionListsRevision
+        _ = settingsRevision
+        guard runtime.settings.subscriptionListsEnabled else { return [] }
+        let lists = (try? runtime.subscriptionListStore.lists(
+            forAccountKey: runtime.activeAccountKey,
+            defaultListName: l10n("subscription_default_list_name", fallback: "默认清单")
+        )) ?? []
+        return lists.filter(\.isPinnedToMacSidebar)
+    }
+
+    private func reconcileSubscriptionNavigationState() {
+        let enabled = runtime.settings.subscriptionListsEnabled
+        if !enabled {
+            selectedPinnedSubscriptionId = nil
+            if selectedSection == .subscriptions {
+                selectedSection = .home
+            }
+            if feedTab == .subscriptions {
+                feedTab = .illustManga
+            }
+            return
+        }
+        if let pinnedId = selectedPinnedSubscriptionId {
+            let pinned = pinnedSubscriptionLists()
+            if !pinned.contains(where: { $0.id == pinnedId }) {
+                selectedPinnedSubscriptionId = nil
+            }
+        }
+    }
+
     private func resetAfterAccountMutation() {
+        selectedPinnedSubscriptionId = nil
         navigationPath = NavigationPath()
         sessionIdentity = UUID()
         activeToolbarSharePayload = nil
@@ -552,9 +621,23 @@ final class MacAppState: ObservableObject {
                 guard let self else { return }
                 self.settingsRevision &+= 1
                 self.appLockManager.syncWithSettings(self.runtime.settings)
+                self.reconcileSubscriptionNavigationState()
             }
         }
         notificationObservers.append(settingsObs)
+
+        let subListsObs = center.addObserver(
+            forName: .pixapSubscriptionListsDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.subscriptionListsRevision &+= 1
+                self.reconcileSubscriptionNavigationState()
+            }
+        }
+        notificationObservers.append(subListsObs)
 
         let accountObs = center.addObserver(
             forName: .pixapAccountDidChange,

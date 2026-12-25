@@ -18,6 +18,7 @@ struct MacMainWindowView: View {
     @State private var isHoveringAccountCard = false
     @State private var isHoveringSettingsButton = false
     @State private var hoveredSidebarSection: MacSidebarSection?
+    @State private var hoveredPinnedListId: UUID?
     @State private var mountedSections: Set<MacSidebarSection> = [.home]
     @State private var tokenInput = ""
     @State private var downloadJobs: [DownloadJobSnapshot] = []
@@ -43,7 +44,7 @@ struct MacMainWindowView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(canvasBackground)
             }
-            .navigationTitle(appState.selectedSection.title(language: lang))
+            .navigationTitle(activeWindowTitle)
             .toolbar { toolbarContent }
             #if DEBUG
             .toolbar(removing: ProcessInfo.processInfo.environment["PIXAP_MAC_DEMO_SNAPSHOT_DIR"] != nil ? .sidebarToggle : nil)
@@ -76,6 +77,10 @@ struct MacMainWindowView: View {
                 showManualOAuthSheet = false
             }
             .environmentObject(appState)
+        }
+        .sheet(item: $appState.modalSubscriptionEditorTarget) { target in
+            MacModalSubscriptionEditorSheet(listId: target.id)
+                .environmentObject(appState)
         }
         .sheet(item: $updateManager.detailSheetInfo) { info in
             MacUpdateDetailsSheet(
@@ -130,8 +135,18 @@ struct MacMainWindowView: View {
 
     // MARK: - Sidebar
 
+    private var activeWindowTitle: String {
+        if let pinnedId = appState.selectedPinnedSubscriptionId,
+           let pinned = appState.pinnedSubscriptionLists().first(where: { $0.id == pinnedId }) {
+            return pinned.name
+        }
+        return appState.selectedSection.title(language: lang)
+    }
+
     private var sidebarNavItemsStack: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let subscriptionsEnabled = appState.runtime.settings.subscriptionListsEnabled
+        let pinnedLists = appState.pinnedSubscriptionLists()
+        return VStack(alignment: .leading, spacing: 14) {
             ForEach(MacSidebarGroup.allCases) { group in
                 VStack(alignment: .leading, spacing: 2) {
                     Text(group.title(language: lang))
@@ -140,8 +155,22 @@ struct MacMainWindowView: View {
                         .padding(.horizontal, 10)
                         .padding(.bottom, 3)
 
-                    ForEach(MacSidebarSection.sections(in: group)) { section in
+                    ForEach(MacSidebarSection.sections(in: group, subscriptionsEnabled: subscriptionsEnabled)) { section in
                         sidebarNavRow(section)
+                    }
+                }
+
+                if group == .library && subscriptionsEnabled && !pinnedLists.isEmpty {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(appState.l10n("subscription_pinned_sidebar_header", fallback: "固定订阅"))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 10)
+                            .padding(.bottom, 3)
+
+                        ForEach(pinnedLists) { list in
+                            sidebarPinnedSubscriptionRow(list)
+                        }
                     }
                 }
             }
@@ -187,7 +216,7 @@ struct MacMainWindowView: View {
     }
 
     private func sidebarNavRow(_ section: MacSidebarSection) -> some View {
-        let isSelected = appState.selectedSection == section
+        let isSelected = appState.selectedPinnedSubscriptionId == nil && appState.selectedSection == section
         let isHovered = hoveredSidebarSection == section
         return Button {
             appState.selectOrResetSection(section)
@@ -220,6 +249,62 @@ struct MacMainWindowView: View {
                 hoveredSidebarSection = section
             } else if hoveredSidebarSection == section {
                 hoveredSidebarSection = nil
+            }
+        }
+    }
+
+    private func sidebarPinnedSubscriptionRow(_ list: SubscriptionList) -> some View {
+        let isSelected = appState.selectedPinnedSubscriptionId == list.id
+        let isHovered = hoveredPinnedListId == list.id
+        return Button {
+            appState.selectPinnedSubscription(list.id)
+        } label: {
+            HStack(spacing: 9) {
+                Image(systemName: list.mode == .novel ? "text.book.closed" : "pin")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .frame(width: 22, alignment: .center)
+                Text(list.name)
+                    .font(.system(size: 13.5, weight: isSelected ? .semibold : .regular))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(isSelected ? Color.white : Color.primary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6.5)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(
+                        isSelected
+                            ? Color.accentColor
+                            : (isHovered ? Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06) : Color.clear)
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            if hovering {
+                hoveredPinnedListId = list.id
+            } else if hoveredPinnedListId == list.id {
+                hoveredPinnedListId = nil
+            }
+        }
+        .contextMenu {
+            Button {
+                appState.selectPinnedSubscription(list.id)
+                appState.pushDestination(.subscriptionEditor(listId: list.id))
+            } label: {
+                Label(appState.l10n("edit", fallback: "编辑"), systemImage: "slider.horizontal.3")
+            }
+            Button {
+                let rt = appState.runtime
+                _ = try? rt.subscriptionListStore.setPinnedToMacSidebar(
+                    false,
+                    listId: list.id,
+                    forAccountKey: rt.activeAccountKey
+                )
+            } label: {
+                Label(appState.l10n("subscription_unpin_sidebar", fallback: "取消固定"), systemImage: "pin.slash")
             }
         }
     }
@@ -380,7 +465,8 @@ struct MacMainWindowView: View {
 
     private var isRefreshablePage: Bool {
         appState.navigationPath.isEmpty
-            && [.home, .ranking, .feed, .bookmarks, .following].contains(appState.selectedSection)
+            && (appState.selectedPinnedSubscriptionId != nil
+                || [.home, .ranking, .feed, .bookmarks, .following].contains(appState.selectedSection))
     }
 
     @ToolbarContentBuilder
@@ -445,7 +531,7 @@ struct MacMainWindowView: View {
 
     @ViewBuilder
     private var sectionSubTabPicker: some View {
-        if !appState.navigationPath.isEmpty {
+        if !appState.navigationPath.isEmpty || appState.selectedPinnedSubscriptionId != nil {
             EmptyView()
         } else {
             switch appState.selectedSection {
@@ -464,12 +550,13 @@ struct MacMainWindowView: View {
                 }
                 .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 260)
             case .feed:
+                let feedTabs = MacFeedTab.visibleTabs(subscriptionsEnabled: appState.runtime.settings.subscriptionListsEnabled)
                 Picker("", selection: $appState.feedTab) {
-                    ForEach(MacFeedTab.allCases) { tab in
+                    ForEach(feedTabs) { tab in
                         Text(tab.title(language: lang)).tag(tab)
                     }
                 }
-                .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 280)
+                .pickerStyle(.segmented).labelsHidden().frame(maxWidth: feedTabs.count > 3 ? 340 : 280)
             case .bookmarks:
                 Picker("", selection: $appState.bookmarksTab) {
                     ForEach(MacBookmarksTab.allCases) { tab in
@@ -588,10 +675,11 @@ struct MacMainWindowView: View {
 
     @ViewBuilder
     private var detailWorkspace: some View {
-        if appState.appLockManager.requiresHistoryStatsUnlock(
-            for: appState.selectedSection,
-            settings: appState.runtime.settings
-        ) {
+        if appState.selectedPinnedSubscriptionId == nil
+            && appState.appLockManager.requiresHistoryStatsUnlock(
+                for: appState.selectedSection,
+                settings: appState.runtime.settings
+            ) {
             historyStatsLockGate
         } else {
             NavigationStack(path: $appState.navigationPath) {
@@ -605,56 +693,69 @@ struct MacMainWindowView: View {
 
     @ViewBuilder
     private var activeSectionRootView: some View {
+        let isPinnedActive = appState.selectedPinnedSubscriptionId != nil
         ZStack {
             if mountedSections.contains(.home) {
+                let show = !isPinnedActive && appState.selectedSection == .home
                 MacHomeView()
-                    .opacity(appState.selectedSection == .home ? 1 : 0)
-                    .allowsHitTesting(appState.selectedSection == .home)
-                    .disabled(appState.selectedSection != .home)
-                    .accessibilityHidden(appState.selectedSection != .home)
-                    .zIndex(appState.selectedSection == .home ? 1 : 0)
+                    .opacity(show ? 1 : 0)
+                    .allowsHitTesting(show)
+                    .disabled(!show)
+                    .accessibilityHidden(!show)
+                    .zIndex(show ? 1 : 0)
             }
             if mountedSections.contains(.ranking) {
+                let show = !isPinnedActive && appState.selectedSection == .ranking
                 MacRankingView()
-                    .opacity(appState.selectedSection == .ranking ? 1 : 0)
-                    .allowsHitTesting(appState.selectedSection == .ranking)
-                    .disabled(appState.selectedSection != .ranking)
-                    .accessibilityHidden(appState.selectedSection != .ranking)
-                    .zIndex(appState.selectedSection == .ranking ? 1 : 0)
+                    .opacity(show ? 1 : 0)
+                    .allowsHitTesting(show)
+                    .disabled(!show)
+                    .accessibilityHidden(!show)
+                    .zIndex(show ? 1 : 0)
             }
             if mountedSections.contains(.feed) {
+                let show = !isPinnedActive && appState.selectedSection == .feed
                 MacFeedView()
-                    .opacity(appState.selectedSection == .feed ? 1 : 0)
-                    .allowsHitTesting(appState.selectedSection == .feed)
-                    .disabled(appState.selectedSection != .feed)
-                    .accessibilityHidden(appState.selectedSection != .feed)
-                    .zIndex(appState.selectedSection == .feed ? 1 : 0)
+                    .opacity(show ? 1 : 0)
+                    .allowsHitTesting(show)
+                    .disabled(!show)
+                    .accessibilityHidden(!show)
+                    .zIndex(show ? 1 : 0)
             }
             if mountedSections.contains(.search) {
+                let show = !isPinnedActive && appState.selectedSection == .search
                 MacSearchView()
-                    .opacity(appState.selectedSection == .search ? 1 : 0)
-                    .allowsHitTesting(appState.selectedSection == .search)
-                    .disabled(appState.selectedSection != .search)
-                    .accessibilityHidden(appState.selectedSection != .search)
-                    .zIndex(appState.selectedSection == .search ? 1 : 0)
+                    .opacity(show ? 1 : 0)
+                    .allowsHitTesting(show)
+                    .disabled(!show)
+                    .accessibilityHidden(!show)
+                    .zIndex(show ? 1 : 0)
             }
             if mountedSections.contains(.bookmarks) {
+                let show = !isPinnedActive && appState.selectedSection == .bookmarks
                 MacBookmarksView()
-                    .opacity(appState.selectedSection == .bookmarks ? 1 : 0)
-                    .allowsHitTesting(appState.selectedSection == .bookmarks)
-                    .disabled(appState.selectedSection != .bookmarks)
-                    .accessibilityHidden(appState.selectedSection != .bookmarks)
-                    .zIndex(appState.selectedSection == .bookmarks ? 1 : 0)
+                    .opacity(show ? 1 : 0)
+                    .allowsHitTesting(show)
+                    .disabled(!show)
+                    .accessibilityHidden(!show)
+                    .zIndex(show ? 1 : 0)
             }
             if mountedSections.contains(.following) {
+                let show = !isPinnedActive && appState.selectedSection == .following
                 MacFollowingView()
-                    .opacity(appState.selectedSection == .following ? 1 : 0)
-                    .allowsHitTesting(appState.selectedSection == .following)
-                    .disabled(appState.selectedSection != .following)
-                    .accessibilityHidden(appState.selectedSection != .following)
-                    .zIndex(appState.selectedSection == .following ? 1 : 0)
+                    .opacity(show ? 1 : 0)
+                    .allowsHitTesting(show)
+                    .disabled(!show)
+                    .accessibilityHidden(!show)
+                    .zIndex(show ? 1 : 0)
             }
-            if appState.selectedSection == .history {
+            if let pinnedId = appState.selectedPinnedSubscriptionId {
+                MacSubscriptionSingleListFeedView(listId: pinnedId, isPreviewMode: false)
+                    .id(pinnedId)
+                    .zIndex(3)
+            } else if appState.selectedSection == .subscriptions {
+                MacSubscriptionListsManagerView().zIndex(2)
+            } else if appState.selectedSection == .history {
                 MacHistoryView().zIndex(2)
             } else if appState.selectedSection == .downloads {
                 MacDownloadsView().zIndex(2)

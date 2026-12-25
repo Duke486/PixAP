@@ -11,8 +11,7 @@ struct MacDataSettingsTab: View {
     @State private var localRevision = 0
     @State private var isTransferringBackup = false
     @State private var showFullExportOptions = false
-    @State private var includeIllustHistory = true
-    @State private var includeNovelHistory = true
+    @State private var includeBrowsingHistory = true
     @State private var includeBrowsingStats = true
 
     @State private var imageCacheBytes: Int64 = 0
@@ -133,18 +132,23 @@ struct MacDataSettingsTab: View {
                 }
             }
 
+            // 用户决策：将插画浏览历史与小说浏览历史合并为统一的「历史记录」导出/导入，100% 向下兼容旧版独立 JSON 与完整备份。
             standaloneBackupRow(
-                title: t("illust_history", "插画浏览历史"),
-                defaultFileName: "illustpersist.json",
-                exportAction: { try rt.historyStore.exportJSON() },
-                importAction: { try rt.historyStore.importJSON($0) }
-            )
-
-            standaloneBackupRow(
-                title: t("novel_history", "小说浏览历史"),
-                defaultFileName: "novelpersist.json",
-                exportAction: { try rt.novelHistoryStore.exportJSON() },
-                importAction: { try rt.novelHistoryStore.importJSON($0) }
+                title: t("browsing_history_data", "历史记录"),
+                defaultFileName: "pixap_browsing_history.json",
+                exportAction: {
+                    try BrowsingHistoryBackupCodec.exportCombinedJSON(
+                        illustStore: rt.historyStore,
+                        novelStore: rt.novelHistoryStore
+                    )
+                },
+                importAction: { data in
+                    _ = try BrowsingHistoryBackupCodec.importHistoryJSON(
+                        data,
+                        illustStore: rt.historyStore,
+                        novelStore: rt.novelHistoryStore
+                    )
+                }
             )
 
             standaloneBackupRow(
@@ -294,8 +298,7 @@ struct MacDataSettingsTab: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
 
-            Toggle(t("illust_history", "插画浏览历史"), isOn: $includeIllustHistory)
-            Toggle(t("novel_history", "小说浏览历史"), isOn: $includeNovelHistory)
+            Toggle(t("browsing_history_data", "历史记录"), isOn: $includeBrowsingHistory)
             Toggle(t("browsing_stats_data", "统计数据"), isOn: $includeBrowsingStats)
 
             Text(t("backup_export_keep_safe_warning", "导出的备份文件未加密，请妥善保管。"))
@@ -311,8 +314,8 @@ struct MacDataSettingsTab: View {
 
                 Button(t("export", "导出")) {
                     let options = AppSettingsStore.FullBackupExportOptions(
-                        includeIllustHistory: includeIllustHistory,
-                        includeNovelHistory: includeNovelHistory,
+                        includeIllustHistory: includeBrowsingHistory,
+                        includeNovelHistory: includeBrowsingHistory,
                         includeBrowsingStats: includeBrowsingStats
                     )
                     showFullExportOptions = false
@@ -338,6 +341,7 @@ struct MacDataSettingsTab: View {
                 novelHistoryStore: rt.novelHistoryStore,
                 browsingStatsStore: rt.browsingStatsStore,
                 bookmarkTagIndexStore: rt.bookmarkTagIndexStore,
+                subscriptionListStore: rt.subscriptionListStore,
                 options: options
             )
             if options.includeNovelHistory {
@@ -367,7 +371,8 @@ struct MacDataSettingsTab: View {
                     illustHistoryStore: rt.historyStore,
                     novelHistoryStore: rt.novelHistoryStore,
                     browsingStatsStore: rt.browsingStatsStore,
-                    bookmarkTagIndexStore: rt.bookmarkTagIndexStore
+                    bookmarkTagIndexStore: rt.bookmarkTagIndexStore,
+                    subscriptionListStore: rt.subscriptionListStore
                 )
                 _ = NovelSeriesResumeStore.shared.mergeFromBackupJSONIfPresent(data, scope: scope)
                 if res.importedSettings {

@@ -29,9 +29,11 @@ public enum SubscriptionListLimits {
     public static let maxCoverURLs = 4
 }
 
-public enum SubscriptionListMode: String, Codable, CaseIterable, Sendable {
+public enum SubscriptionListMode: String, Codable, CaseIterable, Sendable, Identifiable {
     case illust = "illust"
     case novel = "novel"
+
+    public var id: String { rawValue }
 }
 
 public struct SubscriptionTagItem: Codable, Equatable, Hashable, Sendable, Identifiable {

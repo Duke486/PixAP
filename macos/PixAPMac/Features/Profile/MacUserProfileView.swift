@@ -303,6 +303,14 @@ struct MacUserProfileView: View {
                 Label(PixAPL10n.text("share", language: lang, fallback: "分享"), systemImage: "square.and.arrow.up")
             }
             if !isMe {
+                MacSubscriptionCreatorMenuContent(
+                    creator: SubscriptionCreatorItem(
+                        userId: userId,
+                        name: displayName,
+                        avatarURL: detail?.user.profileImageUrls.medium
+                    ),
+                    sourceMode: selectedTab == .novel ? .novel : .illust
+                )
                 Divider()
                 Button(role: .destructive) { appState.muteUser(userId: userId, name: displayName) } label: {
                     Label(PixAPL10n.text("mute_artist", language: lang, fallback: "屏蔽画师"), systemImage: "hand.raised")

@@ -14,6 +14,7 @@ struct MacGeneralSettingsTab: View {
     @State private var showAppLockUnavailableAlert = false
     @State private var isAuthenticatingLock = false
     @State private var showAnonymousCountPopover = false
+    @State private var showDisableSubscriptionsAlert = false
 
     private var settings: AppSettingsStore { appState.runtime.settings }
     private var language: AppLanguage { settings.language }
@@ -47,6 +48,24 @@ struct MacGeneralSettingsTab: View {
             Button(t("ok", "好"), role: .cancel) {}
         } message: {
             Text(t("app_lock_unavailable_mac", "请先在系统设置中启用触控 ID 或登录密码"))
+        }
+        .alert(
+            t("subscription_disable_confirm_title", "关闭订阅清单？"),
+            isPresented: $showDisableSubscriptionsAlert
+        ) {
+            Button(t("subscription_disable_hide_only", "仅隐藏入口")) {
+                settings.subscriptionListsEnabled = false
+                bump()
+            }
+            Button(t("subscription_disable_hide_and_clear", "隐藏并清空订阅清单"), role: .destructive) {
+                let rt = appState.runtime
+                try? rt.subscriptionListStore.clearAllLists(forAccountKey: rt.activeAccountKey)
+                settings.subscriptionListsEnabled = false
+                bump()
+            }
+            Button(t("cancel", "取消"), role: .cancel) {}
+        } message: {
+            Text(t("subscription_disable_confirm_message", "仅隐藏入口会保留你已创建的订阅清单，随时重新开启即可恢复；清空操作无法撤销。"))
         }
     }
 
@@ -143,7 +162,7 @@ struct MacGeneralSettingsTab: View {
                 Divider()
                 Text(t("tab_ranking", "榜单")).tag(WelcomeLaunchDestination.ranking)
                 Divider()
-                Text("\(t("tab_feed", "动态")) · \(t("feed_tab_illust_manga", "插画·漫画"))").tag(WelcomeLaunchDestination.feed(.illustManga))
+                Text("\(t("tab_feed", "动态")) · \(t("tab_illust", "插画"))").tag(WelcomeLaunchDestination.feed(.illustManga))
                 Text("\(t("tab_feed", "动态")) · \(t("home_tab_novel", "小说"))").tag(WelcomeLaunchDestination.feed(.novel))
                 Text("\(t("tab_feed", "动态")) · \(t("quick_view_watchlist", "追更"))").tag(WelcomeLaunchDestination.feed(.watchlist))
                 Text("\(t("tab_feed", "动态")) · \(t("feed_filter_friends", "好友"))").tag(WelcomeLaunchDestination.feed(.friends))
@@ -501,6 +520,27 @@ struct MacGeneralSettingsTab: View {
                     .popover(isPresented: $showAnonymousCountPopover, arrowEdge: .trailing) {
                         anonymousCountInfoPopover
                     }
+                }
+            }
+
+            Toggle(
+                isOn: Binding(
+                    get: { settings.subscriptionListsEnabled },
+                    set: { enabled in
+                        if enabled {
+                            settings.subscriptionListsEnabled = true
+                            bump()
+                        } else {
+                            showDisableSubscriptionsAlert = true
+                        }
+                    }
+                )
+            ) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(t("subscription_lists_experimental_title", "订阅清单（实验性）"))
+                    Text(t("subscription_lists_experimental_subtitle", "在动态页与侧边栏中显示自定义订阅清单"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
 
