@@ -161,10 +161,10 @@ struct SpotlightEndlessProgressBarView: UIViewRepresentable {
     }
 }
 
-// MARK: - Designed Landscape Guide Cards (3 Full-Width, Low-Height Schematic Cards)
+// MARK: - Editorial Full-Bleed Landscape Guide Cards (Unified Accent + Zero Nested Boxes)
 
-/// Three sleek, full-width, low-height landscape schematic cards explaining Subscription Lists
-/// with clean vector UI miniatures on the left and crisp title + 1-line summary on the right.
+/// Three sleek, full-width, low-height landscape cards using strictly neutral surfaces + single
+/// `Color.accentColor`, with oversized full-bleed schematic graphics cropped cleanly at the card edge.
 struct SubscriptionMinimalGuideDiagramsView: View {
     let language: AppLanguage
     var compact: Bool = false
@@ -175,75 +175,40 @@ struct SubscriptionMinimalGuideDiagramsView: View {
 
     var body: some View {
         VStack(spacing: compact ? 8 : 10) {
-            landscapeCard(
-                step: "1",
-                tint: .blue,
+            editorialCard(
                 title: t("subscription_diagram_combine", "组合标签与作者"),
                 subtitle: t("subscription_diagram_combine_desc", "自由组合感兴趣的标签与作者，打造专属信息流")
             ) {
-                combineLandscapeSchematic
+                combineBleedGraphic
             }
 
-            landscapeCard(
-                step: "2",
-                tint: .indigo,
+            editorialCard(
                 title: t("subscription_diagram_quick_add", "点按标签加入"),
                 subtitle: t("subscription_diagram_quick_add_desc", "点按作品标签或作者菜单，一键加入清单或新建")
             ) {
-                quickAddLandscapeSchematic
+                quickAddBleedGraphic
             }
 
-            landscapeCard(
-                step: "3",
-                tint: .teal,
+            editorialCard(
                 title: t("subscription_diagram_browse", "在动态中浏览"),
                 subtitle: t("subscription_diagram_browse_desc", "在「动态 → 订阅」中随时切换多个清单流畅浏览")
             ) {
-                browseFeedLandscapeSchematic
+                browseBleedGraphic
             }
         }
     }
 
-    private func landscapeCard<Illustration: View>(
-        step: String,
-        tint: Color,
+    private func editorialCard<Graphic: View>(
         title: String,
         subtitle: String,
-        @ViewBuilder illustration: () -> Illustration
+        @ViewBuilder graphic: () -> Graphic
     ) -> some View {
-        HStack(spacing: 14) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [tint.opacity(0.11), tint.opacity(0.04)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(tint.opacity(0.14), lineWidth: 0.6)
-                    )
-                illustration()
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-            }
-            .frame(width: compact ? 104 : 114, height: compact ? 58 : 64)
-
+        HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(step)
-                        .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                        .foregroundStyle(tint)
-                        .frame(width: 18, height: 18)
-                        .background(tint.opacity(0.14), in: Circle())
-
-                    Text(title)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                }
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
 
                 Text(subtitle)
                     .font(.caption)
@@ -251,146 +216,179 @@ struct SubscriptionMinimalGuideDiagramsView: View {
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            .padding(.leading, 16)
+            .padding(.trailing, 8)
+            .padding(.vertical, compact ? 12 : 14)
             .frame(maxWidth: .infinity, alignment: .leading)
+
+            graphic()
+                .frame(width: compact ? 132 : 146, height: compact ? 76 : 84)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, compact ? 10 : 11)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.pixapCardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .frame(maxWidth: .infinity, minHeight: compact ? 76 : 84, alignment: .leading)
+        .background(Color.pixapCardBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .strokeBorder(Color(uiColor: .separator).opacity(0.18), lineWidth: 0.5)
         )
     }
 
-    // Landscape Schematic 1: [# Tag] + [Creator Avatar] -> [2x2 Collage Card]
-    private var combineLandscapeSchematic: some View {
-        HStack(spacing: 5) {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 3) {
-                    Text("#")
-                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                        .foregroundStyle(.blue)
-                        .fixedSize()
-                    RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(Color.blue.opacity(0.32))
-                        .frame(width: 15, height: 4)
-                }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3.5)
-                .background(Color.blue.opacity(0.12), in: Capsule())
-
-                HStack(spacing: 4) {
-                    Circle()
-                        .fill(Color.primary.opacity(0.10))
-                        .frame(width: 15, height: 15)
-                        .overlay(
-                            Image(systemName: "person.fill")
-                                .font(.system(size: 7.5, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                        )
-                    RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(Color.primary.opacity(0.15))
-                        .frame(width: 16, height: 4)
-                }
-            }
-
-            Image(systemName: "arrow.right")
-                .font(.system(size: 8.5, weight: .semibold))
-                .foregroundStyle(.blue.opacity(0.65))
-                .fixedSize()
-
-            VStack(spacing: 2) {
-                HStack(spacing: 2) {
-                    RoundedRectangle(cornerRadius: 3, style: .continuous).fill(Color.blue.opacity(0.30))
-                    RoundedRectangle(cornerRadius: 3, style: .continuous).fill(Color.primary.opacity(0.11))
-                }
-                HStack(spacing: 2) {
-                    RoundedRectangle(cornerRadius: 3, style: .continuous).fill(Color.primary.opacity(0.09))
-                    RoundedRectangle(cornerRadius: 3, style: .continuous).fill(Color.blue.opacity(0.20))
-                }
-            }
-            .frame(width: 28, height: 28)
-            .padding(3)
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+    // Graphic 1: Oversized 2x2 collage tiles bleeding off right/bottom edges + clean floating # & avatar
+    private var combineBleedGraphic: some View {
+        ZStack(alignment: .topTrailing) {
+            // Soft radial accent wash behind the graphic (no inner box)
+            LinearGradient(
+                colors: [Color.accentColor.opacity(0.0), Color.accentColor.opacity(0.08)],
+                startPoint: .leading,
+                endPoint: .trailing
             )
+
+            // Oversized 2x2 grid bleeding cleanly past right & bottom edges
+            VStack(spacing: 5) {
+                HStack(spacing: 5) {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.accentColor.opacity(0.20))
+                        .frame(width: 46, height: 42)
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.primary.opacity(0.08))
+                        .frame(width: 46, height: 42)
+                }
+                HStack(spacing: 5) {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.primary.opacity(0.06))
+                        .frame(width: 46, height: 42)
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.accentColor.opacity(0.12))
+                        .frame(width: 46, height: 42)
+                }
+            }
+            .rotationEffect(.degrees(-4))
+            .offset(x: 16, y: 8)
+
+            // Crisp oversized # pill + circular artist token overlapping the collage
+            VStack(alignment: .leading, spacing: 6) {
+                Image(systemName: "number")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 30, height: 24)
+                    .background(Color.accentColor, in: Capsule())
+                    .shadow(color: Color.accentColor.opacity(0.24), radius: 6, y: 2)
+
+                Image(systemName: "person.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.primary.opacity(0.75))
+                    .frame(width: 28, height: 28)
+                    .background(.ultraThinMaterial, in: Circle())
+                    .overlay(Circle().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5))
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .padding(.leading, 10)
         }
     }
 
-    // Landscape Schematic 2: [#Tag] pill -> sleek floating action popover
-    private var quickAddLandscapeSchematic: some View {
-        HStack(spacing: 6) {
-            HStack(spacing: 3) {
-                Text("#")
-                    .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                    .foregroundStyle(.indigo)
-                    .fixedSize()
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(Color.indigo.opacity(0.36))
-                    .frame(width: 12, height: 4)
-            }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
-            .background(Color.indigo.opacity(0.13), in: Capsule())
+    // Graphic 2: Zoomed-in tag pill triggering an oversized native menu bleeding off right & bottom edges
+    private var quickAddBleedGraphic: some View {
+        ZStack(alignment: .topLeading) {
+            LinearGradient(
+                colors: [Color.accentColor.opacity(0.0), Color.accentColor.opacity(0.07)],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 4) {
+            // Oversized native menu surface bleeding smoothly off bottom-right edge
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 7.5, weight: .semibold))
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.secondary)
-                    RoundedRectangle(cornerRadius: 1.5)
-                        .fill(Color.primary.opacity(0.15))
-                        .frame(width: 22, height: 3.5)
+                    Capsule()
+                        .fill(Color.primary.opacity(0.16))
+                        .frame(width: 54, height: 6)
                 }
-                HStack(spacing: 4) {
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+
+                Divider().opacity(0.45)
+
+                HStack(spacing: 8) {
                     Image(systemName: "plus.circle.fill")
-                        .font(.system(size: 8.5, weight: .semibold))
-                        .foregroundStyle(.indigo)
-                    RoundedRectangle(cornerRadius: 1.5)
-                        .fill(Color.indigo.opacity(0.36))
-                        .frame(width: 25, height: 3.5)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                    Capsule()
+                        .fill(Color.accentColor.opacity(0.42))
+                        .frame(width: 64, height: 6)
                 }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(Color.accentColor.opacity(0.07))
+            }
+            .frame(width: 124, alignment: .leading)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.6)
+            )
+            .shadow(color: .black.opacity(0.07), radius: 10, y: 4)
+            .offset(x: 34, y: 20)
+
+            // Oversized # tag chip in foreground top-left
+            Image(systemName: "number")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 38, height: 24)
+                .background(Color.accentColor.opacity(0.15), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.28), lineWidth: 0.7))
+                .offset(x: 10, y: 10)
+        }
+    }
+
+    // Graphic 3: Oversized zoomed-in waterfall feed + floating active pill bleeding off right & bottom edges
+    private var browseBleedGraphic: some View {
+        ZStack(alignment: .topLeading) {
+            LinearGradient(
+                colors: [Color.accentColor.opacity(0.0), Color.accentColor.opacity(0.08)],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+
+            // Oversized staggered 2-column waterfall bleeding smoothly past right & bottom edges
+            HStack(alignment: .top, spacing: 6) {
+                VStack(spacing: 6) {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.accentColor.opacity(0.22))
+                        .frame(width: 56, height: 48)
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.primary.opacity(0.07))
+                        .frame(width: 56, height: 34)
+                }
+                VStack(spacing: 6) {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.primary.opacity(0.08))
+                        .frame(width: 56, height: 32)
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.accentColor.opacity(0.13))
+                        .frame(width: 56, height: 50)
+                }
+            }
+            .offset(x: 24, y: 28)
+
+            // Oversized zoomed top pill bar cropped cleanly at right edge
+            HStack(spacing: 6) {
+                Capsule()
+                    .fill(Color.primary.opacity(0.09))
+                    .frame(width: 34, height: 14)
+                Capsule()
+                    .fill(Color.accentColor)
+                    .frame(width: 46, height: 14)
+                Capsule()
+                    .fill(Color.primary.opacity(0.09))
+                    .frame(width: 38, height: 14)
             }
             .padding(.horizontal, 6)
             .padding(.vertical, 5)
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-            )
-        }
-    }
-
-    // Landscape Schematic 3: 4-tab top strip (4th active) + clean 3-column mini waterfall
-    private var browseFeedLandscapeSchematic: some View {
-        VStack(spacing: 5) {
-            HStack(spacing: 4) {
-                Capsule().fill(Color.primary.opacity(0.11)).frame(width: 14, height: 5)
-                Capsule().fill(Color.primary.opacity(0.11)).frame(width: 14, height: 5)
-                Capsule().fill(Color.primary.opacity(0.11)).frame(width: 14, height: 5)
-                Capsule().fill(Color.teal.opacity(0.82)).frame(width: 20, height: 5)
-            }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 3)
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
-
-            HStack(alignment: .top, spacing: 4) {
-                VStack(spacing: 3) {
-                    RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(Color.teal.opacity(0.28)).frame(width: 24, height: 18)
-                    RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(Color.primary.opacity(0.09)).frame(width: 24, height: 11)
-                }
-                VStack(spacing: 3) {
-                    RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(Color.primary.opacity(0.11)).frame(width: 24, height: 11)
-                    RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(Color.teal.opacity(0.20)).frame(width: 24, height: 18)
-                }
-                VStack(spacing: 3) {
-                    RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(Color.teal.opacity(0.18)).frame(width: 24, height: 15)
-                    RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(Color.primary.opacity(0.10)).frame(width: 24, height: 14)
-                }
-            }
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+            .offset(x: 16, y: 8)
         }
     }
 }

@@ -359,7 +359,7 @@ struct SubscriptionGuideSheetView: View {
 
                         guideRow(
                             icon: "circle.grid.2x2",
-                            tint: .blue,
+                            tint: Color.accentColor,
                             title: t("subscription_guide_or_title", "并集匹配与交集筛选"),
                             detail: t("subscription_guide_or_body", "同一清单内的标签与作者为「或（OR）」关系，任一来源的作品都会汇入；如需交集筛选，可在「筛选 → 必须包含」中指定关键词。")
                         )
@@ -367,15 +367,15 @@ struct SubscriptionGuideSheetView: View {
 
                         guideRow(
                             icon: "bolt.horizontal",
-                            tint: .orange,
+                            tint: Color.accentColor,
                             title: t("subscription_guide_engine_title", "懒加载与防跳动混排"),
-                            detail: t("subscription_guide_engine_body", "优先拉取 2–3 个来源极速呈现首屏，并在未浏览区域按时间权重动态混排，已看过的区域不会跳动；添加过多来源会显著减慢速度。")
+                            detail: t("subscription_guide_engine_body", "每次优先随机抽样 3–4 个来源极速出首屏，下滑到底后再按需继续抽样新来源并动态混排，已看过的内容不会跳动。")
                         )
                         Divider().padding(.leading, 48)
 
                         guideRow(
                             icon: "square.split.2x1",
-                            tint: .indigo,
+                            tint: Color.accentColor,
                             title: t("subscription_guide_mode_title", "插画与小说独立模式"),
                             detail: t("subscription_guide_mode_body", "每个清单可独立设为「插画」或「小说」类型，动态页自动匹配对应瀑布流或小说视图；跨类型添加标签时会弹窗二次确认。")
                         )
@@ -383,7 +383,7 @@ struct SubscriptionGuideSheetView: View {
 
                         guideRow(
                             icon: "square.grid.2x2",
-                            tint: .teal,
+                            tint: Color.accentColor,
                             title: t("subscription_guide_cover_title", "封面拼图与过滤规则"),
                             detail: t("subscription_guide_cover_body", "清单封面会谨慎缓存最多 4 张安全作品拼图（不足 4 张显示单张，空清单显示颜文字）；屏蔽词同时过滤标题与标签，作者来源同样生效。")
                         )
@@ -391,7 +391,7 @@ struct SubscriptionGuideSheetView: View {
 
                         guideRow(
                             icon: "gearshape",
-                            tint: .secondary,
+                            tint: Color.accentColor,
                             title: t("subscription_guide_toggle_title", "实验性功能开关"),
                             detail: t("subscription_guide_toggle_body", "订阅清单当前为实验性功能，可随时在「偏好设置」中关闭，关闭时可选择仅隐藏入口或同时清空清单数据。")
                         )
