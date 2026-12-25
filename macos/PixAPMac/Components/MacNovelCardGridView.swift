@@ -62,9 +62,10 @@ struct MacNovelCardGridView: View {
 
     var body: some View {
         let currentEntries = displayedEntries
+        let totalCount = currentEntries.count
         VStack(spacing: 16) {
             LazyVGrid(columns: Self.gridColumns, spacing: MacLayoutTokens.gridSpacing) {
-                ForEach(currentEntries, id: \.novel.id) { entry in
+                ForEach(Array(currentEntries.enumerated()), id: \.element.novel.id) { displayIndex, entry in
                     MacNovelGridCard(
                         novel: entry.novel,
                         rank: rankOffset.map { $0 + entry.originalIndex },
@@ -73,6 +74,14 @@ struct MacNovelCardGridView: View {
                     .onAppear {
                         viewportTracker.didAppear(entry.novel.id)
                         onItemAppear?(entry.originalIndex)
+                        if let onReachEnd,
+                           !isLoadingMore,
+                           totalCount > 0,
+                           displayIndex >= max(0, totalCount - 3),
+                           novels.count > lastTriggeredEndCount {
+                            lastTriggeredEndCount = novels.count
+                            onReachEnd()
+                        }
                     }
                     .onDisappear {
                         viewportTracker.didDisappear(entry.novel.id)
@@ -80,27 +89,14 @@ struct MacNovelCardGridView: View {
                 }
             }
 
-            if !currentEntries.isEmpty && (onReachEnd != nil || (isLoadingMore && showLoadingFooter)) {
+            if !currentEntries.isEmpty && isLoadingMore && showLoadingFooter {
                 HStack {
                     Spacer()
-                    if isLoadingMore {
-                        if showLoadingFooter {
-                            ProgressView()
-                                .controlSize(.small)
-                                .padding(.vertical, 10)
-                        }
-                    } else {
-                        Color.clear
-                            .frame(height: 12)
-                            .onAppear {
-                                guard lastTriggeredEndCount != novels.count else { return }
-                                lastTriggeredEndCount = novels.count
-                                onReachEnd?()
-                            }
-                    }
+                    ProgressView()
+                        .controlSize(.small)
+                        .padding(.vertical, 10)
                     Spacer()
                 }
-                .id("novel-sentinel-\(novels.count)")
             }
         }
         .onAppear {
@@ -111,11 +107,9 @@ struct MacNovelCardGridView: View {
             cancelPendingAIFilterTasks(releaseUnfinishedSubmissions: true)
         }
         .onChange(of: novels.map(\.id)) { _, newIDs in
-            if newIDs.count != lastTriggeredEndCount {
-                lastTriggeredEndCount = -1
-            }
-            if newIDs.first != lastDatasetHeadID {
+            if newIDs.isEmpty || newIDs.first != lastDatasetHeadID {
                 lastDatasetHeadID = newIDs.first
+                lastTriggeredEndCount = -1
                 viewportTracker.reset()
                 cancelPendingAIFilterTasks(releaseUnfinishedSubmissions: true)
             }

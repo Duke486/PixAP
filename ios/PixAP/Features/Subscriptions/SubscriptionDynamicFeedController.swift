@@ -320,6 +320,9 @@ final class SubscriptionDynamicFeedController: UIViewController,
     private var illustBookmarkOverrides: [Int: Bool] = [:]
     private var novelBookmarkOverrides: [Int: Bool] = [:]
     private var emptyFilterBackfillRemaining = 0
+    private var isLoadingMoreInFlight = false
+    private var lastLoadMoreDisplayedCount = -1
+    private var consecutiveZeroGrowthLoads = 0
     private var pendingRefreshContinuations: [(gen: UInt64, cont: CheckedContinuation<Void, Never>)] = []
     private var currentSnapshot: SubscriptionFeedSnapshot?
     private var cachedHasMore = false
@@ -1319,6 +1322,9 @@ final class SubscriptionDynamicFeedController: UIViewController,
         illustBookmarkOverrides.removeAll()
         novelBookmarkOverrides.removeAll()
         emptyFilterBackfillRemaining = 3
+        isLoadingMoreInFlight = false
+        lastLoadMoreDisplayedCount = -1
+        consecutiveZeroGrowthLoads = 0
         currentSnapshot = nil
         cachedHasMore = false
         cachedIsRateLimited = false
@@ -1658,6 +1664,9 @@ final class SubscriptionDynamicFeedController: UIViewController,
             }
         }
 
+        if !snap.isPreparingContent {
+            isLoadingMoreInFlight = false
+        }
         if displayedCount > 0 {
             emptyFilterBackfillRemaining = 0
         } else if !snap.isPreparingContent,
@@ -1698,20 +1707,35 @@ final class SubscriptionDynamicFeedController: UIViewController,
 
     private func handleItemVisible(index: Int) {
         let displayedCount = (activeList?.mode == .novel) ? novelState.novels.count : artworks.count
-        let threshold = max(0, displayedCount - 6)
+        guard displayedCount > 0 else { return }
+        let threshold = max(0, displayedCount - 4)
 
         if let engine {
             let engineIndex = displayedToEngineIndex.indices.contains(index) ? displayedToEngineIndex[index] : index
             Task { [weak engine] in
                 await engine?.markVisibleMaxIndex(engineIndex)
             }
-            guard let snap = currentSnapshot, snap.hasMore, !snap.isPreparingContent, !snap.isRateLimited else { return }
-            if index >= threshold {
-                Task { [weak engine] in
-                    _ = await engine?.loadMore()
+            guard let snap = currentSnapshot, snap.hasMore, !snap.isPreparingContent, !snap.isRateLimited, !isLoadingMoreInFlight else { return }
+            guard index >= threshold else { return }
+            if displayedCount == lastLoadMoreDisplayedCount && consecutiveZeroGrowthLoads >= 1 {
+                return
+            }
+            isLoadingMoreInFlight = true
+            if displayedCount == lastLoadMoreDisplayedCount {
+                consecutiveZeroGrowthLoads += 1
+            } else {
+                lastLoadMoreDisplayedCount = displayedCount
+                consecutiveZeroGrowthLoads = 0
+            }
+            let expectedGen = sessionGeneration
+            Task { [weak self, weak engine] in
+                guard let self, let engine, self.sessionGeneration == expectedGen, self.engine === engine else { return }
+                let nextSnap = await engine.loadMore()
+                if !nextSnap.isPreparingContent, self.sessionGeneration == expectedGen {
+                    self.isLoadingMoreInFlight = false
                 }
             }
-        } else if index >= threshold, cachedHasMore, let list = activeList {
+        } else if index >= threshold, !isLoadingMoreInFlight, cachedHasMore, let list = activeList {
             if cachedIsRateLimited {
                 if let until = cachedRateLimitedUntil, until > Date() {
                     return
@@ -1720,6 +1744,9 @@ final class SubscriptionDynamicFeedController: UIViewController,
                 cachedRateLimitedUntil = nil
                 novelState.isRateLimited = false
             }
+            isLoadingMoreInFlight = true
+            lastLoadMoreDisplayedCount = displayedCount
+            consecutiveZeroGrowthLoads = 0
             // Cache-restored list reached bottom: lazily spin up a dedicated engine seeded with cached items.
             resumePaginationFromCachedItems(for: list)
         }

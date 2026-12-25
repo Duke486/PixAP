@@ -323,14 +323,12 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
             onVisibleMaxIllustIDChanged: ((Int) -> Void)?,
             onAction: @escaping (MacArtworkCardAction) -> Void
         ) {
-            let loadingFinished = self.isLoadingMore && !isLoadingMore
             self.rawIllusts = illusts
             self.rankOffset = rankOffset
             self.isLoadingMore = isLoadingMore
             self.showLoadingFooter = showLoadingFooter
             self.allowAI = allowAI
             self.enableAIFilter = enableAIFilter
-            self.allowAI = allowAI
             self.onReachEnd = onReachEnd
             self.onVisibleMaxIllustIDChanged = onVisibleMaxIllustIDChanged
             self.onAction = onAction
@@ -346,13 +344,6 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
             let newEntries = buildVisibleEntries(from: illusts, rankOffset: rankOffset, allowAI: allowAI)
             applySmartDiff(to: newEntries)
             scheduleAIFilterForEntries(newEntries)
-
-            if loadingFinished {
-                lastReachEndTriggeredCount = -1
-                Task { @MainActor [weak self] in
-                    self?.handleScrollBoundsChanged()
-                }
-            }
         }
 
         // MARK: - Smart Diffing

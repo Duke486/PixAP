@@ -1038,6 +1038,10 @@ public actor SubscriptionFeedEngine {
         guard activeList != nil, !sourceStates.isEmpty else {
             return buildSnapshot()
         }
+        // Strict single-wave discipline: never pile extra concurrent requests while a wave is already in flight.
+        guard activeTasks.isEmpty else {
+            return buildSnapshot()
+        }
         let hasUnfetched = sourceStates.contains { !$0.hasFetchedInitial && !$0.inFlight && !$0.isExhausted }
         scheduleFetches(
             upToCount: config.maxConcurrency,

@@ -808,6 +808,8 @@ final class MacSubscriptionFeedModel: ObservableObject {
     private var novelBookmarkOverrides: [Int: Bool] = [:]
     private var emptyFilterBackfillRemaining = 0
     private var isLoadingMoreInFlight = false
+    private var lastLoadMoreItemCount = -1
+    private var lastZeroGrowthEndedAt: Date = .distantPast
 
     deinit {
         cancellationBox.cancelAll()
@@ -824,6 +826,8 @@ final class MacSubscriptionFeedModel: ObservableObject {
         cancellationBox.cancelAll()
         lastLoadedSignature = nil
         isLoadingMoreInFlight = false
+        lastLoadMoreItemCount = -1
+        lastZeroGrowthEndedAt = .distantPast
         if isPreparingContent { isPreparingContent = false }
     }
 
@@ -951,6 +955,8 @@ final class MacSubscriptionFeedModel: ObservableObject {
         novelBookmarkOverrides = [:]
         emptyFilterBackfillRemaining = 3
         isLoadingMoreInFlight = false
+        lastLoadMoreItemCount = -1
+        lastZeroGrowthEndedAt = .distantPast
         isRateLimited = false
         hasMore = false
         isExplicitRefreshSession = force
@@ -1095,11 +1101,6 @@ final class MacSubscriptionFeedModel: ObservableObject {
                 Task { [weak engine] in await engine?.markVisibleMaxIndex(engineIdx) }
             }
         }
-        // Only prefetch from item appearance when the feed already exceeds one viewport,
-        // avoiding immediate cascading multi-page fetches on small initial single-tag pages.
-        if novels.count >= 12 && displayedIndex >= novels.count - 4 {
-            loadMore()
-        }
     }
 
     func loadMore() {
@@ -1111,7 +1112,12 @@ final class MacSubscriptionFeedModel: ObservableObject {
             rateLimitedUntil = nil
         }
         guard hasMore, !isPreparingContent, !isLoadingMoreInFlight else { return }
+        let currentCount = max(illusts.count, novels.count)
+        if currentCount == lastLoadMoreItemCount && Date().timeIntervalSince(lastZeroGrowthEndedAt) < 1.2 {
+            return
+        }
         isLoadingMoreInFlight = true
+        lastLoadMoreItemCount = currentCount
         if let activeEngine = engine {
             let expectedGen = sessionGeneration
             Task { [weak self, weak activeEngine] in
@@ -1174,6 +1180,12 @@ final class MacSubscriptionFeedModel: ObservableObject {
         expectedGen: UInt64
     ) {
         if !snap.isPreparingContent {
+            if isLoadingMoreInFlight {
+                let nextCount = list.mode == .illust ? snap.illusts.count : snap.novels.count
+                if nextCount <= lastLoadMoreItemCount {
+                    lastZeroGrowthEndedAt = Date()
+                }
+            }
             isLoadingMoreInFlight = false
         }
         if isPreparingContent != snap.isPreparingContent {
@@ -1319,6 +1331,13 @@ struct MacSubscriptionFeedSessionView: View {
     var headerView: AnyView? = nil
     var onEditList: (() -> Void)? = nil
 
+    private struct NovelScrollMetrics: Equatable {
+        let contentOffsetY: CGFloat
+        let visibleMaxY: CGFloat
+        let contentHeight: CGFloat
+        let viewportHeight: CGFloat
+    }
+
     private var lang: AppLanguage { _ = appState.settingsRevision; return appState.language }
     private func t(_ key: String, _ fallback: String) -> String {
         PixAPL10n.text(key, language: lang, fallback: fallback)
@@ -1452,7 +1471,7 @@ struct MacSubscriptionFeedSessionView: View {
                         rankOffset: nil,
                         isLoadingMore: model.isPreparingContent || model.isRateLimited,
                         showLoadingFooter: false,
-                        onReachEnd: { model.loadMore() },
+                        onReachEnd: nil,
                         onItemAppear: { idx in model.markVisibleNovel(at: idx) },
                         onAction: { action in
                             appState.handleNovelAction(action) { id, state in
@@ -1462,6 +1481,25 @@ struct MacSubscriptionFeedSessionView: View {
                     )
                     .padding(.horizontal, 16)
                     .padding(.bottom, 56)
+                }
+            }
+            .scrollBounceBehavior(.always, axes: .vertical)
+            .onScrollGeometryChange(for: NovelScrollMetrics.self) { geo in
+                NovelScrollMetrics(
+                    contentOffsetY: geo.contentOffset.y,
+                    visibleMaxY: geo.visibleRect.maxY,
+                    contentHeight: geo.contentSize.height,
+                    viewportHeight: geo.containerSize.height
+                )
+            } action: { oldValue, newValue in
+                // Strictly user-scroll driven: only trigger loadMore when the user actually scrolls
+                // downward near the bottom (including rubber-band scroll on short lists), never on initial mount.
+                guard oldValue.contentHeight > 0, newValue.contentHeight > 0 else { return }
+                let scrolledDown = (newValue.contentOffsetY > oldValue.contentOffsetY + 2)
+                    || (newValue.visibleMaxY > oldValue.visibleMaxY + 2)
+                let distanceToBottom = newValue.contentHeight - newValue.visibleMaxY
+                if scrolledDown && distanceToBottom <= 320 {
+                    model.loadMore()
                 }
             }
         }
@@ -1535,6 +1573,13 @@ struct MacSubscriptionDynamicTabView: View {
 
     @State private var lists: [SubscriptionList] = []
     @State private var selectedListId: UUID?
+
+    private struct NovelScrollMetrics: Equatable {
+        let contentOffsetY: CGFloat
+        let visibleMaxY: CGFloat
+        let contentHeight: CGFloat
+        let viewportHeight: CGFloat
+    }
 
     private var lang: AppLanguage { _ = appState.settingsRevision; return appState.language }
     private func t(_ key: String, _ fallback: String) -> String {
@@ -1649,6 +1694,13 @@ struct MacSubscriptionSingleListFeedView: View {
     var isPreviewMode: Bool = false
 
     @State private var list: SubscriptionList?
+
+    private struct NovelScrollMetrics: Equatable {
+        let contentOffsetY: CGFloat
+        let visibleMaxY: CGFloat
+        let contentHeight: CGFloat
+        let viewportHeight: CGFloat
+    }
 
     private var lang: AppLanguage { _ = appState.settingsRevision; return appState.language }
     private func t(_ key: String, _ fallback: String) -> String {
