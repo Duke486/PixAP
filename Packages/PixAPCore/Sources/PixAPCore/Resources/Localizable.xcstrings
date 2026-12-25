@@ -40083,216 +40083,6 @@
         }
       }
     },
-    "subscription_diagram_browse": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在动态中浏览"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在動態中瀏覽"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Browse in Feed"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "タイムラインで閲覧"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "피드에서 감상"
-          }
-        }
-      }
-    },
-    "subscription_diagram_browse_desc": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在「动态 → 订阅」中随时切换清单浏览"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在「動態 → 訂閱」中隨時切換清單瀏覽"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Switch lists anytime in Feed → Lists"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "「タイムライン → 購読」でリストを切り替えて閲覧できます"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "「피드 → 목록」에서 원하는 목록으로 전환해 볼 수 있습니다"
-          }
-        }
-      }
-    },
-    "subscription_diagram_combine": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "组合标签与作者"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "組合標籤與作者"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mix Tags & Creators"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "タグと作者をまとめる"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "태그와 작가 조합"
-          }
-        }
-      }
-    },
-    "subscription_diagram_combine_desc": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "把喜欢的标签和作者收进同一清单"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "把喜歡的標籤和作者收進同一清單"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gather favorite tags and creators in one list"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "好きなタグと作者をひとつのリストにまとめます"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "좋아하는 태그와 작가를 한 목록에 담습니다"
-          }
-        }
-      }
-    },
-    "subscription_diagram_quick_add": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "点按标签加入"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "點按標籤加入"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Quick-Add from Works"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "タグからすぐ追加"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "태그 눌러 바로 추가"
-          }
-        }
-      }
-    },
-    "subscription_diagram_quick_add_desc": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在作品页点按标签，即可加入或新建清单"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在作品頁點按標籤，即可加入或新建清單"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tap any tag on a work to add it to a list or create one"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "作品ページのタグから既存リストへの追加や新規作成ができます"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "작품 페이지의 태그를 눌러 기존 목록에 추가하거나 새 목록을 만듭니다"
-          }
-        }
-      }
-    },
     "subscription_disable_confirm_message": {
       "extractionState": "manual",
       "localizations": {
@@ -40606,31 +40396,31 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "首屏会先从部分标签和作者加载作品，继续下滑时再逐步补充，已浏览的作品顺序不会跳动。"
+            "value": "清单分为插画与小说两种类型，在「动态 → 订阅」随时切换；下滑时逐步加载新作品，不打乱已浏览顺序。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "首屏會先從部分標籤和作者載入作品，繼續下滑時再逐步補充，已瀏覽的作品順序不會跳動。"
+            "value": "清單分為插畫與小說兩種類型，在「動態 → 訂閱」隨時切換；下滑時逐步載入新作品，不打亂已瀏覽順序。"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Loads a subset of your tags and creators first, then fetches more as you scroll without shifting what you have already seen."
+            "value": "Lists are split into Illustrations and Novels under Feed → Lists. More works load as you scroll without shifting what you have already seen."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "最初は一部のタグや作者から作品を読み込み、スクロールに合わせて順次追加します。閲覧済み作品の並び順は変わりません。"
+            "value": "リストはイラストと小説に分かれ、「タイムライン → 購読」で切り替えられます。スクロールに合わせて追加読み込みされ、閲覧済みの並び順は変わりません。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "처음에는 일부 태그와 작가의 작품부터 불러오고 스크롤할수록 나머지를 이어서 가져옵니다. 이미 본 작품의 순서는 바뀌지 않습니다."
+            "value": "목록은 일러스트와 소설로 나뉘어 「피드 → 목록」에서 전환할 수 있습니다. 스크롤할수록 새 작품을 불러오며 이미 본 순서는 바뀌지 않습니다."
           }
         }
       }
@@ -40641,101 +40431,31 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "加载方式"
+            "value": "分开浏览与按需加载"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "載入方式"
+            "value": "分開瀏覽與按需載入"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Loading"
+            "value": "Separate Views & Smooth Loading"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "読み込み"
+            "value": "種別ごとの閲覧と段階読み込み"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "불러오기"
-          }
-        }
-      }
-    },
-    "subscription_guide_mode_body": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "清单分为插画和小说两种类型，各自独立浏览；屏蔽词会同时过滤作品标题与标签。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "清單分為插畫和小說兩種類型，各自獨立瀏覽；屏蔽詞會同時過濾作品標題與標籤。"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lists are separated into Illustrations and Novels. Blocked words filter both titles and tags."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "リストはイラストと小説に分かれて閲覧できます。ミュートワードはタイトルとタグの両方に適用されます。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "목록은 일러스트와 소설 유형으로 나뉘어 감상할 수 있으며, 차단어는 작품 제목과 태그 모두에 적용됩니다."
-          }
-        }
-      }
-    },
-    "subscription_guide_mode_title": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "类型与屏蔽"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "類型與屏蔽"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Types & Muting"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "種別とミュート"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "유형 및 차단"
+            "value": "유형별 감상 및 순차 불러오기"
           }
         }
       }
@@ -40746,31 +40466,31 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "作品命中清单中的任意标签或作者就会显示；如需同时包含特定词，可在「筛选」中填写。"
+            "value": "作品命中清单中的任意标签或作者就会显示；可通过「必须包含」和屏蔽词进一步过滤。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "作品命中清單中的任意標籤或作者就會顯示；如需同時包含特定詞，可在「篩選」中填寫。"
+            "value": "作品命中清單中的任意標籤或作者就會顯示；可透過「必須包含」與屏蔽詞進一步過濾。"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Shows works matching any tag or creator in the list. Use Must Include in Filters to narrow results."
+            "value": "Shows works matching any tag or creator in the list. Narrow results with Must Include and blocked words."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "リスト内のタグや作者のいずれかに一致する作品が表示されます。絞り込むにはフィルターの必須キーワードを使います。"
+            "value": "リスト内のタグや作者のいずれかに一致する作品が表示されます。必須キーワードやミュートワードでさらに絞り込めます。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "목록의 태그나 작가 중 하나라도 일치하는 작품이 표시됩니다. 특정 단어를 함께 포함하려면 필터의 필수 키워드를 입력하세요."
+            "value": "목록의 태그나 작가 중 하나라도 일치하는 작품이 표시됩니다. 필수 포함 키워드와 차단어로 더 세밀하게 걸러낼 수 있습니다."
           }
         }
       }
@@ -40781,31 +40501,31 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "匹配方式"
+            "value": "匹配与筛选"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "匹配方式"
+            "value": "匹配與篩選"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Matching"
+            "value": "Matching & Filters"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "一致ルール"
+            "value": "一致ルールとフィルター"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "매칭 방식"
+            "value": "매칭 및 필터"
           }
         }
       }
@@ -40851,31 +40571,31 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "可随时在「偏好设置」中关闭入口或清空全部清单。"
+            "value": "可随时在设置中关闭入口，或清空全部订阅清单。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "可隨時在「偏好設定」中關閉入口或清空全部清單。"
+            "value": "可隨時在設定中關閉入口，或清空全部訂閱清單。"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "You can hide this feature or clear all lists anytime in Preferences."
+            "value": "You can hide this feature or clear all lists anytime in Settings."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "「設定」からいつでも入口の非表示やリストの消去ができます。"
+            "value": "設定からいつでも入口を非表示にしたり、すべてのリストを消去できます。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "「설정」에서 언제든 입구를 숨기거나 모든 목록을 비울 수 있습니다."
+            "value": "설정에서 언제든 이 기능을 숨기거나 모든 목록을 비울 수 있습니다."
           }
         }
       }
@@ -40898,7 +40618,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Experimental"
+            "value": "Experimental Feature"
           }
         },
         "ja": {
@@ -48535,6 +48255,216 @@
           "stringUnit": {
             "state": "translated",
             "value": "접기"
+          }
+        }
+      }
+    },
+    "subscription_empty_dynamic_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "创建订阅清单"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "建立訂閱清單"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create Subscription Lists"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "購読リストを作成"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "구독 목록 만들기"
+          }
+        }
+      }
+    },
+    "subscription_empty_dynamic_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "把喜欢的标签和作者收进清单，\n在这里随时切换浏览。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "把喜歡的標籤和作者收進清單，\n在這裡隨時切換瀏覽。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gather favorite tags and creators into lists\nand switch between them here anytime."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "好きなタグや作者をリストにまとめて、\nここでいつでも切り替えて閲覧できます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "좋아하는 태그와 작가를 목록에 모아두고\n여기에서 언제든 전환해 감상할 수 있습니다."
+          }
+        }
+      }
+    },
+    "subscription_empty_manager_hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点按默认清单添加标签或作者，\n或点按右上角 + 新建"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "點按預設清單新增標籤或作者，\n或點按右上角 + 新建"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open the default list to add tags or creators,\nor select + to create a new one"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "デフォルトリストからタグや作者を追加するか、\n右上の＋から新規作成できます"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "기본 목록에서 태그나 작가를 추가하거나,\n오른쪽 위 +로 새 목록을 만들 수 있습니다"
+          }
+        }
+      }
+    },
+    "subscription_learn_more": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "了解使用方式"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "了解使用方式"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "How it works"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使い方を見る"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "사용 방법 보기"
+          }
+        }
+      }
+    },
+    "subscription_guide_combine_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "组合标签与作者"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "組合標籤與作者"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mix Tags & Creators"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タグと作者をまとめる"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "태그와 작가 조합"
+          }
+        }
+      }
+    },
+    "subscription_guide_combine_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "把喜欢的标签和作者收进同一清单，在作品页点按标签即可快速加入或新建。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "把喜歡的標籤和作者收進同一清單，在作品頁點按標籤即可快速加入或新建。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gather favorite tags and creators in one list. Select any tag on a work to add it or create a new list."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "好きなタグと作者をひとつのリストにまとめられます。作品ページのタグからすぐ追加・新規作成できます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "좋아하는 태그와 작가를 한 목록에 담을 수 있습니다. 작품 페이지의 태그를 선택해 바로 추가하거나 새 목록을 만들 수 있습니다."
           }
         }
       }

@@ -43,12 +43,27 @@ struct MacSubscriptionListsManagerView: View {
                     }
 
                     if isSingleEmptyDefaultList {
-                        HStack {
-                            Spacer(minLength: 0)
-                            MacSubscriptionEmptyOnboardingCard(language: lang)
-                                .frame(maxWidth: 540)
-                            Spacer(minLength: 0)
+                        VStack(spacing: 14) {
+                            MacSubscriptionMonochromeEmptySchematicView()
+
+                            Text(t("subscription_empty_manager_hint", "点按默认清单添加标签或作者，\n或点按右上角 + 新建"))
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                                .lineSpacing(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: 320)
+
+                            Button {
+                                showGuidePopover = true
+                            } label: {
+                                Text(t("subscription_learn_more", "了解使用方式"))
+                                    .font(.footnote.weight(.medium))
+                            }
+                            .buttonStyle(.link)
                         }
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 28)
                     }
                 }
                 .padding(20)

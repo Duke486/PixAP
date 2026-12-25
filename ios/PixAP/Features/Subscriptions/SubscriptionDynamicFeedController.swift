@@ -1987,7 +1987,7 @@ private struct SubscriptionDynamicOnboardingHostView: View {
             ScrollView {
                 VStack(spacing: 0) {
                     Spacer(minLength: 16)
-                    SubscriptionEmptyOnboardingCard(
+                    SubscriptionDynamicEmptyHeroView(
                         language: state.language,
                         primaryActionTitle: btnTitle,
                         onPrimaryAction: onOpenManager

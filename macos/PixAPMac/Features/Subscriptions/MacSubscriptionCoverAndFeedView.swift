@@ -121,307 +121,341 @@ struct MacSubscriptionSquareCoverView: View {
     }
 }
 
-// MARK: - Minimal Landscape Guide Cards (Clear Separation, Zero Overlap, Self-Explanatory)
+// MARK: - Ultra-Faint Monochrome Schematic (Manager Empty State — Linear/Waitlist Inspired)
 
-struct MacSubscriptionMinimalGuideDiagramsView: View {
-    let language: AppLanguage
-    var compact: Bool = false
+struct MacSubscriptionMonochromeEmptySchematicView: View {
     @Environment(\.colorScheme) private var colorScheme
 
-    private func t(_ key: String, _ fallback: String) -> String {
-        PixAPL10n.text(key, language: language, fallback: fallback)
+    private var strokeColor: Color {
+        Color.primary.opacity(colorScheme == .dark ? 0.13 : 0.10)
     }
 
-    private var cardBg: Color {
-        colorScheme == .dark ? Color.white.opacity(0.055) : Color(nsColor: .controlBackgroundColor)
+    private var surfaceBack: Color {
+        Color.primary.opacity(colorScheme == .dark ? 0.035 : 0.028)
     }
 
-    private var borderStroke: Color {
-        colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.10)
+    private var surfaceFront: Color {
+        colorScheme == .dark ? Color.white.opacity(0.045) : Color.white.opacity(0.72)
     }
 
-    private var accentSoft: Color {
-        colorScheme == .dark ? Color.accentColor.opacity(0.38) : Color.accentColor.opacity(0.24)
+    private var blockStrong: Color {
+        Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.075)
     }
 
-    private var accentSubtle: Color {
-        colorScheme == .dark ? Color.accentColor.opacity(0.24) : Color.accentColor.opacity(0.15)
-    }
-
-    private var neutralTile: Color {
-        colorScheme == .dark ? Color.white.opacity(0.16) : Color.primary.opacity(0.09)
+    private var blockSoft: Color {
+        Color.primary.opacity(colorScheme == .dark ? 0.065 : 0.045)
     }
 
     var body: some View {
-        VStack(spacing: compact ? 11 : 13) {
-            guideCard(
-                title: t("subscription_diagram_combine", "组合标签与作者"),
-                subtitle: t("subscription_diagram_combine_desc", "把喜欢的标签和作者收进同一清单")
-            ) {
-                combineSchematic
-            }
+        ZStack {
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .fill(surfaceBack)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                        .strokeBorder(strokeColor.opacity(0.75), lineWidth: 0.75)
+                )
+                .frame(width: 224, height: 114)
+                .rotationEffect(.degrees(-3.5))
+                .offset(x: -10, y: 6)
 
-            guideCard(
-                title: t("subscription_diagram_quick_add", "点按标签加入"),
-                subtitle: t("subscription_diagram_quick_add_desc", "在作品页点按标签，即可加入或新建清单")
-            ) {
-                quickAddSchematic
-            }
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    HStack(spacing: 3.5) {
+                        Image(systemName: "number")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(Color.primary.opacity(colorScheme == .dark ? 0.30 : 0.24))
+                        Capsule()
+                            .fill(blockStrong)
+                            .frame(width: 28, height: 4.5)
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(height: 20)
+                    .background(blockSoft, in: Capsule())
 
-            guideCard(
-                title: t("subscription_diagram_browse", "在动态中浏览"),
-                subtitle: t("subscription_diagram_browse_desc", "在「动态 → 订阅」中随时切换清单浏览")
-            ) {
-                browseSchematic
-            }
-        }
-    }
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(blockStrong)
+                            .frame(width: 10, height: 10)
+                        Capsule()
+                            .fill(blockStrong)
+                            .frame(width: 26, height: 4.5)
+                    }
+                    .padding(.horizontal, 7)
+                    .frame(height: 20)
+                    .background(blockSoft, in: Capsule())
 
-    private func guideCard<Graphic: View>(
-        title: String,
-        subtitle: String,
-        @ViewBuilder graphic: () -> Graphic
-    ) -> some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            graphic()
-                .frame(width: 96, height: 54, alignment: .center)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, compact ? 11 : 13)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(cardBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(borderStroke, lineWidth: 0.75)
-        )
-        .shadow(
-            color: .black.opacity(colorScheme == .dark ? 0 : 0.04),
-            radius: 5,
-            x: 0,
-            y: 2
-        )
-    }
-
-    private var combineSchematic: some View {
-        HStack(spacing: 7) {
-            VStack(spacing: 6) {
-                Image(systemName: "number")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(Color.accentColor)
-                    .frame(width: 26, height: 18)
-                    .background(accentSubtle, in: Capsule())
-
-                Image(systemName: "person.fill")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 26, height: 18)
-                    .background(neutralTile, in: Capsule())
-            }
-
-            Image(systemName: "arrow.right")
-                .font(.system(size: 9.5, weight: .semibold))
-                .foregroundStyle(.tertiary)
-
-            HStack(alignment: .top, spacing: 3.5) {
-                VStack(spacing: 3.5) {
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(accentSoft)
-                        .frame(width: 20, height: 24)
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(neutralTile)
-                        .frame(width: 20, height: 14)
+                    Spacer(minLength: 0)
                 }
-                VStack(spacing: 3.5) {
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(neutralTile)
-                        .frame(width: 20, height: 14)
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(accentSubtle)
-                        .frame(width: 20, height: 24)
+
+                HStack(alignment: .top, spacing: 7) {
+                    VStack(spacing: 6) {
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(blockStrong)
+                            .frame(height: 36)
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(blockSoft)
+                            .frame(height: 20)
+                    }
+                    VStack(spacing: 6) {
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(blockSoft)
+                            .frame(height: 22)
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(blockStrong)
+                            .frame(height: 34)
+                    }
+                    VStack(spacing: 6) {
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(blockStrong.opacity(0.85))
+                            .frame(height: 30)
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(blockSoft)
+                            .frame(height: 26)
+                    }
                 }
             }
-        }
-    }
-
-    private var quickAddSchematic: some View {
-        VStack(alignment: .center, spacing: 7) {
-            HStack(spacing: 4) {
-                Image(systemName: "number")
-                    .font(.system(size: 9.5, weight: .bold))
-                    .foregroundStyle(Color.accentColor)
-                Capsule()
-                    .fill(Color.accentColor.opacity(colorScheme == .dark ? 0.72 : 0.48))
-                    .frame(width: 30, height: 4.5)
+            .padding(13)
+            .frame(width: 224, height: 118)
+            .background {
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    .fill(colorScheme == .dark ? Color.black : Color(nsColor: .windowBackgroundColor))
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    .fill(surfaceFront)
             }
-            .padding(.horizontal, 9)
-            .frame(height: 19)
-            .background(accentSubtle, in: Capsule())
-
-            HStack(spacing: 6) {
-                Image(systemName: "plus.circle.fill")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
-                Capsule()
-                    .fill(colorScheme == .dark ? Color.white.opacity(0.32) : Color.primary.opacity(0.22))
-                    .frame(width: 48, height: 4.5)
-            }
-            .padding(.horizontal, 9)
-            .frame(height: 23)
-            .background(
-                colorScheme == .dark ? Color.white.opacity(0.08) : Color.primary.opacity(0.05),
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-            )
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(borderStroke, lineWidth: 0.6)
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    .strokeBorder(strokeColor, lineWidth: 0.75)
             )
+            .shadow(color: .black.opacity(colorScheme == .dark ? 0 : 0.03), radius: 10, y: 4)
         }
-    }
-
-    private var browseSchematic: some View {
-        VStack(spacing: 7) {
-            HStack(spacing: 4) {
-                Capsule()
-                    .fill(neutralTile)
-                    .frame(width: 22, height: 7)
-                Capsule()
-                    .fill(Color.accentColor)
-                    .frame(width: 30, height: 7)
-                Capsule()
-                    .fill(neutralTile)
-                    .frame(width: 22, height: 7)
-            }
-
-            HStack(alignment: .top, spacing: 5) {
-                VStack(spacing: 4) {
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(accentSoft)
-                        .frame(width: 40, height: 22)
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(neutralTile)
-                        .frame(width: 40, height: 12)
-                }
-                VStack(spacing: 4) {
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(neutralTile)
-                        .frame(width: 40, height: 12)
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(accentSubtle)
-                        .frame(width: 40, height: 22)
-                }
-            }
-        }
+        .frame(width: 244, height: 134)
+        .accessibilityHidden(true)
     }
 }
+
+// MARK: - Native Apple Welcome-Style Guide Popover (Pure Canvas, Zero Cards, Bare SF Symbols)
 
 struct MacSubscriptionGuidePopoverView: View {
     let language: AppLanguage
+    @Environment(\.dismiss) private var dismiss
+
+    private func t(_ key: String, _ fallback: String) -> String {
+        PixAPL10n.text(key, language: language, fallback: fallback)
+    }
+
+    var body: some View {
+        let guideContent = VStack(alignment: .leading, spacing: 20) {
+            HStack(spacing: 10) {
+                Image(systemName: "square.stack.3d.up.fill")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .accessibilityHidden(true)
+                Text(t("subscription_lists", "订阅清单"))
+                    .font(.title2.weight(.bold))
+            }
+            .padding(.bottom, 2)
+
+            featureRow(
+                symbol: "number.circle.fill",
+                title: t("subscription_guide_combine_title", "组合标签与作者"),
+                detail: t("subscription_guide_combine_body", "把喜欢的标签和作者收进同一清单，在作品页点按标签即可快速加入或新建。")
+            )
+
+            featureRow(
+                symbol: "line.3.horizontal.decrease.circle.fill",
+                title: t("subscription_guide_or_title", "匹配与筛选"),
+                detail: t("subscription_guide_or_body", "作品命中清单中的任意标签或作者就会显示；可通过「必须包含」和屏蔽词进一步过滤。")
+            )
+
+            featureRow(
+                symbol: "square.grid.2x2.fill",
+                title: t("subscription_guide_engine_title", "分开浏览与按需加载"),
+                detail: t("subscription_guide_engine_body", "清单分为插画与小说两种类型，在「动态 → 订阅」随时切换；下滑时逐步加载新作品，不打乱已浏览顺序。")
+            )
+
+            featureRow(
+                symbol: "gearshape.fill",
+                title: t("subscription_guide_toggle_title", "实验性功能"),
+                detail: t("subscription_guide_toggle_body", "可随时在设置中关闭入口，或清空全部订阅清单。")
+            )
+        }
+        .padding(24)
+
+        VStack(alignment: .leading, spacing: 0) {
+            ViewThatFits(in: .vertical) {
+                guideContent
+                ScrollView {
+                    guideContent
+                }
+                .scrollBounceBehavior(.basedOnSize)
+            }
+
+            HStack {
+                Spacer()
+                Button(t("done", "完成")) { dismiss() }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.regular)
+                    .keyboardShortcut(.defaultAction)
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 18)
+        }
+        .frame(width: 420)
+        .frame(maxHeight: 520)
+    }
+
+    private func featureRow(symbol: String, title: String, detail: String) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: symbol)
+                .font(.system(size: 22, weight: .regular))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 28, alignment: .center)
+                .padding(.top, 1)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: - Single-Focus Centered Hero Empty State (Dynamic -> Subscriptions)
+
+struct MacSubscriptionDynamicEmptyHeroView: View {
+    let language: AppLanguage
+    let primaryActionTitle: String
+    let onPrimaryAction: () -> Void
     @Environment(\.colorScheme) private var colorScheme
 
     private func t(_ key: String, _ fallback: String) -> String {
         PixAPL10n.text(key, language: language, fallback: fallback)
     }
 
-    private var cardBg: Color {
-        colorScheme == .dark ? Color.white.opacity(0.055) : Color(nsColor: .controlBackgroundColor)
-    }
-
-    private var borderStroke: Color {
-        colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.10)
-    }
-
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                Text(t("subscription_guide_title", "使用说明"))
-                    .font(.headline)
+        VStack(spacing: 0) {
+            heroLayeredIllustration
+                .padding(.bottom, 24)
 
-                MacSubscriptionMinimalGuideDiagramsView(language: language, compact: true)
-
-                VStack(alignment: .leading, spacing: 0) {
-                    guideNote(
-                        title: t("subscription_guide_or_title", "匹配方式"),
-                        detail: t("subscription_guide_or_body", "作品命中清单中的任意标签或作者就会显示；如需同时包含特定词，可在「筛选」中填写。")
-                    )
-                    Divider().opacity(0.3).padding(.leading, 14)
-
-                    guideNote(
-                        title: t("subscription_guide_engine_title", "加载方式"),
-                        detail: t("subscription_guide_engine_body", "首屏会先从部分标签和作者加载作品，继续下滑时再逐步补充，已浏览的作品顺序不会跳动。")
-                    )
-                    Divider().opacity(0.3).padding(.leading, 14)
-
-                    guideNote(
-                        title: t("subscription_guide_mode_title", "类型与屏蔽"),
-                        detail: t("subscription_guide_mode_body", "清单分为插画和小说两种类型，各自独立浏览；屏蔽词会同时过滤作品标题与标签。")
-                    )
-                    Divider().opacity(0.3).padding(.leading, 14)
-
-                    guideNote(
-                        title: t("subscription_guide_toggle_title", "实验性功能"),
-                        detail: t("subscription_guide_toggle_body", "可随时在「偏好设置」中关闭入口或清空全部清单。")
-                    )
-                }
-                .background(cardBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(borderStroke, lineWidth: 0.75))
-            }
-            .padding(16)
-        }
-        .frame(width: 440, height: 500)
-    }
-
-    private func guideNote(title: String, detail: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title)
-                .font(.caption.weight(.semibold))
+            Text(t("subscription_empty_dynamic_title", "创建订阅清单"))
+                .font(.title3.weight(.bold))
                 .foregroundStyle(.primary)
-            Text(detail)
-                .font(.caption)
+                .padding(.bottom, 8)
+
+            Text(t("subscription_empty_dynamic_body", "把喜欢的标签和作者收进清单，\n在这里随时切换浏览。"))
+                .font(.subheadline)
                 .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-    }
-}
+                .multilineTextAlignment(.center)
+                .lineSpacing(3)
+                .frame(maxWidth: 320)
+                .padding(.bottom, 22)
 
-// MARK: - Empty Default Onboarding Card (Landscape Cards + Optional Explicit CTA for Dynamic Tab Only)
-
-struct MacSubscriptionEmptyOnboardingCard: View {
-    let language: AppLanguage
-    var primaryActionTitle: String? = nil
-    var onPrimaryAction: (() -> Void)? = nil
-
-    var body: some View {
-        VStack(spacing: 16) {
-            MacSubscriptionMinimalGuideDiagramsView(language: language)
-
-            if let primaryActionTitle, let onPrimaryAction {
-                Button(action: onPrimaryAction) {
-                    Text(primaryActionTitle)
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 6)
-                }
-                .buttonStyle(.glassProminent)
+            Button(action: onPrimaryAction) {
+                Text(primaryActionTitle)
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 6)
             }
+            .buttonStyle(.glassProminent)
         }
-        .padding(.vertical, 8)
-        .frame(maxWidth: 580)
+        .padding(24)
+    }
+
+    private var heroLayeredIllustration: some View {
+        let border = Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10)
+        let cardSurface = colorScheme == .dark ? Color(white: 0.12) : Color(nsColor: .controlBackgroundColor)
+        let backSurface = Color.primary.opacity(colorScheme == .dark ? 0.04 : 0.03)
+        let neutralStrong = Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08)
+        let neutralSoft = Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.045)
+        let accentSoft = Color.accentColor.opacity(colorScheme == .dark ? 0.30 : 0.16)
+
+        return ZStack {
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(backSurface)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(border.opacity(0.75), lineWidth: 0.75)
+                )
+                .frame(width: 240, height: 138)
+                .rotationEffect(.degrees(-4))
+                .offset(x: -10, y: 8)
+
+            VStack(alignment: .leading, spacing: 11) {
+                HStack(spacing: 6) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "number")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(Color.accentColor)
+                        Capsule()
+                            .fill(Color.accentColor.opacity(colorScheme == .dark ? 0.62 : 0.42))
+                            .frame(width: 34, height: 5)
+                    }
+                    .padding(.horizontal, 9)
+                    .frame(height: 22)
+                    .background(accentSoft, in: Capsule())
+
+                    HStack(spacing: 5) {
+                        Image(systemName: "person.fill")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Capsule()
+                            .fill(neutralStrong)
+                            .frame(width: 32, height: 5)
+                    }
+                    .padding(.horizontal, 9)
+                    .frame(height: 22)
+                    .background(neutralSoft, in: Capsule())
+
+                    Spacer(minLength: 0)
+                }
+
+                HStack(alignment: .top, spacing: 7) {
+                    VStack(spacing: 6) {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(accentSoft)
+                            .frame(height: 46)
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(neutralSoft)
+                            .frame(height: 26)
+                    }
+                    VStack(spacing: 6) {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(neutralStrong)
+                            .frame(height: 28)
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(neutralSoft)
+                            .frame(height: 44)
+                    }
+                    VStack(spacing: 6) {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(neutralSoft)
+                            .frame(height: 38)
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(accentSoft.opacity(0.7))
+                            .frame(height: 34)
+                    }
+                }
+            }
+            .padding(14)
+            .frame(width: 244, height: 142)
+            .background(cardSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(border, lineWidth: 0.75)
+            )
+            .shadow(color: .black.opacity(colorScheme == .dark ? 0.25 : 0.06), radius: 14, y: 6)
+        }
+        .frame(width: 266, height: 162)
+        .accessibilityHidden(true)
     }
 }
 
@@ -1348,14 +1382,14 @@ struct MacSubscriptionDynamicTabView: View {
                     ScrollView {
                         VStack(spacing: 0) {
                             Spacer(minLength: 16)
-                            MacSubscriptionEmptyOnboardingCard(
+                            MacSubscriptionDynamicEmptyHeroView(
                                 language: lang,
                                 primaryActionTitle: t("subscription_go_to_manager", "前往订阅清单")
                             ) {
                                 appState.selectedPinnedSubscriptionId = nil
                                 appState.selectedSection = .subscriptions
                             }
-                            .frame(maxWidth: 520)
+                            .frame(maxWidth: 480)
                             Spacer(minLength: 24)
                         }
                         .frame(maxWidth: .infinity, minHeight: max(0, proxy.size.height - 48))

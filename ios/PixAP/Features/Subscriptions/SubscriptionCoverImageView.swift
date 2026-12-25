@@ -162,235 +162,258 @@ struct SpotlightEndlessProgressBarView: UIViewRepresentable {
     }
 }
 
-// MARK: - Minimal Landscape Guide Cards (Clear Separation, Zero Overlap, Self-Explanatory)
+// MARK: - Ultra-Faint Monochrome Schematic (Manager Empty State — Linear/Waitlist Inspired)
 
-struct SubscriptionMinimalGuideDiagramsView: View {
+/// Extremely restrained, pure monochrome grayscale layered schematic that sits quietly in the
+/// empty space below the lone default list card without competing for attention.
+struct SubscriptionMonochromeEmptySchematicView: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var strokeColor: Color {
+        Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.10)
+    }
+
+    private var surfaceBack: Color {
+        Color.primary.opacity(colorScheme == .dark ? 0.035 : 0.028)
+    }
+
+    private var surfaceFront: Color {
+        colorScheme == .dark ? Color.white.opacity(0.045) : Color.white.opacity(0.68)
+    }
+
+    private var blockStrong: Color {
+        Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.075)
+    }
+
+    private var blockSoft: Color {
+        Color.primary.opacity(colorScheme == .dark ? 0.065 : 0.045)
+    }
+
+    var body: some View {
+        ZStack {
+            // Subtle tilted back layer (pure monochrome, ghosted)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(surfaceBack)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(strokeColor.opacity(0.75), lineWidth: 0.75)
+                )
+                .frame(width: 214, height: 112)
+                .rotationEffect(.degrees(-3.5))
+                .offset(x: -10, y: 6)
+
+            // Front ghosted schematic card: tag & creator pills -> quiet 3-column feed silhouette
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    HStack(spacing: 3.5) {
+                        Image(systemName: "number")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(Color.primary.opacity(colorScheme == .dark ? 0.30 : 0.24))
+                        Capsule()
+                            .fill(blockStrong)
+                            .frame(width: 28, height: 4.5)
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(height: 20)
+                    .background(blockSoft, in: Capsule())
+
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(blockStrong)
+                            .frame(width: 10, height: 10)
+                        Capsule()
+                            .fill(blockStrong)
+                            .frame(width: 26, height: 4.5)
+                    }
+                    .padding(.horizontal, 7)
+                    .frame(height: 20)
+                    .background(blockSoft, in: Capsule())
+
+                    Spacer(minLength: 0)
+                }
+
+                HStack(alignment: .top, spacing: 7) {
+                    VStack(spacing: 6) {
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(blockStrong)
+                            .frame(height: 36)
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(blockSoft)
+                            .frame(height: 20)
+                    }
+                    VStack(spacing: 6) {
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(blockSoft)
+                            .frame(height: 22)
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(blockStrong)
+                            .frame(height: 34)
+                    }
+                    VStack(spacing: 6) {
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(blockStrong.opacity(0.85))
+                            .frame(height: 30)
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(blockSoft)
+                            .frame(height: 26)
+                    }
+                }
+            }
+            .padding(13)
+            .frame(width: 214, height: 116)
+            .background {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Color.pixapGroupedBackground)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(surfaceFront)
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(strokeColor, lineWidth: 0.75)
+            )
+            .shadow(color: .black.opacity(colorScheme == .dark ? 0 : 0.03), radius: 10, y: 4)
+        }
+        .frame(width: 236, height: 132)
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Single-Focus Centered Hero Empty State (Dynamic -> Subscriptions)
+
+/// Single-focus centered onboarding view for `动态 → 订阅` when the user has not set up any list yet:
+/// one large layered preview schematic + bold title + concise human description + primary capsule CTA.
+struct SubscriptionDynamicEmptyHeroView: View {
     let language: AppLanguage
-    var compact: Bool = false
+    let primaryActionTitle: String
+    let onPrimaryAction: () -> Void
     @Environment(\.colorScheme) private var colorScheme
 
     private func t(_ key: String, _ fallback: String) -> String {
         PixAPL10n.text(key, language: language, fallback: fallback)
     }
 
-    private var accentSoft: Color {
-        colorScheme == .dark ? Color.accentColor.opacity(0.38) : Color.accentColor.opacity(0.24)
-    }
-
-    private var accentSubtle: Color {
-        colorScheme == .dark ? Color.accentColor.opacity(0.24) : Color.accentColor.opacity(0.15)
-    }
-
-    private var neutralTile: Color {
-        colorScheme == .dark ? Color.white.opacity(0.16) : Color.primary.opacity(0.09)
-    }
-
     var body: some View {
-        VStack(spacing: compact ? 12 : 14) {
-            guideCard(
-                title: t("subscription_diagram_combine", "组合标签与作者"),
-                subtitle: t("subscription_diagram_combine_desc", "把喜欢的标签和作者收进同一清单")
-            ) {
-                combineSchematic
-            }
+        VStack(spacing: 0) {
+            heroLayeredIllustration
+                .padding(.bottom, 26)
 
-            guideCard(
-                title: t("subscription_diagram_quick_add", "点按标签加入"),
-                subtitle: t("subscription_diagram_quick_add_desc", "在作品页点按标签，即可加入或新建清单")
-            ) {
-                quickAddSchematic
-            }
+            Text(t("subscription_empty_dynamic_title", "创建订阅清单"))
+                .font(.title3.weight(.bold))
+                .foregroundStyle(.primary)
+                .multilineTextAlignment(.center)
+                .padding(.bottom, 8)
 
-            guideCard(
-                title: t("subscription_diagram_browse", "在动态中浏览"),
-                subtitle: t("subscription_diagram_browse_desc", "在「动态 → 订阅」中随时切换清单浏览")
-            ) {
-                browseSchematic
-            }
-        }
-    }
+            Text(t("subscription_empty_dynamic_body", "把喜欢的标签和作者收进清单，\n在这里随时切换浏览。"))
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .lineSpacing(3)
+                .frame(maxWidth: 300)
+                .padding(.bottom, 26)
 
-    private func guideCard<Graphic: View>(
-        title: String,
-        subtitle: String,
-        @ViewBuilder graphic: () -> Graphic
-    ) -> some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title)
+            Button(action: onPrimaryAction) {
+                Text(primaryActionTitle)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(minWidth: 176)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            graphic()
-                .frame(width: 96, height: 54, alignment: .center)
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, compact ? 12 : 14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.pixapCardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(
-                    Color(uiColor: .separator).opacity(colorScheme == .dark ? 0.38 : 0.28),
-                    lineWidth: 0.75
+        .padding(.horizontal, 24)
+    }
+
+    private var heroLayeredIllustration: some View {
+        let border = Color(uiColor: .separator).opacity(colorScheme == .dark ? 0.36 : 0.24)
+        let cardSurface = colorScheme == .dark ? Color(white: 0.12) : Color(uiColor: .systemBackground)
+        let backSurface = colorScheme == .dark ? Color.white.opacity(0.05) : Color.primary.opacity(0.035)
+        let neutralStrong = colorScheme == .dark ? Color.white.opacity(0.14) : Color.primary.opacity(0.08)
+        let neutralSoft = colorScheme == .dark ? Color.white.opacity(0.08) : Color.primary.opacity(0.045)
+        let accentSoft = colorScheme == .dark ? Color.accentColor.opacity(0.30) : Color.accentColor.opacity(0.16)
+
+        return ZStack {
+            // Back depth layer
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(backSurface)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .strokeBorder(border.opacity(0.75), lineWidth: 0.75)
                 )
-        )
-        .shadow(
-            color: .black.opacity(colorScheme == .dark ? 0 : 0.045),
-            radius: 6,
-            x: 0,
-            y: 2
-        )
-    }
+                .frame(width: 232, height: 136)
+                .rotationEffect(.degrees(-4))
+                .offset(x: -10, y: 8)
 
-    // Schematic 1: (# Tag + Author) -> Mini Waterfall Feed (uniform width ~90pt, crisp dark contrast)
-    private var combineSchematic: some View {
-        HStack(spacing: 7) {
-            VStack(spacing: 6) {
-                Image(systemName: "number")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(Color.accentColor)
-                    .frame(width: 26, height: 18)
-                    .background(accentSubtle, in: Capsule())
+            // Front realistic mini-feed card
+            VStack(alignment: .leading, spacing: 11) {
+                // Top source chips (one soft theme-accent tag chip + one neutral creator chip)
+                HStack(spacing: 6) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "number")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(Color.accentColor)
+                        Capsule()
+                            .fill(Color.accentColor.opacity(colorScheme == .dark ? 0.62 : 0.42))
+                            .frame(width: 34, height: 5)
+                    }
+                    .padding(.horizontal, 9)
+                    .frame(height: 22)
+                    .background(accentSoft, in: Capsule())
 
-                Image(systemName: "person.fill")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 26, height: 18)
-                    .background(neutralTile, in: Capsule())
-            }
+                    HStack(spacing: 5) {
+                        Image(systemName: "person.fill")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Capsule()
+                            .fill(neutralStrong)
+                            .frame(width: 32, height: 5)
+                    }
+                    .padding(.horizontal, 9)
+                    .frame(height: 22)
+                    .background(neutralSoft, in: Capsule())
 
-            Image(systemName: "arrow.right")
-                .font(.system(size: 9.5, weight: .semibold))
-                .foregroundStyle(.tertiary)
-
-            HStack(alignment: .top, spacing: 3.5) {
-                VStack(spacing: 3.5) {
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(accentSoft)
-                        .frame(width: 20, height: 24)
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(neutralTile)
-                        .frame(width: 20, height: 14)
+                    Spacer(minLength: 0)
                 }
-                VStack(spacing: 3.5) {
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(neutralTile)
-                        .frame(width: 20, height: 14)
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(accentSubtle)
-                        .frame(width: 20, height: 24)
+
+                // Quiet 3-column staggered masonry preview
+                HStack(alignment: .top, spacing: 7) {
+                    VStack(spacing: 6) {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(accentSoft)
+                            .frame(height: 46)
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(neutralSoft)
+                            .frame(height: 26)
+                    }
+                    VStack(spacing: 6) {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(neutralStrong)
+                            .frame(height: 28)
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(neutralSoft)
+                            .frame(height: 44)
+                    }
+                    VStack(spacing: 6) {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(neutralSoft)
+                            .frame(height: 38)
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(accentSoft.opacity(0.7))
+                            .frame(height: 34)
+                    }
                 }
             }
-        }
-    }
-
-    // Schematic 2: # Tag Pill cleanly ABOVE "+ Add" menu action (aligned, zero overlap, crisp contrast)
-    private var quickAddSchematic: some View {
-        VStack(alignment: .center, spacing: 7) {
-            HStack(spacing: 4) {
-                Image(systemName: "number")
-                    .font(.system(size: 9.5, weight: .bold))
-                    .foregroundStyle(Color.accentColor)
-                Capsule()
-                    .fill(Color.accentColor.opacity(colorScheme == .dark ? 0.72 : 0.48))
-                    .frame(width: 30, height: 4.5)
-            }
-            .padding(.horizontal, 9)
-            .frame(height: 19)
-            .background(accentSubtle, in: Capsule())
-
-            HStack(spacing: 6) {
-                Image(systemName: "plus.circle.fill")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
-                Capsule()
-                    .fill(colorScheme == .dark ? Color.white.opacity(0.32) : Color.primary.opacity(0.22))
-                    .frame(width: 48, height: 4.5)
-            }
-            .padding(.horizontal, 9)
-            .frame(height: 23)
-            .background(
-                colorScheme == .dark ? Color.white.opacity(0.08) : Color.primary.opacity(0.05),
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-            )
+            .padding(14)
+            .frame(width: 236, height: 140)
+            .background(cardSurface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color(uiColor: .separator).opacity(colorScheme == .dark ? 0.42 : 0.30), lineWidth: 0.6)
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .strokeBorder(border, lineWidth: 0.75)
             )
+            .shadow(color: .black.opacity(colorScheme == .dark ? 0.25 : 0.06), radius: 16, y: 6)
         }
-    }
-
-    // Schematic 3: Top list-tab bar cleanly ABOVE 2-column waterfall (uniform width ~88pt, crisp dark contrast)
-    private var browseSchematic: some View {
-        VStack(spacing: 7) {
-            HStack(spacing: 4) {
-                Capsule()
-                    .fill(neutralTile)
-                    .frame(width: 22, height: 7)
-                Capsule()
-                    .fill(Color.accentColor)
-                    .frame(width: 30, height: 7)
-                Capsule()
-                    .fill(neutralTile)
-                    .frame(width: 22, height: 7)
-            }
-
-            HStack(alignment: .top, spacing: 5) {
-                VStack(spacing: 4) {
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(accentSoft)
-                        .frame(width: 40, height: 22)
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(neutralTile)
-                        .frame(width: 40, height: 12)
-                }
-                VStack(spacing: 4) {
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(neutralTile)
-                        .frame(width: 40, height: 12)
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(accentSubtle)
-                        .frame(width: 40, height: 22)
-                }
-            }
-        }
-    }
-}
-
-// MARK: - Empty Onboarding Block (Landscape Cards + Optional Explicit CTA for Dynamic Tab Only)
-
-struct SubscriptionEmptyOnboardingCard: View {
-    let language: AppLanguage
-    var primaryActionTitle: String? = nil
-    var onPrimaryAction: (() -> Void)? = nil
-
-    var body: some View {
-        VStack(spacing: 16) {
-            SubscriptionMinimalGuideDiagramsView(language: language, compact: false)
-
-            if let primaryActionTitle, let onPrimaryAction {
-                Button(action: onPrimaryAction) {
-                    Text(primaryActionTitle)
-                        .font(.subheadline.weight(.semibold))
-                        .frame(minWidth: 160)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 7)
-                }
-                .buttonStyle(.borderedProminent)
-                .buttonBorderShape(.capsule)
-            }
-        }
-        .padding(.vertical, 8)
+        .frame(width: 260, height: 160)
+        .accessibilityHidden(true)
     }
 }
 

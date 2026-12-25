@@ -672,9 +672,8 @@ extension PhoneTabShellController {
                     self.select(4)
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
                         let hc = UIHostingController(rootView: SubscriptionGuideSheetView(language: lang, preferredColorScheme: scheme))
-                        hc.modalPresentationStyle = .pageSheet
+                        hc.modalPresentationStyle = UIDevice.current.userInterfaceIdiom == .pad ? .formSheet : .pageSheet
                         if let sheet = hc.sheetPresentationController {
-                            sheet.detents = [.large()]
                             sheet.prefersGrabberVisible = true
                         }
                         self.topMostPresenter().present(hc, animated: false)
