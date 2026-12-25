@@ -332,7 +332,7 @@ struct QualitySettingsView: View {
             (.artist, model.l10n("home_tab_artist", fallback: "画师")),
         ]
         let feedOptions: [(section: WelcomeFeedSection, title: String)] = [
-            (.illustManga, model.l10n("feed_tab_illust_manga", fallback: "插画·漫画")),
+            (.illustManga, model.l10n("tab_illust", fallback: "插画")),
             (.novel, model.l10n("home_tab_novel", fallback: "小说")),
             (.watchlist, model.l10n("quick_view_watchlist", fallback: "追更")),
             (.friends, model.l10n("feed_filter_friends", fallback: "好友")),

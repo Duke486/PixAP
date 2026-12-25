@@ -19,6 +19,7 @@ final class UnifiedFeedViewController: UIViewController {
         case illustManga = 0
         case novel = 1
         case watchlist = 2
+        case subscriptions = 3
     }
 
     enum RestrictFilter: Int, CaseIterable {
@@ -104,6 +105,9 @@ final class UnifiedFeedViewController: UIViewController {
     private let watchlistLayout = UICollectionViewFlowLayout()
     lazy var watchlistCollectionView = UICollectionView(frame: .zero, collectionViewLayout: watchlistLayout)
     let watchlistRefreshControl = UIRefreshControl()
+
+    // Subscriptions (4th tab: custom dual-mode feed)
+    private lazy var subscriptionFeedController = SubscriptionDynamicFeedController()
 
     let loadingIndicator = UIActivityIndicatorView(style: .medium)
     let emptyLabel = UILabel()
@@ -210,6 +214,7 @@ final class UnifiedFeedViewController: UIViewController {
         buildIllustCollectionView()
         buildNovelView()
         buildWatchlistCollectionView()
+        buildSubscriptionsView()
         buildStatusAndGuestViews()
         buildTopAndFilterBars()
 
@@ -223,7 +228,8 @@ final class UnifiedFeedViewController: UIViewController {
             hostView: view,
             canStep: { [weak self] delta in
                 guard let self else { return false }
-                return PrimaryTab(rawValue: self.selectedTab.rawValue + delta) != nil
+                let targetRaw = self.selectedTab.rawValue + delta
+                return self.availableTabs.contains(where: { $0.rawValue == targetRaw })
             },
             onStep: { [weak self] delta in
                 guard let self, let next = PrimaryTab(rawValue: self.selectedTab.rawValue + delta) else { return }
@@ -303,6 +309,10 @@ final class UnifiedFeedViewController: UIViewController {
 
     func scrollToTop() {
         guard isViewLoaded else { return }
+        if selectedTab == .subscriptions {
+            subscriptionFeedController.scrollToTop()
+            return
+        }
         if selectedTab == .novel {
             novelModel.scrollToTopToken &+= 1
             setFilterBarHidden(false, animated: true)
@@ -465,6 +475,34 @@ final class UnifiedFeedViewController: UIViewController {
         ])
     }
 
+    private func buildSubscriptionsView() {
+        subscriptionFeedController.onOpenNovel = { [weak self] novel in
+            guard let self else { return }
+            PixAPNovelZoomPresenter.present(novelId: novel.id, preloadedNovel: novel, from: self, sourceGroup: "sub_feed_novel")
+        }
+        subscriptionFeedController.onOpenAuthor = { [weak self] user in self?.openAuthor(user: user) }
+        subscriptionFeedController.onOpenNovelSeries = { [weak self] sid in self?.openNovelSeries(sid) }
+        subscriptionFeedController.onToggleNovelBookmark = { [weak self] novel, isPrivate in
+            self?.toggleNovelBookmark(novel: novel, isPrivate: isPrivate)
+        }
+        addChild(subscriptionFeedController)
+        subscriptionFeedController.view.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(subscriptionFeedController.view)
+        subscriptionFeedController.didMove(toParent: self)
+        NSLayoutConstraint.activate([
+            subscriptionFeedController.view.topAnchor.constraint(equalTo: view.topAnchor),
+            subscriptionFeedController.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            subscriptionFeedController.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            subscriptionFeedController.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+    }
+
+    private var availableTabs: [PrimaryTab] {
+        PixAPRuntime.shared.settings.subscriptionListsEnabled
+            ? [.illustManga, .novel, .watchlist, .subscriptions]
+            : [.illustManga, .novel, .watchlist]
+    }
+
     private func buildStatusAndGuestViews() {
         loadingIndicator.hidesWhenStopped = true
         loadingIndicator.translatesAutoresizingMaskIntoConstraints = false
@@ -575,16 +613,31 @@ final class UnifiedFeedViewController: UIViewController {
 
     func refreshLocalizedChrome() {
         let lang = PixAPRuntime.shared.settings.language
+        let tabs = availableTabs
+        if !tabs.contains(selectedTab) {
+            selectedTab = .illustManga
+            subscriptionFeedController.setActive(false)
+            updateVisibleCanvas()
+        }
+        let titles: [String] = tabs.map { tab in
+            switch tab {
+            case .illustManga:
+                return PixAPL10n.text("tab_illust", language: lang, fallback: "插画")
+            case .novel:
+                return PixAPL10n.text("home_tab_novel", language: lang, fallback: "小说")
+            case .watchlist:
+                return PixAPL10n.text("tab_watchlist", language: lang, fallback: "追更")
+            case .subscriptions:
+                return PixAPL10n.text("tab_subscriptions", language: lang, fallback: "订阅")
+            }
+        }
         topTabBar.configure(
-            titles: [
-                PixAPL10n.text("tab_illust_manga", language: lang, fallback: "插画·漫画"),
-                PixAPL10n.text("home_tab_novel", language: lang, fallback: "小说"),
-                PixAPL10n.text("tab_watchlist", language: lang, fallback: "追更"),
-            ],
+            titles: titles,
             selectedIndex: selectedTab.rawValue,
             language: lang
         )
         syncFilterControlForActiveTab()
+        subscriptionFeedController.refreshLocalizedChrome()
 
         guestTitleLabel.text = PixAPL10n.text("quick_view_guest_title", language: lang, fallback: "登录以查看动态")
         guestSubtitleLabel.text = PixAPL10n.text("quick_view_guest_subtitle", language: lang, fallback: "登录后可浏览关注画师新作与追更更新")
@@ -598,6 +651,7 @@ final class UnifiedFeedViewController: UIViewController {
         case .illustManga: return illustCollectionView
         case .novel: return nil
         case .watchlist: return watchlistCollectionView
+        case .subscriptions: return subscriptionFeedController.activeScrollViewForTopBar()
         }
     }
 
@@ -606,6 +660,7 @@ final class UnifiedFeedViewController: UIViewController {
         case .illustManga: return illustCollectionView
         case .novel: return novelHostController?.view
         case .watchlist: return watchlistCollectionView
+        case .subscriptions: return subscriptionFeedController.view
         }
     }
 
@@ -641,7 +696,9 @@ final class UnifiedFeedViewController: UIViewController {
         illustCollectionView.isHidden = !showFeed || selectedTab != .illustManga
         novelHostController?.view.isHidden = !showFeed || selectedTab != .novel
         watchlistCollectionView.isHidden = !showFeed || selectedTab != .watchlist
-        filterBarContainer.isHidden = !showFeed
+        subscriptionFeedController.view.isHidden = !showFeed || selectedTab != .subscriptions
+        subscriptionFeedController.setActive(showFeed && selectedTab == .subscriptions)
+        filterBarContainer.isHidden = !showFeed || selectedTab == .subscriptions
         if showFeed {
             topTabBar.attach(to: activeScrollView())
         }
@@ -695,6 +752,10 @@ final class UnifiedFeedViewController: UIViewController {
         }
         illustAvatarStrip.updateHorizontalInset(leadPad, trailing: trailPad)
         novelAvatarStrip.updateHorizontalInset(leadPad, trailing: trailPad)
+        subscriptionFeedController.topBarBottomInset = topBarBottom
+        subscriptionFeedController.bottomSafeInset = safe.bottom + 12
+        subscriptionFeedController.horizontalLeadingInset = leadPad
+        subscriptionFeedController.horizontalTrailingInset = trailPad
     }
 
     private func updateFilterBarPosition(scrollView: UIScrollView?, animated: Bool) {
@@ -791,6 +852,7 @@ final class UnifiedFeedViewController: UIViewController {
         illustCollectionView.transform = .identity
         novelHostController?.view.transform = .identity
         watchlistCollectionView.transform = .identity
+        subscriptionFeedController.view.transform = .identity
         filterBarHiddenByScroll = false
         filterBarContainer.alpha = 1
         filterBarContainer.transform = .identity
@@ -806,6 +868,8 @@ final class UnifiedFeedViewController: UIViewController {
             if novelModel.novels.isEmpty && !isFetchingNovel { fetchNovelFeed(reset: true) } else { updateEmptyState() }
         case .watchlist:
             if watchlistRows.isEmpty && !isFetchingWatchlist { fetchWatchlist() } else { updateEmptyState() }
+        case .subscriptions:
+            emptyLabel.isHidden = true
         }
     }
 
@@ -896,6 +960,7 @@ final class UnifiedFeedViewController: UIViewController {
             case .illustManga: self.fetchIllustFeed(reset: reset)
             case .novel: self.fetchNovelFeed(reset: reset)
             case .watchlist: self.fetchWatchlist()
+            case .subscriptions: self.subscriptionFeedController.refreshFromParent(force: reset)
             }
         }
     }
@@ -1438,6 +1503,9 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
         case .watchlist:
             empty = displayedWatchlistRows.isEmpty
             fetching = isFetchingWatchlist
+        case .subscriptions:
+            emptyLabel.isHidden = true
+            return
         }
         emptyLabel.text = PixAPL10n.text("empty_state_generic", language: lang, fallback: "这里什么也没有喵")
         emptyLabel.isHidden = !isLoggedIn || !empty || fetching || !errorStateView.isHidden
@@ -1453,7 +1521,7 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
         guard isViewLoaded else { return }
         if note.name == .pixapSettingsDidChange {
             let cat = AppSettingsStore.changeCategory(from: note)
-            if cat.contains(.language) {
+            if cat.contains(.language) || cat.contains(.other) {
                 refreshLocalizedChrome()
                 novelModel.revision &+= 1
             }
@@ -1807,6 +1875,9 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
 
     func sourceImageView(forArtworkID id: Int) -> UIView? {
         guard isViewLoaded, let win = view.window else { return nil }
+        if selectedTab == .subscriptions {
+            return subscriptionFeedController.sourceImageView(forArtworkID: id)
+        }
         if selectedTab == .watchlist {
             for cell in watchlistCollectionView.visibleCells {
                 if let shelf = cell as? InfuseHorizontalShelfCollectionCell,

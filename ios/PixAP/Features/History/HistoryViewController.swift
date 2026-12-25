@@ -171,7 +171,7 @@ final class HistoryViewController: UIViewController,
         novelListModel.language = lang
         searchField.placeholder = l10n("history_search_placeholder", fallback: "搜索标题、画师或作品")
         let titles = [
-            l10n("tab_illust_manga", fallback: "插画·漫画"),
+            l10n("tab_illust", fallback: "插画"),
             l10n("novel", fallback: "小说"),
         ]
         if categorySegmented.titles != titles {

@@ -1439,6 +1439,15 @@ final class ArtworkDetailViewController: UIViewController,
         tagsContainer.onSelectTag = { [weak self] tag in
             self?.navigateToTagSearch(tag)
         }
+        tagsContainer.makeTagMenu = { [weak self] tag, displayLabel in
+            SubscriptionQuickAddMenuHelper.makeTagMenu(
+                rawTag: tag.name,
+                displayName: displayLabel,
+                sourceMode: .illust,
+                onSearch: { [weak self] raw in self?.navigateToTagSearch(raw) },
+                presenterProvider: { [weak self] in self }
+            )
+        }
 
         // 用户决策：作品详情页不展示「作者其他作品」横条。
         [authorCard, seriesBannerView, titleHeaderRow, metaLabel, metadataBadgesView, captionTextView, tagsContainer]

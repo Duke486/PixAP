@@ -1,0 +1,415 @@
+import PixAPCore
+import SwiftUI
+import UIKit
+
+// MARK: - Unified Quick-Add Menus for Subscription Lists (Tag / Creator / Search)
+
+@MainActor
+enum SubscriptionQuickAddMenuHelper {
+    private static func l10n(_ key: String, fallback: String) -> String {
+        PixAPL10n.text(key, language: PixAPRuntime.shared.settings.language, fallback: fallback)
+    }
+
+    private static var preferredColorScheme: ColorScheme? {
+        switch PixAPRuntime.shared.settings.themeMode {
+        case 1: return .light
+        case 2: return .dark
+        default: return nil
+        }
+    }
+
+    /// Presents `SubscriptionListEditorView` in a clean modal `NavigationStack` sheet from any UIKit/SwiftUI context.
+    static func presentEditorSheet(forListId listId: UUID, from host: UIViewController? = nil) {
+        let presenter = host ?? AppRootCoordinator.visibleViewController()
+        guard let presenter else { return }
+        let lang = PixAPRuntime.shared.settings.language
+        let scheme = preferredColorScheme
+        let wrapper = SubscriptionModalEditorHost(
+            listId: listId,
+            language: lang,
+            preferredColorScheme: scheme
+        )
+        let hc = UIHostingController(rootView: wrapper)
+        hc.modalPresentationStyle = .pageSheet
+        if let sheet = hc.sheetPresentationController {
+            sheet.detents = [.large()]
+            sheet.prefersGrabberVisible = true
+        }
+        presenter.present(hc, animated: true)
+    }
+
+    // MARK: - Actions
+
+    static func addTag(_ tag: SubscriptionTagItem, toList list: SubscriptionList) {
+        let rt = PixAPRuntime.shared
+        do {
+            let res = try rt.subscriptionListStore.addTag(tag, toListId: list.id, forAccountKey: rt.activeAccountKey)
+            PixAPHaptics.notification(.success)
+            if res.added {
+                NativeHUD.showSuccess(
+                    String(format: l10n("subscription_added_to_list_format", fallback: "已添加到「%@」"), list.name)
+                )
+            } else {
+                NativeHUD.showInfo(
+                    String(format: l10n("subscription_already_in_list_format", fallback: "已在「%@」中"), list.name)
+                )
+            }
+        } catch {
+            NativeHUD.showError(error.localizedDescription)
+        }
+    }
+
+    static func createNewListWithTag(
+        _ tag: SubscriptionTagItem,
+        mode: SubscriptionListMode,
+        initialFilter: SubscriptionFilterConfig? = nil,
+        from host: UIViewController? = nil
+    ) {
+        let rt = PixAPRuntime.shared
+        do {
+            var created = try rt.subscriptionListStore.createList(
+                forAccountKey: rt.activeAccountKey,
+                name: nil,
+                untitledPrefix: l10n("subscription_untitled_prefix", fallback: "未命名清单"),
+                mode: mode,
+                initialTags: [tag],
+                defaultListName: l10n("subscription_default_list_name", fallback: "默认清单")
+            )
+            if let initialFilter, !initialFilter.isDefault {
+                created.filter = initialFilter
+                created = try rt.subscriptionListStore.updateList(
+                    created,
+                    forAccountKey: rt.activeAccountKey,
+                    defaultListName: l10n("subscription_default_list_name", fallback: "默认清单")
+                )
+            }
+            PixAPHaptics.notification(.success)
+            presentEditorSheet(forListId: created.id, from: host)
+        } catch {
+            NativeHUD.showError(error.localizedDescription)
+        }
+    }
+
+    static func addCreator(_ creator: SubscriptionCreatorItem, toList list: SubscriptionList) {
+        let rt = PixAPRuntime.shared
+        do {
+            let res = try rt.subscriptionListStore.addCreator(creator, toListId: list.id, forAccountKey: rt.activeAccountKey)
+            PixAPHaptics.notification(.success)
+            if res.added {
+                NativeHUD.showSuccess(
+                    String(format: l10n("subscription_added_to_list_format", fallback: "已添加到「%@」"), list.name)
+                )
+            } else {
+                NativeHUD.showInfo(
+                    String(format: l10n("subscription_already_in_list_format", fallback: "已在「%@」中"), list.name)
+                )
+            }
+        } catch {
+            NativeHUD.showError(error.localizedDescription)
+        }
+    }
+
+    static func createNewListWithCreator(
+        _ creator: SubscriptionCreatorItem,
+        mode: SubscriptionListMode,
+        from host: UIViewController? = nil
+    ) {
+        let rt = PixAPRuntime.shared
+        do {
+            let created = try rt.subscriptionListStore.createList(
+                forAccountKey: rt.activeAccountKey,
+                name: nil,
+                untitledPrefix: l10n("subscription_untitled_prefix", fallback: "未命名清单"),
+                mode: mode,
+                initialCreators: [creator],
+                defaultListName: l10n("subscription_default_list_name", fallback: "默认清单")
+            )
+            PixAPHaptics.notification(.success)
+            presentEditorSheet(forListId: created.id, from: host)
+        } catch {
+            NativeHUD.showError(error.localizedDescription)
+        }
+    }
+
+    // MARK: - UIKit Menus (Deferred so menu always reflects latest lists!)
+
+    /// Unified Tag menu triggered by tap / press / long-press / right-click:
+    /// 1. 搜索「XXX」
+    /// 2. 添加到「默认清单」 (or all existing lists)
+    /// 3. + 新建订阅清单 (creates `未命名清单 (X)` inheriting `sourceMode` & jumps to editor)
+    static func makeTagMenu(
+        rawTag: String,
+        displayName: String?,
+        sourceMode: SubscriptionListMode,
+        onSearch: @escaping (String) -> Void,
+        presenterProvider: @escaping () -> UIViewController?
+    ) -> UIMenu {
+        let cleanRaw = rawTag.trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayLabel = (displayName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            ? displayName!.trimmingCharacters(in: .whitespacesAndNewlines)
+            : cleanRaw
+        let tagItem = SubscriptionTagItem(rawName: cleanRaw, displayName: displayName)
+
+        let deferred = UIDeferredMenuElement.uncached { completion in
+            Task { @MainActor in
+                var elements: [UIMenuElement] = []
+                let searchAction = UIAction(
+                    title: String(format: l10n("subscription_menu_search_tag_format", fallback: "搜索「%@」"), displayLabel),
+                    image: UIImage(systemName: "magnifyingglass")
+                ) { _ in
+                    onSearch(cleanRaw)
+                }
+                elements.append(searchAction)
+
+                let rt = PixAPRuntime.shared
+                if rt.settings.subscriptionListsEnabled {
+                    let lists = (try? rt.subscriptionListStore.lists(
+                        forAccountKey: rt.activeAccountKey,
+                        defaultListName: l10n("subscription_default_list_name", fallback: "默认清单")
+                    )) ?? []
+
+                    var subActions: [UIMenuElement] = []
+                    if lists.count == 1, let single = lists.first {
+                        let alreadyIn = single.tags.contains { $0.id == tagItem.id }
+                        subActions.append(
+                            UIAction(
+                                title: String(format: l10n("subscription_menu_add_to_format", fallback: "添加到「%@」"), single.name),
+                                image: UIImage(systemName: alreadyIn ? "checkmark.circle.fill" : "plus.circle")
+                            ) { _ in
+                                addTag(tagItem, toList: single)
+                            }
+                        )
+                    } else if !lists.isEmpty {
+                        let listActions = lists.map { list -> UIAction in
+                            let alreadyIn = list.tags.contains { $0.id == tagItem.id }
+                            return UIAction(
+                                title: String(format: l10n("subscription_menu_add_to_format", fallback: "添加到「%@」"), list.name),
+                                image: UIImage(systemName: alreadyIn ? "checkmark.circle.fill" : "square.stack.3d.up")
+                            ) { _ in
+                                addTag(tagItem, toList: list)
+                            }
+                        }
+                        if listActions.count <= 4 {
+                            subActions.append(contentsOf: listActions)
+                        } else {
+                            subActions.append(
+                                UIMenu(
+                                    title: l10n("subscription_menu_add_to_existing", fallback: "添加到订阅清单"),
+                                    image: UIImage(systemName: "square.stack.3d.up"),
+                                    children: listActions
+                                )
+                            )
+                        }
+                    }
+
+                    let createAction = UIAction(
+                        title: l10n("subscription_menu_create_new", fallback: "+ 新建订阅清单"),
+                        image: UIImage(systemName: "plus.rectangle.on.folder")
+                    ) { _ in
+                        createNewListWithTag(tagItem, mode: sourceMode, from: presenterProvider())
+                    }
+                    subActions.append(createAction)
+                    elements.append(UIMenu(options: .displayInline, children: subActions))
+                }
+
+                completion(elements)
+            }
+        }
+        return UIMenu(title: "", children: [deferred])
+    }
+
+    /// Creator submenu for `UserProfileViewController` three-dot menu.
+    static func makeCreatorMenuElement(
+        creator: SubscriptionCreatorItem,
+        sourceMode: SubscriptionListMode,
+        presenterProvider: @escaping () -> UIViewController?
+    ) -> UIMenuElement {
+        let deferred = UIDeferredMenuElement.uncached { completion in
+            Task { @MainActor in
+                let rt = PixAPRuntime.shared
+                guard rt.settings.subscriptionListsEnabled else {
+                    completion([])
+                    return
+                }
+                let lists = (try? rt.subscriptionListStore.lists(
+                    forAccountKey: rt.activeAccountKey,
+                    defaultListName: l10n("subscription_default_list_name", fallback: "默认清单")
+                )) ?? []
+
+                var children: [UIMenuElement] = lists.map { list in
+                    let alreadyIn = list.creators.contains { $0.userId == creator.userId }
+                    return UIAction(
+                        title: String(format: l10n("subscription_menu_add_to_format", fallback: "添加到「%@」"), list.name),
+                        image: UIImage(systemName: alreadyIn ? "checkmark.circle.fill" : "square.stack.3d.up")
+                    ) { _ in
+                        addCreator(creator, toList: list)
+                    }
+                }
+                let createAction = UIAction(
+                    title: l10n("subscription_menu_create_new", fallback: "+ 新建订阅清单"),
+                    image: UIImage(systemName: "plus.rectangle.on.folder")
+                ) { _ in
+                    createNewListWithCreator(creator, mode: sourceMode, from: presenterProvider())
+                }
+                children.append(UIMenu(options: .displayInline, children: [createAction]))
+                completion(children)
+            }
+        }
+        return UIMenu(
+            title: l10n("subscription_add_to_list_menu", fallback: "加入订阅清单"),
+            image: UIImage(systemName: "square.stack.3d.up"),
+            children: [deferred]
+        )
+    }
+
+    /// Search Result page top-right button menu to save the current query (+ active filters on new list).
+    static func makeSearchQueryMenu(
+        query: String,
+        sourceMode: SubscriptionListMode,
+        filterConfig: SubscriptionFilterConfig,
+        presenterProvider: @escaping () -> UIViewController?
+    ) -> UIMenu {
+        let cleanQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tagItem = SubscriptionTagItem(rawName: cleanQuery, displayName: nil)
+        let deferred = UIDeferredMenuElement.uncached { completion in
+            Task { @MainActor in
+                let rt = PixAPRuntime.shared
+                guard rt.settings.subscriptionListsEnabled, !cleanQuery.isEmpty else {
+                    completion([])
+                    return
+                }
+                let lists = (try? rt.subscriptionListStore.lists(
+                    forAccountKey: rt.activeAccountKey,
+                    defaultListName: l10n("subscription_default_list_name", fallback: "默认清单")
+                )) ?? []
+
+                var children: [UIMenuElement] = lists.map { list in
+                    let alreadyIn = list.tags.contains { $0.id == tagItem.id }
+                    return UIAction(
+                        title: String(format: l10n("subscription_menu_add_to_format", fallback: "添加到「%@」"), list.name),
+                        image: UIImage(systemName: alreadyIn ? "checkmark.circle.fill" : "square.stack.3d.up")
+                    ) { _ in
+                        addTag(tagItem, toList: list)
+                    }
+                }
+                let createAction = UIAction(
+                    title: l10n("subscription_menu_create_new", fallback: "+ 新建订阅清单"),
+                    image: UIImage(systemName: "plus.rectangle.on.folder")
+                ) { _ in
+                    createNewListWithTag(
+                        tagItem,
+                        mode: sourceMode,
+                        initialFilter: filterConfig,
+                        from: presenterProvider()
+                    )
+                }
+                children.append(UIMenu(options: .displayInline, children: [createAction]))
+                completion(children)
+            }
+        }
+        return UIMenu(title: cleanQuery, children: [deferred])
+    }
+}
+
+// MARK: - SwiftUI Modal Host for SubscriptionListEditorView
+
+struct SubscriptionModalEditorHost: View {
+    let listId: UUID
+    let language: AppLanguage
+    let preferredColorScheme: ColorScheme?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            SubscriptionListEditorView(
+                listId: listId,
+                language: language,
+                preferredColorScheme: preferredColorScheme,
+                onDeleted: { dismiss() }
+            )
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(PixAPL10n.text("done", language: language, fallback: "完成")) {
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .preferredColorScheme(preferredColorScheme)
+    }
+}
+
+// MARK: - SwiftUI Unified Tag Menu Content (for Novel Detail / Reader Tag Chips)
+
+struct SubscriptionSwiftUITagMenuContent: View {
+    let rawTag: String
+    let displayName: String?
+    let sourceMode: SubscriptionListMode
+    let onSearch: () -> Void
+    var onCopy: (() -> Void)? = nil
+
+    private var rt: PixAPRuntime { PixAPRuntime.shared }
+    private var lang: AppLanguage { rt.settings.language }
+
+    private func t(_ key: String, _ fallback: String) -> String {
+        PixAPL10n.text(key, language: lang, fallback: fallback)
+    }
+
+    private var displayLabel: String {
+        if let tr = displayName?.trimmingCharacters(in: .whitespacesAndNewlines), !tr.isEmpty {
+            return tr
+        }
+        return rawTag
+    }
+
+    var body: some View {
+        let tagItem = SubscriptionTagItem(rawName: rawTag, displayName: displayName)
+        Button {
+            onSearch()
+        } label: {
+            Label(
+                String(format: t("subscription_menu_search_tag_format", "搜索「%@」"), displayLabel),
+                systemImage: "magnifyingglass"
+            )
+        }
+
+        if rt.settings.subscriptionListsEnabled {
+            let lists = (try? rt.subscriptionListStore.lists(
+                forAccountKey: rt.activeAccountKey,
+                defaultListName: t("subscription_default_list_name", "默认清单")
+            )) ?? []
+
+            Divider()
+
+            ForEach(lists) { list in
+                let alreadyIn = list.tags.contains { $0.id == tagItem.id }
+                Button {
+                    SubscriptionQuickAddMenuHelper.addTag(tagItem, toList: list)
+                } label: {
+                    Label(
+                        String(format: t("subscription_menu_add_to_format", "添加到「%@」"), list.name),
+                        systemImage: alreadyIn ? "checkmark.circle.fill" : "plus.circle"
+                    )
+                }
+            }
+
+            Button {
+                SubscriptionQuickAddMenuHelper.createNewListWithTag(tagItem, mode: sourceMode)
+            } label: {
+                Label(
+                    t("subscription_menu_create_new", "+ 新建订阅清单"),
+                    systemImage: "plus.rectangle.on.folder"
+                )
+            }
+        }
+
+        if let onCopy {
+            Divider()
+            Button {
+                onCopy()
+            } label: {
+                Label(t("novel_copy_tag_action", "复制标签"), systemImage: "doc.on.doc")
+            }
+        }
+    }
+}

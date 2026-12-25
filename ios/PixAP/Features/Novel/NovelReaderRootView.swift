@@ -1506,6 +1506,7 @@ struct NovelReaderRootView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    @ViewBuilder
     private func novelTagChip(_ tag: PixivTag) -> some View {
         let displayText: String = {
             if viewModel.showTranslation {
@@ -1519,34 +1520,86 @@ struct NovelReaderRootView: View {
             return tag.name
         }()
 
-        return Button {
-            onOpenTag(tag.name)
-        } label: {
-            Text("#\(displayText)")
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(Color.accentColor)
-                .lineLimit(1)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(Color.accentColor.opacity(0.10), in: Capsule())
-                .overlay(
-                    Capsule()
-                        .strokeBorder(Color.accentColor.opacity(0.18), lineWidth: 0.5)
+        let chipLabel = Text("#\(displayText)")
+            .font(.system(size: 12.5, weight: .medium))
+            .foregroundStyle(Color.accentColor)
+            .lineLimit(1)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(Color.accentColor.opacity(0.10), in: Capsule())
+            .overlay(
+                Capsule()
+                    .strokeBorder(Color.accentColor.opacity(0.18), lineWidth: 0.5)
+            )
+
+        if PixAPRuntime.shared.settings.subscriptionListsEnabled {
+            Menu {
+                SubscriptionSwiftUITagMenuContent(
+                    rawTag: tag.name,
+                    displayName: displayText != tag.name ? displayText : tag.translatedName,
+                    sourceMode: .novel,
+                    onSearch: { onOpenTag(tag.name) },
+                    onCopy: {
+                        UIPasteboard.general.string = tag.name
+                        NativeHUD.showSuccess(novelReaderL10n("copied_to_clipboard", fallback: "已复制到剪贴板"))
+                    }
                 )
-        }
-        .buttonStyle(.plain)
-        .contextMenu {
-            Button(novelReaderL10n("novel_copy_tag_action", fallback: "复制标签")) {
-                UIPasteboard.general.string = tag.name
-                NativeHUD.showSuccess(novelReaderL10n("copied_to_clipboard", fallback: "已复制到剪贴板"))
+                if !viewModel.isEphemeralPreview {
+                    Divider()
+                    Button(novelReaderL10n("mute_tag", fallback: "屏蔽标签"), role: .destructive) {
+                        _ = try? PixAPRuntime.shared.muteStore.addBanTag(
+                            name: tag.name,
+                            translateName: tag.translatedName ?? ""
+                        )
+                        NativeHUD.showInfo(novelReaderL10nFormat("novel_tag_muted_format", fallback: "已屏蔽标签 #%@", tag.name))
+                    }
+                }
+            } label: {
+                chipLabel
             }
-            if !viewModel.isEphemeralPreview {
-                Button(novelReaderL10n("mute_tag", fallback: "屏蔽标签"), role: .destructive) {
-                    _ = try? PixAPRuntime.shared.muteStore.addBanTag(
-                        name: tag.name,
-                        translateName: tag.translatedName ?? ""
-                    )
-                    NativeHUD.showInfo(novelReaderL10nFormat("novel_tag_muted_format", fallback: "已屏蔽标签 #%@", tag.name))
+            .buttonStyle(.plain)
+            .contextMenu {
+                SubscriptionSwiftUITagMenuContent(
+                    rawTag: tag.name,
+                    displayName: displayText != tag.name ? displayText : tag.translatedName,
+                    sourceMode: .novel,
+                    onSearch: { onOpenTag(tag.name) },
+                    onCopy: {
+                        UIPasteboard.general.string = tag.name
+                        NativeHUD.showSuccess(novelReaderL10n("copied_to_clipboard", fallback: "已复制到剪贴板"))
+                    }
+                )
+                if !viewModel.isEphemeralPreview {
+                    Divider()
+                    Button(novelReaderL10n("mute_tag", fallback: "屏蔽标签"), role: .destructive) {
+                        _ = try? PixAPRuntime.shared.muteStore.addBanTag(
+                            name: tag.name,
+                            translateName: tag.translatedName ?? ""
+                        )
+                        NativeHUD.showInfo(novelReaderL10nFormat("novel_tag_muted_format", fallback: "已屏蔽标签 #%@", tag.name))
+                    }
+                }
+            }
+        } else {
+            Button {
+                onOpenTag(tag.name)
+            } label: {
+                chipLabel
+            }
+            .buttonStyle(.plain)
+            .contextMenu {
+                Button(novelReaderL10n("novel_copy_tag_action", fallback: "复制标签")) {
+                    UIPasteboard.general.string = tag.name
+                    NativeHUD.showSuccess(novelReaderL10n("copied_to_clipboard", fallback: "已复制到剪贴板"))
+                }
+                if !viewModel.isEphemeralPreview {
+                    Button(novelReaderL10n("mute_tag", fallback: "屏蔽标签"), role: .destructive) {
+                        _ = try? PixAPRuntime.shared.muteStore.addBanTag(
+                            name: tag.name,
+                            translateName: tag.translatedName ?? ""
+                        )
+                        NativeHUD.showInfo(novelReaderL10nFormat("novel_tag_muted_format", fallback: "已屏蔽标签 #%@", tag.name))
+                    }
                 }
             }
         }

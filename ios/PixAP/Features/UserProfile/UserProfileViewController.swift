@@ -315,6 +315,9 @@ final class UserProfileViewController: UIViewController,
                 lastTranslatedBioSource = ""
                 translatedBio = nil
             }
+            if category.contains(.other) || category.contains(.language) {
+                rebuildMoreMenu()
+            }
             if category.requiresLayoutRefresh && !category.requiresFeedRefetch {
                 config = NativeCoreService.shared.currentDisplayConfig()
                 waterfallLayout.defaultColumns = max(1, config.columns)
@@ -990,6 +993,21 @@ final class UserProfileViewController: UIViewController,
         }
 
         var children: [UIMenuElement] = [shareAction, relatedArtists]
+        if !isMe && PixAPRuntime.shared.settings.subscriptionListsEnabled {
+            let creator = SubscriptionCreatorItem(
+                userId: userId,
+                name: profile.name,
+                avatarURL: profile.avatarUrl
+            )
+            let sourceMode: SubscriptionListMode = (primaryTab == PrimaryTab.novels.rawValue) ? .novel : .illust
+            children.append(
+                SubscriptionQuickAddMenuHelper.makeCreatorMenuElement(
+                    creator: creator,
+                    sourceMode: sourceMode,
+                    presenterProvider: { [weak self] in self }
+                )
+            )
+        }
         if !isMe {
             let privateFollow = UIAction(
                 title: PixAPL10n.text("profile_private_follow", language: lang, fallback: "悄悄关注"),
@@ -1539,6 +1557,7 @@ final class UserProfileViewController: UIViewController,
         primaryTab = idx
         pinnedSegmented.setSelectedIndex(idx, animated: true)
         PixAPHaptics.selection()
+        rebuildMoreMenu()
 
         updateCollectionBottomInset()
 

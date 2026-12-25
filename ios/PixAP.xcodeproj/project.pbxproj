@@ -22,6 +22,8 @@
 		AF67AD128B79367A4C6E653C /* SubscriptionPickers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 428215D9D98D4681E7C7E172 /* SubscriptionPickers.swift */; };
 		36E2EDCCD4049B5A543C2044 /* SubscriptionListEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0510EC4265C51369A7AE40C6 /* SubscriptionListEditorView.swift */; };
 		6B0F8011E4BBAB5547D548D0 /* SubscriptionListsManagerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6EBAE47DA527F58741CEDDB4 /* SubscriptionListsManagerView.swift */; };
+		A1B2C3D42700000200000001 /* SubscriptionQuickAddMenuHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42700000100000001 /* SubscriptionQuickAddMenuHelper.swift */; };
+		A1B2C3D42700000200000002 /* SubscriptionDynamicFeedController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42700000100000002 /* SubscriptionDynamicFeedController.swift */; };
 		19A785CE1595ADFB15941C95 /* AppleThemeTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33B702E1215A683DA888E145 /* AppleThemeTokens.swift */; };
 		AAF58759599E407EF7D0CF33 /* PhoneTabShellController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EB486117ED7F7E29577217F /* PhoneTabShellController.swift */; };
 		B10600022700000100000001 /* DemoPreviewHarness.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10600012700000100000001 /* DemoPreviewHarness.swift */; };
@@ -262,6 +264,8 @@
 		428215D9D98D4681E7C7E172 /* SubscriptionPickers.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Features/Subscriptions/SubscriptionPickers.swift; sourceTree = "<group>"; };
 		0510EC4265C51369A7AE40C6 /* SubscriptionListEditorView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Features/Subscriptions/SubscriptionListEditorView.swift; sourceTree = "<group>"; };
 		6EBAE47DA527F58741CEDDB4 /* SubscriptionListsManagerView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Features/Subscriptions/SubscriptionListsManagerView.swift; sourceTree = "<group>"; };
+		A1B2C3D42700000100000001 /* SubscriptionQuickAddMenuHelper.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Features/Subscriptions/SubscriptionQuickAddMenuHelper.swift; sourceTree = "<group>"; };
+		A1B2C3D42700000100000002 /* SubscriptionDynamicFeedController.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Features/Subscriptions/SubscriptionDynamicFeedController.swift; sourceTree = "<group>"; };
 		33B702E1215A683DA888E145 /* AppleThemeTokens.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = DesignSystem/AppleThemeTokens.swift; sourceTree = "<group>"; };
 		2EB486117ED7F7E29577217F /* PhoneTabShellController.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Shell/PhoneTabShellController.swift; sourceTree = "<group>"; };
 		B10600012700000100000001 /* DemoPreviewHarness.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Shell/DemoPreviewHarness.swift; sourceTree = "<group>"; };
@@ -548,6 +552,8 @@
 				428215D9D98D4681E7C7E172 /* SubscriptionPickers.swift */,
 				0510EC4265C51369A7AE40C6 /* SubscriptionListEditorView.swift */,
 				6EBAE47DA527F58741CEDDB4 /* SubscriptionListsManagerView.swift */,
+				A1B2C3D42700000100000001 /* SubscriptionQuickAddMenuHelper.swift */,
+				A1B2C3D42700000100000002 /* SubscriptionDynamicFeedController.swift */,
 				33B702E1215A683DA888E145 /* AppleThemeTokens.swift */,
 				2EB486117ED7F7E29577217F /* PhoneTabShellController.swift */,
 				B10600012700000100000001 /* DemoPreviewHarness.swift */,
@@ -1057,6 +1063,8 @@
 				AF67AD128B79367A4C6E653C /* SubscriptionPickers.swift in Sources */,
 				36E2EDCCD4049B5A543C2044 /* SubscriptionListEditorView.swift in Sources */,
 				6B0F8011E4BBAB5547D548D0 /* SubscriptionListsManagerView.swift in Sources */,
+				A1B2C3D42700000200000001 /* SubscriptionQuickAddMenuHelper.swift in Sources */,
+				A1B2C3D42700000200000002 /* SubscriptionDynamicFeedController.swift in Sources */,
 				19A785CE1595ADFB15941C95 /* AppleThemeTokens.swift in Sources */,
 				AAF58759599E407EF7D0CF33 /* PhoneTabShellController.swift in Sources */,
 				B10600022700000100000001 /* DemoPreviewHarness.swift in Sources */,

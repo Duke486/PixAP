@@ -163,8 +163,9 @@ final class SearchResultViewController: UIViewController,
     private let domainDivider = UIView()
     private let domainMenuButton = UIButton(type: .system)
 
-    // Pinned top corner Liquid Glass buttons (left: Back always pinned; right: Back-to-Top appears past half a page)
+    // Pinned top corner Liquid Glass buttons (left: Back always pinned; right: Subscribe query + Back-to-Top)
     private let backButton = UIButton(type: .system)
+    private let subscribeQueryButton = UIButton(type: .system)
     private let scrollToTopButton = UIButton(type: .system)
     private var scrollToTopVisible = false
 
@@ -183,6 +184,8 @@ final class SearchResultViewController: UIViewController,
     private var filterStackTrailingConstraint: NSLayoutConstraint?
     private var searchRowLeadingConstraint: NSLayoutConstraint?
     private var searchRowTrailingConstraint: NSLayoutConstraint?
+    private var queryTrailingToSubscribeConstraint: NSLayoutConstraint?
+    private var subscribeTrailingToSafeConstraint: NSLayoutConstraint?
     private let filterSheetButton = UIButton(type: .system)
     // 用户决策：搜索筛选栏中的「AI 作品筛选」采用紧凑的液态玻璃下拉胶囊（默认显示「含AI」，菜单顺序：全部（含AI）、只看手绘、只看AI），不占用三段切换条宽度。
     private let aiMenuButton = UIButton(type: .system)
@@ -348,6 +351,9 @@ final class SearchResultViewController: UIViewController,
         guard isViewLoaded else { return }
         if notification.name == .pixapSettingsDidChange {
             let category = AppSettingsStore.changeCategory(from: notification)
+            if category.contains(.other) {
+                updateSubscribeQueryButton()
+            }
             if category.contains(.language) {
                 refreshLocalizedChrome()
             }
@@ -573,6 +579,18 @@ final class SearchResultViewController: UIViewController,
         queryGlass.contentView.addSubview(domainDivider)
         queryGlass.contentView.addSubview(domainMenuButton)
 
+        subscribeQueryButton.configurePixAPCircleGlass(
+            image: UIImage(
+                systemName: "square.stack.3d.up",
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+            ),
+            label: PixAPL10n.text("subscription_add_to_list_menu", language: lang, fallback: "加入订阅清单")
+        )
+        subscribeQueryButton.showsMenuAsPrimaryAction = true
+        subscribeQueryButton.accessibilityIdentifier = "search-subscribe-query"
+        subscribeQueryButton.translatesAutoresizingMaskIntoConstraints = false
+        pinnedSearchBarRow.addSubview(subscribeQueryButton)
+
         // 用户决策：右下角展示稍大的磨砂液态玻璃回顶部按钮，向下滑动超过半页后浮现，顶部搜索框保持满宽不伸缩。
         scrollToTopButton.configurePixAPCircleGlass(
             image: UIImage(systemName: "chevron.up", withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold)),
@@ -591,8 +609,12 @@ final class SearchResultViewController: UIViewController,
         filterStackTrailingConstraint = stackTrailing
         let rowLeading = backButton.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: PixAPLayoutTokens.pageSideInsetPhone)
         let rowTrailing = queryGlass.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -PixAPLayoutTokens.pageSideInsetPhone)
+        let queryToSub = queryGlass.trailingAnchor.constraint(equalTo: subscribeQueryButton.leadingAnchor, constant: -8)
+        let subToSafe = subscribeQueryButton.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -PixAPLayoutTokens.pageSideInsetPhone)
         searchRowLeadingConstraint = rowLeading
         searchRowTrailingConstraint = rowTrailing
+        queryTrailingToSubscribeConstraint = queryToSub
+        subscribeTrailingToSafeConstraint = subToSafe
 
         // 用户决策（新方案覆盖早期滚出搜索框/右上回顶设计）：搜索框永久置顶配渐进模糊、仅筛选栏随方向显隐、回顶按钮移至右下角 48×48 磨砂液态玻璃（因此顶部搜索框无需伸缩）。
         NSLayoutConstraint.activate([
@@ -605,6 +627,11 @@ final class SearchResultViewController: UIViewController,
             rowLeading,
             backButton.widthAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeList),
             backButton.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeList),
+
+            subscribeQueryButton.topAnchor.constraint(equalTo: pinnedSearchBarRow.topAnchor),
+            subToSafe,
+            subscribeQueryButton.widthAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeList),
+            subscribeQueryButton.heightAnchor.constraint(equalToConstant: PixAPLayoutTokens.circleGlassButtonSizeList),
 
             scrollToTopButton.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -18),
             scrollToTopButton.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
@@ -728,6 +755,9 @@ final class SearchResultViewController: UIViewController,
         }
         if let rowTrailing = searchRowTrailingConstraint, abs(rowTrailing.constant + side) > 0.5 {
             rowTrailing.constant = -side
+        }
+        if let subTrailing = subscribeTrailingToSafeConstraint, abs(subTrailing.constant + side) > 0.5 {
+            subTrailing.constant = -side
         }
 
         let wfSpacing: CGFloat = PixAPLayoutTokens.gridSpacing(containerWidth: view.bounds.width)
@@ -1046,6 +1076,51 @@ final class SearchResultViewController: UIViewController,
         resetButton.configuration = resetCfg
         resetButton.isHidden = totalActiveCount == 0
         filterScrollView.setNeedsLayout()
+        updateSubscribeQueryButton()
+    }
+
+    private func updateSubscribeQueryButton() {
+        let trimmed = queryWord.trimmingCharacters(in: .whitespacesAndNewlines)
+        let shouldShow = PixAPRuntime.shared.settings.subscriptionListsEnabled
+            && selectedTab != 3
+            && !trimmed.isEmpty
+        subscribeQueryButton.isHidden = !shouldShow
+        searchRowTrailingConstraint?.isActive = !shouldShow
+        queryTrailingToSubscribeConstraint?.isActive = shouldShow
+        guard shouldShow else {
+            subscribeQueryButton.menu = nil
+            return
+        }
+        let lang = PixAPRuntime.shared.settings.language
+        subscribeQueryButton.accessibilityLabel = PixAPL10n.text(
+            "subscription_add_to_list_menu",
+            language: lang,
+            fallback: "加入订阅清单"
+        )
+        let datePreset: SubscriptionDateRangePreset = {
+            switch filterState.datePreset {
+            case "day1": return .withinDay
+            case "week1": return .withinWeek
+            case "month1": return .withinMonth
+            case "month6": return .withinHalfYear
+            case "year1": return .withinYear
+            default: return .all
+            }
+        }()
+        let filterCfg = SubscriptionFilterConfig(
+            mustIncludeKeywords: [],
+            minBookmarks: max(filterState.minBookmarks, filterState.starValue),
+            aiFilterType: filterState.searchAIType,
+            dateRange: datePreset,
+            searchTarget: filterState.searchTarget
+        )
+        let mode: SubscriptionListMode = (selectedTab == 2) ? .novel : .illust
+        subscribeQueryButton.menu = SubscriptionQuickAddMenuHelper.makeSearchQueryMenu(
+            query: trimmed,
+            sourceMode: mode,
+            filterConfig: filterCfg,
+            presenterProvider: { [weak self] in self }
+        )
     }
 
     private func normalizeSortForCurrentTab() {
@@ -1523,6 +1598,7 @@ final class SearchResultViewController: UIViewController,
         artists = []; artistsNextUrl = nil; hasLoadedArtists = false; artistsError = nil
 
         if isViewLoaded {
+            updateSubscribeQueryButton()
             illustCollectionView.reloadData()
             novelCollectionView.reloadData()
             artistCollectionView.reloadData()
@@ -1611,6 +1687,7 @@ final class SearchResultViewController: UIViewController,
             filterVisibility.setHidden(false, targetView: filterScrollView, animated: false, force: true)
         }
         updateStatusViews()
+        updateSubscribeQueryButton()
     }
 
     @objc private func handleOpenFilterSheet() {

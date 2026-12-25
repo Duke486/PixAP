@@ -481,7 +481,7 @@ final class UnifiedBookmarksViewController: UIViewController,
         let lang = PixAPRuntime.shared.settings.language
         topTabBar.configure(
             titles: [
-                PixAPL10n.text("tab_illust_manga", language: lang, fallback: "插画·漫画"),
+                PixAPL10n.text("tab_illust", language: lang, fallback: "插画"),
                 PixAPL10n.text("home_tab_novel", language: lang, fallback: "小说"),
                 PixAPL10n.text("tab_watchlist", language: lang, fallback: "追更"),
             ],

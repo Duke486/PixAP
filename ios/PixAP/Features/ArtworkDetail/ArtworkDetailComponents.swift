@@ -108,10 +108,13 @@ final class CommentCountBarButton: UIControl {
 
 final class TagWrapView: UIView {
     var onSelectTag: ((String) -> Void)?
+    /// Optional unified menu builder triggered on tap / press / long-press / right-click.
+    var makeTagMenu: ((_ tag: ArtworkDetailPayload.TagItem, _ displayLabel: String) -> UIMenu)?
     private var buttons: [UIButton] = []
     private var currentTags: [ArtworkDetailPayload.TagItem] = []
     private var currentAITranslations: [String: String] = [:]
     private var preferTranslatedOnly: Bool = false
+    private var lastSubscriptionMenuEnabled: Bool = false
     private var cachedWidth: CGFloat = -1
     private var cachedHeight: CGFloat = 0
     private var cachedButtonSizes: [CGSize] = []
@@ -123,9 +126,11 @@ final class TagWrapView: UIView {
         palette: ArtworkDynamicPalette,
         traitCollection: UITraitCollection
     ) {
+        let subMenuEnabled = makeTagMenu != nil && PixAPRuntime.shared.settings.subscriptionListsEnabled
         let sameData = tags == currentTags
             && aiTranslations == currentAITranslations
             && preferTranslatedOnly == self.preferTranslatedOnly
+            && subMenuEnabled == lastSubscriptionMenuEnabled
             && buttons.count == tags.count
         if sameData {
             applyPalette(palette, traitCollection: traitCollection)
@@ -134,6 +139,7 @@ final class TagWrapView: UIView {
         currentTags = tags
         currentAITranslations = aiTranslations
         self.preferTranslatedOnly = preferTranslatedOnly
+        lastSubscriptionMenuEnabled = subMenuEnabled
         buttons.forEach { $0.removeFromSuperview() }
         buttons.removeAll()
         cachedButtonSizes.removeAll()
@@ -141,9 +147,15 @@ final class TagWrapView: UIView {
         for tag in tags {
             let btn = UIButton(type: .system)
             btn.configuration = makeTagConfiguration(for: tag, palette: palette, traitCollection: traitCollection)
-            btn.addAction(UIAction { [weak self] _ in
-                self?.onSelectTag?(tag.name)
-            }, for: .touchUpInside)
+            if subMenuEnabled, let makeTagMenu {
+                let display = resolvedDisplayLabel(for: tag)
+                btn.showsMenuAsPrimaryAction = true
+                btn.menu = makeTagMenu(tag, display)
+            } else {
+                btn.addAction(UIAction { [weak self] _ in
+                    self?.onSelectTag?(tag.name)
+                }, for: .touchUpInside)
+            }
             addSubview(btn)
             buttons.append(btn)
             let intrinsic = btn.intrinsicContentSize
@@ -184,6 +196,9 @@ final class TagWrapView: UIView {
             self.preferTranslatedOnly = preferTranslatedOnly
             for (i, pair) in zip(buttons, currentTags).enumerated() {
                 pair.0.configuration = makeTagConfiguration(for: pair.1, palette: palette, traitCollection: traitCollection)
+                if lastSubscriptionMenuEnabled, let makeTagMenu {
+                    pair.0.menu = makeTagMenu(pair.1, resolvedDisplayLabel(for: pair.1))
+                }
                 let intrinsic = pair.0.intrinsicContentSize
                 let measured = CGSize(
                     width: ceil(intrinsic.width > 1 ? intrinsic.width : 48),
@@ -196,6 +211,9 @@ final class TagWrapView: UIView {
         } else {
             let button = buttons[idx]
             let updatedConfig = makeTagConfiguration(for: currentTags[idx], palette: palette, traitCollection: traitCollection)
+            if lastSubscriptionMenuEnabled, let makeTagMenu {
+                button.menu = makeTagMenu(currentTags[idx], resolvedDisplayLabel(for: currentTags[idx]))
+            }
             if window != nil && !UIAccessibility.isReduceMotionEnabled {
                 UIView.transition(
                     with: button,
@@ -227,6 +245,16 @@ final class TagWrapView: UIView {
         for (btn, tag) in zip(buttons, currentTags) {
             btn.configuration = makeTagConfiguration(for: tag, palette: palette, traitCollection: traitCollection)
         }
+    }
+
+    private func resolvedDisplayLabel(for tag: ArtworkDetailPayload.TagItem) -> String {
+        let official = tag.translatedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let ai = currentAITranslations[tag.name]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let resolvedTranslated = !official.isEmpty ? official : ai
+        if preferTranslatedOnly && !resolvedTranslated.isEmpty {
+            return resolvedTranslated
+        }
+        return tag.name
     }
 
     private func makeTagConfiguration(
