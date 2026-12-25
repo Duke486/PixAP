@@ -291,13 +291,12 @@ enum SubscriptionQuickAddMenuHelper {
         return UIMenu(title: "", children: [deferred])
     }
 
-    /// Creator submenu for `UserProfileViewController` three-dot menu.
-    static func makeCreatorMenuElement(
+    private static func makeCreatorDeferredElement(
         creator: SubscriptionCreatorItem,
-        sourceMode: SubscriptionListMode,
+        sourceModeProvider: @escaping () -> SubscriptionListMode,
         presenterProvider: @escaping () -> UIViewController?
-    ) -> UIMenuElement {
-        let deferred = UIDeferredMenuElement.uncached { completion in
+    ) -> UIDeferredMenuElement {
+        UIDeferredMenuElement.uncached { completion in
             Task { @MainActor in
                 let rt = PixAPRuntime.shared
                 guard rt.settings.subscriptionListsEnabled else {
@@ -319,19 +318,51 @@ enum SubscriptionQuickAddMenuHelper {
                     }
                 }
                 let createAction = UIAction(
-                    title: l10n("subscription_menu_create_new", fallback: "+ 新建订阅清单"),
+                    title: l10n("subscription_menu_create_new", fallback: "新建订阅清单"),
                     image: UIImage(systemName: "plus.rectangle.on.folder")
                 ) { _ in
-                    createNewListWithCreator(creator, mode: sourceMode, from: presenterProvider())
+                    createNewListWithCreator(creator, mode: sourceModeProvider(), from: presenterProvider())
                 }
                 children.append(UIMenu(options: .displayInline, children: [createAction]))
                 completion(children)
             }
         }
-        return UIMenu(
+    }
+
+    /// Flat creator menu for the profile header's "加入清单" button.
+    static func makeCreatorDirectMenu(
+        creator: SubscriptionCreatorItem,
+        sourceModeProvider: @escaping () -> SubscriptionListMode,
+        presenterProvider: @escaping () -> UIViewController?
+    ) -> UIMenu {
+        UIMenu(
+            title: "",
+            children: [
+                makeCreatorDeferredElement(
+                    creator: creator,
+                    sourceModeProvider: sourceModeProvider,
+                    presenterProvider: presenterProvider
+                )
+            ]
+        )
+    }
+
+    /// Creator submenu for `UserProfileViewController` three-dot menu.
+    static func makeCreatorMenuElement(
+        creator: SubscriptionCreatorItem,
+        sourceMode: SubscriptionListMode,
+        presenterProvider: @escaping () -> UIViewController?
+    ) -> UIMenuElement {
+        UIMenu(
             title: l10n("subscription_add_to_list_menu", fallback: "加入订阅清单"),
             image: UIImage(systemName: "square.stack.3d.up"),
-            children: [deferred]
+            children: [
+                makeCreatorDeferredElement(
+                    creator: creator,
+                    sourceModeProvider: { sourceMode },
+                    presenterProvider: presenterProvider
+                )
+            ]
         )
     }
 

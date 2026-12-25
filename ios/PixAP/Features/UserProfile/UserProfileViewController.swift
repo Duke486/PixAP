@@ -1752,7 +1752,34 @@ final class UserProfileViewController: UIViewController,
 
     private func configureHeaderCell(_ cell: ProfileHeaderCell) {
         let bio = (!showingOriginalBio && TranslationService.shared.isFeatureAvailable && (translatedBio?.isEmpty == false)) ? (translatedBio ?? profile.comment) : profile.comment
-        cell.configure(profile: profile, bioPreviewText: bio, primaryTab: primaryTab, onSelectPrimary: { [weak self] in self?.switchPrimaryTab(to: $0) }, onToggleFollow: { [weak self] in self?.toggleFollow() }, onPrivateFollow: { [weak self] in self?.toggleFollow(isPrivate: true) }, onTapFollowing: { [weak self] in self?.openFollowingList() }, onTapDetail: { [weak self] in self?.presentProfileDetailSheet() })
+        let addToListMenu: UIMenu?
+        if !profile.isMe && PixAPRuntime.shared.settings.subscriptionListsEnabled {
+            let creator = SubscriptionCreatorItem(
+                userId: userId,
+                name: profile.name,
+                avatarURL: profile.avatarUrl.isEmpty ? profile.avatarPath : profile.avatarUrl
+            )
+            addToListMenu = SubscriptionQuickAddMenuHelper.makeCreatorDirectMenu(
+                creator: creator,
+                sourceModeProvider: { [weak self] in
+                    (self?.primaryTab == PrimaryTab.novels.rawValue) ? .novel : .illust
+                },
+                presenterProvider: { [weak self] in self }
+            )
+        } else {
+            addToListMenu = nil
+        }
+        cell.configure(
+            profile: profile,
+            bioPreviewText: bio,
+            primaryTab: primaryTab,
+            addToListMenu: addToListMenu,
+            onSelectPrimary: { [weak self] in self?.switchPrimaryTab(to: $0) },
+            onToggleFollow: { [weak self] in self?.toggleFollow() },
+            onPrivateFollow: { [weak self] in self?.toggleFollow(isPrivate: true) },
+            onTapFollowing: { [weak self] in self?.openFollowingList() },
+            onTapDetail: { [weak self] in self?.presentProfileDetailSheet() }
+        )
     }
 
     private func reconfigureVisibleHeaderCell() {

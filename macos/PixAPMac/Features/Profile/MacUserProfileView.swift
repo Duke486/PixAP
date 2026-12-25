@@ -118,7 +118,12 @@ struct MacUserProfileView: View {
 
                     HStack(spacing: 8) {
                         Spacer(minLength: 96)
-                        if !isMe { followControlButton }
+                        if !isMe {
+                            if appState.runtime.settings.subscriptionListsEnabled {
+                                addToListControlButton
+                            }
+                            followControlButton
+                        }
                         trailingActionsMenu
                     }
                     .padding(.top, 10).padding(.trailing, 4).frame(minHeight: 44, alignment: .topTrailing)
@@ -251,6 +256,36 @@ struct MacUserProfileView: View {
             )
             Spacer(minLength: 0)
         }
+    }
+
+    private var addToListControlButton: some View {
+        Menu {
+            MacSubscriptionCreatorDirectMenuItems(
+                creator: SubscriptionCreatorItem(
+                    userId: userId,
+                    name: displayName,
+                    avatarURL: detail?.user.profileImageUrls.medium
+                ),
+                sourceMode: selectedTab == .novel ? .novel : .illust
+            )
+        } label: {
+            Text(PixAPL10n.text("subscription_add_to_list_short", language: lang, fallback: "加入清单"))
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                .background(
+                    Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08),
+                    in: Capsule()
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08), lineWidth: 0.75)
+                )
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
     }
 
     // 用户决策（书面批准）：画师主页关注按钮支持长按/右键菜单进行悄悄关注（单点维持公开关注/取消关注）。

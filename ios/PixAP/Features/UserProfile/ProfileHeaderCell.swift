@@ -124,6 +124,7 @@ final class ProfileHeaderCell: UICollectionViewCell {
     private let worksCountLabel = UILabel()
     // 用户决策：画师详情以小字入口放在作者信息卡内，点击弹窗显示完整详情。
     private let bioDetailButton = ProfileBioDetailButton()
+    private let addToListButton = UIButton(type: .system)
     private let followButton = UIButton(type: .system)
 
     // 铁律：必须使用单层真液态玻璃 LiquidGlassSegmentedControl，严禁退回平面灰底 UISegmentedControl 或双层玻璃套壳。
@@ -167,6 +168,7 @@ final class ProfileHeaderCell: UICollectionViewCell {
         profile: UserProfileSnapshot,
         bioPreviewText: String,
         primaryTab: Int,
+        addToListMenu: UIMenu? = nil,
         onSelectPrimary: @escaping (Int) -> Void,
         onToggleFollow: @escaping () -> Void,
         onPrivateFollow: @escaping () -> Void,
@@ -246,6 +248,27 @@ final class ProfileHeaderCell: UICollectionViewCell {
         bioDetailButton.detailLabel.text = detailWord
         bioDetailButton.accessibilityLabel = PixAPL10n.text("profile_detail_title", language: lang, fallback: "画师详情")
         bioDetailButton.accessibilityIdentifier = "profile-header-detail-button"
+
+        let showAddToList = !profile.isMe && PixAPRuntime.shared.settings.subscriptionListsEnabled && addToListMenu != nil
+        addToListButton.isHidden = !showAddToList
+        if showAddToList {
+            var addCfg = UIButton.Configuration.gray()
+            addCfg.cornerStyle = .capsule
+            addCfg.baseForegroundColor = .label
+            addCfg.title = PixAPL10n.text("subscription_add_to_list_short", language: lang, fallback: "加入清单")
+            addCfg.contentInsets = PixAPLayoutTokens.followCapsuleContentInsets
+            addCfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+                var out = incoming
+                out.font = .systemFont(ofSize: PixAPLayoutTokens.followCapsuleFontSize, weight: .semibold)
+                return out
+            }
+            addToListButton.configuration = addCfg
+            addToListButton.menu = addToListMenu
+            addToListButton.showsMenuAsPrimaryAction = true
+            addToListButton.accessibilityIdentifier = "profile-header-add-to-list-button"
+        } else {
+            addToListButton.menu = nil
+        }
 
         followButton.isHidden = profile.isMe
         var followCfg: UIButton.Configuration
@@ -434,7 +457,14 @@ final class ProfileHeaderCell: UICollectionViewCell {
         bioDetailButton.addTarget(self, action: #selector(tapDetail), for: .touchUpInside)
         centeredColumn.addSubview(bioDetailButton)
 
+        addToListButton.translatesAutoresizingMaskIntoConstraints = false
+        addToListButton.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        addToListButton.setContentHuggingPriority(.required, for: .horizontal)
+        centeredColumn.addSubview(addToListButton)
+
         followButton.translatesAutoresizingMaskIntoConstraints = false
+        followButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        followButton.setContentHuggingPriority(.required, for: .horizontal)
         followButton.addTarget(self, action: #selector(tapFollow), for: .touchUpInside)
         centeredColumn.addSubview(followButton)
 
@@ -480,6 +510,10 @@ final class ProfileHeaderCell: UICollectionViewCell {
 
             followButton.trailingAnchor.constraint(equalTo: centeredColumn.trailingAnchor, constant: -4),
             followButton.topAnchor.constraint(equalTo: bannerPlaceholder.bottomAnchor, constant: 10),
+
+            addToListButton.trailingAnchor.constraint(equalTo: followButton.leadingAnchor, constant: -8),
+            addToListButton.centerYAnchor.constraint(equalTo: followButton.centerYAnchor),
+            addToListButton.leadingAnchor.constraint(greaterThanOrEqualTo: avatarContainer.trailingAnchor, constant: 10),
 
             nameLabel.topAnchor.constraint(equalTo: avatarContainer.bottomAnchor, constant: 4),
             nameLabel.leadingAnchor.constraint(equalTo: centeredColumn.leadingAnchor, constant: 4),

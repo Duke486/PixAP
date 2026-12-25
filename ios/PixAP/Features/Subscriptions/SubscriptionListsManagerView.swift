@@ -70,7 +70,7 @@ struct SubscriptionListsManagerView: View {
                     VStack(spacing: 14) {
                         SubscriptionMonochromeEmptySchematicView()
 
-                        Text(t("subscription_empty_manager_hint", "点按默认清单添加标签或作者，\n或点按右上角 + 新建"))
+                        Text(t("subscription_empty_manager_hint", "在作品页点按标签即可直接加入，\n也可点按默认清单或右上角 + 整理"))
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
@@ -448,26 +448,20 @@ struct SubscriptionGuideSheetView: View {
 
                     featureRow(
                         symbol: "number.circle.fill",
-                        title: t("subscription_guide_combine_title", "组合标签与作者"),
-                        detail: t("subscription_guide_combine_body", "把喜欢的标签和作者收进同一清单，在作品页点按标签即可快速加入或新建。")
+                        title: t("subscription_guide_tag_title", "点按标签，直接订阅"),
+                        detail: t("subscription_guide_tag_body", "在作品页点按任意标签，就能直接加入订阅或新建分组，刷图时随手追角色、作品与题材。")
                     )
 
                     featureRow(
-                        symbol: "line.3.horizontal.decrease.circle.fill",
-                        title: t("subscription_guide_or_title", "匹配与筛选"),
-                        detail: t("subscription_guide_or_body", "作品命中清单中的任意标签或作者就会显示；可通过「必须包含」和屏蔽词进一步过滤。")
+                        symbol: "person.crop.circle.badge.plus",
+                        title: t("subscription_guide_creator_title", "作者主页一键加入"),
+                        detail: t("subscription_guide_creator_body", "在作者主页点按「加入清单」，把喜欢的画师和作者放进同一个订阅里一起追更。")
                     )
 
                     featureRow(
                         symbol: "square.grid.2x2.fill",
-                        title: t("subscription_guide_engine_title", "分开浏览与按需加载"),
-                        detail: t("subscription_guide_engine_body", "清单分为插画与小说两种类型，在「动态 → 订阅」随时切换；下滑时逐步加载新作品，不打乱已浏览顺序。")
-                    )
-
-                    featureRow(
-                        symbol: "gearshape.fill",
-                        title: t("subscription_guide_toggle_title", "实验性功能"),
-                        detail: t("subscription_guide_toggle_body", "可随时在设置中关闭入口，或清空全部订阅清单。")
+                        title: t("subscription_guide_feed_title", "像刷动态一样看订阅"),
+                        detail: t("subscription_guide_feed_body", "在「动态 → 订阅」随时切换不同主题，插画与小说分开浏览；需要时还能加上筛选和屏蔽词。")
                     )
                 }
                 .frame(maxWidth: 440, alignment: .leading)

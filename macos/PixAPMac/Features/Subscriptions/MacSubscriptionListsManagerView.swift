@@ -46,7 +46,7 @@ struct MacSubscriptionListsManagerView: View {
                         VStack(spacing: 14) {
                             MacSubscriptionMonochromeEmptySchematicView()
 
-                            Text(t("subscription_empty_manager_hint", "点按默认清单添加标签或作者，\n或点按右上角 + 新建"))
+                            Text(t("subscription_empty_manager_hint", "在作品页点按标签即可直接加入，\n也可点按默认清单或右上角 + 整理"))
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.center)

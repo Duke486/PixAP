@@ -284,9 +284,9 @@ struct MacSubscriptionTagChipMenu<LabelContent: View>: View {
     }
 }
 
-// MARK: - Creator Quick-Add Submenu (For `MacUserProfileView`)
+// MARK: - Creator Quick-Add Menu Items & Submenu (For `MacUserProfileView`)
 
-struct MacSubscriptionCreatorMenuContent: View {
+struct MacSubscriptionCreatorDirectMenuItems: View {
     @EnvironmentObject private var appState: MacAppState
     @Environment(\.macWindowNavigator) private var windowNavigator
 
@@ -301,34 +301,52 @@ struct MacSubscriptionCreatorMenuContent: View {
     var body: some View {
         let _ = appState.subscriptionListsRevision
         let _ = appState.settingsRevision
+        let lists = MacSubscriptionQuickAddActions.currentLists(appState: appState)
+        ForEach(lists) { list in
+            let alreadyIn = list.creators.contains { $0.userId == creator.userId }
+            Button {
+                MacSubscriptionQuickAddActions.addCreator(creator, toList: list, appState: appState)
+            } label: {
+                Label(
+                    String(format: t("subscription_menu_add_to_format", "添加到「%@」"), list.name),
+                    systemImage: alreadyIn ? "checkmark.circle.fill" : "square.stack.3d.up"
+                )
+            }
+        }
+        Divider()
+        Button {
+            MacSubscriptionQuickAddActions.createNewListWithCreator(
+                creator,
+                mode: sourceMode,
+                appState: appState,
+                windowNavigator: windowNavigator
+            )
+        } label: {
+            Label(
+                t("subscription_menu_create_new", "新建订阅清单"),
+                systemImage: "plus.rectangle.on.folder"
+            )
+        }
+    }
+}
+
+struct MacSubscriptionCreatorMenuContent: View {
+    @EnvironmentObject private var appState: MacAppState
+
+    let creator: SubscriptionCreatorItem
+    let sourceMode: SubscriptionListMode
+
+    private var lang: AppLanguage { _ = appState.settingsRevision; return appState.language }
+    private func t(_ key: String, _ fallback: String) -> String {
+        PixAPL10n.text(key, language: lang, fallback: fallback)
+    }
+
+    var body: some View {
+        let _ = appState.subscriptionListsRevision
+        let _ = appState.settingsRevision
         if appState.runtime.settings.subscriptionListsEnabled {
-            let lists = MacSubscriptionQuickAddActions.currentLists(appState: appState)
             Menu {
-                ForEach(lists) { list in
-                    let alreadyIn = list.creators.contains { $0.userId == creator.userId }
-                    Button {
-                        MacSubscriptionQuickAddActions.addCreator(creator, toList: list, appState: appState)
-                    } label: {
-                        Label(
-                            String(format: t("subscription_menu_add_to_format", "添加到「%@」"), list.name),
-                            systemImage: alreadyIn ? "checkmark.circle.fill" : "square.stack.3d.up"
-                        )
-                    }
-                }
-                Divider()
-                Button {
-                    MacSubscriptionQuickAddActions.createNewListWithCreator(
-                        creator,
-                        mode: sourceMode,
-                        appState: appState,
-                        windowNavigator: windowNavigator
-                    )
-                } label: {
-                    Label(
-                        t("subscription_menu_create_new", "新建订阅清单"),
-                        systemImage: "plus.rectangle.on.folder"
-                    )
-                }
+                MacSubscriptionCreatorDirectMenuItems(creator: creator, sourceMode: sourceMode)
             } label: {
                 Label(
                     t("subscription_add_to_list_menu", "加入订阅清单"),

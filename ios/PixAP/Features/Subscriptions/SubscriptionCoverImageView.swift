@@ -297,13 +297,13 @@ struct SubscriptionDynamicEmptyHeroView: View {
             heroLayeredIllustration
                 .padding(.bottom, 26)
 
-            Text(t("subscription_empty_dynamic_title", "创建订阅清单"))
+            Text(t("subscription_empty_dynamic_title", "订阅喜欢的标签与作者"))
                 .font(.title3.weight(.bold))
                 .foregroundStyle(.primary)
                 .multilineTextAlignment(.center)
                 .padding(.bottom, 8)
 
-            Text(t("subscription_empty_dynamic_body", "把喜欢的标签和作者收进清单，\n在这里随时切换浏览。"))
+            Text(t("subscription_empty_dynamic_body", "在作品页点按标签就能直接订阅，\n也可以在订阅清单里自由组合。"))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
