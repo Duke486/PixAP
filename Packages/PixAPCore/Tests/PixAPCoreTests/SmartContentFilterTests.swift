@@ -675,4 +675,11 @@ final class SmartContentFilterTests: XCTestCase {
         let candidate = AIFilterWorkCandidate(novel: novelWithEmptySeriesTitle)
         XCTAssertTrue(candidate.hasSeries)
     }
+
+    @MainActor
+    func testTranslationSettingsStoreSharedInitializesWithoutDeadlock() {
+        let store = TranslationSettingsStore.shared
+        let snap = store.snapshot
+        XCTAssertEqual(TranslationSnapshotBridge.current?.model, snap.model)
+    }
 }

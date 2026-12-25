@@ -288,7 +288,7 @@ public enum ApplePackDownloadState: Equatable, Sendable {
 /// OOBE and Settings language/demo mode changes immediately update availability.
 @MainActor
 public final class TranslationSettingsStore: ObservableObject {
-    public static let shared = TranslationSettingsStore()
+    public static let shared = TranslationSettingsStore(publishesToBridge: true)
 
     private enum Keys {
         nonisolated static let enabled = "enabled"
@@ -313,6 +313,7 @@ public final class TranslationSettingsStore: ObservableObject {
     public nonisolated static let maxImagePrefetchPages = 5
 
     private let defaults: UserDefaults
+    private let publishesToBridge: Bool
     private nonisolated(unsafe) var observers: [NSObjectProtocol] = []
     /// Suppresses re-entrant `UserDefaults.didChangeNotification` handling during own writes.
     private var isWritingOwnDefaults = false
@@ -467,8 +468,9 @@ public final class TranslationSettingsStore: ObservableObject {
     /// Set when a 401/402 error trips the circuit breaker; cleared when the user updates Key or passes test.
     @Published public var circuitBrokenMessage: String?
 
-    public init(defaults: UserDefaults = .standard) {
+    public init(defaults: UserDefaults = .standard, publishesToBridge: Bool = false) {
         self.defaults = defaults
+        self.publishesToBridge = publishesToBridge
         let demo = AppSettingsStore.isDemoModeEnabled(defaults: defaults)
         let savedLiveKey = TranslationKeychain.loadAPIKey()
         self.liveCachedAPIKey = savedLiveKey
@@ -599,7 +601,7 @@ public final class TranslationSettingsStore: ObservableObject {
             secondaryModel: secondaryModel,
             secondaryAPIKey: loadSecondaryAPIKey()
         )
-        if self === TranslationSettingsStore.shared {
+        if publishesToBridge {
             TranslationSnapshotBridge.update(snap)
         }
         return snap
@@ -975,7 +977,7 @@ public final class TranslationSettingsStore: ObservableObject {
     }
 
     private func broadcastStateChange() {
-        if self === TranslationSettingsStore.shared {
+        if publishesToBridge {
             _ = self.snapshot
         }
         NotificationCenter.default.post(name: .pixapTranslationStateDidChange, object: self)
