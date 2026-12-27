@@ -61,6 +61,7 @@ final class UnifiedBookmarksViewController: UIViewController,
         var errorMessage: String?
         var generation: UInt64 = 0
         var task: Task<Void, Never>?
+        var batchIndexTask: Task<Void, Never>?
     }
 
     struct NovelListBucket {
@@ -71,6 +72,7 @@ final class UnifiedBookmarksViewController: UIViewController,
         var errorMessage: String?
         var generation: UInt64 = 0
         var task: Task<Void, Never>?
+        var batchIndexTask: Task<Void, Never>?
     }
 
     struct NovelMarkersBucket {
@@ -803,12 +805,16 @@ extension UnifiedBookmarksViewController {
         for key in illustBuckets.keys {
             illustBuckets[key]?.task?.cancel()
             illustBuckets[key]?.task = nil
+            illustBuckets[key]?.batchIndexTask?.cancel()
+            illustBuckets[key]?.batchIndexTask = nil
             illustBuckets[key]?.generation &+= 1
             illustBuckets[key]?.isLoading = false
         }
         for key in novelBuckets.keys {
             novelBuckets[key]?.task?.cancel()
             novelBuckets[key]?.task = nil
+            novelBuckets[key]?.batchIndexTask?.cancel()
+            novelBuckets[key]?.batchIndexTask = nil
             novelBuckets[key]?.generation &+= 1
             novelBuckets[key]?.isLoading = false
         }
@@ -1302,6 +1308,8 @@ extension UnifiedBookmarksViewController {
         var bucket = illustBuckets[restrictIndex] ?? IllustBookmarkBucket()
         if reset {
             bucket.task?.cancel()
+            bucket.batchIndexTask?.cancel()
+            bucket.batchIndexTask = nil
             bucket.generation &+= 1
             bucket.isLoading = true
             bucket.errorMessage = nil
@@ -1318,6 +1326,8 @@ extension UnifiedBookmarksViewController {
         let acctKey = NativeCoreService.bookmarkAccountKey(for: expectedScope)
         let startMutationVersion = bookmarkMutationVersion
         let startSyncSeq = IllustBookmarkSyncCoordinator.shared.currentSeq
+        let capturedIndexRevision = rt.bookmarkTagIndexStore.currentMutationRevision()
+        let capturedIndexAtMs = Int64(Date().timeIntervalSince1970 * 1000)
 
         illustBuckets[restrictIndex] = bucket
         if selectedTab == .illustManga && illustRestrict == restrictIndex {
@@ -1371,20 +1381,36 @@ extension UnifiedBookmarksViewController {
                 }
                 if !worksToIndex.isEmpty {
                     let store = rt.bookmarkTagIndexStore
-                    Task.detached(priority: .utility) { [weak self] in
-                        try? store.indexWorksBatch(
-                            accountKey: acctKey,
-                            mediaType: .illustManga,
-                            works: worksToIndex
-                        )
+                    // Chain behind any pending batch write in the SAME bucket generation so normal pagination
+                    // never cancels & drops an earlier page's tag index write. Only `reset` / account change / deinit cancels.
+                    let priorTask = self.illustBuckets[restrictIndex]?.batchIndexTask
+                    let indexTask = Task.detached(priority: .utility) { [weak self] in
+                        await priorTask?.value
+                        guard !Task.isCancelled else { return }
+                        do {
+                            try store.indexWorksBatch(
+                                accountKey: acctKey,
+                                mediaType: .illustManga,
+                                works: worksToIndex,
+                                updatedAtMs: capturedIndexAtMs,
+                                capturedRevision: capturedIndexRevision
+                            )
+                        } catch {
+                            NSLog("[PixAP] Failed to batch-index illust bookmark tags: %@", error.localizedDescription)
+                            return
+                        }
+                        guard !Task.isCancelled else { return }
                         await MainActor.run {
-                            guard let self, self.isScopeStillCurrent(runtime: rt, expectedScope: expectedScope) else { return }
+                            guard let self,
+                                  self.isScopeStillCurrent(runtime: rt, expectedScope: expectedScope),
+                                  self.illustBuckets[restrictIndex]?.generation == gen else { return }
                             if self.selectedTab == .illustManga && self.illustRestrict == restrictIndex {
                                 self.reloadLocalTagStrip()
                                 self.applyLocalTagFilter()
                             }
                         }
                     }
+                    self.illustBuckets[restrictIndex]?.batchIndexTask = indexTask
                 }
 
                 let core = NativeCoreService.shared
@@ -1535,6 +1561,8 @@ extension UnifiedBookmarksViewController {
         var bucket = novelBuckets[subTab] ?? NovelListBucket()
         if reset {
             bucket.task?.cancel()
+            bucket.batchIndexTask?.cancel()
+            bucket.batchIndexTask = nil
             bucket.generation &+= 1
             bucket.isLoading = true
             bucket.errorMessage = nil
@@ -1544,6 +1572,8 @@ extension UnifiedBookmarksViewController {
         }
         let gen = bucket.generation
         let cursor = reset ? nil : bucket.nextURL
+        let capturedIndexRevision = rt.bookmarkTagIndexStore.currentMutationRevision()
+        let capturedIndexAtMs = Int64(Date().timeIntervalSince1970 * 1000)
         novelBuckets[subTab] = bucket
         if selectedTab == .novel && novelSubTab == subTab { syncActiveNovelBucketToModel() }
 
@@ -1579,20 +1609,36 @@ extension UnifiedBookmarksViewController {
                 }
                 if !worksToIndex.isEmpty {
                     let store = rt.bookmarkTagIndexStore
-                    Task.detached(priority: .utility) { [weak self] in
-                        try? store.indexWorksBatch(
-                            accountKey: acctKey,
-                            mediaType: .novel,
-                            works: worksToIndex
-                        )
+                    // Chain behind any pending batch write in the SAME bucket generation so normal pagination
+                    // never cancels & drops an earlier page's tag index write.
+                    let priorTask = self.novelBuckets[subTab]?.batchIndexTask
+                    let indexTask = Task.detached(priority: .utility) { [weak self] in
+                        await priorTask?.value
+                        guard !Task.isCancelled else { return }
+                        do {
+                            try store.indexWorksBatch(
+                                accountKey: acctKey,
+                                mediaType: .novel,
+                                works: worksToIndex,
+                                updatedAtMs: capturedIndexAtMs,
+                                capturedRevision: capturedIndexRevision
+                            )
+                        } catch {
+                            NSLog("[PixAP] Failed to batch-index novel bookmark tags: %@", error.localizedDescription)
+                            return
+                        }
+                        guard !Task.isCancelled else { return }
                         await MainActor.run {
-                            guard let self, self.isScopeStillCurrent(runtime: rt, expectedScope: expectedScope) else { return }
+                            guard let self,
+                                  self.isScopeStillCurrent(runtime: rt, expectedScope: expectedScope),
+                                  self.novelBuckets[subTab]?.generation == gen else { return }
                             if self.selectedTab == .novel && self.novelSubTab == subTab {
                                 self.reloadLocalTagStrip()
                                 self.syncActiveNovelBucketToModel()
                             }
                         }
                     }
+                    self.novelBuckets[subTab]?.batchIndexTask = indexTask
                 }
                 var updated = self.novelBuckets[subTab] ?? NovelListBucket()
                 guard updated.generation == gen else { return }

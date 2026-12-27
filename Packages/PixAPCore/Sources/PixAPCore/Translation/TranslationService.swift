@@ -750,6 +750,15 @@ public final class TranslationService {
         guard config.hasAPIKey || config.isDemoMode else {
             throw TranslationClientError.invalidConfiguration("请先配置支持图片的 AI 模型")
         }
+        let providerSlot: TranslationProviderSlot = {
+            if case .useSecondary = config.routeDecision(isSensitive: context.isR18) {
+                return .secondary
+            }
+            return .primary
+        }()
+        if !config.usesDemoMock && TranslationCircuitBreaker.shared.isBroken(for: providerSlot) {
+            throw TranslationClientError.unauthorized(statusCode: 401, message: "Circuit breaker open")
+        }
         let targetLang = config.targetLanguage.isJapanese ? .zhCN : config.targetLanguage
         do {
             let res = try await client.translateImageBlocks(
@@ -768,9 +777,8 @@ public final class TranslationService {
             }
             return res
         } catch let err as TranslationClientError {
-            let route = config.routeDecision(isSensitive: context.isR18)
             if case .visionUnsupported = err {
-                if case .useSecondary = route {
+                if providerSlot == .secondary {
                     settings.recordVisionSupportStatus(
                         .unsupported,
                         baseURL: config.secondaryBaseURL,
@@ -780,9 +788,9 @@ public final class TranslationService {
                     settings.recordVisionSupportStatus(.unsupported, baseURL: config.baseURL, model: config.model)
                 }
             } else if case .unauthorized(_, let msg) = err {
-                if case .useSecondary = route {
-                    // Secondary provider auth failure must not trip primary provider global circuit breaker.
-                } else if TranslationCircuitBreaker.shared.trip(message: msg) {
+                if providerSlot == .secondary {
+                    _ = TranslationCircuitBreaker.shared.trip(message: msg, for: .secondary)
+                } else if TranslationCircuitBreaker.shared.trip(message: msg, for: .primary) {
                     handleCircuitBreakNotice(message: msg)
                 }
             }

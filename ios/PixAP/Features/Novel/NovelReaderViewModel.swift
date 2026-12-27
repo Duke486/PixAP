@@ -73,6 +73,8 @@ final class NovelReaderViewModel: ObservableObject {
     private(set) var sessionAccountScope: AuthSessionManager.ActiveAccountScopeSnapshot
     private var sessionHistoryClearEpoch: UInt64
     private var sessionNovelDeletionVersions: [Int: UInt64]
+    private var sessionContinueClearEpoch: UInt64
+    private var sessionContinueDeletionVersions: [Int: UInt64]
     private var loadGeneration: UInt64 = 0
     var isReaderVisible: Bool = true
     var inFlightConfirmedBookmarks: [Int: (isBookmarked: Bool, totalBookmarks: Int)] = [:]
@@ -329,6 +331,10 @@ final class NovelReaderViewModel: ObservableObject {
         self.sessionHistoryClearEpoch = NovelSeriesLastReadStore.currentClearEpoch(for: initialScope)
         self.sessionNovelDeletionVersions = [
             novelId: NovelSeriesLastReadStore.currentNovelDeletionVersion(novelId: novelId, for: initialScope)
+        ]
+        self.sessionContinueClearEpoch = NovelContinueReadingStore.shared.currentClearEpoch(for: initialScope)
+        self.sessionContinueDeletionVersions = [
+            novelId: NovelContinueReadingStore.shared.currentNovelDeletionVersion(novelId: novelId, for: initialScope)
         ]
         self.novel = ephemeralSample?.novel ?? preloadedNovel
         self.isReadingModeActive = startInReader
@@ -1829,6 +1835,10 @@ final class NovelReaderViewModel: ObservableObject {
                     sessionNovelDeletionVersions = [
                         novelId: NovelSeriesLastReadStore.currentNovelDeletionVersion(novelId: novelId, for: freshScope)
                     ]
+                    sessionContinueClearEpoch = NovelContinueReadingStore.shared.currentClearEpoch(for: freshScope)
+                    sessionContinueDeletionVersions = [
+                        novelId: NovelContinueReadingStore.shared.currentNovelDeletionVersion(novelId: novelId, for: freshScope)
+                    ]
                     failedScrollAppendIDs.removeAll()
                     warmedDiskTranslationCacheNovelID = nil
                 }
@@ -1897,6 +1907,10 @@ final class NovelReaderViewModel: ObservableObject {
             sessionHistoryClearEpoch = NovelSeriesLastReadStore.currentClearEpoch(for: freshScope)
             sessionNovelDeletionVersions = [
                 novelId: NovelSeriesLastReadStore.currentNovelDeletionVersion(novelId: novelId, for: freshScope)
+            ]
+            sessionContinueClearEpoch = NovelContinueReadingStore.shared.currentClearEpoch(for: freshScope)
+            sessionContinueDeletionVersions = [
+                novelId: NovelContinueReadingStore.shared.currentNovelDeletionVersion(novelId: novelId, for: freshScope)
             ]
             failedScrollAppendIDs.removeAll()
             cancelScrollAppendTasks()
@@ -2083,6 +2097,12 @@ final class NovelReaderViewModel: ObservableObject {
         self.lastRecordedSeriesEpisodeId = 0
         if self.sessionNovelDeletionVersions[detailNovel.id] == nil {
             self.sessionNovelDeletionVersions[detailNovel.id] = NovelSeriesLastReadStore.currentNovelDeletionVersion(
+                novelId: detailNovel.id,
+                for: self.sessionAccountScope
+            )
+        }
+        if self.sessionContinueDeletionVersions[detailNovel.id] == nil {
+            self.sessionContinueDeletionVersions[detailNovel.id] = NovelContinueReadingStore.shared.currentNovelDeletionVersion(
                 novelId: detailNovel.id,
                 for: self.sessionAccountScope
             )
@@ -2281,7 +2301,7 @@ final class NovelReaderViewModel: ObservableObject {
                 // synopsis/tags never overwrites the user's real reading progress in the series.
                 if isReadingModeActive {
                     updateSeriesLastReadIfNeeded(for: detailNovel, fallbackSeriesId: web.seriesId)
-                    HomeNovelContinueMetadataStore.upsert(novel: detailNovel, expectedScope: sessionAccountScope)
+                    upsertContinueReadingIfSessionValid(for: detailNovel)
                 }
                 PixAPRuntime.shared.recordStatsNovelView(novel: detailNovel)
             }
@@ -3090,6 +3110,28 @@ final class NovelReaderViewModel: ObservableObject {
         return true
     }
 
+    private func capturedContinueDeletionVersion(for targetNovelId: Int) -> UInt64 {
+        if let existing = sessionContinueDeletionVersions[targetNovelId] {
+            return existing
+        }
+        let v = NovelContinueReadingStore.shared.currentNovelDeletionVersion(novelId: targetNovelId, for: sessionAccountScope)
+        sessionContinueDeletionVersions[targetNovelId] = v
+        return v
+    }
+
+    private func upsertContinueReadingIfSessionValid(for targetNovel: PixivNovel) {
+        let liveScope = PixAPRuntime.shared.auth.activeScopeSnapshot
+        let delVer = capturedContinueDeletionVersion(for: targetNovel.id)
+        NovelContinueReadingStore.shared.upsert(
+            novel: targetNovel,
+            liveScope: liveScope,
+            expectedScope: sessionAccountScope,
+            expectedClearEpoch: sessionContinueClearEpoch,
+            expectedNovelDeletionVersion: delVer,
+            legacyHistoryProvider: { try PixAPRuntime.shared.novelHistoryStore.all() }
+        )
+    }
+
     private func capturedNovelDeletionVersion(for targetNovelId: Int) -> UInt64 {
         if let existing = sessionNovelDeletionVersions[targetNovelId] {
             return existing
@@ -3144,7 +3186,7 @@ final class NovelReaderViewModel: ObservableObject {
         }
         // Always update series recency when switching or revisiting scroll episodes (e.g. 10 -> 11 -> back to 10).
         updateSeriesLastReadIfNeeded(for: episodeNovel, fallbackSeriesId: webData?.seriesId)
-        HomeNovelContinueMetadataStore.upsert(novel: episodeNovel, expectedScope: sessionAccountScope)
+        upsertContinueReadingIfSessionValid(for: episodeNovel)
     }
 
     func retryFailedScrollAppendNow() {
@@ -3738,7 +3780,7 @@ final class NovelReaderViewModel: ObservableObject {
             let ratio = renderedPages.count > 1 ? Double(currentPageIndex + 1) / Double(renderedPages.count) : 0.1
             NovelReadingProgressRatioStore.save(ratio: ratio, forNovelId: novelId)
             if let rootNovel = novel {
-                HomeNovelContinueMetadataStore.upsert(novel: rootNovel, expectedScope: sessionAccountScope)
+                upsertContinueReadingIfSessionValid(for: rootNovel)
             }
             guard blockID > 0 else { return }
             Self.enqueueProgressOffsetSave(Double(blockID), forNovelId: novelId, store: store)
@@ -3754,7 +3796,7 @@ final class NovelReaderViewModel: ObservableObject {
                 recordScrollHistoryIfNeeded(for: ep.novel)
             } else if let rootNovel = novel {
                 updateSeriesLastReadIfNeeded(for: rootNovel, fallbackSeriesId: webData?.seriesId)
-                HomeNovelContinueMetadataStore.upsert(novel: rootNovel, expectedScope: sessionAccountScope)
+                upsertContinueReadingIfSessionValid(for: rootNovel)
             }
             Self.enqueueProgressOffsetSave(Double(loc.localBlockID), forNovelId: loc.novelId, store: store)
         }

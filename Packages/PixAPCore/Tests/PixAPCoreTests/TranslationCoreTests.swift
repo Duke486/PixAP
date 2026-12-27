@@ -301,6 +301,88 @@ final class TranslationCoreTests: XCTestCase {
         XCTAssertFalse(store.isImageTranslationPendingVerification)
     }
 
+    func testTranslationCircuitBreakerBidirectionalProviderIsolation() {
+        let breaker = TranslationCircuitBreaker()
+        XCTAssertFalse(breaker.isBroken(for: .primary))
+        XCTAssertFalse(breaker.isBroken(for: .secondary))
+
+        // Tripping primary must NOT block a healthy secondary provider.
+        XCTAssertTrue(breaker.trip(message: "primary 401", for: .primary))
+        XCTAssertFalse(breaker.trip(message: "primary 401 repeat", for: .primary))
+        XCTAssertTrue(breaker.isBroken(for: .primary))
+        XCTAssertFalse(breaker.isBroken(for: .secondary))
+
+        // Resetting primary restores primary while keeping independent secondary control.
+        breaker.reset(for: .primary)
+        XCTAssertFalse(breaker.isBroken(for: .primary))
+
+        // Tripping secondary must NOT block primary.
+        XCTAssertTrue(breaker.trip(message: "secondary 402", for: .secondary))
+        XCTAssertTrue(breaker.isBroken(for: .secondary))
+        XCTAssertFalse(breaker.isBroken(for: .primary))
+        XCTAssertFalse(breaker.isBroken)
+    }
+
+    func testTranslationClientErrorRateLimitedHandlesNonFiniteAndHugeRetryAfterWithoutTrapping() {
+        let huge = TranslationClientError.rateLimited(retryAfter: 1e100).errorDescription
+        XCTAssertNotNil(huge)
+        XCTAssertFalse(huge?.isEmpty ?? true)
+
+        let inf = TranslationClientError.rateLimited(retryAfter: .infinity).errorDescription
+        XCTAssertEqual(inf, "请求过于频繁，请稍后重试")
+
+        let nan = TranslationClientError.rateLimited(retryAfter: .nan).errorDescription
+        XCTAssertEqual(nan, "请求过于频繁，请稍后重试")
+
+        let normal = TranslationClientError.rateLimited(retryAfter: 12.2).errorDescription
+        XCTAssertEqual(normal, "请求过于频繁，请约 13 秒后重试")
+    }
+
+    func testSchedulerExternalWaiterWakesAndFailsWhenExternalSubsystemTripsCircuitBreaker() async throws {
+        let breaker = TranslationCircuitBreaker()
+        let scheduler = TranslationScheduler(circuitBreaker: breaker)
+
+        // Fill both concurrency slots (min clamped maxConcurrency = 2).
+        try await scheduler.acquireExternalAISlot(maxConcurrency: 2, isSecondary: false)
+        try await scheduler.acquireExternalAISlot(maxConcurrency: 2, isSecondary: false)
+
+        let primaryWaiter = Task<Bool, Never> {
+            do {
+                try await scheduler.acquireExternalAISlot(maxConcurrency: 2, isSecondary: false)
+                await scheduler.releaseExternalAISlot()
+                return false
+            } catch TranslationClientError.unauthorized {
+                return true
+            } catch {
+                return false
+            }
+        }
+        let secondaryWaiter = Task<Bool, Never> {
+            do {
+                try await scheduler.acquireExternalAISlot(maxConcurrency: 2, isSecondary: true)
+                await scheduler.releaseExternalAISlot()
+                return true
+            } catch {
+                return false
+            }
+        }
+
+        // Allow both waiters to suspend in `externalSlotWaiters`.
+        try await Task.sleep(nanoseconds: 40_000_000)
+
+        // External subsystem (e.g., TranslationService / NovelTranslationEngine) directly trips primary breaker.
+        _ = breaker.trip(message: "Image 401", for: .primary)
+
+        // Primary waiter must reject immediately without hanging; releasing slots lets healthy secondary proceed.
+        let primaryRejected = await primaryWaiter.value
+        XCTAssertTrue(primaryRejected, "Suspended primary external waiter must fail promptly on external breaker trip")
+
+        await scheduler.releaseExternalAISlot()
+        await scheduler.releaseExternalAISlot()
+        let secondarySucceeded = await secondaryWaiter.value
+        XCTAssertTrue(secondarySucceeded, "Healthy secondary waiter must still acquire slot when only primary tripped")
+    }
+
     // MARK: - 5. NovelTextMetadataHelper
 
     func testNovelTextMetadataHelperCleanSynopsis() {

@@ -14,17 +14,20 @@ struct InfuseNovelShelfCard: Equatable, Sendable {
     let badgeText: String?
     let isNsfw: Bool
     let coverMaskMode: String?
+    let isClassificationVerified: Bool
 
     init(
         id: Int, title: String, authorName: String,
         coverURL: String? = nil, coverPath: String? = nil,
         progress: Double? = nil, badgeText: String? = nil, isNsfw: Bool = false,
-        coverMaskMode: String? = nil
+        coverMaskMode: String? = nil,
+        isClassificationVerified: Bool = true
     ) {
         self.id = id; self.title = title; self.authorName = authorName
         self.coverURL = coverURL; self.coverPath = coverPath
         self.progress = progress; self.badgeText = badgeText; self.isNsfw = isNsfw
         self.coverMaskMode = coverMaskMode
+        self.isClassificationVerified = isClassificationVerified
     }
 }
 

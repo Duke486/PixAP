@@ -305,6 +305,17 @@ public enum PixAPKeychainSupport {
     }()
 
     #if os(macOS) && !targetEnvironment(macCatalyst)
+    private static let sessionDeferredMigrationLock = NSLock()
+    private nonisolated(unsafe) static var sessionDeferredMigrationKeys: Set<String> = []
+
+    /// Clears transient in-process legacy migration deferrals (e.g. when the macOS session/screen unlocks)
+    /// so previously locked Keychain credentials can be migrated without requiring an app restart.
+    public static func clearSessionDeferredMigrationCache() {
+        sessionDeferredMigrationLock.withLock {
+            sessionDeferredMigrationKeys.removeAll()
+        }
+    }
+
     private static func legacyMigrationMarkerKey(service: String, account: String) -> String {
         let digest = SHA256.hash(data: Data("\(service)\0\(account)".utf8))
         let hex = digest.prefix(12).map { String(format: "%02x", $0) }.joined()
@@ -336,7 +347,10 @@ public enum PixAPKeychainSupport {
             #if canImport(Security)
             if directOverride == nil {
                 let markerKey = legacyMigrationMarkerKey(service: service, account: account)
-                if !UserDefaults.standard.bool(forKey: markerKey) {
+                let isDeferredThisSession = sessionDeferredMigrationLock.withLock {
+                    sessionDeferredMigrationKeys.contains(markerKey)
+                }
+                if !UserDefaults.standard.bool(forKey: markerKey) && !isDeferredThisSession {
                     let query: [String: Any] = [
                         kSecClass as String: kSecClassGenericPassword,
                         kSecAttrService as String: service,
@@ -360,10 +374,15 @@ public enum PixAPKeychainSupport {
                             UserDefaults.standard.set(true, forKey: markerKey)
                         }
                         return .data(legacyData)
-                    } else if status == errSecItemNotFound
-                                || status == errSecInteractionNotAllowed
-                                || status == errSecAuthFailed {
+                    } else if status == errSecItemNotFound {
                         UserDefaults.standard.set(true, forKey: markerKey)
+                        return .notFound
+                    } else if status == errSecInteractionNotAllowed || status == errSecAuthFailed {
+                        // Defer only within this process session; never persist a permanent migrated flag
+                        // when Keychain is transiently locked/inaccessible so future launches can still migrate.
+                        sessionDeferredMigrationLock.withLock {
+                            sessionDeferredMigrationKeys.insert(markerKey)
+                        }
                         return .notFound
                     } else {
                         return .failure(Int32(status))

@@ -23,8 +23,11 @@ public enum TranslationClientError: Error, LocalizedError, Equatable, Sendable {
         case .unauthorized(let statusCode, let message):
             return message.isEmpty ? "API 鉴权失败 (HTTP \(statusCode))" : message
         case .rateLimited(let retryAfter):
-            if let retryAfter, retryAfter > 0 {
-                return "请求过于频繁，请约 \(Int(ceil(retryAfter))) 秒后重试"
+            if let retryAfter, retryAfter.isFinite, retryAfter > 0 {
+                let clamped = min(ceil(retryAfter), 86_400)
+                if let seconds = Int(exactly: clamped), seconds > 0 {
+                    return "请求过于频繁，请约 \(seconds) 秒后重试"
+                }
             }
             return "请求过于频繁，请稍后重试"
         case .contentFiltered(let message):
@@ -998,7 +1001,7 @@ public final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendab
                 )
             }
             if http.statusCode == 429 {
-                let retryAfter = http.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
+                let retryAfter = Self.parseRetryAfterSeconds(from: http)
                 throw TranslationClientError.rateLimited(retryAfter: retryAfter)
             }
             let isContentFilter = low.contains("content") && (low.contains("filter") || low.contains("policy") || low.contains("moderat") || low.contains("safety"))
@@ -1478,7 +1481,7 @@ public final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendab
                 throw TranslationClientError.unauthorized(statusCode: 403, message: msg)
             }
             if http.statusCode == 429 {
-                let retryAfter = http.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
+                let retryAfter = Self.parseRetryAfterSeconds(from: http)
                 throw TranslationClientError.rateLimited(retryAfter: retryAfter)
             }
             if http.statusCode == 400 || http.statusCode == 422 {
@@ -1900,6 +1903,18 @@ public final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendab
         return String(text[start...end]).data(using: .utf8)
     }
 
+    private static func parseRetryAfterSeconds(from http: HTTPURLResponse) -> TimeInterval? {
+        guard let raw = http.value(forHTTPHeaderField: "Retry-After")?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty,
+              let value = TimeInterval(raw),
+              value.isFinite,
+              value > 0 else {
+            return nil
+        }
+        return min(value, 86_400)
+    }
+
     private func parseErrorMessage(from data: Data) -> String? {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         if let err = root["error"] as? [String: Any], let msg = err["message"] as? String {
@@ -1980,7 +1995,7 @@ public final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendab
                 throw TranslationClientError.unauthorized(statusCode: http.statusCode, message: msg)
             }
             if http.statusCode == 429 {
-                let retryAfter = http.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
+                let retryAfter = Self.parseRetryAfterSeconds(from: http)
                 throw TranslationClientError.rateLimited(retryAfter: retryAfter)
             }
             throw TranslationClientError.transientNetwork(msg)

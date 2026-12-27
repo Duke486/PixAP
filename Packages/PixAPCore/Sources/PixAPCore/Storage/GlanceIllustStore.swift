@@ -14,6 +14,8 @@ public struct GlanceIllustRecord: Equatable, Sendable {
     public var userName: String?
     public var time: Int64
     public var thumbnail: Data?
+    /// Persisted JSON array of `[name, translatedName?]` tag pairs for mute-rule reconciliation across restarts.
+    public var tagsJson: String?
 
     public init(
         id: Int? = nil,
@@ -26,7 +28,8 @@ public struct GlanceIllustRecord: Equatable, Sendable {
         originalUrl: String? = nil,
         userName: String? = nil,
         time: Int64 = Int64(Date().timeIntervalSince1970 * 1_000_000),
-        thumbnail: Data? = nil
+        thumbnail: Data? = nil,
+        tagsJson: String? = nil
     ) {
         self.id = id
         self.illustId = illustId
@@ -39,6 +42,32 @@ public struct GlanceIllustRecord: Equatable, Sendable {
         self.userName = userName
         self.time = time
         self.thumbnail = thumbnail
+        self.tagsJson = tagsJson
+    }
+
+    public static func encodeTags(_ tags: [(String, String?)]) -> String? {
+        let payload: [[String]] = tags.map { pair in
+            if let translated = pair.1, !translated.isEmpty {
+                return [pair.0, translated]
+            }
+            return [pair.0]
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: []) else {
+            return nil
+        }
+        return String(data: data, encoding: .utf8)
+    }
+
+    public static func decodeTags(_ json: String?) -> [(String, String?)]? {
+        guard let json, let data = json.data(using: .utf8),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String]] else {
+            return nil
+        }
+        return arr.compactMap { item in
+            guard let name = item.first, !name.isEmpty else { return nil }
+            let translated = item.count > 1 && !item[1].isEmpty ? item[1] : nil
+            return (name, translated)
+        }
     }
 }
 
@@ -114,11 +143,18 @@ public final class GlanceIllustStore: @unchecked Sendable {
         public let sourceType: String
         public let activeOwner: String?
         public let isAuthorizedAtRead: Bool
+        public let contentRevision: Int64
 
-        public init(sourceType: String, activeOwner: String?, isAuthorizedAtRead: Bool) {
+        public init(
+            sourceType: String,
+            activeOwner: String?,
+            isAuthorizedAtRead: Bool,
+            contentRevision: Int64 = 0
+        ) {
             self.sourceType = sourceType
             self.activeOwner = activeOwner
             self.isAuthorizedAtRead = isAuthorizedAtRead
+            self.contentRevision = contentRevision
         }
     }
 
@@ -187,7 +223,7 @@ public final class GlanceIllustStore: @unchecked Sendable {
         return try connLock.withLock {
             if let connection { return connection }
             let c = try SQLiteConnection(path: path, readOnly: false, enableWAL: false)
-            try c.migrate(to: 4, onCreate: { db in
+            try c.migrate(to: 5, onCreate: { db in
                 try db.execute("""
                 CREATE TABLE IF NOT EXISTS \(Self.table) (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -200,7 +236,8 @@ public final class GlanceIllustStore: @unchecked Sendable {
                     original_url TEXT,
                     user_name TEXT,
                     time INTEGER NOT NULL,
-                    thumbnail BLOB
+                    thumbnail BLOB,
+                    tags_json TEXT
                 );
                 """)
                 try db.execute("CREATE INDEX IF NOT EXISTS idx_glance_type_time ON \(Self.table)(type, time DESC);")
@@ -225,6 +262,11 @@ public final class GlanceIllustStore: @unchecked Sendable {
                     try db.execute("CREATE INDEX IF NOT EXISTS idx_glance_type_time_illust ON \(Self.table)(type, time, illust_id);")
                     try db.execute("CREATE INDEX IF NOT EXISTS idx_glance_illust_id ON \(Self.table)(illust_id);")
                 }
+                if oldVersion < 5 {
+                    if try !db.hasColumn(table: Self.table, column: "tags_json") {
+                        try db.execute("ALTER TABLE \(Self.table) ADD tags_json TEXT;")
+                    }
+                }
             })
             try c.execute("""
             CREATE TABLE IF NOT EXISTS \(Self.metaTable) (
@@ -246,6 +288,24 @@ public final class GlanceIllustStore: @unchecked Sendable {
             """,
             params: [.text(key), .text(value)]
         )
+    }
+
+    private static func contentRevisionMetaKey(for type: String) -> String {
+        "content_rev:\(type)"
+    }
+
+    private static func currentContentRevision(on c: SQLiteConnection, type: String) -> Int64 {
+        guard Self.hasMetaTable(on: c),
+              let raw = try? Self.metaValue(on: c, key: Self.contentRevisionMetaKey(for: type)),
+              let val = Int64(raw) else {
+            return 0
+        }
+        return val
+    }
+
+    private static func bumpContentRevision(on c: SQLiteConnection, type: String) throws {
+        let next = Self.currentContentRevision(on: c, type: type) &+ 1
+        try Self.setMetaValue(on: c, key: Self.contentRevisionMetaKey(for: type), value: String(next))
     }
 
     private static func metaValue(on c: SQLiteConnection, key: String) throws -> String? {
@@ -276,6 +336,9 @@ public final class GlanceIllustStore: @unchecked Sendable {
         let c = try db()
         try c.transaction {
             try c.execute("DELETE FROM \(Self.table) WHERE type IN ('follow_illust', 'recom');")
+            for pType in Self.personalizedSourceTypes {
+                try Self.bumpContentRevision(on: c, type: pType)
+            }
             if let ownerScope {
                 try Self.setMetaValue(on: c, key: Self.personalizedOwnerMetaKey, value: ownerScope)
             } else {
@@ -298,8 +361,8 @@ public final class GlanceIllustStore: @unchecked Sendable {
             for entry in entries {
                 try c.execute("""
                 INSERT INTO \(Self.table)
-                (illust_id, user_id, picture_url, type, title, large_url, original_url, user_name, time, thumbnail)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                (illust_id, user_id, picture_url, type, title, large_url, original_url, user_name, time, thumbnail, tags_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                 """, params: [
                     .int(entry.illustId),
                     .int(entry.userId),
@@ -311,11 +374,13 @@ public final class GlanceIllustStore: @unchecked Sendable {
                     .optionalText(entry.userName),
                     .int(entry.time),
                     .optionalBlob(entry.thumbnail),
+                    .optionalText(entry.tagsJson),
                 ])
             }
             if let ownerScope, Self.personalizedSourceTypes.contains(type) {
                 try Self.setMetaValue(on: c, key: Self.personalizedOwnerMetaKey, value: ownerScope)
             }
+            try Self.bumpContentRevision(on: c, type: type)
         }
     }
 
@@ -354,15 +419,77 @@ public final class GlanceIllustStore: @unchecked Sendable {
                 originalUrl: $0.string("original_url"),
                 userName: $0.string("user_name"),
                 time: $0.int64("time") ?? 0,
-                thumbnail: $0.blob("thumbnail")
+                thumbnail: $0.blob("thumbnail"),
+                tagsJson: $0.string("tags_json")
             )
         }
+    }
+
+    /// Atomically deletes rows in `type` that satisfy `shouldDelete` inside a single SQLite transaction.
+    /// For personalized sources, verifies that `personalized_owner` already matches `expectedPersonalizedOwner`
+    /// and NEVER mutates `personalized_owner`, preventing cross-account ownership re-stamping.
+    /// Returns the number of deleted rows.
+    @discardableResult
+    public func deleteRowsMatching(
+        type: String,
+        expectedPersonalizedOwner: String?,
+        shouldDelete: (GlanceIllustRecord) -> Bool
+    ) throws -> Int {
+        guard FileManager.default.fileExists(atPath: path) else { return 0 }
+        let c = try db()
+        var deletedCount = 0
+        try c.transaction {
+            if Self.personalizedSourceTypes.contains(type) {
+                let storedOwner = try Self.metaValue(on: c, key: Self.personalizedOwnerMetaKey)
+                guard let expectedPersonalizedOwner, storedOwner == expectedPersonalizedOwner else {
+                    return
+                }
+            }
+            let rows = try c.query(
+                "SELECT id, illust_id, user_id, picture_url, type, title, large_url, original_url, user_name, time, tags_json FROM \(Self.table) WHERE type = ?;",
+                params: [.text(type)]
+            )
+            var idsToDelete: [Int] = []
+            for row in rows {
+                guard let rowId = row.int("id") else { continue }
+                let rec = GlanceIllustRecord(
+                    id: rowId,
+                    illustId: row.int("illust_id") ?? 0,
+                    userId: row.int("user_id") ?? 0,
+                    pictureUrl: row.string("picture_url") ?? "",
+                    type: row.string("type") ?? type,
+                    title: row.string("title"),
+                    largeUrl: row.string("large_url"),
+                    originalUrl: row.string("original_url"),
+                    userName: row.string("user_name"),
+                    time: row.int64("time") ?? 0,
+                    thumbnail: nil,
+                    tagsJson: row.string("tags_json")
+                )
+                if shouldDelete(rec) {
+                    idsToDelete.append(rowId)
+                }
+            }
+            for rowId in idsToDelete {
+                try c.execute("DELETE FROM \(Self.table) WHERE id = ?;", params: [.int(rowId)])
+                deletedCount += 1
+            }
+            if deletedCount > 0 {
+                try Self.bumpContentRevision(on: c, type: type)
+            }
+        }
+        return deletedCount
     }
 
     public func deleteAll(ownerScope: String? = nil) throws {
         let c = try db()
         try c.transaction {
+            let existingTypes = (try? c.query("SELECT DISTINCT type FROM \(Self.table);"))?.compactMap { $0.string("type") } ?? []
             try c.execute("DELETE FROM \(Self.table);")
+            let typesToBump = Set(["recom", "rank", "follow_illust"]).union(existingTypes)
+            for t in typesToBump {
+                try Self.bumpContentRevision(on: c, type: t)
+            }
             if let ownerScope {
                 try Self.setMetaValue(on: c, key: Self.personalizedOwnerMetaKey, value: ownerScope)
             } else {
@@ -415,7 +542,8 @@ public final class GlanceIllustStore: @unchecked Sendable {
                 originalUrl: $0.string("original_url"),
                 userName: $0.string("user_name"),
                 time: $0.int64("time") ?? 0,
-                thumbnail: $0.blob("thumbnail")
+                thumbnail: $0.blob("thumbnail"),
+                tagsJson: $0.string("tags_json")
             )
         }
     }
@@ -627,24 +755,40 @@ public final class GlanceIllustStore: @unchecked Sendable {
             reader.close()
         }
         guard Self.isWidgetReadAuthorized(on: c, type: type, activeOwner: activeOwner) else {
-            let deniedToken = WidgetReadCommitToken(sourceType: type, activeOwner: activeOwner, isAuthorizedAtRead: false)
+            let deniedToken = WidgetReadCommitToken(
+                sourceType: type,
+                activeOwner: activeOwner,
+                isAuthorizedAtRead: false,
+                contentRevision: Self.currentContentRevision(on: c, type: type)
+            )
             return body([], reader, deniedToken)
         }
-        let token = WidgetReadCommitToken(sourceType: type, activeOwner: activeOwner, isAuthorizedAtRead: true)
+        let rev = Self.currentContentRevision(on: c, type: type)
+        let token = WidgetReadCommitToken(
+            sourceType: type,
+            activeOwner: activeOwner,
+            isAuthorizedAtRead: true,
+            contentRevision: rev
+        )
         let candidates = (try? Self.queryWidgetMetadata(on: c, type: type, limit: limit)) ?? []
         return body(candidates, reader, token)
     }
 
-    /// Re-verifies right before submitting a timeline/snapshot entry to WidgetKit that the personalized
-    /// account ownership captured during the read session is still active and valid in both the shared
-    /// marker and SQLite metadata. Public sources (`rank`) remain unaffected.
+    /// Re-verifies right before submitting a timeline/snapshot entry to WidgetKit that:
+    /// 1. The persisted per-source `contentRevision` has NOT changed since the read snapshot (for ALL sources,
+    ///    including public `rank`, so muted/purged rows can never be committed by an in-flight timeline task);
+    /// 2. For personalized sources, account ownership is still active and valid in both marker and SQLite.
     public func isTimelineCommitAuthorized(_ token: WidgetReadCommitToken) -> Bool {
         guard token.isAuthorizedAtRead else { return false }
-        guard Self.personalizedSourceTypes.contains(token.sourceType) else { return true }
-        guard let capturedOwner = token.activeOwner,
-              let currentOwner = resolvedActiveOwner(),
-              currentOwner == capturedOwner else {
-            return false
+        let isPersonalized = Self.personalizedSourceTypes.contains(token.sourceType)
+        var verifiedOwner: String?
+        if isPersonalized {
+            guard let capturedOwner = token.activeOwner,
+                  let currentOwner = resolvedActiveOwner(),
+                  currentOwner == capturedOwner else {
+                return false
+            }
+            verifiedOwner = currentOwner
         }
         guard FileManager.default.fileExists(atPath: path),
               let c = try? db(readOnly: true) else {
@@ -655,7 +799,13 @@ public final class GlanceIllustStore: @unchecked Sendable {
             if beganTx { _ = try? c.execute("COMMIT;") }
             c.close()
         }
-        return Self.isWidgetReadAuthorized(on: c, type: token.sourceType, activeOwner: currentOwner)
+        guard Self.currentContentRevision(on: c, type: token.sourceType) == token.contentRevision else {
+            return false
+        }
+        if isPersonalized {
+            return Self.isWidgetReadAuthorized(on: c, type: token.sourceType, activeOwner: verifiedOwner)
+        }
+        return true
     }
 
     /// Opens ONE read-only SQLite connection inside a `BEGIN DEFERRED` read transaction, verifies personalized

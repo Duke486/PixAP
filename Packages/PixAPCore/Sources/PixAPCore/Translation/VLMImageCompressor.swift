@@ -183,42 +183,28 @@ public enum VLMImageCompressor {
         guard let outputImage = cg.makeImage() else { return nil }
 
         let maxBytes = 380 * 1024
-        let initialQualities: [CGFloat] = [0.80, 0.70, 0.58, 0.50, 0.40, 0.32]
-        let retryQualities: [CGFloat] = [0.58, 0.45, 0.35, 0.25]
-        var currentImage = outputImage
-        var currentW = targetW
-        var currentH = targetH
-        var smallestData: Data?
-        var smallestW = currentW
-        var smallestH = currentH
-
-        for round in 0...2 {
-            if round > 0 {
-                let nextW = max(1, (currentW * 0.80).rounded())
-                let nextH = max(1, (currentH * 0.80).rounded())
-                guard let downscaled = downscaleCGImage(currentImage, width: Int(nextW), height: Int(nextH)) else {
-                    break
-                }
-                currentImage = downscaled
-                currentW = nextW
-                currentH = nextH
+        let initialQualities: [CGFloat] = [0.80, 0.70, 0.58, 0.48, 0.38, 0.28, 0.20, 0.14]
+        for quality in initialQualities {
+            if let data = encodeJPEG(outputImage, quality: quality), data.count <= maxBytes {
+                return (data, targetW, targetH)
             }
-            let qualities = round == 0 ? initialQualities : retryQualities
-            for quality in qualities {
-                if let data = encodeJPEG(currentImage, quality: quality) {
-                    if smallestData == nil || data.count < smallestData!.count {
-                        smallestData = data
-                        smallestW = currentW
-                        smallestH = currentH
-                    }
-                    if data.count <= maxBytes {
-                        return (data, currentW, currentH)
+        }
+        // Keep long edge >= 1280px per VLM resolution contract; only step down to 1280px if initial long edge > 1280px.
+        let currentMaxEdge = max(targetW, targetH)
+        if currentMaxEdge > 1280 {
+            let stepScale = 1280.0 / currentMaxEdge
+            let nextW = max(1, (targetW * stepScale).rounded())
+            let nextH = max(1, (targetH * stepScale).rounded())
+            if let downscaled = downscaleCGImage(outputImage, width: Int(nextW), height: Int(nextH)) {
+                for quality in [CGFloat(0.70), 0.58, 0.48, 0.38, 0.28, 0.20, 0.14] {
+                    if let data = encodeJPEG(downscaled, quality: quality), data.count <= maxBytes {
+                        return (data, nextW, nextH)
                     }
                 }
             }
         }
-        guard let fallback = smallestData else { return nil }
-        return (fallback, smallestW, smallestH)
+        // Never return oversized (> 380 KB) payloads; fail explicitly so callers handle cleanly.
+        return nil
     }
 
     private static func downscaleCGImage(_ image: CGImage, width: Int, height: Int) -> CGImage? {

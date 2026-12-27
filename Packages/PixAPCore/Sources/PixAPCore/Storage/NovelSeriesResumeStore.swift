@@ -296,3 +296,371 @@ public final class NovelSeriesResumeStore: @unchecked Sendable {
         return loaded
     }
 }
+
+// MARK: - Account-Scoped Novel Continue Reading Store (Shared Across iOS / iPadOS & macOS)
+
+/// Strictly account- and DemoMode-scoped novel Continue Reading metadata store with explicit
+/// `ClassificationState` (`.unknown` vs `.verified`), monotonic clear epochs, and per-novel deletion
+/// versions so delayed reader saves or cancelled detail heals can never resurrect cleared/deleted novels
+/// or leak unverified titles/covers across content filters and AI translation routing.
+public final class NovelContinueReadingStore: @unchecked Sendable {
+    public static let didChangeNotification = Notification.Name("pixap.novelContinueReadingDidChange")
+    public static let shared = NovelContinueReadingStore()
+
+    public enum ClassificationState: String, Codable, Equatable, Sendable {
+        case unknown
+        case verified
+    }
+
+    public struct Record: Codable, Equatable, Sendable {
+        public struct Tag: Codable, Equatable, Sendable {
+            public let name: String
+            public let translatedName: String?
+
+            public init(name: String, translatedName: String?) {
+                self.name = name
+                self.translatedName = translatedName
+            }
+        }
+
+        public let novelId: Int
+        public var userId: Int
+        public var title: String
+        public var userName: String
+        public var coverURL: String
+        public var seriesTitle: String
+        public var caption: String
+        public var xRestrict: Int
+        public var isAI: Bool
+        public var tags: [Tag]
+        public var updatedAtMs: Int64
+        public var needsDetailHeal: Bool
+        public var classificationState: ClassificationState?
+
+        public init(
+            novelId: Int,
+            userId: Int,
+            title: String,
+            userName: String,
+            coverURL: String,
+            seriesTitle: String,
+            caption: String,
+            xRestrict: Int,
+            isAI: Bool,
+            tags: [Tag],
+            updatedAtMs: Int64,
+            needsDetailHeal: Bool,
+            classificationState: ClassificationState?
+        ) {
+            self.novelId = novelId
+            self.userId = userId
+            self.title = title
+            self.userName = userName
+            self.coverURL = coverURL
+            self.seriesTitle = seriesTitle
+            self.caption = caption
+            self.xRestrict = xRestrict
+            self.isAI = isAI
+            self.tags = tags
+            self.updatedAtMs = updatedAtMs
+            self.needsDetailHeal = needsDetailHeal
+            self.classificationState = classificationState
+        }
+
+        public var isClassificationVerified: Bool {
+            (classificationState ?? (needsDetailHeal ? .unknown : .verified)) == .verified
+        }
+
+        public var requiresCoverOrMetadataHeal: Bool {
+            coverURL.isEmpty || coverURL.hasPrefix("/") || needsDetailHeal || !isClassificationVerified
+        }
+
+        public static func canonicalRemoteCoverURL(from raw: String?) -> String {
+            let trimmed = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty,
+                  !trimmed.hasPrefix("/"),
+                  !trimmed.lowercased().hasPrefix("file://") else {
+                return ""
+            }
+            return trimmed
+        }
+
+        public func asFilterNovel() -> PixivNovel {
+            PixivNovel(
+                id: novelId,
+                title: title,
+                caption: caption,
+                xRestrict: xRestrict,
+                imageUrls: PixivImageUrls(squareMedium: coverURL, medium: coverURL, large: coverURL),
+                tags: tags.map { PixivTag(name: $0.name, translatedName: $0.translatedName) },
+                user: PixivUser(id: userId, name: userName),
+                series: PixivNovelSeriesRef(id: nil, title: seriesTitle.isEmpty ? nil : seriesTitle),
+                isXRestricted: xRestrict >= 1,
+                novelAIType: isAI ? 2 : 1
+            )
+        }
+    }
+
+    private let lock = NSLock()
+    private let defaults: UserDefaults
+    private let keyPrefix: String
+    private let legacyClaimedKey: String
+    private let maxStoredEntries: Int
+
+    private var globalClearEpoch: UInt64 = 0
+    private var clearEpochByScopeKey: [String: UInt64] = [:]
+    private var deletedNovelVersionByScopeKey: [String: [Int: UInt64]] = [:]
+
+    public init(
+        defaults: UserDefaults = .standard,
+        keyPrefix: String = "pixap.home_novel_continue_meta.",
+        legacyClaimedKey: String = "pixap.home_novel_continue_meta.legacy_history_claimed",
+        maxStoredEntries: Int = 24
+    ) {
+        self.defaults = defaults
+        self.keyPrefix = keyPrefix
+        self.legacyClaimedKey = legacyClaimedKey
+        self.maxStoredEntries = max(1, maxStoredEntries)
+    }
+
+    private func storageKey(for scope: AuthSessionManager.ActiveAccountScopeSnapshot) -> String {
+        "\(keyPrefix)\(scope.isDemoMode ? "demo" : "live").\(scope.userId ?? "guest")"
+    }
+
+    public func currentClearEpoch(for scope: AuthSessionManager.ActiveAccountScopeSnapshot) -> UInt64 {
+        let key = storageKey(for: scope)
+        return lock.withLock { globalClearEpoch &+ (clearEpochByScopeKey[key] ?? 0) }
+    }
+
+    public func currentNovelDeletionVersion(
+        novelId: Int,
+        for scope: AuthSessionManager.ActiveAccountScopeSnapshot
+    ) -> UInt64 {
+        let key = storageKey(for: scope)
+        return lock.withLock { deletedNovelVersionByScopeKey[key]?[novelId] ?? 0 }
+    }
+
+    public func loadRecords(
+        for scope: AuthSessionManager.ActiveAccountScopeSnapshot,
+        legacyHistoryProvider: (() throws -> [NovelHistoryRecord])? = nil
+    ) -> [Record] {
+        let key = storageKey(for: scope)
+        return lock.withLock {
+            loadRecordsLocked(for: scope, key: key, legacyHistoryProvider: legacyHistoryProvider)
+        }
+    }
+
+    private func loadRecordsLocked(
+        for scope: AuthSessionManager.ActiveAccountScopeSnapshot,
+        key: String,
+        legacyHistoryProvider: (() throws -> [NovelHistoryRecord])?
+    ) -> [Record] {
+        if let data = defaults.data(forKey: key),
+           let decoded = try? JSONDecoder().decode([Record].self, from: data) {
+            return decoded
+        }
+
+        // One-time smooth migration for active real account; only mark claimed AFTER SQLite read + write succeed.
+        if !scope.isDemoMode,
+           let uid = scope.userId, !uid.isEmpty,
+           !defaults.bool(forKey: legacyClaimedKey),
+           let legacyHistoryProvider {
+            do {
+                let allLegacy = try legacyHistoryProvider()
+                let migrated: [Record] = Array(allLegacy.prefix(10)).map { item in
+                    Record(
+                        novelId: item.novelId,
+                        userId: item.userId,
+                        title: item.title,
+                        userName: item.userName,
+                        coverURL: Record.canonicalRemoteCoverURL(from: item.pictureUrl),
+                        seriesTitle: "",
+                        caption: "",
+                        xRestrict: 0,
+                        isAI: false,
+                        tags: [],
+                        updatedAtMs: item.time,
+                        needsDetailHeal: true,
+                        classificationState: .unknown
+                    )
+                }
+                if saveRecordsLocked(migrated, forKey: key), defaults.data(forKey: key) != nil {
+                    defaults.set(true, forKey: legacyClaimedKey)
+                }
+                return migrated
+            } catch {
+                return []
+            }
+        }
+        return []
+    }
+
+    @discardableResult
+    public func upsert(
+        novel: PixivNovel,
+        liveScope: AuthSessionManager.ActiveAccountScopeSnapshot,
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil,
+        expectedClearEpoch: UInt64? = nil,
+        expectedNovelDeletionVersion: UInt64? = nil,
+        legacyHistoryProvider: (() throws -> [NovelHistoryRecord])? = nil
+    ) -> Bool {
+        guard novel.id > 0 else { return false }
+        if let expectedScope, !liveScope.matchesActiveSession(expectedScope) {
+            return false
+        }
+        let key = storageKey(for: liveScope)
+        let saved: Bool = lock.withLock {
+            let currentEpoch = globalClearEpoch &+ (clearEpochByScopeKey[key] ?? 0)
+            if let expectedClearEpoch, currentEpoch != expectedClearEpoch {
+                return false
+            }
+            let currentDelVer = deletedNovelVersionByScopeKey[key]?[novel.id] ?? 0
+            if let expectedNovelDeletionVersion, currentDelVer != expectedNovelDeletionVersion {
+                return false
+            }
+            var records = loadRecordsLocked(for: liveScope, key: key, legacyHistoryProvider: legacyHistoryProvider)
+            let remoteMedium = Record.canonicalRemoteCoverURL(from: novel.imageUrls.medium)
+            let remoteCover = remoteMedium.isEmpty
+                ? Record.canonicalRemoteCoverURL(from: novel.imageUrls.large)
+                : remoteMedium
+            let record = Record(
+                novelId: novel.id,
+                userId: novel.user.id,
+                title: novel.title,
+                userName: novel.user.name,
+                coverURL: remoteCover,
+                seriesTitle: novel.series.title ?? "",
+                caption: novel.caption,
+                xRestrict: novel.xRestrict,
+                isAI: novel.isAI,
+                tags: novel.tags.map { Record.Tag(name: $0.name, translatedName: $0.translatedName) },
+                updatedAtMs: Int64(Date().timeIntervalSince1970 * 1000),
+                needsDetailHeal: remoteCover.isEmpty,
+                classificationState: .verified
+            )
+            records.removeAll { $0.novelId == novel.id }
+            records.insert(record, at: 0)
+            if records.count > maxStoredEntries {
+                records = Array(records.prefix(maxStoredEntries))
+            }
+            return saveRecordsLocked(records, forKey: key)
+        }
+        if saved {
+            postDidChange()
+        }
+        return saved
+    }
+
+    @discardableResult
+    public func applyHealedNovel(
+        _ novel: PixivNovel,
+        liveScope: AuthSessionManager.ActiveAccountScopeSnapshot,
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot,
+        expectedClearEpoch: UInt64? = nil,
+        expectedNovelDeletionVersion: UInt64? = nil
+    ) -> Bool {
+        guard liveScope.matchesActiveSession(expectedScope) else { return false }
+        let key = storageKey(for: liveScope)
+        let updated: Bool = lock.withLock {
+            let currentEpoch = globalClearEpoch &+ (clearEpochByScopeKey[key] ?? 0)
+            if let expectedClearEpoch, currentEpoch != expectedClearEpoch {
+                return false
+            }
+            let currentDelVer = deletedNovelVersionByScopeKey[key]?[novel.id] ?? 0
+            if let expectedNovelDeletionVersion, currentDelVer != expectedNovelDeletionVersion {
+                return false
+            }
+            var records = loadRecordsLocked(for: liveScope, key: key, legacyHistoryProvider: nil)
+            guard let idx = records.firstIndex(where: { $0.novelId == novel.id }) else { return false }
+            let remoteMedium = Record.canonicalRemoteCoverURL(from: novel.imageUrls.medium)
+            let remoteCover = remoteMedium.isEmpty
+                ? Record.canonicalRemoteCoverURL(from: novel.imageUrls.large)
+                : remoteMedium
+            records[idx].userId = novel.user.id
+            records[idx].title = novel.title
+            records[idx].userName = novel.user.name
+            if !remoteCover.isEmpty {
+                records[idx].coverURL = remoteCover
+            }
+            records[idx].seriesTitle = novel.series.title ?? ""
+            records[idx].caption = novel.caption
+            records[idx].xRestrict = novel.xRestrict
+            records[idx].isAI = novel.isAI
+            records[idx].tags = novel.tags.map { Record.Tag(name: $0.name, translatedName: $0.translatedName) }
+            records[idx].needsDetailHeal = false
+            records[idx].classificationState = .verified
+            return saveRecordsLocked(records, forKey: key)
+        }
+        if updated {
+            postDidChange()
+        }
+        return updated
+    }
+
+    public func remove(
+        novelId: Int,
+        scope: AuthSessionManager.ActiveAccountScopeSnapshot,
+        legacyHistoryProvider: (() throws -> [NovelHistoryRecord])? = nil
+    ) {
+        guard novelId > 0 else { return }
+        let key = storageKey(for: scope)
+        lock.withLock {
+            var perNovel = deletedNovelVersionByScopeKey[key] ?? [:]
+            perNovel[novelId] = (perNovel[novelId] ?? 0) &+ 1
+            deletedNovelVersionByScopeKey[key] = perNovel
+            var records = loadRecordsLocked(for: scope, key: key, legacyHistoryProvider: legacyHistoryProvider)
+            let before = records.count
+            records.removeAll { $0.novelId == novelId }
+            if records.count != before {
+                _ = saveRecordsLocked(records, forKey: key)
+            }
+        }
+        postDidChange()
+    }
+
+    /// Clears Continue Reading records. When `clearAllScopes == true` (matching global `NovelHistoryStore.deleteAll()`),
+    /// clears every persisted scope key and bumps `globalClearEpoch` so SQLite history and Continue Reading stay 1:1 aligned.
+    public func clearAll(
+        scope: AuthSessionManager.ActiveAccountScopeSnapshot,
+        clearAllScopes: Bool = false
+    ) {
+        let currentKey = storageKey(for: scope)
+        lock.withLock {
+            if clearAllScopes {
+                globalClearEpoch &+= 1
+                let allKeys = defaults.dictionaryRepresentation().keys.filter {
+                    $0.hasPrefix(keyPrefix) && $0 != legacyClaimedKey
+                }
+                for existingKey in allKeys {
+                    _ = saveRecordsLocked([], forKey: existingKey)
+                }
+                _ = saveRecordsLocked([], forKey: currentKey)
+                defaults.set(true, forKey: legacyClaimedKey)
+            } else {
+                clearEpochByScopeKey[currentKey, default: 0] &+= 1
+                _ = saveRecordsLocked([], forKey: currentKey)
+                if !scope.isDemoMode, let uid = scope.userId, !uid.isEmpty {
+                    defaults.set(true, forKey: legacyClaimedKey)
+                }
+            }
+        }
+        postDidChange()
+    }
+
+    @discardableResult
+    private func saveRecordsLocked(_ records: [Record], forKey key: String) -> Bool {
+        guard let data = try? JSONEncoder().encode(records) else { return false }
+        defaults.set(data, forKey: key)
+        return true
+    }
+
+    private func postDidChange() {
+        if Thread.isMainThread {
+            NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
+        } else {
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
+            }
+        }
+    }
+}

@@ -49,8 +49,20 @@ final class HomeNovelFeedViewController: UIViewController {
     private var isViewCurrentlyVisible = false
     private var pendingContinueReorderTask: Task<Void, Never>?
     private var continueHealTask: Task<Void, Never>?
-    private var attemptedHealNovelIDs: Set<Int> = []
+    private var continueHealGeneration: UInt64 = 0
+    private var inFlightHealNovelIDs: Set<Int> = []
+    private var completedHealNovelIDs: Set<Int> = []
+    private var failedHealRetryAfterByID: [Int: TimeInterval] = [:]
     private var lastScrollOffsetPastTop: CGFloat = 0
+
+    private func resetContinueHealTracking() {
+        continueHealGeneration &+= 1
+        continueHealTask?.cancel()
+        continueHealTask = nil
+        inFlightHealNovelIDs.removeAll()
+        completedHealNovelIDs.removeAll()
+        failedHealRetryAfterByID.removeAll()
+    }
 
     private var isCoveringModalPresented: Bool {
         presentedViewController != nil
@@ -152,9 +164,7 @@ final class HomeNovelFeedViewController: UIViewController {
         cachedNovelsByMode.removeAll()
         nextURLByMode.removeAll()
         hasLoadedContinueSession = false
-        continueHealTask?.cancel()
-        continueHealTask = nil
-        attemptedHealNovelIDs.removeAll()
+        resetContinueHealTracking()
         reloadContinueReading(preserveSessionOrder: false)
         fetchNovels(reset: true)
     }
@@ -260,6 +270,14 @@ final class HomeNovelFeedViewController: UIViewController {
         nc.addObserver(self, selector: #selector(handleNovelBookmarkChanged(_:)), name: .pixapNovelBookmarkDidChange, object: nil)
         nc.addObserver(self, selector: #selector(handleTranslationChanged), name: .pixapTranslationStateDidChange, object: nil)
         nc.addObserver(self, selector: #selector(handleTranslationChanged), name: .pixapTranslationCacheDidClear, object: nil)
+        nc.addObserver(self, selector: #selector(handleContinueMetadataChanged), name: NovelContinueReadingStore.didChangeNotification, object: nil)
+    }
+
+    @objc private func handleContinueMetadataChanged() {
+        guard isViewLoaded else { return }
+        hasLoadedContinueSession = false
+        resetContinueHealTracking()
+        reloadContinueReading(preserveSessionOrder: false, animated: true)
     }
 
     // MARK: - Continue Reading Shelf
@@ -269,22 +287,51 @@ final class HomeNovelFeedViewController: UIViewController {
     private func reloadContinueReading(preserveSessionOrder: Bool = false, animated: Bool = false) {
         let rt = PixAPRuntime.shared
         let scope = rt.auth.activeScopeSnapshot
-        let records = HomeNovelContinueMetadataStore.loadRecords(for: scope)
+        let records = NovelContinueReadingStore.shared.loadRecords(
+            for: scope,
+            legacyHistoryProvider: { try rt.novelHistoryStore.all() }
+        )
+        let nowUptime = ProcessInfo.processInfo.systemUptime
+        let settings = rt.settings
+        let muteSnapshot = rt.muteStore.snapshot()
+        let mustDeferUnverified = settings.r18FilterRule == .hide
+            || settings.r18gFilterRule == .hide
+            || settings.spoilerFilterRule == .hide
+            || settings.aiFilterRule == .hide
+            || settings.banAIIllust
+            || !muteSnapshot.banTags.isEmpty
 
         var healTargets: [Int] = []
         var fresh: [InfuseNovelShelfCard] = []
         fresh.reserveCapacity(min(records.count, 10))
 
         for rec in records {
-            if rec.requiresCoverOrMetadataHeal && !attemptedHealNovelIDs.contains(rec.novelId) {
+            if rec.requiresCoverOrMetadataHeal
+                && !inFlightHealNovelIDs.contains(rec.novelId)
+                && !completedHealNovelIDs.contains(rec.novelId)
+                && (failedHealRetryAfterByID[rec.novelId] ?? 0) <= nowUptime {
                 healTargets.append(rec.novelId)
             }
             let filterNovel = rec.asFilterNovel()
             guard !NovelContentFilter.isMuted(filterNovel) else { continue }
-            let decision = NovelContentFilter.decision(for: filterNovel, allowAI: false)
-            guard decision != ContentFilterDecision.hide else { continue }
-            let maskMode = NovelContentFilter.coverMaskMode(for: filterNovel, allowAI: false)
-            let isNsfw = NovelContentFilter.isR18Only(filterNovel) || NovelContentFilter.isR18G(filterNovel)
+
+            let coverURLForCard: String?
+            let maskMode: String?
+            let isNsfw: Bool
+            if !rec.isClassificationVerified {
+                if mustDeferUnverified {
+                    continue
+                }
+                coverURLForCard = nil
+                maskMode = "replace"
+                isNsfw = false
+            } else {
+                let decision = NovelContentFilter.decision(for: filterNovel, allowAI: false)
+                guard decision != ContentFilterDecision.hide else { continue }
+                maskMode = NovelContentFilter.coverMaskMode(for: filterNovel, allowAI: false)
+                isNsfw = NovelContentFilter.isR18Only(filterNovel) || NovelContentFilter.isR18G(filterNovel)
+                coverURLForCard = rec.coverURL.isEmpty ? nil : rec.coverURL
+            }
 
             let savedRatio = NovelReadingProgressRatioStore.progress(forNovelId: rec.novelId)
             let fallbackProgress: Double? = {
@@ -298,12 +345,13 @@ final class HomeNovelFeedViewController: UIViewController {
                     id: rec.novelId,
                     title: rec.title,
                     authorName: rec.userName,
-                    coverURL: rec.coverURL.isEmpty ? nil : rec.coverURL,
+                    coverURL: coverURLForCard,
                     coverPath: nil,
                     progress: fallbackProgress,
                     badgeText: badge,
                     isNsfw: isNsfw,
-                    coverMaskMode: maskMode
+                    coverMaskMode: maskMode,
+                    isClassificationVerified: rec.isClassificationVerified
                 )
             )
             if fresh.count >= 10 { break }
@@ -334,31 +382,75 @@ final class HomeNovelFeedViewController: UIViewController {
     }
 
     private func scheduleContinueReadingHeal(novelIDs: [Int], expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot) {
-        let pending = novelIDs.filter { !attemptedHealNovelIDs.contains($0) }
+        let nowUptime = ProcessInfo.processInfo.systemUptime
+        let pending = novelIDs.filter {
+            !inFlightHealNovelIDs.contains($0)
+                && !completedHealNovelIDs.contains($0)
+                && (failedHealRetryAfterByID[$0] ?? 0) <= nowUptime
+        }
         guard !pending.isEmpty else { return }
-        for id in pending {
-            attemptedHealNovelIDs.insert(id)
+        let mergedQueue = Array(NSOrderedSet(array: Array(inFlightHealNovelIDs) + pending)) as? [Int] ?? pending
+        let expectedClearEpoch = NovelContinueReadingStore.shared.currentClearEpoch(for: expectedScope)
+        let capturedDelVersions = Dictionary(uniqueKeysWithValues: mergedQueue.map {
+            ($0, NovelContinueReadingStore.shared.currentNovelDeletionVersion(novelId: $0, for: expectedScope))
+        })
+        continueHealGeneration &+= 1
+        let healGen = continueHealGeneration
+        for id in mergedQueue {
+            inFlightHealNovelIDs.insert(id)
         }
         continueHealTask?.cancel()
         continueHealTask = Task { [weak self] in
             var didHealAny = false
-            for nid in pending {
+            defer {
+                Task { @MainActor [weak self] in
+                    guard let self, self.continueHealGeneration == healGen else { return }
+                    for id in mergedQueue {
+                        self.inFlightHealNovelIDs.remove(id)
+                    }
+                }
+            }
+            for nid in mergedQueue {
                 guard !Task.isCancelled else { return }
                 guard PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(expectedScope) else { return }
-                if let detail = try? await PixAPRuntime.shared.api.getNovelDetail(id: nid) {
+                do {
+                    let detail = try await PixAPRuntime.shared.api.getNovelDetail(id: nid)
                     guard !Task.isCancelled else { return }
-                    let updated = await MainActor.run {
-                        HomeNovelContinueMetadataStore.applyHealedNovel(detail, expectedScope: expectedScope)
+                    let updated = await MainActor.run { () -> Bool in
+                        guard let self, self.continueHealGeneration == healGen else { return false }
+                        self.inFlightHealNovelIDs.remove(nid)
+                        let applied = NovelContinueReadingStore.shared.applyHealedNovel(
+                            detail,
+                            liveScope: PixAPRuntime.shared.auth.activeScopeSnapshot,
+                            expectedScope: expectedScope,
+                            expectedClearEpoch: expectedClearEpoch,
+                            expectedNovelDeletionVersion: capturedDelVersions[nid]
+                        )
+                        if applied {
+                            self.completedHealNovelIDs.insert(nid)
+                            self.failedHealRetryAfterByID.removeValue(forKey: nid)
+                        }
+                        return applied
                     }
                     if updated { didHealAny = true }
+                } catch is CancellationError {
+                    return
+                } catch {
+                    await MainActor.run { [weak self] in
+                        guard let self, self.continueHealGeneration == healGen else { return }
+                        self.inFlightHealNovelIDs.remove(nid)
+                        self.failedHealRetryAfterByID[nid] = ProcessInfo.processInfo.systemUptime + 30
+                    }
                 }
             }
             guard didHealAny, !Task.isCancelled else { return }
             await MainActor.run { [weak self] in
                 guard let self,
+                      self.continueHealGeneration == healGen,
                       self.isViewLoaded,
-                      PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(expectedScope) else { return }
-                self.reloadContinueReading(preserveSessionOrder: true, animated: false)
+                      PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(expectedScope),
+                      NovelContinueReadingStore.shared.currentClearEpoch(for: expectedScope) == expectedClearEpoch else { return }
+                self.reloadContinueReading(preserveSessionOrder: false, animated: false)
             }
         }
     }
@@ -447,9 +539,7 @@ final class HomeNovelFeedViewController: UIViewController {
             guard cat.requiresFeedRefetch else { return }
         }
         if note.name == .pixapAccountDidChange {
-            continueHealTask?.cancel()
-            continueHealTask = nil
-            attemptedHealNovelIDs.removeAll()
+            resetContinueHealTracking()
         }
         cachedNovelsByMode.removeAll()
         nextURLByMode.removeAll()
@@ -916,6 +1006,8 @@ private struct HomeContinueNovelCardView: View {
             if translatedForID != card.id { triggerTitleTranslation() }
         }
         .onChange(of: card.id) { _, _ in resetAndTranslate() }
+        .onChange(of: card.isClassificationVerified) { _, _ in resetAndTranslate() }
+        .onChange(of: card.isNsfw) { _, _ in resetAndTranslate() }
         .onReceive(NotificationCenter.default.publisher(for: .pixapTranslationStateDidChange)) { _ in resetAndTranslate() }
         .onReceive(NotificationCenter.default.publisher(for: .pixapTranslationCacheDidClear)) { _ in resetAndTranslate() }
         .onDisappear {
@@ -936,7 +1028,8 @@ private struct HomeContinueNovelCardView: View {
         titleHandle?.cancel()
         titleHandle = nil
         translatedForID = card.id
-        guard TranslationService.shared.canTranslate else { return }
+        // Never send unverified legacy novel titles to remote AI before rating/tags are confirmed.
+        guard card.isClassificationVerified, TranslationService.shared.canTranslate else { return }
         let raw = card.title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return }
         let expected = requestToken
@@ -1070,6 +1163,8 @@ private struct HomeContinueNovelPadCardView: View {
             if translatedForID != card.id { triggerTitleTranslation() }
         }
         .onChange(of: card.id) { _, _ in resetAndTranslate() }
+        .onChange(of: card.isClassificationVerified) { _, _ in resetAndTranslate() }
+        .onChange(of: card.isNsfw) { _, _ in resetAndTranslate() }
         .onReceive(NotificationCenter.default.publisher(for: .pixapTranslationStateDidChange)) { _ in resetAndTranslate() }
         .onReceive(NotificationCenter.default.publisher(for: .pixapTranslationCacheDidClear)) { _ in resetAndTranslate() }
         .onDisappear {
@@ -1090,7 +1185,8 @@ private struct HomeContinueNovelPadCardView: View {
         titleHandle?.cancel()
         titleHandle = nil
         translatedForID = card.id
-        guard TranslationService.shared.canTranslate else { return }
+        // Never send unverified legacy novel titles to remote AI before rating/tags are confirmed.
+        guard card.isClassificationVerified, TranslationService.shared.canTranslate else { return }
         let raw = card.title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return }
         let expected = requestToken
@@ -1104,173 +1200,6 @@ private struct HomeContinueNovelPadCardView: View {
             if case .translated(let out, _) = result, out != raw {
                 translatedTitle = out
             }
-        }
-    }
-}
-
-
-// MARK: - Account-Scoped Continue Reading Metadata Store
-
-@MainActor
-enum HomeNovelContinueMetadataStore {
-    struct Record: Codable, Equatable, Sendable {
-        struct Tag: Codable, Equatable, Sendable {
-            let name: String
-            let translatedName: String?
-        }
-
-        let novelId: Int
-        var userId: Int
-        var title: String
-        var userName: String
-        var coverURL: String
-        var seriesTitle: String
-        var caption: String
-        var xRestrict: Int
-        var isAI: Bool
-        var tags: [Tag]
-        var updatedAtMs: Int64
-        var needsDetailHeal: Bool
-
-        var requiresCoverOrMetadataHeal: Bool {
-            coverURL.isEmpty || coverURL.hasPrefix("/") || needsDetailHeal
-        }
-
-        static func canonicalRemoteCoverURL(from raw: String?) -> String {
-            let trimmed = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty,
-                  !trimmed.hasPrefix("/"),
-                  !trimmed.lowercased().hasPrefix("file://") else {
-                return ""
-            }
-            return trimmed
-        }
-
-        func asFilterNovel() -> PixivNovel {
-            PixivNovel(
-                id: novelId,
-                title: title,
-                caption: caption,
-                xRestrict: xRestrict,
-                imageUrls: PixivImageUrls(squareMedium: coverURL, medium: coverURL, large: coverURL),
-                tags: tags.map { PixivTag(name: $0.name, translatedName: $0.translatedName) },
-                user: PixivUser(id: userId, name: userName),
-                series: PixivNovelSeriesRef(id: nil, title: seriesTitle.isEmpty ? nil : seriesTitle),
-                isXRestricted: xRestrict >= 1,
-                novelAIType: isAI ? 2 : 1
-            )
-        }
-    }
-
-    private static let keyPrefix = "pixap.home_novel_continue_meta."
-    private static let legacyClaimedKey = "pixap.home_novel_continue_meta.legacy_history_claimed"
-    private static let maxStoredEntries = 24
-
-    private static func storageKey(for scope: AuthSessionManager.ActiveAccountScopeSnapshot) -> String {
-        "\(keyPrefix)\(scope.isDemoMode ? "demo" : "live").\(scope.userId ?? "guest")"
-    }
-
-    static func loadRecords(for scope: AuthSessionManager.ActiveAccountScopeSnapshot = PixAPRuntime.shared.auth.activeScopeSnapshot) -> [Record] {
-        let key = storageKey(for: scope)
-        if let data = UserDefaults.standard.data(forKey: key),
-           let decoded = try? JSONDecoder().decode([Record].self, from: data) {
-            return decoded
-        }
-
-        // First-time smooth migration: only the active logged-in real account claims legacy novel history once;
-        // switching accounts, guest mode, and demo mode stay strictly isolated.
-        if !scope.isDemoMode,
-           let uid = scope.userId, !uid.isEmpty,
-           !UserDefaults.standard.bool(forKey: legacyClaimedKey) {
-            UserDefaults.standard.set(true, forKey: legacyClaimedKey)
-            let legacy = Array(((try? PixAPRuntime.shared.novelHistoryStore.all()) ?? []).prefix(10))
-            let migrated: [Record] = legacy.map { item in
-                Record(
-                    novelId: item.novelId,
-                    userId: item.userId,
-                    title: item.title,
-                    userName: item.userName,
-                    coverURL: Record.canonicalRemoteCoverURL(from: item.pictureUrl),
-                    seriesTitle: "",
-                    caption: "",
-                    xRestrict: 0,
-                    isAI: false,
-                    tags: [],
-                    updatedAtMs: item.time,
-                    needsDetailHeal: true
-                )
-            }
-            saveRecords(migrated, forKey: key)
-            return migrated
-        }
-
-        return []
-    }
-
-    static func upsert(novel: PixivNovel, expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil) {
-        let liveScope = PixAPRuntime.shared.auth.activeScopeSnapshot
-        if let expectedScope, !liveScope.matchesActiveSession(expectedScope) {
-            return
-        }
-        guard novel.id > 0 else { return }
-        let key = storageKey(for: liveScope)
-        var records = loadRecords(for: liveScope)
-        let remoteMedium = Record.canonicalRemoteCoverURL(from: novel.imageUrls.medium)
-        let remoteCover = remoteMedium.isEmpty
-            ? Record.canonicalRemoteCoverURL(from: novel.imageUrls.large)
-            : remoteMedium
-        let record = Record(
-            novelId: novel.id,
-            userId: novel.user.id,
-            title: novel.title,
-            userName: novel.user.name,
-            coverURL: remoteCover,
-            seriesTitle: novel.series.title ?? "",
-            caption: novel.caption,
-            xRestrict: novel.xRestrict,
-            isAI: novel.isAI,
-            tags: novel.tags.map { Record.Tag(name: $0.name, translatedName: $0.translatedName) },
-            updatedAtMs: Int64(Date().timeIntervalSince1970 * 1000),
-            needsDetailHeal: remoteCover.isEmpty
-        )
-        records.removeAll { $0.novelId == novel.id }
-        records.insert(record, at: 0)
-        if records.count > maxStoredEntries {
-            records = Array(records.prefix(maxStoredEntries))
-        }
-        saveRecords(records, forKey: key)
-    }
-
-    @discardableResult
-    static func applyHealedNovel(_ novel: PixivNovel, expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot) -> Bool {
-        let liveScope = PixAPRuntime.shared.auth.activeScopeSnapshot
-        guard liveScope.matchesActiveSession(expectedScope) else { return false }
-        let key = storageKey(for: liveScope)
-        var records = loadRecords(for: liveScope)
-        guard let idx = records.firstIndex(where: { $0.novelId == novel.id }) else { return false }
-        let remoteMedium = Record.canonicalRemoteCoverURL(from: novel.imageUrls.medium)
-        let remoteCover = remoteMedium.isEmpty
-            ? Record.canonicalRemoteCoverURL(from: novel.imageUrls.large)
-            : remoteMedium
-        records[idx].userId = novel.user.id
-        records[idx].title = novel.title
-        records[idx].userName = novel.user.name
-        if !remoteCover.isEmpty {
-            records[idx].coverURL = remoteCover
-        }
-        records[idx].seriesTitle = novel.series.title ?? ""
-        records[idx].caption = novel.caption
-        records[idx].xRestrict = novel.xRestrict
-        records[idx].isAI = novel.isAI
-        records[idx].tags = novel.tags.map { Record.Tag(name: $0.name, translatedName: $0.translatedName) }
-        records[idx].needsDetailHeal = false
-        saveRecords(records, forKey: key)
-        return true
-    }
-
-    private static func saveRecords(_ records: [Record], forKey key: String) {
-        if let data = try? JSONEncoder().encode(records) {
-            UserDefaults.standard.set(data, forKey: key)
         }
     }
 }

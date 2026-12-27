@@ -92,7 +92,7 @@ public actor TranslationScheduler {
     /// External AI callers (such as `AIContentFilterEngine`) share the exact same concurrency
     /// window, AIMD backoff, circuit breaker, and token usage accounting as translation batches.
     private var externalActiveSlots: Int = 0
-    private var externalSlotWaiters: [(id: UUID, continuation: CheckedContinuation<Void, Error>)] = []
+    private var externalSlotWaiters: [(id: UUID, slot: TranslationProviderSlot, continuation: CheckedContinuation<Void, Error>)] = []
 
     // Rate limiting & shared circuit breaker state
     private var effectiveConcurrencyLimit: Int = TranslationConfigSnapshot.defaultMaxConcurrency
@@ -101,6 +101,7 @@ public actor TranslationScheduler {
     private var consecutiveSuccesses = 0
     private var backoffUntil: CFAbsoluteTime = 0
     private var backoffWakeTask: Task<Void, Never>?
+    private var breakerListenerID: UUID?
 
     public init(
         backend: TranslationBackend = OpenAICompatibleClient.shared,
@@ -116,6 +117,23 @@ public actor TranslationScheduler {
         self.onUsageRecorded = onUsageRecorded
         self.onLocalCacheHit = onLocalCacheHit
         self.onCircuitBroken = onCircuitBroken
+        self.breakerListenerID = circuitBreaker.addTripListener { [weak self] slot, message in
+            guard let self else { return }
+            Task {
+                await self.handleExternalBreakerTrip(slot: slot, message: message)
+            }
+        }
+    }
+
+    deinit {
+        if let id = breakerListenerID {
+            circuitBreaker.removeTripListener(id)
+        }
+    }
+
+    private func handleExternalBreakerTrip(slot: TranslationProviderSlot, message: String) {
+        drainExternalSlotWaitersForCircuitBreak(message: message, for: slot)
+        pumpQueue()
     }
 
     public func setCallbacks(
@@ -131,6 +149,7 @@ public actor TranslationScheduler {
     public func resetCircuitBreaker() {
         circuitBreaker.reset()
         backoffUntil = 0
+        pumpQueue()
     }
 
     public func updateMaxConcurrency(_ limit: Int) {
@@ -197,10 +216,16 @@ public actor TranslationScheduler {
             return
         }
 
-        // Circuit breaker active for 401/402? Degrade to Apple on-device offline translation if installed.
+        // Circuit breaker active for 401/402 on THIS provider slot? Degrade to Apple on-device offline translation if installed.
         var effectiveConfig = config
         var effectiveSkipCacheCheck = skipCacheCheck
-        if circuitBreaker.isBroken && !config.usesDemoMock && !config.usesAppleNativeOnly {
+        let providerSlot: TranslationProviderSlot = {
+            if case .useSecondary = config.routeDecision(isSensitive: context.isR18) {
+                return .secondary
+            }
+            return .primary
+        }()
+        if circuitBreaker.isBroken(for: providerSlot) && !config.usesDemoMock && !config.usesAppleNativeOnly {
             if config.appleNativeFallbackEnabled && config.hasInstalledAppleOfflinePack {
                 effectiveConfig = config.downgradedToAppleOfflineOnly()
                 // Caller checked the `.ai` cache; now check `.appleOffline` cache before calling Apple Translation.
@@ -384,6 +409,27 @@ public actor TranslationScheduler {
             return
         }
 
+        // Actively reject any external waiters whose provider slot is already circuit-broken
+        // so continuations can never hang indefinitely even if another subsystem tripped the breaker.
+        if !externalSlotWaiters.isEmpty {
+            var remaining: [(id: UUID, slot: TranslationProviderSlot, continuation: CheckedContinuation<Void, Error>)] = []
+            var brokenWaiters: [(id: UUID, slot: TranslationProviderSlot, continuation: CheckedContinuation<Void, Error>)] = []
+            for waiter in externalSlotWaiters {
+                if circuitBreaker.isBroken(for: waiter.slot) {
+                    brokenWaiters.append(waiter)
+                } else {
+                    remaining.append(waiter)
+                }
+            }
+            if !brokenWaiters.isEmpty {
+                externalSlotWaiters = remaining
+                let err = TranslationClientError.unauthorized(statusCode: 401, message: "Circuit breaker open")
+                for waiter in brokenWaiters {
+                    waiter.continuation.resume(throwing: err)
+                }
+            }
+        }
+
         while (inFlight.count + externalActiveSlots) < max(1, effectiveConcurrencyLimit) {
             if !readyQueue.isEmpty {
                 // Pick highest priority (smallest rawValue); within same priority pick LIFO (newest visible screen first).
@@ -400,8 +446,8 @@ public actor TranslationScheduler {
                 let batch = readyQueue.remove(at: bestIndex)
                 guard batch.hasActiveSubscribers else { continue }
                 launch(batch: batch)
-            } else if !externalSlotWaiters.isEmpty && !circuitBreaker.isBroken {
-                let waiter = externalSlotWaiters.removeFirst()
+            } else if let readyIdx = externalSlotWaiters.firstIndex(where: { !circuitBreaker.isBroken(for: $0.slot) }) {
+                let waiter = externalSlotWaiters.remove(at: readyIdx)
                 externalActiveSlots += 1
                 waiter.continuation.resume()
             } else {
@@ -598,24 +644,20 @@ public actor TranslationScheduler {
     ) async {
         switch error {
         case .unauthorized(_, let msg):
-            if case .useSecondary = config.routeDecision(isSensitive: context.isR18) {
-                var affected: [(item: PendingItem, subs: [Subscriber], targetLanguage: AppLanguagePolicy, config: TranslationConfigSnapshot, trackInFlight: Bool)] = []
-                for item in items {
-                    let subs = activeSubscribers(batchID: batchID, cacheKey: item.cacheKey)
-                    if !subs.isEmpty {
-                        affected.append((item, subs, targetLanguage, config, true))
-                    }
+            let providerSlot: TranslationProviderSlot = {
+                if case .useSecondary = config.routeDecision(isSensitive: context.isR18) {
+                    return .secondary
                 }
-                await resolveCircuitBrokenItems(batchID: batchID, entries: affected)
-            } else {
-                await handleCircuitBreak(
-                    message: msg,
-                    batchID: batchID,
-                    items: items,
-                    targetLanguage: targetLanguage,
-                    config: config
-                )
-            }
+                return .primary
+            }()
+            await handleCircuitBreak(
+                message: msg,
+                batchID: batchID,
+                items: items,
+                targetLanguage: targetLanguage,
+                config: config,
+                providerSlot: providerSlot
+            )
 
         case .rateLimited(let retryAfter):
             recordAIMDThrottle(retryAfter: retryAfter)
@@ -766,29 +808,47 @@ public actor TranslationScheduler {
         }
     }
 
-    /// Trips the shared circuit breaker, drains both `readyQueue` and `stagingByKey`, and guarantees
-    /// every affected subscriber receives either an Apple offline fallback translation or `.fallbackOriginal`.
+    /// Trips the provider-scoped circuit breaker, drains queued/staged batches and external waiters
+    /// belonging ONLY to `providerSlot`, and guarantees affected subscribers receive Apple offline fallback or `.fallbackOriginal`.
     private func handleCircuitBreak(
         message: String,
         batchID: UUID,
         items: [PendingItem],
         targetLanguage: AppLanguagePolicy,
-        config: TranslationConfigSnapshot
+        config: TranslationConfigSnapshot,
+        providerSlot: TranslationProviderSlot
     ) async {
-        let shouldNotify = circuitBreaker.trip(message: message)
+        let shouldNotify = circuitBreaker.trip(message: message, for: providerSlot)
 
-        // Drain all queued & staged batches and external AI slot waiters immediately so no further 401/402 API calls launch.
-        let drainedReady = readyQueue
-        readyQueue.removeAll()
-        for (_, flushTask) in stagingFlushTasks {
-            flushTask.cancel()
+        let slotOfBatch: (QueuedBatch) -> TranslationProviderSlot = { batch in
+            if case .useSecondary = batch.config.routeDecision(isSensitive: batch.context.isR18) {
+                return .secondary
+            }
+            return .primary
         }
-        stagingFlushTasks.removeAll()
-        let drainedStaging = Array(stagingByKey.values)
-        stagingByKey.removeAll()
-        drainExternalSlotWaitersForCircuitBreak(message: message)
 
-        if shouldNotify {
+        // Drain only queued & staged batches and external waiters owned by the tripped provider slot.
+        var drainedReady: [QueuedBatch] = []
+        var keptReady: [QueuedBatch] = []
+        for batch in readyQueue {
+            if slotOfBatch(batch) == providerSlot {
+                drainedReady.append(batch)
+            } else {
+                keptReady.append(batch)
+            }
+        }
+        readyQueue = keptReady
+
+        var drainedStaging: [QueuedBatch] = []
+        for (key, batch) in stagingByKey where slotOfBatch(batch) == providerSlot {
+            stagingFlushTasks[key]?.cancel()
+            stagingFlushTasks.removeValue(forKey: key)
+            drainedStaging.append(batch)
+            stagingByKey.removeValue(forKey: key)
+        }
+        drainExternalSlotWaitersForCircuitBreak(message: message, for: providerSlot)
+
+        if shouldNotify && providerSlot == .primary {
             onCircuitBroken(message)
         }
 
@@ -938,21 +998,19 @@ public actor TranslationScheduler {
             }
             return nil
         case .unauthorized(let msg):
-            if case .useSecondary = config.routeDecision(isSensitive: context.isR18) {
-                if !currentSubs.isEmpty {
-                    await resolveCircuitBrokenItems(
-                        batchID: batchID,
-                        entries: [(doneItem, currentSubs, targetLanguage, config, true)]
-                    )
+            let providerSlot: TranslationProviderSlot = {
+                if case .useSecondary = config.routeDecision(isSensitive: context.isR18) {
+                    return .secondary
                 }
-                return nil
-            }
+                return .primary
+            }()
             await handleCircuitBreak(
                 message: msg,
                 batchID: batchID,
                 items: [doneItem],
                 targetLanguage: targetLanguage,
-                config: config
+                config: config,
+                providerSlot: providerSlot
             )
             return msg
         case .rateLimited(let retryAfter):
@@ -989,6 +1047,12 @@ public actor TranslationScheduler {
 
         var pendingIndex = 0
         var trippedUnauthorizedMessage: String?
+        let providerSlot: TranslationProviderSlot = {
+            if case .useSecondary = config.routeDecision(isSensitive: context.isR18) {
+                return .secondary
+            }
+            return .primary
+        }()
 
         await withTaskGroup(of: (PendingItem, SingleRetryOutcome).self) { group in
             var activeCount = 0
@@ -996,7 +1060,7 @@ public actor TranslationScheduler {
             while pendingIndex < items.count {
                 if Task.isCancelled || trippedUnauthorizedMessage != nil { break }
 
-                if circuitBreaker.isBroken && !config.usesDemoMock && !config.usesAppleNativeOnly {
+                if circuitBreaker.isBroken(for: providerSlot) && !config.usesDemoMock && !config.usesAppleNativeOnly {
                     break
                 }
 
@@ -1028,7 +1092,7 @@ public actor TranslationScheduler {
                     }
                 }
                 if Task.isCancelled || trippedUnauthorizedMessage != nil { break }
-                if circuitBreaker.isBroken && !config.usesDemoMock && !config.usesAppleNativeOnly { break }
+                if circuitBreaker.isBroken(for: providerSlot) && !config.usesDemoMock && !config.usesAppleNativeOnly { break }
 
                 let item = items[pendingIndex]
                 pendingIndex += 1
@@ -1143,15 +1207,16 @@ public actor TranslationScheduler {
     // MARK: - Shared External AI Slot (Used by AIContentFilterEngine)
 
     /// Acquires one concurrency slot inside the shared `effectiveConcurrencyLimit` window,
-    /// obeying AIMD backoff and global circuit breaker state.
-    public func acquireExternalAISlot(maxConcurrency: Int) async throws {
+    /// obeying AIMD backoff and provider-scoped circuit breaker state.
+    public func acquireExternalAISlot(maxConcurrency: Int, isSecondary: Bool = false) async throws {
         if !hasSyncedInitialConcurrency {
             hasSyncedInitialConcurrency = true
             let clamped = min(max(maxConcurrency, 2), TranslationConfigSnapshot.maxAllowedConcurrency)
             configuredMaxConcurrency = clamped
             effectiveConcurrencyLimit = clamped
         }
-        if circuitBreaker.isBroken {
+        let slot: TranslationProviderSlot = isSecondary ? .secondary : .primary
+        if circuitBreaker.isBroken(for: slot) {
             throw TranslationClientError.unauthorized(statusCode: 401, message: "Circuit breaker open")
         }
         try Task.checkCancellation()
@@ -1165,7 +1230,7 @@ public actor TranslationScheduler {
         let waiterID = UUID()
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                externalSlotWaiters.append((id: waiterID, continuation: continuation))
+                externalSlotWaiters.append((id: waiterID, slot: slot, continuation: continuation))
                 if backoffUntil > CFAbsoluteTimeGetCurrent() {
                     scheduleBackoffWake(delay: backoffUntil - CFAbsoluteTimeGetCurrent())
                 }
@@ -1192,10 +1257,19 @@ public actor TranslationScheduler {
         recordAIMDSuccess()
     }
 
-    private func drainExternalSlotWaitersForCircuitBreak(message: String) {
+    private func drainExternalSlotWaitersForCircuitBreak(message: String, for slot: TranslationProviderSlot) {
         guard !externalSlotWaiters.isEmpty else { return }
-        let drained = externalSlotWaiters
-        externalSlotWaiters.removeAll()
+        var drained: [(id: UUID, slot: TranslationProviderSlot, continuation: CheckedContinuation<Void, Error>)] = []
+        var kept: [(id: UUID, slot: TranslationProviderSlot, continuation: CheckedContinuation<Void, Error>)] = []
+        for waiter in externalSlotWaiters {
+            if waiter.slot == slot {
+                drained.append(waiter)
+            } else {
+                kept.append(waiter)
+            }
+        }
+        externalSlotWaiters = kept
+        guard !drained.isEmpty else { return }
         let err = TranslationClientError.unauthorized(statusCode: 401, message: message)
         for waiter in drained {
             waiter.continuation.resume(throwing: err)
@@ -1205,23 +1279,40 @@ public actor TranslationScheduler {
     public func recordExternalAIError(_ error: Error, isSecondary: Bool = false) {
         if case TranslationClientError.rateLimited(let retryAfter) = error {
             recordAIMDThrottle(retryAfter: retryAfter)
-        } else if !isSecondary,
-                  case TranslationClientError.unauthorized(let status, let msg) = error,
+        } else if case TranslationClientError.unauthorized(let status, let msg) = error,
                   status == 401 || status == 402 {
-            let shouldNotify = circuitBreaker.trip(message: msg)
-            drainExternalSlotWaitersForCircuitBreak(message: msg)
+            let slot: TranslationProviderSlot = isSecondary ? .secondary : .primary
+            let shouldNotify = circuitBreaker.trip(message: msg, for: slot)
+            drainExternalSlotWaitersForCircuitBreak(message: msg, for: slot)
 
-            // Also drain queued & staged translation batches so `pumpQueue()` cannot launch further 401/402 calls.
-            let drainedReady = readyQueue
-            readyQueue.removeAll()
-            for (_, flushTask) in stagingFlushTasks {
-                flushTask.cancel()
+            let slotOfBatch: (QueuedBatch) -> TranslationProviderSlot = { batch in
+                if case .useSecondary = batch.config.routeDecision(isSensitive: batch.context.isR18) {
+                    return .secondary
+                }
+                return .primary
             }
-            stagingFlushTasks.removeAll()
-            let drainedStaging = Array(stagingByKey.values)
-            stagingByKey.removeAll()
 
-            if shouldNotify {
+            // Drain only queued & staged translation batches belonging to the tripped provider slot.
+            var drainedReady: [QueuedBatch] = []
+            var keptReady: [QueuedBatch] = []
+            for batch in readyQueue {
+                if slotOfBatch(batch) == slot {
+                    drainedReady.append(batch)
+                } else {
+                    keptReady.append(batch)
+                }
+            }
+            readyQueue = keptReady
+
+            var drainedStaging: [QueuedBatch] = []
+            for (key, batch) in stagingByKey where slotOfBatch(batch) == slot {
+                stagingFlushTasks[key]?.cancel()
+                stagingFlushTasks.removeValue(forKey: key)
+                drainedStaging.append(batch)
+                stagingByKey.removeValue(forKey: key)
+            }
+
+            if shouldNotify && slot == .primary {
                 onCircuitBroken(msg)
             }
 

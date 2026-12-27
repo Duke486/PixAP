@@ -145,6 +145,214 @@ final class PixAPV3FoundationTests: XCTestCase {
         XCTAssertEqual(restoredTags[0].translated, "星空奇幻")
     }
 
+    func testBookmarkTagIndexBatchWriteDoesNotResurrectWorkUnbookmarkedInFlight() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PixAPBookmarkBatchRace-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = LocalBookmarkTagIndexStore(path: dir.appendingPathComponent("idx.db").path)
+        defer { store.close() }
+
+        // 1. Capture revision before an async bookmark-list fetch starts.
+        let capturedRev = store.currentMutationRevision()
+        let capturedAtMs: Int64 = 10_000
+
+        // 2. While the fetch is in flight, user unbookmarks work 101.
+        try store.removeWork(accountKey: "u1", mediaType: .illustManga, workId: 101, updatedAtMs: 10_500)
+
+        // 3. Delayed batch write from the older fetch arrives with work 101 and work 102.
+        try store.indexWorksBatch(
+            accountKey: "u1",
+            mediaType: .illustManga,
+            works: [
+                (workId: 101, tags: [BookmarkTagInput(jp: "removedTag", translated: "已取消")]),
+                (workId: 102, tags: [BookmarkTagInput(jp: "keptTag", translated: "保留")]),
+            ],
+            updatedAtMs: capturedAtMs,
+            capturedRevision: capturedRev
+        )
+
+        let tags = try store.indexedTags(accountKey: "u1", mediaType: .illustManga)
+        XCTAssertEqual(tags.map(\.jp), ["keptTag"])
+        let workSets = try store.indexedWorkTagSets(accountKey: "u1", mediaType: .illustManga)
+        XCTAssertNil(workSets[101])
+        XCTAssertEqual(workSets[102], Set(["keptTag"]))
+    }
+
+    func testGlanceDeleteRowsMatchingNeverRestampsOwnerAndPersistsTagsAcrossReopen() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PixAPGlanceMuteOwner-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let dbPath = dir.appendingPathComponent("glance.db").path
+        let store1 = GlanceIllustStore(databasePath: dbPath)
+        let tagsJson = GlanceIllustRecord.encodeTags([("spoilerTag", "剧透")])
+        try store1.replaceSource(
+            type: "recom",
+            entries: [
+                GlanceIllustRecord(illustId: 1, userId: 10, pictureUrl: "https://i.pximg.net/1.jpg", type: "recom", tagsJson: tagsJson),
+                GlanceIllustRecord(illustId: 2, userId: 20, pictureUrl: "https://i.pximg.net/2.jpg", type: "recom", tagsJson: GlanceIllustRecord.encodeTags([("safe", nil)])),
+            ],
+            ownerScope: "u:A"
+        )
+        store1.close()
+
+        // Re-open store (simulating app restart) and attempt deleteRowsMatching under mismatched owner u:B.
+        let store2 = GlanceIllustStore(databasePath: dbPath)
+        defer { store2.close() }
+        let wrongOwnerDeleted = try store2.deleteRowsMatching(type: "recom", expectedPersonalizedOwner: "u:B") { _ in true }
+        XCTAssertEqual(wrongOwnerDeleted, 0)
+        // Crucial: personalized_owner must STILL NOT match u:B!
+        XCTAssertFalse(try store2.isPersonalizedDataClean(forOwner: "u:B"))
+        XCTAssertTrue(try store2.isPersonalizedDataClean(forOwner: "u:A"))
+
+        // Under true owner u:A, persisted tags_json survives reopen and deletes only the muted tag row.
+        let matchedOwnerDeleted = try store2.deleteRowsMatching(type: "recom", expectedPersonalizedOwner: "u:A") { rec in
+            let tags = GlanceIllustRecord.decodeTags(rec.tagsJson) ?? []
+            return tags.contains { $0.0 == "spoilerTag" }
+        }
+        XCTAssertEqual(matchedOwnerDeleted, 1)
+        let remaining = try store2.fetch(type: "recom")
+        XCTAssertEqual(remaining.map(\.illustId), [2])
+    }
+
+    func testBookmarkTagIndexRebookmarkAfterUnbookmarkBlocksOlderBatchOverwrite() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PixAPBookmarkRebookmarkRace-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = LocalBookmarkTagIndexStore(path: dir.appendingPathComponent("idx.db").path)
+        defer { store.close() }
+
+        let capturedRev = store.currentMutationRevision()
+        let capturedAtMs: Int64 = 10_000
+
+        // Unbookmark (rev + 1) then immediately re-bookmark with fresh tags (rev + 2).
+        try store.removeWork(accountKey: "u1", mediaType: .illustManga, workId: 101, updatedAtMs: 10_100)
+        try store.indexWorkTags(
+            accountKey: "u1",
+            mediaType: .illustManga,
+            workId: 101,
+            tags: [BookmarkTagInput(jp: "freshTag", translated: "新标签")],
+            updatedAtMs: 10_200
+        )
+
+        // Delayed older batch from capturedRev arrives with stale tags -> must NOT overwrite freshTag!
+        try store.indexWorksBatch(
+            accountKey: "u1",
+            mediaType: .illustManga,
+            works: [(workId: 101, tags: [BookmarkTagInput(jp: "staleTag", translated: "旧标签")])],
+            updatedAtMs: capturedAtMs,
+            capturedRevision: capturedRev
+        )
+
+        let workSets = try store.indexedWorkTagSets(accountKey: "u1", mediaType: .illustManga)
+        XCTAssertEqual(workSets[101], Set(["freshTag"]))
+    }
+
+    func testGlanceTimelineCommitTokenRejectedWhenPublicRankMutedAfterRead() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PixAPGlanceRankRev-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = GlanceIllustStore(databasePath: dir.appendingPathComponent("glance.db").path)
+        defer { store.close() }
+
+        try store.replaceSource(
+            type: "rank",
+            entries: [
+                GlanceIllustRecord(illustId: 1, userId: 10, pictureUrl: "https://i.pximg.net/1.jpg", type: "rank"),
+                GlanceIllustRecord(illustId: 2, userId: 20, pictureUrl: "https://i.pximg.net/2.jpg", type: "rank"),
+            ]
+        )
+
+        let token = store.withWidgetReadSessionValidatingCommit(type: "rank") { _, _, t in t }
+        XCTAssertTrue(store.isTimelineCommitAuthorized(token))
+
+        // Main app deletes muted row from public `rank` while widget timeline was decoding/downloading.
+        let deleted = try store.deleteRowsMatching(type: "rank", expectedPersonalizedOwner: nil) { $0.illustId == 1 }
+        XCTAssertEqual(deleted, 1)
+
+        // Old read token must now fail commit authorization even for public `rank`!
+        XCTAssertFalse(store.isTimelineCommitAuthorized(token))
+    }
+
+    func testNovelContinueReadingStoreBlocksStaleSessionResurrectionAfterClearAndDelete() {
+        let defaults = makeIsolatedDefaults()
+        let store = NovelContinueReadingStore(
+            defaults: defaults,
+            keyPrefix: "test.continue.",
+            legacyClaimedKey: "test.continue.claimed"
+        )
+        let scope = AuthSessionManager.ActiveAccountScopeSnapshot(
+            isDemoMode: false,
+            userId: "42",
+            accountCount: 1,
+            accountStoreReadable: true,
+            epoch: 1
+        )
+        let sampleNovel = PixivNovel(
+            id: 77,
+            title: "Sample",
+            caption: "",
+            xRestrict: 0,
+            imageUrls: PixivImageUrls(squareMedium: "https://i.pximg.net/s.jpg", medium: "https://i.pximg.net/m.jpg", large: "https://i.pximg.net/l.jpg"),
+            tags: [],
+            user: PixivUser(id: 9, name: "Author"),
+            series: PixivNovelSeriesRef(id: nil, title: nil),
+            isXRestricted: false,
+            novelAIType: 1
+        )
+
+        let epochBefore = store.currentClearEpoch(for: scope)
+        let delBefore = store.currentNovelDeletionVersion(novelId: 77, for: scope)
+        XCTAssertTrue(store.upsert(
+            novel: sampleNovel,
+            liveScope: scope,
+            expectedScope: scope,
+            expectedClearEpoch: epochBefore,
+            expectedNovelDeletionVersion: delBefore
+        ))
+        XCTAssertEqual(store.loadRecords(for: scope).map(\.novelId), [77])
+
+        // Single delete blocks stale session upsert.
+        store.remove(novelId: 77, scope: scope)
+        XCTAssertTrue(store.loadRecords(for: scope).isEmpty)
+        XCTAssertFalse(store.upsert(
+            novel: sampleNovel,
+            liveScope: scope,
+            expectedScope: scope,
+            expectedClearEpoch: epochBefore,
+            expectedNovelDeletionVersion: delBefore
+        ))
+        XCTAssertTrue(store.loadRecords(for: scope).isEmpty)
+
+        // Fresh session can record again, then global clearAll blocks stale upsert.
+        let epochAfterDel = store.currentClearEpoch(for: scope)
+        let delAfterDel = store.currentNovelDeletionVersion(novelId: 77, for: scope)
+        XCTAssertTrue(store.upsert(
+            novel: sampleNovel,
+            liveScope: scope,
+            expectedScope: scope,
+            expectedClearEpoch: epochAfterDel,
+            expectedNovelDeletionVersion: delAfterDel
+        ))
+        store.clearAll(scope: scope, clearAllScopes: true)
+        XCTAssertTrue(store.loadRecords(for: scope).isEmpty)
+        XCTAssertFalse(store.upsert(
+            novel: sampleNovel,
+            liveScope: scope,
+            expectedScope: scope,
+            expectedClearEpoch: epochAfterDel,
+            expectedNovelDeletionVersion: delAfterDel
+        ))
+        XCTAssertTrue(store.loadRecords(for: scope).isEmpty)
+    }
+
     // MARK: - 2. FeedArtistCacheStore
 
     func testFeedArtistOrderingAndSingleAuthorFloodFallback() {

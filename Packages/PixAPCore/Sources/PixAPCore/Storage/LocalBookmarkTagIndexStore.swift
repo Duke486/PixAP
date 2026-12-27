@@ -85,6 +85,24 @@ public final class LocalBookmarkTagIndexStore: @unchecked Sendable {
     private let path: String
     private let lock = NSLock()
     private var database: SQLiteConnection?
+    private var mutationRevision: UInt64 = 0
+    private var lastMutationRevisionByKey: [String: UInt64] = [:]
+
+    /// Returns a monotonic revision snapshot of local bookmark index mutations (remove / explicit index).
+    /// Callers launching async list fetches should capture this BEFORE the network request and pass it
+    /// to `indexWorksBatch(..., capturedRevision:)` so a delayed batch write can never resurrect a work
+    /// that was unbookmarked while the fetch or background write was in flight.
+    public func currentMutationRevision() -> UInt64 {
+        lock.withLock { mutationRevision }
+    }
+
+    private static func workRevisionKey(
+        accountKey: String,
+        mediaType: BookmarkIndexMediaType,
+        workId: Int
+    ) -> String {
+        "\(accountKey)|\(mediaType.rawValue)|\(workId)"
+    }
 
     public init(locations: StorageLocations) {
         self.path = locations.databaseDirectory.appendingPathComponent(Self.filename).path
@@ -172,16 +190,21 @@ public final class LocalBookmarkTagIndexStore: @unchecked Sendable {
             accountKey: accountKey,
             mediaType: mediaType,
             works: [(workId: workId, tags: tags)],
-            updatedAtMs: updatedAtMs
+            updatedAtMs: updatedAtMs,
+            capturedRevision: nil
         )
     }
 
     /// Batch-indexes tags for multiple bookmarked works in a single SQLite transaction.
+    /// - Parameter capturedRevision: Optional revision captured before the list request started.
+    ///   When supplied, any work removed after `capturedRevision` (or holding a newer live deletion
+    ///   tombstone in SQLite) is atomically skipped inside the write transaction.
     public func indexWorksBatch(
         accountKey: String,
         mediaType: BookmarkIndexMediaType,
         works: [(workId: Int, tags: [BookmarkTagInput])],
-        updatedAtMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+        updatedAtMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
+        capturedRevision: UInt64? = nil
     ) throws {
         let safeAccount = accountKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !safeAccount.isEmpty, !works.isEmpty else { return }
@@ -209,8 +232,34 @@ public final class LocalBookmarkTagIndexStore: @unchecked Sendable {
 
         try lock.withLock {
             let db = try openDatabaseLocked()
+            var explicitlyMutatedKeys: [String] = []
             try db.transaction {
                 for item in preparedWorks {
+                    let revKey = Self.workRevisionKey(accountKey: safeAccount, mediaType: mediaType, workId: item.workId)
+                    if let capturedRevision {
+                        if let lastMutRev = lastMutationRevisionByKey[revKey], lastMutRev > capturedRevision {
+                            continue
+                        }
+                        if let existingState = try db.query(
+                            """
+                            SELECT source, deleted, updated_at_ms
+                            FROM bookmark_index_work_state
+                            WHERE account_key = ? AND media_type = ? AND work_id = ?
+                            LIMIT 1;
+                            """,
+                            params: [.text(safeAccount), .text(mediaType.rawValue), .int(item.workId)]
+                        ).first,
+                           (existingState.int("source") ?? 0) == 1 {
+                            let existingMs = existingState.int64("updated_at_ms") ?? 0
+                            let isDeleted = (existingState.int("deleted") ?? 0) == 1
+                            if existingMs > updatedAtMs || (isDeleted && existingMs >= updatedAtMs) {
+                                continue
+                            }
+                        }
+                    } else {
+                        explicitlyMutatedKeys.append(revKey)
+                    }
+
                     try db.execute(
                         "DELETE FROM bookmark_tag_work_map WHERE account_key = ? AND media_type = ? AND work_id = ?;",
                         params: [.text(safeAccount), .text(mediaType.rawValue), .int(item.workId)]
@@ -266,6 +315,17 @@ public final class LocalBookmarkTagIndexStore: @unchecked Sendable {
                     }
                 }
             }
+            // Commit memory mutation revisions strictly AFTER the SQLite transaction commits.
+            if !explicitlyMutatedKeys.isEmpty {
+                mutationRevision &+= 1
+                for revKey in explicitlyMutatedKeys {
+                    lastMutationRevisionByKey[revKey] = mutationRevision
+                }
+                if lastMutationRevisionByKey.count > 2048 {
+                    let cutoff = mutationRevision > 1024 ? mutationRevision - 1024 : 0
+                    lastMutationRevisionByKey = lastMutationRevisionByKey.filter { $0.value > cutoff }
+                }
+            }
         }
     }
 
@@ -310,6 +370,13 @@ public final class LocalBookmarkTagIndexStore: @unchecked Sendable {
                     """,
                     params: [.text(safeAccount)]
                 )
+            }
+            mutationRevision &+= 1
+            let revKey = Self.workRevisionKey(accountKey: safeAccount, mediaType: mediaType, workId: workId)
+            lastMutationRevisionByKey[revKey] = mutationRevision
+            if lastMutationRevisionByKey.count > 2048 {
+                let cutoff = mutationRevision > 1024 ? mutationRevision - 1024 : 0
+                lastMutationRevisionByKey = lastMutationRevisionByKey.filter { $0.value > cutoff }
             }
         }
     }

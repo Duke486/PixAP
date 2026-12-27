@@ -16,6 +16,9 @@ struct MacHomeNovelTabView: View {
         let authorName: String
         let coverURL: String
         let progress: Double?
+        let coverDecision: ContentFilterDecision
+        let isNsfw: Bool
+        let isClassificationVerified: Bool
         var progressLabel: String? {
             progress.map { "\(max(1, min(100, Int(round($0 * 100)))))%" }
         }
@@ -26,6 +29,11 @@ struct MacHomeNovelTabView: View {
     @State private var hasLoadedContinue = false
     @State private var hasPendingContinueReorder = false
     @State private var reorderTask: Task<Void, Never>?
+    @State private var continueHealTask: Task<Void, Never>?
+    @State private var continueHealGeneration: UInt64 = 0
+    @State private var inFlightHealNovelIDs: Set<Int> = []
+    @State private var completedHealNovelIDs: Set<Int> = []
+    @State private var failedHealRetryAfterByID: [Int: TimeInterval] = [:]
 
     @State private var novels: [PixivNovel] = []
     @State private var nextURLByMode: [MacHomeFeedMode: String?] = [:]
@@ -89,6 +97,10 @@ struct MacHomeNovelTabView: View {
         .onDisappear {
             fetchTask?.cancel()
             reorderTask?.cancel()
+            continueHealGeneration &+= 1
+            continueHealTask?.cancel()
+            continueHealTask = nil
+            inFlightHealNovelIDs.removeAll()
         }
         .onChange(of: appState.navigationPath.count) { oldCount, newCount in
             if oldCount > 0 && newCount == 0 && hasPendingContinueReorder {
@@ -125,23 +137,32 @@ struct MacHomeNovelTabView: View {
             cachedByMode.removeAll()
             novels = MacHomeNovelFilter.filterNovels(novels, allowAI: false, runtime: appState.runtime)
             if !novels.isEmpty { cachedByMode[mode] = novels }
+            reloadContinueReading(preserveOrder: false, animated: false)
         }
         .onReceive(NotificationCenter.default.publisher(for: .pixapAccountDidChange)) { _ in
             cachedByMode.removeAll()
             nextURLByMode.removeAll()
             hasLoadedContinue = false
+            resetContinueHealTracking()
             reloadContinueReading(preserveOrder: false, animated: false)
             loadNovels(reset: true)
         }
         .onReceive(NotificationCenter.default.publisher(for: .pixapHistoryDidClear)) { _ in
             hasLoadedContinue = false
             hasPendingContinueReorder = false
+            resetContinueHealTracking()
             reloadContinueReading(preserveOrder: false, animated: false)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NovelContinueReadingStore.didChangeNotification)) { _ in
+            hasLoadedContinue = false
+            resetContinueHealTracking()
+            reloadContinueReading(preserveOrder: false, animated: true)
         }
         .onReceive(NotificationCenter.default.publisher(for: .pixapMuteDidChange)) { _ in
             cachedByMode.removeAll()
             novels = MacHomeNovelFilter.filterNovels(novels, allowAI: false, runtime: appState.runtime)
             if !novels.isEmpty { cachedByMode[mode] = novels }
+            reloadContinueReading(preserveOrder: false, animated: false)
         }
     }
 
@@ -191,15 +212,36 @@ struct MacHomeNovelTabView: View {
     private func continueNovelCardView(_ card: ContinueNovelCard) -> some View {
         let isHovered = hoveredContinueId == card.id
         return HStack(spacing: 12) {
-            MacAsyncImageView(urlString: card.coverURL, maxPixelSize: 480, contentMode: .fill)
-                .frame(width: 148, height: 198)
-                .clipShape(RoundedRectangle(cornerRadius: MacLayoutTokens.cardCornerRadius, style: .continuous))
+            Group {
+                if card.coverDecision == .replace || card.coverURL.isEmpty {
+                    Color.clear
+                } else {
+                    MacAsyncImageView(urlString: card.coverURL, maxPixelSize: 480, contentMode: .fill)
+                }
+            }
+            .frame(width: 148, height: 198)
+            .macContentFilterOverlay(decision: card.coverDecision, seed: card.id)
+            .clipShape(RoundedRectangle(cornerRadius: MacLayoutTokens.cardCornerRadius, style: .continuous))
 
             VStack(alignment: .leading, spacing: 5) {
-                MacTranslatedText(card.title, priority: .normal, debounceMs: 30)
+                if card.isClassificationVerified {
+                    MacTranslatedText(
+                        card.title,
+                        priority: .normal,
+                        context: TranslationContext(artworkTitle: card.title, knownTags: [], isR18: card.isNsfw),
+                        debounceMs: 30
+                    )
+                    .id("\(card.id)-\(card.isNsfw)")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(2)
+                } else {
+                    // Never send unverified legacy titles to remote AI before rating/tags are confirmed.
+                    Text(card.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                }
 
                 Text(card.authorName)
                     .font(.caption)
@@ -303,10 +345,25 @@ struct MacHomeNovelTabView: View {
         }
     }
 
+    private func resetContinueHealTracking() {
+        continueHealGeneration &+= 1
+        continueHealTask?.cancel()
+        continueHealTask = nil
+        inFlightHealNovelIDs.removeAll()
+        completedHealNovelIDs.removeAll()
+        failedHealRetryAfterByID.removeAll()
+    }
+
     private func removeNovelFromContinueReading(_ novelId: Int) {
         let rt = appState.runtime
+        let scope = rt.auth.activeScopeSnapshot
         try? rt.novelHistoryStore.delete(novelId: novelId)
         try? rt.novelViewerStore.delete(novelId: novelId)
+        NovelContinueReadingStore.shared.remove(
+            novelId: novelId,
+            scope: scope,
+            legacyHistoryProvider: { try rt.novelHistoryStore.all() }
+        )
         MacNovelProgressHelper.removeProgress(novelId: novelId, runtime: rt)
         withAnimation(.easeInOut(duration: 0.22)) {
             continueCards.removeAll { $0.id == novelId }
@@ -315,18 +372,69 @@ struct MacHomeNovelTabView: View {
 
     private func reloadContinueReading(preserveOrder: Bool, animated: Bool) {
         let rt = appState.runtime
-        let recent = Array(((try? rt.novelHistoryStore.all()) ?? []).prefix(10))
+        let scope = rt.auth.activeScopeSnapshot
+        let records = NovelContinueReadingStore.shared.loadRecords(
+            for: scope,
+            legacyHistoryProvider: { try rt.novelHistoryStore.all() }
+        )
+        let nowUptime = ProcessInfo.processInfo.systemUptime
+        let settings = rt.settings
+        let muteSnapshot = rt.muteStore.snapshot()
+        let mustDeferUnverified = settings.r18FilterRule == .hide
+            || settings.r18gFilterRule == .hide
+            || settings.spoilerFilterRule == .hide
+            || settings.aiFilterRule == .hide
+            || settings.banAIIllust
+            || !muteSnapshot.banTags.isEmpty
 
-        let fresh: [ContinueNovelCard] = recent.map { item in
-            let savedRatio = MacNovelProgressHelper.loadProgressRatio(novelId: item.novelId, runtime: rt)
-                ?? (MacNovelProgressHelper.loadSavedBlockOffset(novelId: item.novelId, runtime: rt) != nil ? 0.05 : nil)
-            return ContinueNovelCard(
-                id: item.novelId,
-                title: item.title,
-                authorName: item.userName,
-                coverURL: item.pictureUrl,
-                progress: savedRatio
+        var healTargets: [Int] = []
+        var fresh: [ContinueNovelCard] = []
+        fresh.reserveCapacity(min(records.count, 10))
+
+        for rec in records {
+            if rec.requiresCoverOrMetadataHeal
+                && !inFlightHealNovelIDs.contains(rec.novelId)
+                && !completedHealNovelIDs.contains(rec.novelId)
+                && (failedHealRetryAfterByID[rec.novelId] ?? 0) <= nowUptime {
+                healTargets.append(rec.novelId)
+            }
+            let filterNovel = rec.asFilterNovel()
+            let visibleList = MacHomeNovelFilter.filterNovels([filterNovel], allowAI: false, runtime: rt)
+            guard !visibleList.isEmpty else { continue }
+
+            let coverURLForCard: String
+            let coverDecision: ContentFilterDecision
+            let isNsfw: Bool
+            if !rec.isClassificationVerified {
+                if mustDeferUnverified {
+                    continue
+                }
+                coverURLForCard = ""
+                coverDecision = .replace
+                isNsfw = false
+            } else {
+                let decision = MacHomeNovelFilter.contentFilterDecision(for: filterNovel, allowAI: false, runtime: rt)
+                guard decision != .hide else { continue }
+                coverDecision = decision
+                coverURLForCard = decision == .replace ? "" : rec.coverURL
+                isNsfw = filterNovel.isR18 || filterNovel.xRestrict >= 1
+            }
+
+            let savedRatio = MacNovelProgressHelper.loadProgressRatio(novelId: rec.novelId, runtime: rt)
+                ?? (MacNovelProgressHelper.loadSavedBlockOffset(novelId: rec.novelId, runtime: rt) != nil ? 0.05 : nil)
+            fresh.append(
+                ContinueNovelCard(
+                    id: rec.novelId,
+                    title: rec.title,
+                    authorName: rec.userName,
+                    coverURL: coverURLForCard,
+                    progress: savedRatio,
+                    coverDecision: coverDecision,
+                    isNsfw: isNsfw,
+                    isClassificationVerified: rec.isClassificationVerified
+                )
             )
+            if fresh.count >= 10 { break }
         }
 
         let resolved: [ContinueNovelCard]
@@ -343,6 +451,86 @@ struct MacHomeNovelTabView: View {
                 withAnimation(.spring(duration: 0.44, bounce: 0.14)) { continueCards = resolved }
             } else {
                 continueCards = resolved
+            }
+        }
+
+        if !healTargets.isEmpty {
+            scheduleContinueReadingHeal(novelIDs: Array(healTargets.prefix(10)), expectedScope: scope)
+        }
+    }
+
+    private func scheduleContinueReadingHeal(
+        novelIDs: [Int],
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot
+    ) {
+        let nowUptime = ProcessInfo.processInfo.systemUptime
+        let pending = novelIDs.filter {
+            !inFlightHealNovelIDs.contains($0)
+                && !completedHealNovelIDs.contains($0)
+                && (failedHealRetryAfterByID[$0] ?? 0) <= nowUptime
+        }
+        guard !pending.isEmpty else { return }
+        let mergedQueue = Array(NSOrderedSet(array: Array(inFlightHealNovelIDs) + pending)) as? [Int] ?? pending
+        let expectedClearEpoch = NovelContinueReadingStore.shared.currentClearEpoch(for: expectedScope)
+        let capturedDelVersions = Dictionary(uniqueKeysWithValues: mergedQueue.map {
+            ($0, NovelContinueReadingStore.shared.currentNovelDeletionVersion(novelId: $0, for: expectedScope))
+        })
+        continueHealGeneration &+= 1
+        let healGen = continueHealGeneration
+        for id in mergedQueue {
+            inFlightHealNovelIDs.insert(id)
+        }
+        continueHealTask?.cancel()
+        let rt = appState.runtime
+        continueHealTask = Task {
+            var didHealAny = false
+            defer {
+                Task { @MainActor in
+                    guard continueHealGeneration == healGen else { return }
+                    for id in mergedQueue {
+                        inFlightHealNovelIDs.remove(id)
+                    }
+                }
+            }
+            for nid in mergedQueue {
+                guard !Task.isCancelled else { return }
+                guard rt.auth.activeScopeSnapshot.matchesActiveSession(expectedScope) else { return }
+                do {
+                    let detail = try await rt.api.getNovelDetail(id: nid)
+                    guard !Task.isCancelled else { return }
+                    let applied = await MainActor.run { () -> Bool in
+                        guard continueHealGeneration == healGen else { return false }
+                        inFlightHealNovelIDs.remove(nid)
+                        let ok = NovelContinueReadingStore.shared.applyHealedNovel(
+                            detail,
+                            liveScope: rt.auth.activeScopeSnapshot,
+                            expectedScope: expectedScope,
+                            expectedClearEpoch: expectedClearEpoch,
+                            expectedNovelDeletionVersion: capturedDelVersions[nid]
+                        )
+                        if ok {
+                            completedHealNovelIDs.insert(nid)
+                            failedHealRetryAfterByID.removeValue(forKey: nid)
+                        }
+                        return ok
+                    }
+                    if applied { didHealAny = true }
+                } catch is CancellationError {
+                    return
+                } catch {
+                    await MainActor.run {
+                        guard continueHealGeneration == healGen else { return }
+                        inFlightHealNovelIDs.remove(nid)
+                        failedHealRetryAfterByID[nid] = ProcessInfo.processInfo.systemUptime + 30
+                    }
+                }
+            }
+            guard didHealAny, !Task.isCancelled else { return }
+            await MainActor.run {
+                guard continueHealGeneration == healGen,
+                      rt.auth.activeScopeSnapshot.matchesActiveSession(expectedScope),
+                      NovelContinueReadingStore.shared.currentClearEpoch(for: expectedScope) == expectedClearEpoch else { return }
+                reloadContinueReading(preserveOrder: false, animated: false)
             }
         }
     }

@@ -567,6 +567,7 @@ struct MacHistoryView: View {
                 }
                 if outcome.novelDeleted {
                     NovelSeriesResumeStore.shared.clearAll(for: activeScope)
+                    NovelContinueReadingStore.shared.clearAll(scope: activeScope, clearAllScopes: true)
                     MacNovelProgressHelper.clearAllProgress(novelIds: outcome.clearedNovelIds, runtime: rt)
                     novelRecords = []
                 }

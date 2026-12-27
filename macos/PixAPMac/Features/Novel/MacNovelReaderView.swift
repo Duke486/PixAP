@@ -45,6 +45,7 @@ struct MacNovelReaderView: View {
     @State private var hasRestoredInitialPosition = false
     @State private var initialHistoryClearEpoch: UInt64 = 0
     @State private var resumeGuard: (scope: AuthSessionManager.ActiveAccountScopeSnapshot, clearEpoch: UInt64, deletionVersion: UInt64)?
+    @State private var continueGuard: (scope: AuthSessionManager.ActiveAccountScopeSnapshot, clearEpoch: UInt64, deletionVersion: UInt64)?
 
     // Non-Streaming Viewport-Windowed Batch Translation & Story Bible State
     @State private var showTranslation = false
@@ -550,6 +551,11 @@ struct MacNovelReaderView: View {
                 NovelSeriesResumeStore.shared.currentClearEpoch(for: liveScope),
                 NovelSeriesResumeStore.shared.currentNovelDeletionVersion(novelId: fetchedNovel.id, for: liveScope)
             )
+            continueGuard = (
+                liveScope,
+                NovelContinueReadingStore.shared.currentClearEpoch(for: liveScope),
+                NovelContinueReadingStore.shared.currentNovelDeletionVersion(novelId: fetchedNovel.id, for: liveScope)
+            )
 
             novel = fetchedNovel
             webData = fetchedWeb
@@ -611,6 +617,17 @@ struct MacNovelReaderView: View {
                 expectedScope: guardInfo.scope,
                 expectedClearEpoch: guardInfo.clearEpoch,
                 expectedNovelDeletionVersion: guardInfo.deletionVersion
+            )
+        }
+
+        if let guardInfo = continueGuard {
+            NovelContinueReadingStore.shared.upsert(
+                novel: detail,
+                liveScope: scope,
+                expectedScope: guardInfo.scope,
+                expectedClearEpoch: guardInfo.clearEpoch,
+                expectedNovelDeletionVersion: guardInfo.deletionVersion,
+                legacyHistoryProvider: { try runtime.novelHistoryStore.all() }
             )
         }
 

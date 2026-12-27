@@ -640,7 +640,7 @@ public actor AIContentFilterEngine {
             }
 
             do {
-                try await scheduler.acquireExternalAISlot(maxConcurrency: config.maxConcurrency)
+                try await scheduler.acquireExternalAISlot(maxConcurrency: config.maxConcurrency, isSecondary: isSecondary)
                 guard !Task.isCancelled,
                       isGenerationAndScopeStillValid(expectedGeneration: expectedGeneration, capturedScope: capturedScope) else {
                     await scheduler.releaseExternalAISlot()
@@ -878,7 +878,7 @@ public actor AIContentFilterEngine {
             }
 
             do {
-                try await scheduler.acquireExternalAISlot(maxConcurrency: config.maxConcurrency)
+                try await scheduler.acquireExternalAISlot(maxConcurrency: config.maxConcurrency, isSecondary: isSecondary)
                 guard !Task.isCancelled,
                       isGenerationAndScopeStillValid(expectedGeneration: expectedGeneration, capturedScope: capturedScope) else {
                     await scheduler.releaseExternalAISlot()

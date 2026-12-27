@@ -394,6 +394,10 @@ extension HistoryViewController {
         do {
             try PixAPRuntime.shared.novelHistoryStore.deleteAll()
             NovelSeriesLastReadStore.clearAllForCurrentAccount()
+            NovelContinueReadingStore.shared.clearAll(
+                scope: PixAPRuntime.shared.auth.activeScopeSnapshot,
+                clearAllScopes: true
+            )
             PixAPHaptics.notification(.success)
             fetchHistory(word: searchQuery)
         } catch {
@@ -411,6 +415,10 @@ extension HistoryViewController {
         do {
             try PixAPRuntime.shared.novelHistoryStore.deleteAll()
             NovelSeriesLastReadStore.clearAllForCurrentAccount()
+            NovelContinueReadingStore.shared.clearAll(
+                scope: PixAPRuntime.shared.auth.activeScopeSnapshot,
+                clearAllScopes: true
+            )
         } catch {
             if firstError == nil { firstError = error }
         }
@@ -434,6 +442,11 @@ extension HistoryViewController {
         do {
             try PixAPRuntime.shared.novelHistoryStore.delete(novelId: novelId)
             NovelSeriesLastReadStore.removeNovel(novelId: novelId)
+            NovelContinueReadingStore.shared.remove(
+                novelId: novelId,
+                scope: PixAPRuntime.shared.auth.activeScopeSnapshot,
+                legacyHistoryProvider: { try PixAPRuntime.shared.novelHistoryStore.all() }
+            )
             PixAPHaptics.notification(.success)
             fetchHistory(word: searchQuery)
         } catch {

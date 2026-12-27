@@ -13,6 +13,7 @@ final class MacAppLockManager: ObservableObject {
     @Published private(set) var lastAuthError: String?
 
     private var resignedAt: Date?
+    private var authEpoch: UInt64 = 0
     private var defaultCenterObservers: [NSObjectProtocol] = []
     private var workspaceObservers: [NSObjectProtocol] = []
     private var distributedObservers: [NSObjectProtocol] = []
@@ -21,7 +22,8 @@ final class MacAppLockManager: ObservableObject {
     init(settingsProvider: @escaping () -> AppSettingsStore) {
         self.settingsProvider = settingsProvider
         let settings = settingsProvider()
-        self.isAppLocked = !settings.isDemoMode && settings.appLockEnabled && Self.canEvaluateDeviceOwnerAuth()
+        // Fail-closed whenever App Lock is enabled (never bypass if Touch ID / LAContext is transiently unavailable).
+        self.isAppLocked = !settings.isDemoMode && settings.appLockEnabled
 
         defaultCenterObservers.append(
             NotificationCenter.default.addObserver(
@@ -78,6 +80,16 @@ final class MacAppLockManager: ObservableObject {
             )
         }
 
+        workspaceObservers.append(
+            workspaceCenter.addObserver(
+                forName: NSWorkspace.sessionDidBecomeActiveNotification,
+                object: nil,
+                queue: .main
+            ) { _ in
+                PixAPKeychainSupport.clearSessionDeferredMigrationCache()
+            }
+        )
+
         distributedObservers.append(
             DistributedNotificationCenter.default().addObserver(
                 forName: Notification.Name("com.apple.screenIsLocked"),
@@ -87,6 +99,16 @@ final class MacAppLockManager: ObservableObject {
                 Task { @MainActor [weak self] in
                     self?.lockImmediatelyIfEnabled()
                 }
+            }
+        )
+
+        distributedObservers.append(
+            DistributedNotificationCenter.default().addObserver(
+                forName: Notification.Name("com.apple.screenIsUnlocked"),
+                object: nil,
+                queue: .main
+            ) { _ in
+                PixAPKeychainSupport.clearSessionDeferredMigrationCache()
             }
         )
     }
@@ -113,9 +135,11 @@ final class MacAppLockManager: ObservableObject {
 
     func syncWithSettings(_ settings: AppSettingsStore) {
         if settings.isDemoMode || !settings.appLockEnabled {
+            authEpoch &+= 1
             isAppLocked = false
         }
         if settings.isDemoMode || !settings.historyStatsLockEnabled {
+            authEpoch &+= 1
             isHistoryStatsUnlocked = false
         }
     }
@@ -123,6 +147,7 @@ final class MacAppLockManager: ObservableObject {
     // 用户决策：偏好设置→隐私与安全→应用锁下方提供「历史与统计锁」（默认开启），开启时离开历史/统计页或退后台立即重锁；演示模式永不锁定。
     func handleSectionChange(to section: MacSidebarSection) {
         if section != .history && section != .stats {
+            authEpoch &+= 1
             isHistoryStatsUnlocked = false
         }
     }
@@ -131,7 +156,6 @@ final class MacAppLockManager: ObservableObject {
         guard !settings.isDemoMode else { return false }
         guard section == .history || section == .stats else { return false }
         guard settings.historyStatsLockEnabled else { return false }
-        guard Self.canEvaluateDeviceOwnerAuth() else { return false }
         return !isHistoryStatsUnlocked
     }
 
@@ -168,11 +192,13 @@ final class MacAppLockManager: ObservableObject {
     // MARK: - Lifecycle & LocalAuthentication
 
     private func handleAppDidResignActive() {
-        resignedAt = Date()
+        authEpoch &+= 1
+        if resignedAt == nil {
+            resignedAt = Date()
+        }
         isHistoryStatsUnlocked = false
         let settings = settingsProvider()
-        if !settings.isDemoMode, settings.appLockEnabled, settings.appLockTimeoutSeconds == 0,
-           Self.canEvaluateDeviceOwnerAuth() {
+        if !settings.isDemoMode, settings.appLockEnabled, settings.appLockTimeoutSeconds == 0 {
             isAppLocked = true
         }
     }
@@ -182,10 +208,11 @@ final class MacAppLockManager: ObservableObject {
     }
 
     private func lockImmediatelyIfEnabled() {
+        authEpoch &+= 1
         isHistoryStatsUnlocked = false
         resignedAt = nil
         let settings = settingsProvider()
-        guard !settings.isDemoMode, settings.appLockEnabled, Self.canEvaluateDeviceOwnerAuth() else {
+        guard !settings.isDemoMode, settings.appLockEnabled else {
             return
         }
         isAppLocked = true
@@ -193,7 +220,7 @@ final class MacAppLockManager: ObservableObject {
 
     private func handleAppDidBecomeActive() {
         let settings = settingsProvider()
-        guard !settings.isDemoMode, settings.appLockEnabled, Self.canEvaluateDeviceOwnerAuth() else {
+        guard !settings.isDemoMode, settings.appLockEnabled else {
             isAppLocked = false
             resignedAt = nil
             return
@@ -201,6 +228,7 @@ final class MacAppLockManager: ObservableObject {
         if let resignedAt {
             let elapsed = Date().timeIntervalSince(resignedAt)
             if elapsed >= Double(settings.appLockTimeoutSeconds) {
+                authEpoch &+= 1
                 isAppLocked = true
             }
         }
@@ -211,11 +239,14 @@ final class MacAppLockManager: ObservableObject {
         let context = LAContext()
         var canEvalError: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &canEvalError) else {
+            // Fail-closed: never unlock when authentication policy evaluation is temporarily unavailable.
             lastAuthError = canEvalError?.localizedDescription
-            completion(true)
+                ?? PixAPL10n.text("app_lock_unavailable", language: settingsProvider().language, fallback: "当前无法验证系统身份，请重试")
+            completion(false)
             return
         }
 
+        let capturedEpoch = authEpoch
         isAuthenticating = true
         lastAuthError = nil
         Task {
@@ -223,11 +254,19 @@ final class MacAppLockManager: ObservableObject {
                 let ok = try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
                 await MainActor.run {
                     self.isAuthenticating = false
+                    guard self.authEpoch == capturedEpoch else {
+                        completion(false)
+                        return
+                    }
                     completion(ok)
                 }
             } catch {
                 await MainActor.run {
                     self.isAuthenticating = false
+                    guard self.authEpoch == capturedEpoch else {
+                        completion(false)
+                        return
+                    }
                     let nsError = error as NSError
                     if nsError.code != LAError.userCancel.rawValue && nsError.code != LAError.appCancel.rawValue {
                         self.lastAuthError = error.localizedDescription

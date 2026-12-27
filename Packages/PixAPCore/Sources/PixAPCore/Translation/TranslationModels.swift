@@ -503,39 +503,79 @@ public enum TranslationSourceTier: String, Equatable, Hashable, Sendable {
     case legacy = ""
 }
 
+/// Identifies which AI provider slot owns a translation request or circuit-breaker trip.
+public enum TranslationProviderSlot: String, Hashable, Sendable {
+    case primary
+    case secondary
+}
+
 /// Shared thread-safe circuit breaker for HTTP 401/402 authentication/billing errors across
-/// both `TranslationScheduler` and `NovelTranslationEngine`.
-// 用户决策：401/402 鉴权或余额异常触发全局共享熔断，仅提示一次，后续所有正文块与列表请求零网络直切离线兜底。
+/// `TranslationScheduler`, `NovelTranslationEngine`, and `TranslationService`, isolated per provider slot
+/// so tripping the primary provider never blocks a healthy secondary provider (and vice versa).
 public final class TranslationCircuitBreaker: @unchecked Sendable {
     public static let shared = TranslationCircuitBreaker()
 
     private let lock = NSLock()
-    private var broken = false
-    private var notified = false
+    private var brokenSlots: Set<TranslationProviderSlot> = []
+    private var notifiedSlots: Set<TranslationProviderSlot> = []
+    private var tripListeners: [UUID: @Sendable (TranslationProviderSlot, String) -> Void] = [:]
 
     public init() {}
 
-    public var isBroken: Bool {
-        lock.withLock { broken }
+    /// Registers a listener invoked whenever ANY caller trips a provider slot, so schedulers can
+    /// immediately wake & fail waiters for that slot without hanging continuations.
+    @discardableResult
+    public func addTripListener(_ listener: @escaping @Sendable (TranslationProviderSlot, String) -> Void) -> UUID {
+        let id = UUID()
+        lock.withLock {
+            tripListeners[id] = listener
+        }
+        return id
     }
 
-    /// Trips the breaker and returns `true` only for the first caller that should notify the user.
-    public func trip(message: String) -> Bool {
-        _ = message
-        return lock.withLock {
-            broken = true
-            if notified {
-                return false
-            }
-            notified = true
-            return true
+    public func removeTripListener(_ id: UUID) {
+        lock.withLock {
+            tripListeners.removeValue(forKey: id)
         }
     }
 
-    public func reset() {
+    /// Backward-compatible check for the primary provider slot.
+    public var isBroken: Bool {
+        isBroken(for: .primary)
+    }
+
+    public func isBroken(for slot: TranslationProviderSlot) -> Bool {
+        lock.withLock { brokenSlots.contains(slot) }
+    }
+
+    /// Trips the breaker for `slot` and returns `true` only for the first caller that should notify the user.
+    public func trip(message: String, for slot: TranslationProviderSlot = .primary) -> Bool {
+        let (shouldNotify, listeners): (Bool, [@Sendable (TranslationProviderSlot, String) -> Void]) = lock.withLock {
+            brokenSlots.insert(slot)
+            let notify: Bool
+            if notifiedSlots.contains(slot) {
+                notify = false
+            } else {
+                notifiedSlots.insert(slot)
+                notify = true
+            }
+            return (notify, Array(tripListeners.values))
+        }
+        for listener in listeners {
+            listener(slot, message)
+        }
+        return shouldNotify
+    }
+
+    public func reset(for slot: TranslationProviderSlot? = nil) {
         lock.withLock {
-            broken = false
-            notified = false
+            if let slot {
+                brokenSlots.remove(slot)
+                notifiedSlots.remove(slot)
+            } else {
+                brokenSlots.removeAll()
+                notifiedSlots.removeAll()
+            }
         }
     }
 }

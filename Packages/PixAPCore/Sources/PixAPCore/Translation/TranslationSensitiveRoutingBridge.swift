@@ -4,6 +4,7 @@ import Foundation
 
 public extension TranslationSettingsStore {
     private func notifySensitiveRoutingDidChange() {
+        TranslationCircuitBreaker.shared.reset(for: .secondary)
         if publishesToBridge {
             _ = self.snapshot
         }

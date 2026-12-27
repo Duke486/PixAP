@@ -381,8 +381,8 @@ enum MacNovelBlockParser {
         func hasNonSplittableRichRuns(_ runs: [MacNovelInlineRun]) -> Bool {
             runs.contains { run in
                 switch run {
-                case .link, .pageJump: return true
-                case .text, .ruby: return false
+                case .link, .pageJump, .ruby: return true
+                case .text: return false
                 }
             }
         }

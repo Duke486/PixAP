@@ -433,6 +433,10 @@ public final class NovelTranslationEngine: Sendable {
         }
 
         let route = config.routeDecision(isSensitive: metadata.isR18)
+        let providerSlot: TranslationProviderSlot = {
+            if case .useSecondary = route { return .secondary }
+            return .primary
+        }()
         let routeBlockedByPolicy: Bool = {
             switch route {
             case .blockedByPolicy, .secondaryNotConfigured: return true
@@ -440,9 +444,9 @@ public final class NovelTranslationEngine: Sendable {
             }
         }()
 
-        // Apple Native offline mode, sensitive-blocked route, or tripped circuit breaker:
+        // Apple Native offline mode, sensitive-blocked route, or tripped circuit breaker for THIS provider slot:
         // NEVER feed `⟦P1⟧..⟦Pk⟧` markers into Apple `translateText` — translate 1:1 by exact ID.
-        if config.usesAppleNativeOnly || routeBlockedByPolicy || (!config.usesDemoMock && circuitBreaker.isBroken) {
+        if config.usesAppleNativeOnly || routeBlockedByPolicy || (!config.usesDemoMock && circuitBreaker.isBroken(for: providerSlot)) {
             let canUseApple = config.usesAppleNativeOnly
                 || (config.appleNativeFallbackEnabled && config.hasInstalledAppleOfflinePack)
             if canUseApple {
@@ -457,7 +461,7 @@ public final class NovelTranslationEngine: Sendable {
                 if let lastTranslated {
                     prevTail = Self.extractSlidingTail(from: lastTranslated)
                 }
-                let aborted = translatedMap.isEmpty && !config.usesAppleNativeOnly && circuitBreaker.isBroken
+                let aborted = translatedMap.isEmpty && !config.usesAppleNativeOnly && circuitBreaker.isBroken(for: providerSlot)
                 return ([], aborted, lastTranslated)
             }
             return ([], !routeBlockedByPolicy, nil)
@@ -566,8 +570,8 @@ public final class NovelTranslationEngine: Sendable {
             return ([], true, nil)
         } catch TranslationClientError.unauthorized(_, let msg) {
             if case .useSecondary = config.routeDecision(isSensitive: metadata.isR18) {
-                // Secondary provider auth failure must not trip primary provider global circuit breaker.
-            } else if circuitBreaker.trip(message: msg) {
+                _ = circuitBreaker.trip(message: msg, for: .secondary)
+            } else if circuitBreaker.trip(message: msg, for: .primary) {
                 onCircuitBroken(msg)
             }
             if config.appleNativeFallbackEnabled && config.hasInstalledAppleOfflinePack {
@@ -658,8 +662,14 @@ public final class NovelTranslationEngine: Sendable {
 
                 let protected = LocalTextFilter.protectLinks(in: chunk.text)
 
-                // Shared circuit breaker: zero further failing 401/402 network requests for remaining chunks.
-                if !config.usesDemoMock && !config.usesAppleNativeOnly && circuitBreaker.isBroken {
+                // Provider-scoped circuit breaker: zero further failing 401/402 network requests for this provider slot.
+                let chunkProviderSlot: TranslationProviderSlot = {
+                    if case .useSecondary = config.routeDecision(isSensitive: metadata.isR18) {
+                        return .secondary
+                    }
+                    return .primary
+                }()
+                if !config.usesDemoMock && !config.usesAppleNativeOnly && circuitBreaker.isBroken(for: chunkProviderSlot) {
                     if config.appleNativeFallbackEnabled,
                        let localRestored = await translateChunkWithAppleOffline(
                            chunkText: chunk.text,
@@ -854,8 +864,8 @@ public final class NovelTranslationEngine: Sendable {
                     return true
                 } catch TranslationClientError.unauthorized(_, let msg) {
                     if case .useSecondary = config.routeDecision(isSensitive: metadata.isR18) {
-                        // Secondary provider auth failure must not trip primary provider global circuit breaker.
-                    } else if circuitBreaker.trip(message: msg) {
+                        _ = circuitBreaker.trip(message: msg, for: .secondary)
+                    } else if circuitBreaker.trip(message: msg, for: .primary) {
                         onCircuitBroken(msg)
                     }
                     if config.appleNativeFallbackEnabled,
@@ -1084,6 +1094,10 @@ public final class NovelTranslationEngine: Sendable {
         if uncached.count == 1 { return uncached }
 
         let route = config.routeDecision(isSensitive: metadata.isR18)
+        let standardProviderSlot: TranslationProviderSlot = {
+            if case .useSecondary = route { return .secondary }
+            return .primary
+        }()
         let routeBlockedByPolicy: Bool = {
             switch route {
             case .blockedByPolicy, .secondaryNotConfigured: return true
@@ -1091,7 +1105,7 @@ public final class NovelTranslationEngine: Sendable {
             }
         }()
 
-        if config.usesAppleNativeOnly || routeBlockedByPolicy || (!config.usesDemoMock && circuitBreaker.isBroken) {
+        if config.usesAppleNativeOnly || routeBlockedByPolicy || (!config.usesDemoMock && circuitBreaker.isBroken(for: standardProviderSlot)) {
             let canUseApple = config.usesAppleNativeOnly
                 || (config.appleNativeFallbackEnabled && config.hasInstalledAppleOfflinePack)
             if canUseApple {
@@ -1178,8 +1192,8 @@ public final class NovelTranslationEngine: Sendable {
             return []
         } catch TranslationClientError.unauthorized(_, let msg) {
             if case .useSecondary = config.routeDecision(isSensitive: metadata.isR18) {
-                // Secondary provider auth failure must not trip primary provider global circuit breaker.
-            } else if circuitBreaker.trip(message: msg) {
+                _ = circuitBreaker.trip(message: msg, for: .secondary)
+            } else if circuitBreaker.trip(message: msg, for: .primary) {
                 onCircuitBroken(msg)
             }
             if config.appleNativeFallbackEnabled && config.hasInstalledAppleOfflinePack {
@@ -1257,8 +1271,14 @@ public final class NovelTranslationEngine: Sendable {
 
             let protected = LocalTextFilter.protectLinks(in: chunk.text)
 
-            // Shared circuit breaker: zero further failing 401/402 network requests for remaining chunks.
-            if !config.usesDemoMock && !config.usesAppleNativeOnly && circuitBreaker.isBroken {
+            // Provider-scoped circuit breaker: zero further failing 401/402 network requests for this provider slot.
+            let stdChunkProviderSlot: TranslationProviderSlot = {
+                if case .useSecondary = config.routeDecision(isSensitive: metadata.isR18) {
+                    return .secondary
+                }
+                return .primary
+            }()
+            if !config.usesDemoMock && !config.usesAppleNativeOnly && circuitBreaker.isBroken(for: stdChunkProviderSlot) {
                 if config.appleNativeFallbackEnabled,
                    let localRestored = await translateChunkWithAppleOffline(
                        chunkText: chunk.text,
@@ -1422,8 +1442,8 @@ public final class NovelTranslationEngine: Sendable {
                 return
             } catch TranslationClientError.unauthorized(_, let msg) {
                 if case .useSecondary = config.routeDecision(isSensitive: metadata.isR18) {
-                    // Secondary provider auth failure must not trip primary provider global circuit breaker.
-                } else if circuitBreaker.trip(message: msg) {
+                    _ = circuitBreaker.trip(message: msg, for: .secondary)
+                } else if circuitBreaker.trip(message: msg, for: .primary) {
                     onCircuitBroken(msg)
                 }
                 if config.appleNativeFallbackEnabled,
