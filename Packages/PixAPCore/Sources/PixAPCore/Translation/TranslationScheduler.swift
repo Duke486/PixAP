@@ -553,6 +553,26 @@ public actor TranslationScheduler {
             pumpQueue()
         }
 
+        // Re-check provider-scoped circuit breaker right before sending the network call so an external
+        // breaker trip racing between `pumpQueue()` and `launch()`'s async Task never fires a doomed request.
+        let batchSlot: TranslationProviderSlot = {
+            if case .useSecondary = config.routeDecision(isSensitive: context.isR18) {
+                return .secondary
+            }
+            return .primary
+        }()
+        if !config.usesDemoMock && !config.usesAppleNativeOnly && circuitBreaker.isBroken(for: batchSlot) {
+            let affected = items.compactMap { item -> (PendingItem, [Subscriber], AppLanguagePolicy, TranslationConfigSnapshot, Bool)? in
+                let subs = activeSubscribers(batchID: batchID, cacheKey: item.cacheKey)
+                guard !subs.isEmpty else { return nil }
+                return (item, subs, targetLanguage, config, true)
+            }
+            if !affected.isEmpty {
+                await resolveCircuitBrokenItems(batchID: batchID, entries: affected)
+            }
+            return
+        }
+
         let payloadItems = items.enumerated().map { (id: $0.offset, text: $0.element.protected.masked) }
         let deliveredTracker = DeliveredIDTracker()
 

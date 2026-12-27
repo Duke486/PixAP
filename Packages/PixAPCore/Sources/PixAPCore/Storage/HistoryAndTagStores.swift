@@ -730,13 +730,26 @@ public final class NovelHistoryStore: @unchecked Sendable {
     }
 
     private let clearEpochLock = OSAllocatedUnfairLock<UInt64>(initialState: 0)
+    private let novelDeleteVersionLock = OSAllocatedUnfairLock<[Int: UInt64]>(initialState: [:])
     public var currentClearEpoch: UInt64 { clearEpochLock.withLock { $0 } }
 
+    public func currentDeletionVersion(forNovelId novelId: Int) -> UInt64 {
+        novelDeleteVersionLock.withLock { $0[novelId] ?? 0 }
+    }
+
     @discardableResult
-    public func insert(_ record: NovelHistoryRecord, expectedClearEpoch: UInt64? = nil) throws -> NovelHistoryRecord {
+    public func insert(
+        _ record: NovelHistoryRecord,
+        expectedClearEpoch: UInt64? = nil,
+        expectedNovelDeletionVersion: UInt64? = nil
+    ) throws -> NovelHistoryRecord {
         let c = try db()
         return try c.withLock { conn in
             if let expected = expectedClearEpoch, currentClearEpoch != expected {
+                return record
+            }
+            if let expectedDel = expectedNovelDeletionVersion,
+               currentDeletionVersion(forNovelId: record.novelId) != expectedDel {
                 return record
             }
             return try conn.transaction {
@@ -802,7 +815,15 @@ public final class NovelHistoryStore: @unchecked Sendable {
     }
 
     public func delete(novelId: Int) throws {
-        try db().execute("DELETE FROM Novelpersist WHERE novel_id = ?;", params: [.int(novelId)])
+        let c = try db()
+        try c.withLock { conn in
+            _ = try conn.transaction {
+                try conn.execute("DELETE FROM Novelpersist WHERE novel_id = ?;", params: [.int(novelId)])
+            }
+            // Advance per-novel deletion version strictly AFTER COMMIT succeeds and BEFORE releasing `c.lock`
+            // so no concurrent writer holding a stale `expectedNovelDeletionVersion` can resurrect the deleted row.
+            novelDeleteVersionLock.withLock { $0[novelId, default: 0] &+= 1 }
+        }
     }
 
     public func deleteAll() throws {

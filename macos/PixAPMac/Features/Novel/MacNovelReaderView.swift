@@ -541,6 +541,7 @@ struct MacNovelReaderView: View {
         // is still loading can never resurrect deleted history or continue-reading records.
         let capturedScope = runtime.auth.activeScopeSnapshot
         let capturedHistoryClearEpoch = runtime.novelHistoryStore.currentClearEpoch
+        let capturedHistoryDeletionVersion = runtime.novelHistoryStore.currentDeletionVersion(forNovelId: targetId)
         let capturedResumeGuard = (
             scope: capturedScope,
             clearEpoch: NovelSeriesResumeStore.shared.currentClearEpoch(for: capturedScope),
@@ -577,6 +578,7 @@ struct MacNovelReaderView: View {
                     fetchedNovel,
                     scope: liveScope,
                     expectedHistoryClearEpoch: capturedHistoryClearEpoch,
+                    expectedHistoryDeletionVersion: capturedHistoryDeletionVersion,
                     runtime: runtime
                 )
             }
@@ -608,6 +610,7 @@ struct MacNovelReaderView: View {
         _ detail: PixivNovel,
         scope: AuthSessionManager.ActiveAccountScopeSnapshot,
         expectedHistoryClearEpoch: UInt64,
+        expectedHistoryDeletionVersion: UInt64,
         runtime: PixAPRuntime
     ) {
         let cover = [detail.imageUrls.medium, detail.imageUrls.large, detail.imageUrls.squareMedium]
@@ -619,15 +622,12 @@ struct MacNovelReaderView: View {
             title: detail.title,
             userName: detail.user.name
         )
-        let isSingleDeleteStillValid: Bool = {
-            guard let guardInfo = continueGuard else { return true }
-            return NovelContinueReadingStore.shared.currentClearEpoch(for: scope) == guardInfo.clearEpoch
-                && NovelContinueReadingStore.shared.currentNovelDeletionVersion(novelId: detail.id, for: scope) == guardInfo.deletionVersion
-        }()
-        if isSingleDeleteStillValid && runtime.novelHistoryStore.currentClearEpoch == expectedHistoryClearEpoch {
-            Task.detached(priority: .utility) {
-                _ = try? runtime.novelHistoryStore.insert(record, expectedClearEpoch: expectedHistoryClearEpoch)
-            }
+        Task.detached(priority: .utility) {
+            _ = try? runtime.novelHistoryStore.insert(
+                record,
+                expectedClearEpoch: expectedHistoryClearEpoch,
+                expectedNovelDeletionVersion: expectedHistoryDeletionVersion
+            )
         }
         runtime.recordStatsNovelView(novel: detail)
 

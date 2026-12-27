@@ -370,7 +370,7 @@ struct MacHomeNovelTabView: View {
             scope: scope,
             legacyHistoryProvider: { try rt.novelHistoryStore.all() }
         )
-        MacNovelProgressHelper.removeProgress(novelId: novelId, runtime: rt)
+        MacNovelProgressHelper.removeProgress(novelId: novelId, runtime: rt, deleteViewerStore: false)
         withAnimation(.easeInOut(duration: 0.22)) {
             continueCards.removeAll { $0.id == novelId }
         }

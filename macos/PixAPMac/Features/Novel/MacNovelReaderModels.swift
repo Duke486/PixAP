@@ -555,7 +555,7 @@ enum MacNovelProgressHelper {
         try? runtime.novelViewerStore.saveOffset(offsetToPersist, forNovelId: novelId)
     }
 
-    static func removeProgress(novelId: Int, runtime: PixAPRuntime) {
+    static func removeProgress(novelId: Int, runtime: PixAPRuntime, deleteViewerStore: Bool = true) {
         guard novelId > 0 else { return }
         let key = scopedProgressKey(runtime: runtime)
         let orderKey = scopedOrderKey(runtime: runtime)
@@ -569,7 +569,9 @@ enum MacNovelProgressHelper {
             order.removeAll { $0 == idStr }
             UserDefaults.standard.set(order, forKey: orderKey)
         }
-        try? runtime.novelViewerStore.delete(novelId: novelId)
+        if deleteViewerStore {
+            try? runtime.novelViewerStore.delete(novelId: novelId)
+        }
     }
 
     static func clearAllProgress(novelIds: [Int], runtime: PixAPRuntime) {
