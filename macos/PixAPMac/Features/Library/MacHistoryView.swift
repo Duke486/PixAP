@@ -109,6 +109,17 @@ struct MacHistoryView: View {
         .onReceive(NotificationCenter.default.publisher(for: .pixapMuteDidChange)) { _ in
             if filterHistoryEnabled { reloadHistory() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapIllustBookmarkDidChange)) { note in
+            guard let id = note.userInfo?["illustId"] as? Int,
+                  let isBookmarked = note.userInfo?["isBookmarked"] as? Bool else { return }
+            bookmarkStates[id] = isBookmarked
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapMacNovelBookmarkDidChange)) { _ in
+            if selectedTab == .novel { reloadHistory() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("pixap.bookmarkTagIndexDidChange"))) { _ in
+            reloadHistory()
+        }
         .alert(
             clearAlertTitle(for: pendingClearScope),
             isPresented: Binding(
@@ -499,6 +510,7 @@ struct MacHistoryView: View {
         struct ClearOutcome: Sendable {
             var illustDeleted = false
             var novelDeleted = false
+            var clearedNovelIds: [Int] = []
             var firstErrorMessage: String?
         }
 
@@ -518,6 +530,7 @@ struct MacHistoryView: View {
                     }
                 case .novel:
                     do {
+                        result.clearedNovelIds = ((try? rt.novelHistoryStore.all()) ?? []).map(\.novelId)
                         try rt.novelHistoryStore.deleteAll()
                         result.novelDeleted = true
                     } catch {
@@ -531,6 +544,7 @@ struct MacHistoryView: View {
                         result.firstErrorMessage = error.localizedDescription
                     }
                     do {
+                        result.clearedNovelIds = ((try? rt.novelHistoryStore.all()) ?? []).map(\.novelId)
                         try rt.novelHistoryStore.deleteAll()
                         result.novelDeleted = true
                     } catch {
@@ -553,6 +567,7 @@ struct MacHistoryView: View {
                 }
                 if outcome.novelDeleted {
                     NovelSeriesResumeStore.shared.clearAll(for: activeScope)
+                    MacNovelProgressHelper.clearAllProgress(novelIds: outcome.clearedNovelIds, runtime: rt)
                     novelRecords = []
                 }
                 if outcome.illustDeleted || outcome.novelDeleted {

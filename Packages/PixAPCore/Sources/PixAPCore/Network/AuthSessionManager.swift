@@ -715,7 +715,14 @@ public actor AuthSessionManager {
         )
     }
 
-    // 用户决策：遇到非 JSON 的 HTTP 403 时，在错误提示中附带当前网络模式与响应 Server 信息，便于区分网络环境与服务端异常。
+    private static func looksLikeHTMLErrorPage(_ data: Data) -> Bool {
+        guard let preview = String(data: data.prefix(512), encoding: .utf8)?.lowercased() else {
+            return false
+        }
+        return preview.contains("<html") || preview.contains("<!doctype")
+    }
+
+    // 用户决策：遇到非 JSON 的 HTTP 403 / 5xx HTML 错误页时，剥离原始 HTML 并在错误提示中附带当前网络模式与响应 Server 信息，便于区分网络环境与服务端异常。
     public static func formatOAuthFailureMessage(
         statusCode: Int,
         data: Data,
@@ -725,10 +732,11 @@ public actor AuthSessionManager {
         if let extracted = extractOAuthError(from: data) {
             return extracted
         }
-        if statusCode == 403 {
+        if statusCode == 403 || ((502...504).contains(statusCode) && looksLikeHTMLErrorPage(data)) {
             let trimmedServer = serverHeader?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let serverLabel = trimmedServer.isEmpty ? "unknown" : trimmedServer
-            return "OAuth failed (HTTP 403, mode: \(networkMode.rawValue), server: \(serverLabel))"
+            let modeLabel = networkMode == .standard ? "standard" : "compat"
+            return "OAuth failed (HTTP \(statusCode), mode: \(modeLabel), server: \(serverLabel))"
         }
         return "OAuth failed (HTTP \(statusCode))"
     }

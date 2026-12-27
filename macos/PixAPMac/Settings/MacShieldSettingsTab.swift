@@ -83,6 +83,11 @@ struct MacShieldSettingsTab: View {
         .onReceive(NotificationCenter.default.publisher(for: .pixapMuteDidChange)) { _ in
             bump()
         }
+        .onChange(of: appState.appLockManager.isHistoryStatsUnlocked) { _, unlocked in
+            if !unlocked {
+                showFilteredRecordsSheet = false
+            }
+        }
         .sheet(isPresented: $showAddTagSheet) {
             addMutedItemSheet(
                 title: t("input", "添加屏蔽标签"),

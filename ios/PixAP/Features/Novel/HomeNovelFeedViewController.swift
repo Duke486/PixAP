@@ -48,6 +48,8 @@ final class HomeNovelFeedViewController: UIViewController {
     private var hasPendingContinueRefresh = false
     private var isViewCurrentlyVisible = false
     private var pendingContinueReorderTask: Task<Void, Never>?
+    private var continueHealTask: Task<Void, Never>?
+    private var attemptedHealNovelIDs: Set<Int> = []
     private var lastScrollOffsetPastTop: CGFloat = 0
 
     private var isCoveringModalPresented: Bool {
@@ -76,6 +78,7 @@ final class HomeNovelFeedViewController: UIViewController {
     deinit {
         activeFetchTask?.cancel()
         pendingContinueReorderTask?.cancel()
+        continueHealTask?.cancel()
         NotificationCenter.default.removeObserver(self)
     }
 
@@ -149,6 +152,9 @@ final class HomeNovelFeedViewController: UIViewController {
         cachedNovelsByMode.removeAll()
         nextURLByMode.removeAll()
         hasLoadedContinueSession = false
+        continueHealTask?.cancel()
+        continueHealTask = nil
+        attemptedHealNovelIDs.removeAll()
         reloadContinueReading(preserveSessionOrder: false)
         fetchNovels(reset: true)
     }
@@ -258,29 +264,51 @@ final class HomeNovelFeedViewController: UIViewController {
 
     // MARK: - Continue Reading Shelf
 
-    // 用户决策：小说继续阅读打开返回先保持原位完成一镜到底，返回约 0.38s 后再以弹簧动画顺滑互换顺序并更新进度。
+    // 用户决策：小说继续阅读按账号作用域隔离，接入分级/屏蔽过滤，仅存规范远端封面并在失效时后台自愈；
+    // 打开返回先保持原位完成一镜到底，返回约 0.38s 后再以弹簧动画顺滑互换顺序并更新进度。
     private func reloadContinueReading(preserveSessionOrder: Bool = false, animated: Bool = false) {
         let rt = PixAPRuntime.shared
-        let recent = Array(((try? rt.novelHistoryStore.all()) ?? []).prefix(10))
-        let fresh: [InfuseNovelShelfCard] = recent.map { item in
-            let savedRatio = NovelReadingProgressRatioStore.progress(forNovelId: item.novelId)
+        let scope = rt.auth.activeScopeSnapshot
+        let records = HomeNovelContinueMetadataStore.loadRecords(for: scope)
+
+        var healTargets: [Int] = []
+        var fresh: [InfuseNovelShelfCard] = []
+        fresh.reserveCapacity(min(records.count, 10))
+
+        for rec in records {
+            if rec.requiresCoverOrMetadataHeal && !attemptedHealNovelIDs.contains(rec.novelId) {
+                healTargets.append(rec.novelId)
+            }
+            let filterNovel = rec.asFilterNovel()
+            guard !NovelContentFilter.isMuted(filterNovel) else { continue }
+            let decision = NovelContentFilter.decision(for: filterNovel, allowAI: false)
+            guard decision != ContentFilterDecision.hide else { continue }
+            let maskMode = NovelContentFilter.coverMaskMode(for: filterNovel, allowAI: false)
+            let isNsfw = NovelContentFilter.isR18Only(filterNovel) || NovelContentFilter.isR18G(filterNovel)
+
+            let savedRatio = NovelReadingProgressRatioStore.progress(forNovelId: rec.novelId)
             let fallbackProgress: Double? = {
                 if let r = savedRatio { return r }
-                if let off = try? rt.novelViewerStore.offset(forNovelId: item.novelId), off.offset > 0 { return 0.05 }
+                if let off = try? rt.novelViewerStore.offset(forNovelId: rec.novelId), off.offset > 0 { return 0.05 }
                 return nil
             }()
             let badge: String? = fallbackProgress.map { "\(max(1, min(100, Int(round($0 * 100)))))%" }
-            return InfuseNovelShelfCard(
-                id: item.novelId,
-                title: item.title,
-                authorName: item.userName,
-                coverURL: item.pictureUrl,
-                coverPath: nil,
-                progress: fallbackProgress,
-                badgeText: badge,
-                isNsfw: false
+            fresh.append(
+                InfuseNovelShelfCard(
+                    id: rec.novelId,
+                    title: rec.title,
+                    authorName: rec.userName,
+                    coverURL: rec.coverURL.isEmpty ? nil : rec.coverURL,
+                    coverPath: nil,
+                    progress: fallbackProgress,
+                    badgeText: badge,
+                    isNsfw: isNsfw,
+                    coverMaskMode: maskMode
+                )
             )
+            if fresh.count >= 10 { break }
         }
+
         let resolved: [InfuseNovelShelfCard]
         if preserveSessionOrder && hasLoadedContinueSession {
             let freshByID = Dictionary(uniqueKeysWithValues: fresh.map { ($0.id, $0) })
@@ -298,6 +326,40 @@ final class HomeNovelFeedViewController: UIViewController {
                 model.continueCards = resolved
             }
             applyInsets()
+        }
+
+        if !healTargets.isEmpty {
+            scheduleContinueReadingHeal(novelIDs: Array(healTargets.prefix(10)), expectedScope: scope)
+        }
+    }
+
+    private func scheduleContinueReadingHeal(novelIDs: [Int], expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot) {
+        let pending = novelIDs.filter { !attemptedHealNovelIDs.contains($0) }
+        guard !pending.isEmpty else { return }
+        for id in pending {
+            attemptedHealNovelIDs.insert(id)
+        }
+        continueHealTask?.cancel()
+        continueHealTask = Task { [weak self] in
+            var didHealAny = false
+            for nid in pending {
+                guard !Task.isCancelled else { return }
+                guard PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(expectedScope) else { return }
+                if let detail = try? await PixAPRuntime.shared.api.getNovelDetail(id: nid) {
+                    guard !Task.isCancelled else { return }
+                    let updated = await MainActor.run {
+                        HomeNovelContinueMetadataStore.applyHealedNovel(detail, expectedScope: expectedScope)
+                    }
+                    if updated { didHealAny = true }
+                }
+            }
+            guard didHealAny, !Task.isCancelled else { return }
+            await MainActor.run { [weak self] in
+                guard let self,
+                      self.isViewLoaded,
+                      PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(expectedScope) else { return }
+                self.reloadContinueReading(preserveSessionOrder: true, animated: false)
+            }
         }
     }
 
@@ -383,6 +445,11 @@ final class HomeNovelFeedViewController: UIViewController {
                 model.revision &+= 1
             }
             guard cat.requiresFeedRefetch else { return }
+        }
+        if note.name == .pixapAccountDidChange {
+            continueHealTask?.cancel()
+            continueHealTask = nil
+            attemptedHealNovelIDs.removeAll()
         }
         cachedNovelsByMode.removeAll()
         nextURLByMode.removeAll()
@@ -569,9 +636,6 @@ private struct HomeNovelScrollRootView: View {
     var body: some View {
         let _ = model.revision
         let lang = PixAPRuntime.shared.settings.language
-        let gridCols = model.isWideLayout
-            ? [GridItem(.flexible(), spacing: model.gridSpacing, alignment: .top), GridItem(.flexible(), spacing: model.gridSpacing, alignment: .top)]
-            : [GridItem(.flexible())]
         ScrollViewReader { proxy in
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -635,38 +699,42 @@ private struct HomeNovelScrollRootView: View {
                             .padding(.top, 48)
                             .padding(.horizontal, 24)
                         } else if model.novels.isEmpty {
-                            Text(PixAPL10n.text("home_novel_empty", language: lang, fallback: "暂无小说内容"))
+                            Text(PixAPL10n.text("empty_meow", language: lang, fallback: "这里什么也没有喵"))
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity)
                                 .padding(.top, 48)
                         } else {
-                            // 用户决策：iPad 首页小说列表采用双列大封面卡片铺展，消除右侧大片空白；iPhone 保持单列卡片。
-                            LazyVGrid(columns: gridCols, spacing: model.gridSpacing) {
-                                ForEach(model.novels, id: \.id) { novel in
-                                    NovelCardRowView(
-                                        novel: novel,
-                                        allowAI: false,
-                                        isLargeCover: model.isWideLayout,
-                                        zoomSourceGroup: "home_novel_feed",
-                                        onTap: { onTapNovel(novel) },
-                                        onTapAuthor: { onTapAuthor(novel) },
-                                        onTapSeries: onTapSeries,
-                                        onToggleBookmark: { isPrivate in onToggleBookmark(novel, isPrivate) }
-                                    )
-                                    .onAppear {
-                                        model.viewportTracker.didAppear(novel.id)
-                                        if novel.id == model.novels.last?.id && model.hasMore && !model.isLoading {
-                                            onLoadMore()
+                            // 用户决策：iPad 首页小说列表采用双列同行严格等高卡片铺展（零外层 GeometryReader，末尾落单占左半列宽）；iPhone 保持单列。
+                            if model.isWideLayout {
+                                let pairs = Self.makeNovelPairs(model.novels)
+                                LazyVStack(spacing: model.gridSpacing) {
+                                    ForEach(pairs) { pair in
+                                        HStack(alignment: .top, spacing: model.gridSpacing) {
+                                            novelFeedCard(pair.left, isWide: true)
+                                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                                            if let right = pair.right {
+                                                novelFeedCard(right, isWide: true)
+                                                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                                            } else {
+                                                Color.clear
+                                                    .frame(maxWidth: .infinity)
+                                            }
                                         }
-                                    }
-                                    .onDisappear {
-                                        model.viewportTracker.didDisappear(novel.id)
+                                        .fixedSize(horizontal: false, vertical: true)
                                     }
                                 }
+                                .padding(.leading, model.horizontalMargin)
+                                .padding(.trailing, model.trailingMargin)
+                            } else {
+                                LazyVStack(spacing: model.gridSpacing) {
+                                    ForEach(model.novels, id: \.id) { novel in
+                                        novelFeedCard(novel, isWide: false)
+                                    }
+                                }
+                                .padding(.leading, model.horizontalMargin)
+                                .padding(.trailing, model.trailingMargin)
                             }
-                            .padding(.leading, model.horizontalMargin)
-                            .padding(.trailing, model.trailingMargin)
 
                             if model.isLoading && !model.novels.isEmpty {
                                 ProgressView().frame(maxWidth: .infinity).padding(.vertical, 16)
@@ -689,6 +757,48 @@ private struct HomeNovelScrollRootView: View {
                     proxy.scrollTo("home_novel_top_anchor", anchor: .top)
                 }
             }
+        }
+    }
+
+    private struct NovelRowPair: Identifiable {
+        let left: PixivNovel
+        let right: PixivNovel?
+        var id: Int { left.id }
+    }
+
+    private static func makeNovelPairs(_ items: [PixivNovel]) -> [NovelRowPair] {
+        var result: [NovelRowPair] = []
+        result.reserveCapacity((items.count + 1) / 2)
+        var idx = 0
+        while idx < items.count {
+            let left = items[idx]
+            let right = (idx + 1 < items.count) ? items[idx + 1] : nil
+            result.append(NovelRowPair(left: left, right: right))
+            idx += 2
+        }
+        return result
+    }
+
+    @ViewBuilder
+    private func novelFeedCard(_ novel: PixivNovel, isWide: Bool) -> some View {
+        NovelCardRowView(
+            novel: novel,
+            allowAI: false,
+            isLargeCover: isWide,
+            zoomSourceGroup: "home_novel_feed",
+            onTap: { onTapNovel(novel) },
+            onTapAuthor: { onTapAuthor(novel) },
+            onTapSeries: onTapSeries,
+            onToggleBookmark: { isPrivate in onToggleBookmark(novel, isPrivate) }
+        )
+        .onAppear {
+            model.viewportTracker.didAppear(novel.id)
+            if novel.id == model.novels.last?.id && model.hasMore && !model.isLoading {
+                onLoadMore()
+            }
+        }
+        .onDisappear {
+            model.viewportTracker.didDisappear(novel.id)
         }
     }
 }
@@ -724,13 +834,24 @@ private struct HomeContinueNovelCardView: View {
         let coverHeight = tile.height - footerHeight
         let corner = PixAPLayoutTokens.cardCornerRadius(isPadLayout: UIDevice.current.isPadOrMac)
         let isDark = colorScheme == .dark
+        let coverMaskMode = card.coverMaskMode ?? "show"
         Button(action: onTap) {
             VStack(alignment: .leading, spacing: 0) {
                 ZStack(alignment: .topTrailing) {
-                    NovelAsyncImageView(source: card.coverPath ?? card.coverURL, contentMode: .fill)
-                        .frame(width: tile.width, height: coverHeight)
-                        .clipped()
-                        .novelZoomSource(id: card.id, group: "home_novel_continue")
+                    NovelAsyncImageView(
+                        source: coverMaskMode == "replace" ? nil : (card.coverPath ?? card.coverURL),
+                        contentMode: .fill,
+                        blurred: coverMaskMode == "mask"
+                    )
+                    .frame(width: tile.width, height: coverHeight)
+                    .clipped()
+                    .overlay {
+                        if coverMaskMode != "show" {
+                            NovelNsfwStarMaskOverlay(mode: coverMaskMode, seed: card.id)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .novelZoomSource(id: card.id, group: "home_novel_continue")
 
                     if let badge = card.badgeText, !badge.isEmpty {
                         Text(badge)
@@ -761,12 +882,12 @@ private struct HomeContinueNovelCardView: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(displayTitle)
-                        .font(.system(size: ArtworkGridCell.titleFont.pointSize, weight: .semibold))
+                        .font(Font(ArtworkGridCell.titleFont))
                         .foregroundStyle(.primary)
                         .lineLimit(2)
                     if !card.authorName.isEmpty {
                         Text(card.authorName)
-                            .font(.system(size: ArtworkGridCell.authorFont.pointSize))
+                            .font(Font(ArtworkGridCell.authorFont))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
@@ -859,22 +980,33 @@ private struct HomeContinueNovelPadCardView: View {
     var body: some View {
         let _ = dynamicTypeSize
         let corner = PixAPLayoutTokens.cardCornerRadius(isPadLayout: UIDevice.current.isPadOrMac)
+        let coverMaskMode = card.coverMaskMode ?? "show"
         HStack(spacing: 14) {
-            NovelAsyncImageView(source: card.coverPath ?? card.coverURL, contentMode: .fill)
-                .frame(width: 140, height: 204)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .novelZoomSource(id: card.id, group: "home_novel_continue")
+            NovelAsyncImageView(
+                source: coverMaskMode == "replace" ? nil : (card.coverPath ?? card.coverURL),
+                contentMode: .fill,
+                blurred: coverMaskMode == "mask"
+            )
+            .frame(width: 140, height: 204)
+            .overlay {
+                if coverMaskMode != "show" {
+                    NovelNsfwStarMaskOverlay(mode: coverMaskMode, seed: card.id)
+                        .allowsHitTesting(false)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .novelZoomSource(id: card.id, group: "home_novel_continue")
 
             VStack(alignment: .leading, spacing: 5) {
                 Text(displayTitle)
-                    .font(.system(size: ArtworkGridCell.titleFont.pointSize, weight: .semibold))
+                    .font(Font(ArtworkGridCell.titleFont))
                     .foregroundStyle(.primary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
 
                 if !card.authorName.isEmpty {
                     Text(card.authorName)
-                        .font(.system(size: ArtworkGridCell.authorFont.pointSize))
+                        .font(Font(ArtworkGridCell.authorFont))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -972,6 +1104,173 @@ private struct HomeContinueNovelPadCardView: View {
             if case .translated(let out, _) = result, out != raw {
                 translatedTitle = out
             }
+        }
+    }
+}
+
+
+// MARK: - Account-Scoped Continue Reading Metadata Store
+
+@MainActor
+enum HomeNovelContinueMetadataStore {
+    struct Record: Codable, Equatable, Sendable {
+        struct Tag: Codable, Equatable, Sendable {
+            let name: String
+            let translatedName: String?
+        }
+
+        let novelId: Int
+        var userId: Int
+        var title: String
+        var userName: String
+        var coverURL: String
+        var seriesTitle: String
+        var caption: String
+        var xRestrict: Int
+        var isAI: Bool
+        var tags: [Tag]
+        var updatedAtMs: Int64
+        var needsDetailHeal: Bool
+
+        var requiresCoverOrMetadataHeal: Bool {
+            coverURL.isEmpty || coverURL.hasPrefix("/") || needsDetailHeal
+        }
+
+        static func canonicalRemoteCoverURL(from raw: String?) -> String {
+            let trimmed = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty,
+                  !trimmed.hasPrefix("/"),
+                  !trimmed.lowercased().hasPrefix("file://") else {
+                return ""
+            }
+            return trimmed
+        }
+
+        func asFilterNovel() -> PixivNovel {
+            PixivNovel(
+                id: novelId,
+                title: title,
+                caption: caption,
+                xRestrict: xRestrict,
+                imageUrls: PixivImageUrls(squareMedium: coverURL, medium: coverURL, large: coverURL),
+                tags: tags.map { PixivTag(name: $0.name, translatedName: $0.translatedName) },
+                user: PixivUser(id: userId, name: userName),
+                series: PixivNovelSeriesRef(id: nil, title: seriesTitle.isEmpty ? nil : seriesTitle),
+                isXRestricted: xRestrict >= 1,
+                novelAIType: isAI ? 2 : 1
+            )
+        }
+    }
+
+    private static let keyPrefix = "pixap.home_novel_continue_meta."
+    private static let legacyClaimedKey = "pixap.home_novel_continue_meta.legacy_history_claimed"
+    private static let maxStoredEntries = 24
+
+    private static func storageKey(for scope: AuthSessionManager.ActiveAccountScopeSnapshot) -> String {
+        "\(keyPrefix)\(scope.isDemoMode ? "demo" : "live").\(scope.userId ?? "guest")"
+    }
+
+    static func loadRecords(for scope: AuthSessionManager.ActiveAccountScopeSnapshot = PixAPRuntime.shared.auth.activeScopeSnapshot) -> [Record] {
+        let key = storageKey(for: scope)
+        if let data = UserDefaults.standard.data(forKey: key),
+           let decoded = try? JSONDecoder().decode([Record].self, from: data) {
+            return decoded
+        }
+
+        // First-time smooth migration: only the active logged-in real account claims legacy novel history once;
+        // switching accounts, guest mode, and demo mode stay strictly isolated.
+        if !scope.isDemoMode,
+           let uid = scope.userId, !uid.isEmpty,
+           !UserDefaults.standard.bool(forKey: legacyClaimedKey) {
+            UserDefaults.standard.set(true, forKey: legacyClaimedKey)
+            let legacy = Array(((try? PixAPRuntime.shared.novelHistoryStore.all()) ?? []).prefix(10))
+            let migrated: [Record] = legacy.map { item in
+                Record(
+                    novelId: item.novelId,
+                    userId: item.userId,
+                    title: item.title,
+                    userName: item.userName,
+                    coverURL: Record.canonicalRemoteCoverURL(from: item.pictureUrl),
+                    seriesTitle: "",
+                    caption: "",
+                    xRestrict: 0,
+                    isAI: false,
+                    tags: [],
+                    updatedAtMs: item.time,
+                    needsDetailHeal: true
+                )
+            }
+            saveRecords(migrated, forKey: key)
+            return migrated
+        }
+
+        return []
+    }
+
+    static func upsert(novel: PixivNovel, expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil) {
+        let liveScope = PixAPRuntime.shared.auth.activeScopeSnapshot
+        if let expectedScope, !liveScope.matchesActiveSession(expectedScope) {
+            return
+        }
+        guard novel.id > 0 else { return }
+        let key = storageKey(for: liveScope)
+        var records = loadRecords(for: liveScope)
+        let remoteMedium = Record.canonicalRemoteCoverURL(from: novel.imageUrls.medium)
+        let remoteCover = remoteMedium.isEmpty
+            ? Record.canonicalRemoteCoverURL(from: novel.imageUrls.large)
+            : remoteMedium
+        let record = Record(
+            novelId: novel.id,
+            userId: novel.user.id,
+            title: novel.title,
+            userName: novel.user.name,
+            coverURL: remoteCover,
+            seriesTitle: novel.series.title ?? "",
+            caption: novel.caption,
+            xRestrict: novel.xRestrict,
+            isAI: novel.isAI,
+            tags: novel.tags.map { Record.Tag(name: $0.name, translatedName: $0.translatedName) },
+            updatedAtMs: Int64(Date().timeIntervalSince1970 * 1000),
+            needsDetailHeal: remoteCover.isEmpty
+        )
+        records.removeAll { $0.novelId == novel.id }
+        records.insert(record, at: 0)
+        if records.count > maxStoredEntries {
+            records = Array(records.prefix(maxStoredEntries))
+        }
+        saveRecords(records, forKey: key)
+    }
+
+    @discardableResult
+    static func applyHealedNovel(_ novel: PixivNovel, expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot) -> Bool {
+        let liveScope = PixAPRuntime.shared.auth.activeScopeSnapshot
+        guard liveScope.matchesActiveSession(expectedScope) else { return false }
+        let key = storageKey(for: liveScope)
+        var records = loadRecords(for: liveScope)
+        guard let idx = records.firstIndex(where: { $0.novelId == novel.id }) else { return false }
+        let remoteMedium = Record.canonicalRemoteCoverURL(from: novel.imageUrls.medium)
+        let remoteCover = remoteMedium.isEmpty
+            ? Record.canonicalRemoteCoverURL(from: novel.imageUrls.large)
+            : remoteMedium
+        records[idx].userId = novel.user.id
+        records[idx].title = novel.title
+        records[idx].userName = novel.user.name
+        if !remoteCover.isEmpty {
+            records[idx].coverURL = remoteCover
+        }
+        records[idx].seriesTitle = novel.series.title ?? ""
+        records[idx].caption = novel.caption
+        records[idx].xRestrict = novel.xRestrict
+        records[idx].isAI = novel.isAI
+        records[idx].tags = novel.tags.map { Record.Tag(name: $0.name, translatedName: $0.translatedName) }
+        records[idx].needsDetailHeal = false
+        saveRecords(records, forKey: key)
+        return true
+    }
+
+    private static func saveRecords(_ records: [Record], forKey key: String) {
+        if let data = try? JSONEncoder().encode(records) {
+            UserDefaults.standard.set(data, forKey: key)
         }
     }
 }

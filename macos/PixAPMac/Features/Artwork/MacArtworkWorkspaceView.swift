@@ -12,6 +12,7 @@ import UniformTypeIdentifiers
 struct MacArtworkWorkspaceView: View {
     @EnvironmentObject private var appState: MacAppState
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dismiss) private var dismiss
     @ObservedObject private var translationSettings = TranslationSettingsStore.shared
     @StateObject private var translationSession = MacComicPageTranslationSession()
 
@@ -38,6 +39,7 @@ struct MacArtworkWorkspaceView: View {
     @State private var neighborPrefetchTask: Task<Void, Never>?
     @State private var mangaProgressOrigin: (scope: AuthSessionManager.ActiveAccountScopeSnapshot, clearEpoch: UInt64, deletionVersion: UInt64)?
     @State private var lastRecordedMangaPage = -1
+    @State private var keyMonitor: Any?
 
     init(illustId: Int, initialTitle: String? = nil, initialPageIndex: Int = 0, isStandaloneWindow: Bool = false) {
         self.illustId = illustId; self.initialTitle = initialTitle
@@ -97,6 +99,13 @@ struct MacArtworkWorkspaceView: View {
         .task(id: illustId) { await loadIllustDetail() }
         .onAppear {
             publishToolbarBridgeIfInline()
+            installKeyboardMonitorIfNeeded()
+        }
+        .onChange(of: appState.appLockManager.isAppLocked) { _, locked in
+            if locked && isLightboxOpen {
+                lightboxPresenter.dismiss(animated: false)
+                isLightboxOpen = false
+            }
         }
         .onChange(of: pageIndex) { _, newPage in
             liveZoomScale = 1.0; currentPageCGImage = nil; currentLoadedImagePage = -1
@@ -122,6 +131,7 @@ struct MacArtworkWorkspaceView: View {
             translationSession.handleLanguageChanged(newLang)
         }
         .onDisappear {
+            removeKeyboardMonitor()
             lightboxPresenter.dismiss(animated: false)
             isLightboxOpen = false
             translationSession.cancel(endAutoSession: true)
@@ -145,7 +155,11 @@ struct MacArtworkWorkspaceView: View {
     private var standaloneToolbarContent: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
             ShareLink(item: artworkShareURL, subject: Text(resolvedTitle)) { Image(systemName: "square.and.arrow.up") }.help(appState.l10n("share", fallback: "分享"))
-            Button { toggleInspector() } label: { Image(systemName: "sidebar.trailing") }.help(appState.l10n("mac_menu_toggle_inspector", fallback: "切换检查器") + " (⌥⌘I)")
+            Button { toggleInspector() } label: {
+                Image(systemName: "sidebar.trailing")
+                    .foregroundStyle(effectiveInspectorVisible ? Color.accentColor : Color.primary)
+            }
+            .help(appState.l10n("mac_menu_toggle_inspector", fallback: "切换检查器") + " (⌥⌘I)")
         }
     }
 
@@ -403,6 +417,59 @@ struct MacArtworkWorkspaceView: View {
             Button("") { zoomCommand = .reset }.keyboardShortcut("0", modifiers: .command)
         }
         .labelsHidden().frame(width: 0, height: 0).opacity(0.001).allowsHitTesting(false)
+    }
+
+    private func installKeyboardMonitorIfNeeded() {
+        guard keyMonitor == nil else { return }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard !appState.appLockManager.isAppLocked, !isLightboxOpen else { return event }
+            guard let keyWindow = NSApp.keyWindow,
+                  keyWindow.attachedSheet == nil,
+                  event.window === keyWindow else { return event }
+            if let responder = keyWindow.firstResponder,
+               responder is NSTextView || responder is NSTextField {
+                return event
+            }
+            let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+            guard modifiers.isEmpty else { return event }
+
+            // Esc: reset zoom if zoomed > 1.0x, otherwise pop back in inline mode.
+            if event.keyCode == 53 {
+                if liveZoomScale > 1.01 {
+                    zoomCommand = .reset
+                    return nil
+                }
+                if !isStandaloneWindow {
+                    dismiss()
+                    return nil
+                }
+                return event
+            }
+
+            // Space or F: toggle fullscreen lightbox.
+            let keyChar = event.charactersIgnoringModifiers?.lowercased()
+            if event.keyCode == 49 || keyChar == "f" {
+                guard illust != nil else { return event }
+                toggleArtworkLightbox()
+                return nil
+            }
+
+            // T: toggle current page image translation ("文A").
+            if keyChar == "t" {
+                if let illust, !illust.isUgoira, isImageTranslationAvailable {
+                    handleImageTranslateTap(for: illust)
+                    return nil
+                }
+            }
+            return event
+        }
+    }
+
+    private func removeKeyboardMonitor() {
+        if let monitor = keyMonitor {
+            NSEvent.removeMonitor(monitor)
+            keyMonitor = nil
+        }
     }
 
     // MARK: - Detail Loading, History, Stats, Continue Reading & Tag Indexing

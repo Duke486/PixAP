@@ -256,12 +256,22 @@ private struct MacToggleInspectorFocusedKey: FocusedValueKey {
     typealias Value = () -> Void
 }
 
+private struct MacNavigateBackFocusedKey: FocusedValueKey {
+    typealias Value = () -> Void
+}
+
 extension FocusedValues {
     /// Allows views with a window-local inspector (such as `MacNovelReaderView`) to handle the
     /// global `⌥⌘I` command menu action without registering a conflicting duplicate shortcut.
     var macToggleInspector: (() -> Void)? {
         get { self[MacToggleInspectorFocusedKey.self] }
         set { self[MacToggleInspectorFocusedKey.self] = newValue }
+    }
+
+    /// Allows the active window (main or secondary) to pop its local `NavigationStack` via `⌘[`.
+    var macNavigateBack: (() -> Void)? {
+        get { self[MacNavigateBackFocusedKey.self] }
+        set { self[MacNavigateBackFocusedKey.self] = newValue }
     }
 }
 
@@ -334,6 +344,46 @@ struct MacNavigationDestinationView: View {
     }
 }
 
+struct MacAppLockOverlayView: View {
+    @EnvironmentObject private var appState: MacAppState
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var lang: AppLanguage {
+        _ = appState.settingsRevision
+        return appState.language
+    }
+
+    private var canvasBackground: Color {
+        colorScheme == .dark ? Color.black : Color(nsColor: .windowBackgroundColor)
+    }
+
+    var body: some View {
+        ZStack {
+            canvasBackground.ignoresSafeArea()
+            VStack(spacing: 16) {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 42, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                Text(appState.l10n("app_lock_title", fallback: "应用锁"))
+                    .font(.title3.weight(.semibold))
+                if let error = appState.appLockManager.lastAuthError {
+                    Text(error).font(.caption).foregroundStyle(.red)
+                }
+                Button {
+                    appState.appLockManager.unlockApp(language: lang)
+                } label: {
+                    Label(appState.l10n("unlock", fallback: "解锁"), systemImage: "touchid")
+                }
+                .buttonStyle(.glassProminent)
+                .controlSize(.large)
+                .disabled(appState.appLockManager.isAuthenticating)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(canvasBackground)
+        }
+    }
+}
+
 /// Independent secondary macOS 26 window wrapper hosting a root view inside its own
 /// `NavigationStack` so navigating to artists, series, artworks, or novels stays scoped to this window.
 struct MacSecondaryWindowHost<RootContent: View>: View {
@@ -387,7 +437,21 @@ struct MacSecondaryWindowHost<RootContent: View>: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                     .zIndex(20)
             }
+
+            if appState.appLockManager.isAppLocked {
+                MacAppLockOverlayView()
+                    .transition(.opacity)
+                    .zIndex(50)
+            }
         }
+        .focusedSceneValue(
+            \.macNavigateBack,
+            navigationPath.isEmpty ? nil : {
+                if !navigationPath.isEmpty {
+                    navigationPath.removeLast()
+                }
+            }
+        )
         .onChange(of: appState.pendingArtworkRequest) { _, _ in
             guard let request = appState.consumePendingArtworkRequest() else { return }
             openWindow(id: "artwork-window", value: request)
@@ -398,6 +462,7 @@ struct MacSecondaryWindowHost<RootContent: View>: View {
         }
         .onChange(of: appState.reopenMainWindowRevision) { _, _ in
             openWindow(id: "main")
+            NSApp.activate(ignoringOtherApps: true)
         }
         .environment(\.locale, Locale(identifier: lang.localeIdentifier))
     }

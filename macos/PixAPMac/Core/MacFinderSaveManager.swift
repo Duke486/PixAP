@@ -76,7 +76,19 @@ final class MacFinderSaveManager: ObservableObject {
 
     /// Executes `body` with balanced `startAccessingSecurityScopedResource` /
     /// `stopAccessingSecurityScopedResource` around the resolved download directory.
+    /// If sandbox permissions deny writing, prompts the user to authorize a folder and retries once.
     func withDownloadDirectoryAccess<T>(_ body: (URL) throws -> T) throws -> T {
+        do {
+            return try performDownloadDirectoryAccess(body)
+        } catch {
+            guard Self.isPermissionError(error), chooseDownloadFolder() != nil else {
+                throw error
+            }
+            return try performDownloadDirectoryAccess(body)
+        }
+    }
+
+    private func performDownloadDirectoryAccess<T>(_ body: (URL) throws -> T) throws -> T {
         if let resolved = resolveDownloadDirectoryURL(refreshStaleBookmark: true) {
             let didStart = resolved.isSecurityScoped ? resolved.url.startAccessingSecurityScopedResource() : false
             defer {
@@ -89,6 +101,26 @@ final class MacFinderSaveManager: ObservableObject {
         let fallback = defaultDownloadDirectoryURL
         try FileManager.default.createDirectory(at: fallback, withIntermediateDirectories: true)
         return try body(fallback)
+    }
+
+    private static func isPermissionError(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        if nsError.domain == NSCocoaErrorDomain {
+            if nsError.code == NSFileWriteNoPermissionError
+                || nsError.code == NSFileReadNoPermissionError
+                || nsError.code == NSFileWriteVolumeReadOnlyError {
+                return true
+            }
+        }
+        if nsError.domain == NSPOSIXErrorDomain {
+            if nsError.code == Int(EACCES) || nsError.code == Int(EPERM) {
+                return true
+            }
+        }
+        if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? Error {
+            return isPermissionError(underlying)
+        }
+        return false
     }
 
     nonisolated static func sanitizedRelativeSegments(from relativeFileName: String) -> [String] {

@@ -42,6 +42,8 @@ struct MacNovelReaderView: View {
     @State private var pageTurnCommand: (id: UUID, delta: Int)?
     @State private var translatedContentRevision: Int = 0
     @State private var lastPersistedProgressTime: Date = .distantPast
+    @State private var hasRestoredInitialPosition = false
+    @State private var initialHistoryClearEpoch: UInt64 = 0
     @State private var resumeGuard: (scope: AuthSessionManager.ActiveAccountScopeSnapshot, clearEpoch: UInt64, deletionVersion: UInt64)?
 
     // Non-Streaming Viewport-Windowed Batch Translation & Story Bible State
@@ -90,6 +92,11 @@ struct MacNovelReaderView: View {
     private var layoutMode: MacNovelDesktopLayout {
         _ = appState.settingsRevision
         return MacNovelDesktopLayout.load(settings: settings)
+    }
+
+    private var typographyAnchorSignature: String {
+        _ = appState.settingsRevision
+        return "\(settings.novelReaderFontFamily)|\(Int(settings.novelFontSize * 10))|\(Int(settings.novelLineSpacing * 100))|\(Int(settings.novelParagraphSpacing))|\(settings.novelBoldText ? 1 : 0)|\(settings.novelFirstLineIndent ? 1 : 0)"
     }
 
     private var canTranslate: Bool {
@@ -193,6 +200,20 @@ struct MacNovelReaderView: View {
             pendingScrollTargetBlockId = currentBlockId
             if next == .bilingual && !showTranslation && canTranslate {
                 toggleTranslation(forceRefreshViewport: false)
+            }
+        }
+        .onChange(of: typographyAnchorSignature) { _, _ in
+            if layoutMode != .twoColumn && hasRestoredInitialPosition {
+                pendingScrollTargetBlockId = currentBlockId
+            }
+        }
+        .onReceive(translationSettings.objectWillChange) { _ in
+            DispatchQueue.main.async {
+                guard !failedBlockIDs.isEmpty else { return }
+                failedBlockIDs.removeAll()
+                if showTranslation && canTranslate {
+                    translateVisibleWindowIfNeeded(forceRefresh: false)
+                }
             }
         }
         .task(id: "\(appState.runtime.runtimeInstanceID)-\(activeNovelId)") { await loadActiveNovel() }
@@ -309,12 +330,14 @@ struct MacNovelReaderView: View {
                 }
             }
 
-            Button(action: addLocalReadingMarker) {
+            Button(action: toggleLocalReadingMarker) {
                 Image(systemName: hasBookmarkAtCurrentBlock ? "bookmark.fill" : "bookmark")
                     .foregroundStyle(hasBookmarkAtCurrentBlock ? Color.accentColor : theme.primaryTextColor)
             }
             .buttonStyle(.glass)
-            .help(appState.l10n("add_local_bookmark", fallback: "添加阅读书签"))
+            .help(hasBookmarkAtCurrentBlock
+                ? appState.l10n("remove_local_bookmark", fallback: "移除阅读书签")
+                : appState.l10n("add_local_bookmark", fallback: "添加阅读书签"))
 
             if !isStandaloneWindow {
                 Button { appState.pendingNovelRequest = MacNovelWindowRequest(novelId: activeNovelId, title: resolvedTitle) } label: {
@@ -495,6 +518,7 @@ struct MacNovelReaderView: View {
         isLoading = true
         errorMessage = nil
         document = MacNovelParsedDocument(blocks: [], chapters: [], totalPages: 1)
+        hasRestoredInitialPosition = false
         currentBlockId = 1
         scrollProgressRatio = 0
         pendingScrollTargetBlockId = nil
@@ -535,6 +559,8 @@ struct MacNovelReaderView: View {
 
             recordNovelOpened(fetchedNovel, scope: liveScope, runtime: runtime)
             restoreSavedPosition(for: targetId, in: parsed, runtime: runtime)
+            initialHistoryClearEpoch = runtime.novelHistoryStore.currentClearEpoch
+            hasRestoredInitialPosition = true
 
             if let seriesId = fetchedNovel.series.id ?? fetchedWeb.seriesId, seriesId > 0 {
                 Task { await loadSeriesEpisodesIfNeeded(seriesId: seriesId) }
@@ -611,7 +637,10 @@ struct MacNovelReaderView: View {
     }
 
     private func persistCurrentProgress(force: Bool) {
-        guard novel != nil, !document.blocks.isEmpty else { return }
+        guard novel != nil,
+              !document.blocks.isEmpty,
+              hasRestoredInitialPosition,
+              appState.runtime.novelHistoryStore.currentClearEpoch == initialHistoryClearEpoch else { return }
         let now = Date()
         if !force && now.timeIntervalSince(lastPersistedProgressTime) < 1.2 { return }
         lastPersistedProgressTime = now
@@ -674,6 +703,9 @@ struct MacNovelReaderView: View {
 
     private func toggleTranslation(forceRefreshViewport: Bool) {
         guard novel != nil else { return }
+        if layoutMode != .twoColumn && hasRestoredInitialPosition {
+            pendingScrollTargetBlockId = currentBlockId
+        }
         if !forceRefreshViewport && showTranslation {
             showTranslation = false
             userManuallyDisabledTranslation = true
@@ -975,7 +1007,12 @@ struct MacNovelReaderView: View {
         }
     }
 
-    private func addLocalReadingMarker() {
+    private func toggleLocalReadingMarker() {
+        if let existing = localBookmarks.first(where: { $0.blockId == currentBlockId }) {
+            deleteLocalBookmark(id: existing.id)
+            appState.showToast(appState.l10n("local_bookmark_removed", fallback: "已移除阅读书签"))
+            return
+        }
         guard let block = document.blocks.first(where: { $0.id == currentBlockId }) ?? document.blocks.first else { return }
         do {
             let added = try appState.runtime.novelBookmarkStore.addBookmark(

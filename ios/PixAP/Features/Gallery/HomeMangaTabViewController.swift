@@ -36,7 +36,7 @@ final class HomeMangaTabViewController: UIViewController,
     let collectionView: UICollectionView
     private var prefetcher: ArtworkFeedPrefetcher?
     private let refreshControl = UIRefreshControl()
-    private let loadingIndicator = UIActivityIndicatorView(style: .medium)
+    private let loadingIndicator = TopDropLoadingIndicatorView()
     private var loadingIndicatorTopConstraint: NSLayoutConstraint?
     private let emptyLabel = UILabel()
     private let errorStateView = NativeErrorStateView()
@@ -66,6 +66,7 @@ final class HomeMangaTabViewController: UIViewController,
     private var nextURL: String?
     private var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
     private var isLoading = false
+    private var autoBackfillCount = 0
     private var fetchGeneration = 0
     private var activeFetchTask: Task<Void, Never>?
     private let aiFilterTasks = SmartWorkAIFilterTaskBag()
@@ -156,7 +157,6 @@ final class HomeMangaTabViewController: UIViewController,
         collectionView.refreshControl = refreshControl
         view.addSubview(collectionView)
 
-        loadingIndicator.hidesWhenStopped = true
         loadingIndicator.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(loadingIndicator)
 
@@ -606,6 +606,7 @@ final class HomeMangaTabViewController: UIViewController,
             activeFetchTask?.cancel()
             aiFilterTasks.cancelAll()
             fetchGeneration += 1
+            autoBackfillCount = 0
             isLoading = true
             errorStateView.hide()
             emptyLabel.isHidden = true
@@ -642,15 +643,33 @@ final class HomeMangaTabViewController: UIViewController,
                     if reset {
                         self.artworks = mapped
                         newlyAdded = mapped
+                        self.tabCache.store(key: "\(activeMode.rawValue)", items: self.artworks, nextUrl: self.nextURL, sourceEpoch: epoch)
+                        self.waterfall.invalidateLayout()
+                        self.collectionView.reloadData()
                     } else {
+                        let oldCount = self.artworks.count
                         let existing = Set(self.artworks.map(\.id))
                         let fresh = mapped.filter { !existing.contains($0.id) }
                         newlyAdded = fresh
                         self.artworks.append(contentsOf: fresh)
+                        self.tabCache.store(key: "\(activeMode.rawValue)", items: self.artworks, nextUrl: self.nextURL, sourceEpoch: epoch)
+                        if oldCount > 0,
+                           !fresh.isEmpty,
+                           self.collectionView.window != nil,
+                           self.collectionView.numberOfSections == Section.allCases.count,
+                           self.collectionView.numberOfItems(inSection: Section.artworks.rawValue) == oldCount {
+                            let paths = (oldCount..<self.artworks.count).map { IndexPath(item: $0, section: Section.artworks.rawValue) }
+                            self.waterfall.markNextUpdateAsPureTailAppend()
+                            UIView.performWithoutAnimation {
+                                self.collectionView.performBatchUpdates {
+                                    self.collectionView.insertItems(at: paths)
+                                }
+                            }
+                        } else if !fresh.isEmpty {
+                            self.waterfall.invalidateLayout()
+                            self.collectionView.reloadData()
+                        }
                     }
-                    self.tabCache.store(key: "\(activeMode.rawValue)", items: self.artworks, nextUrl: self.nextURL, sourceEpoch: epoch)
-                    self.waterfall.invalidateLayout()
-                    self.collectionView.reloadData()
                     self.activePager?.updateItems(self.artworks)
                     self.updateEmptyState()
                     if !newlyAdded.isEmpty {
@@ -674,6 +693,17 @@ final class HomeMangaTabViewController: UIViewController,
                             }
                         )
                     }
+                    // Auto-backfill up to 2 pages when content filtering leaves fewer items than a full viewport.
+                    if let next = self.nextURL, !next.isEmpty, self.autoBackfillCount < 2 {
+                        self.collectionView.layoutIfNeeded()
+                        let contentH = self.collectionView.collectionViewLayout.collectionViewContentSize.height
+                        let viewportH = max(self.collectionView.bounds.height, self.view.bounds.height)
+                        let minItems = max(1, self.config.columns) * 3
+                        if self.artworks.count < minItems || (viewportH > 0 && contentH < viewportH + 120) {
+                            self.autoBackfillCount += 1
+                            self.fetchFeed(reset: false)
+                        }
+                    }
                 }
             } catch {
                 guard !Task.isCancelled else { return }
@@ -694,9 +724,7 @@ final class HomeMangaTabViewController: UIViewController,
 
     private func updateEmptyState() {
         let lang = PixAPRuntime.shared.settings.language
-        emptyLabel.text = mode == .recommended
-            ? PixAPL10n.text("manga_empty_recommended", language: lang, fallback: "暂无推荐漫画")
-            : PixAPL10n.text("manga_empty_newest", language: lang, fallback: "暂无最新漫画")
+        emptyLabel.text = PixAPL10n.text("empty_meow", language: lang, fallback: "这里什么也没有喵")
         emptyLabel.isHidden = !artworks.isEmpty || isLoading || !errorStateView.isHidden
     }
 
@@ -801,6 +829,49 @@ final class HomeMangaTabViewController: UIViewController,
         }
         activePager = pager
         present(pager, animated: true)
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        contextMenuConfigurationForItemAt indexPath: IndexPath,
+        point: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        guard !PixAPRuntime.shared.settings.longPressDirectDownload,
+              Section(rawValue: indexPath.section) == .artworks,
+              artworks.indices.contains(indexPath.item) else { return nil }
+        let item = artworks[indexPath.item]
+        let activeMode = mode
+        let epoch = PixAPRuntime.shared.auth.activeScopeSnapshot.epoch
+        return ArtworkContextMenuFactory.makeConfiguration(
+            for: item,
+            onBookmark: { [weak self] isPrivate in
+                self?.toggleBookmark(id: item.id, forcePrivate: isPrivate ? true : nil, showPrivateTip: isPrivate)
+            },
+            onMuteWork: { [weak self] in
+                Task { @MainActor [weak self] in
+                    await NativeCoreService.shared.muteWork(id: item.id)
+                    guard let self else { return }
+                    self.artworks.removeAll { $0.id == item.id }
+                    self.tabCache.store(key: "\(activeMode.rawValue)", items: self.artworks, nextUrl: self.nextURL, sourceEpoch: epoch)
+                    self.waterfall.invalidateLayout()
+                    self.collectionView.reloadData()
+                    self.activePager?.updateItems(self.artworks)
+                    self.updateEmptyState()
+                }
+            },
+            onMuteAuthor: { [weak self] in
+                Task { @MainActor [weak self] in
+                    await NativeCoreService.shared.muteAuthor(id: item.authorId)
+                    guard let self else { return }
+                    self.artworks.removeAll { $0.authorId == item.authorId }
+                    self.tabCache.store(key: "\(activeMode.rawValue)", items: self.artworks, nextUrl: self.nextURL, sourceEpoch: epoch)
+                    self.waterfall.invalidateLayout()
+                    self.collectionView.reloadData()
+                    self.activePager?.updateItems(self.artworks)
+                    self.updateEmptyState()
+                }
+            }
+        )
     }
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {

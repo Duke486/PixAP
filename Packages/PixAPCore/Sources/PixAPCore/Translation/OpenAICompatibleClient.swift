@@ -7,7 +7,7 @@ import Translation
 import UniformTypeIdentifiers
 
 /// Errors classified for retry, negative caching, AIMD rate limiting, and circuit-breaking.
-public enum TranslationClientError: Error, Equatable, Sendable {
+public enum TranslationClientError: Error, LocalizedError, Equatable, Sendable {
     case invalidConfiguration(String)
     case unauthorized(statusCode: Int, message: String)   // 401 / 402 -> global circuit breaker
     case rateLimited(retryAfter: TimeInterval?)           // 429 -> AIMD backoff
@@ -15,6 +15,28 @@ public enum TranslationClientError: Error, Equatable, Sendable {
     case visionUnsupported(String)                        // model/endpoint does not accept image_url input
     case transientNetwork(String)
     case invalidResponse(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidConfiguration(let message):
+            return message.isEmpty ? "翻译配置无效" : message
+        case .unauthorized(let statusCode, let message):
+            return message.isEmpty ? "API 鉴权失败 (HTTP \(statusCode))" : message
+        case .rateLimited(let retryAfter):
+            if let retryAfter, retryAfter > 0 {
+                return "请求过于频繁，请约 \(Int(ceil(retryAfter))) 秒后重试"
+            }
+            return "请求过于频繁，请稍后重试"
+        case .contentFiltered(let message):
+            return message.isEmpty ? "内容被服务商策略过滤" : message
+        case .visionUnsupported(let message):
+            return message.isEmpty ? "当前模型不支持图片理解" : message
+        case .transientNetwork(let message):
+            return message.isEmpty ? "网络请求失败，请稍后重试" : message
+        case .invalidResponse(let message):
+            return message.isEmpty ? "服务商返回了无法解析的响应" : message
+        }
+    }
 }
 
 public struct TranslationUsageMetrics: Sendable {

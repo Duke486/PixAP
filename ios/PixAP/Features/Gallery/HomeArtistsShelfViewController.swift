@@ -44,7 +44,7 @@ final class HomeArtistsShelfViewController: UIViewController,
     private let layout: UICollectionViewFlowLayout
     let collectionView: UICollectionView
     private let refreshControl = UIRefreshControl()
-    private let loadingIndicator = UIActivityIndicatorView(style: .medium)
+    private let loadingIndicator = TopDropLoadingIndicatorView()
     private let emptyLabel = UILabel()
     private let errorStateView = NativeErrorStateView()
 
@@ -104,7 +104,6 @@ final class HomeArtistsShelfViewController: UIViewController,
         collectionView.refreshControl = refreshControl
         view.addSubview(collectionView)
 
-        loadingIndicator.hidesWhenStopped = true
         loadingIndicator.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(loadingIndicator)
 
@@ -441,7 +440,7 @@ final class HomeArtistsShelfViewController: UIViewController,
 
     private func updateEmptyState() {
         let lang = PixAPRuntime.shared.settings.language
-        emptyLabel.text = PixAPL10n.text("home_artists_empty", language: lang, fallback: "暂无推荐画师")
+        emptyLabel.text = PixAPL10n.text("empty_meow", language: lang, fallback: "这里什么也没有喵")
         emptyLabel.isHidden = !rows.isEmpty || isLoading || !errorStateView.isHidden
     }
 

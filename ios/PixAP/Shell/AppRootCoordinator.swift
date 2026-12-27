@@ -27,6 +27,8 @@ enum AppRootCoordinator {
 extension PhoneTabShellController {
     func applyInitialLaunchSubrouteIfNeeded() {
         guard !didApplyInitialLaunchSubroute else { return }
+        // Defer initial subroute (especially `.following` modal) until mandatory OOBE & App Lock finish.
+        guard !SceneDelegate.isAwaitingMandatoryOOBE, !SceneDelegate.isAnySceneLocked else { return }
         didApplyInitialLaunchSubroute = true
         switch PixAPRuntime.shared.settings.welcomeLaunchDestination {
         case .bookmarks:
@@ -41,6 +43,10 @@ extension PhoneTabShellController {
                 guard let self,
                       let account = await PixAPRuntime.shared.auth.activeAccount(),
                       let uid = Int(account.userId), uid > 0 else { return }
+                guard !SceneDelegate.isAwaitingMandatoryOOBE, !SceneDelegate.isAnySceneLocked else {
+                    self.didApplyInitialLaunchSubroute = false
+                    return
+                }
                 let vc = UserFollowingListViewController(
                     userId: uid,
                     userName: account.name.isEmpty ? account.account : account.name,

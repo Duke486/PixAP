@@ -877,6 +877,28 @@ final class ArtworkCommentsSheetController: UIViewController,
         dismiss(animated: true)
     }
 
+    private func openUserProfile(
+        userId: Int,
+        userName: String,
+        avatarPath: String?,
+        avatarUrl: String?,
+        sourceView: UIView
+    ) {
+        guard userId > 0 else { return }
+        PixAPHaptics.selection()
+        inputTextView.resignFirstResponder()
+        let profileVC = UserProfileViewController(
+            userId: userId,
+            initialName: userName,
+            initialAvatarPath: avatarPath,
+            initialAvatarUrl: avatarUrl,
+            entrySourceMode: isNovel ? .novel : .illust
+        )
+        PixAPProfileZoomPresenter.present(profileVC, userId: userId, from: self) { [weak sourceView] in
+            sourceView
+        }
+    }
+
     @objc private func handleToggleStampTray() {
         PixAPHaptics.selection()
         setStampTrayVisible(stampTray.isHidden, animated: true)
@@ -1213,6 +1235,15 @@ final class ArtworkCommentsSheetController: UIViewController,
                 loadedReplyCount: loadedReplyCount,
                 translatedText: translated,
                 showingOriginal: showingOriginal,
+                onTapUser: { [weak self] userId, userName, sourceView in
+                    self?.openUserProfile(
+                        userId: userId,
+                        userName: userName,
+                        avatarPath: item.avatarPath,
+                        avatarUrl: item.avatarUrl,
+                        sourceView: sourceView
+                    )
+                },
                 onToggleTranslation: { [weak self, weak cell] in
                     guard let self else { return }
                     if self.showingOriginalIDs.contains(item.id) {

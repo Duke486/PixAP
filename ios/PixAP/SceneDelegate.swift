@@ -305,18 +305,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             pendingOOBEAfterUnlock = true
             return
         }
-        guard attempt < 25 else {
-            // Avoid permanently wedging stats sessions and pending deep links if presentation never became possible.
-            isShowingRootOOBE = false
-            pendingOOBEAfterUnlock = false
-            (shell as? PhoneTabShellController)?.applySettingsFromCore()
-            NotificationCenter.default.post(name: .pixapOOBEDidComplete, object: nil)
-            beginStatsSessionIfEligible()
-            flushPendingLaunchURLsIfNeeded()
-            return
-        }
 
-        let delay: TimeInterval = 0.12
+        // Mandatory OOBE must never be silently abandoned after a retry cap; back off gently instead.
+        let delay: TimeInterval = attempt < 15 ? 0.12 : 0.35
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak shell] in
             guard let self, self.isShowingRootOOBE, generation == self.rootInstallGeneration else { return }
             guard let shell else {
@@ -334,8 +325,21 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             if oobe.presentingViewController != nil {
                 return
             }
+            if let presented = shell.presentedViewController {
+                if presented is NativeOOBEViewController {
+                    return
+                }
+                if !presented.isBeingDismissed {
+                    shell.dismiss(animated: false) { [weak self, weak shell] in
+                        guard let self, let shell else { return }
+                        self.attemptPresentMandatoryOOBEModal(oobe, from: shell, generation: generation, attempt: attempt + 1)
+                    }
+                } else {
+                    self.attemptPresentMandatoryOOBEModal(oobe, from: shell, generation: generation, attempt: attempt + 1)
+                }
+                return
+            }
             guard shell.viewIfLoaded?.window != nil,
-                  shell.presentedViewController == nil,
                   !shell.isBeingPresented,
                   !shell.isBeingDismissed else {
                 self.attemptPresentMandatoryOOBEModal(oobe, from: shell, generation: generation, attempt: attempt + 1)

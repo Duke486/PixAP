@@ -1,6 +1,7 @@
 import PixAPCore
 import SwiftUI
 import Translation
+import UIKit
 
 // 用户决策：翻译设置页采用层级递进布局，文案极简克制，不出现开发者文档术语。
 /// Native SwiftUI settings screen for Translation hosted inside `MoreRootView`.
@@ -13,6 +14,10 @@ struct AITranslationSettingsView: View {
     @State private var apiKeyInput: String = TranslationSettingsStore.shared.snapshot.apiKey
     @State private var lastPersistedAPIKey: String = TranslationSettingsStore.shared.snapshot.apiKey
     @State private var apiKeySaveTask: Task<Void, Never>?
+    @State private var secondaryAPIKeyInput: String = TranslationSettingsStore.shared.loadSecondaryAPIKey()
+    @State private var lastPersistedSecondaryAPIKey: String = TranslationSettingsStore.shared.loadSecondaryAPIKey()
+    @State private var secondaryAPIKeySaveTask: Task<Void, Never>?
+    @State private var isHydratingSecondaryKey = false
     @State private var isTesting = false
     @State private var testStatusMessage: String?
     @State private var testSucceeded = false
@@ -304,7 +309,14 @@ struct AITranslationSettingsView: View {
                         .listRowBackground(Color.pixapCardBackground)
                     }
 
-                    AITranslationSensitiveSectionsView(settings: settings, l10n: { l10n($0, fallback: $1) })
+                    AITranslationSensitiveSectionsView(
+                        settings: settings,
+                        secondaryAPIKeyInput: $secondaryAPIKeyInput,
+                        onScheduleSecondaryKeySave: { scheduleSecondaryAPIKeySave($0) },
+                        onFlushSecondaryKey: { flushSecondaryAPIKeyIfNeeded() },
+                        formatClientError: { localizedClientErrorMessage($0) },
+                        l10n: { l10n($0, fallback: $1) }
+                    )
                 } header: {
                     Text(l10n("translation_custom_ai_section", fallback: "AI翻译"))
                 }
@@ -577,6 +589,14 @@ struct AITranslationSettingsView: View {
             testStatusMessage = nil
             visionTestMessage = nil
         }
+        .background(
+            AITranslationSettingsPopObserver {
+                handleSettingsPagePopped()
+            }
+        )
+        .onChange(of: settings.isDemoMode) { _, _ in
+            hydrateSecondaryAPIKey()
+        }
         .onChange(of: scenePhase) { _, newPhase in
             guard newPhase == .active else { return }
             Task {
@@ -585,6 +605,7 @@ struct AITranslationSettingsView: View {
         }
         .onDisappear {
             flushAPIKeyInputIfNeeded()
+            flushSecondaryAPIKeyIfNeeded()
             downloadWatchdogTask?.cancel()
             downloadWatchdogTask = nil
             backgroundPollingTask?.cancel()
@@ -881,6 +902,57 @@ struct AITranslationSettingsView: View {
         }
     }
 
+    private func hydrateSecondaryAPIKey() {
+        secondaryAPIKeySaveTask?.cancel()
+        secondaryAPIKeySaveTask = nil
+        isHydratingSecondaryKey = true
+        let loaded = settings.loadSecondaryAPIKey()
+        secondaryAPIKeyInput = loaded
+        lastPersistedSecondaryAPIKey = loaded.trimmingCharacters(in: .whitespacesAndNewlines)
+        DispatchQueue.main.async {
+            isHydratingSecondaryKey = false
+        }
+    }
+
+    private func scheduleSecondaryAPIKeySave(_ rawValue: String) {
+        guard !isHydratingSecondaryKey else { return }
+        secondaryAPIKeySaveTask?.cancel()
+        secondaryAPIKeySaveTask = Task {
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard !Task.isCancelled else { return }
+            commitSecondaryAPIKeyInput(rawValue)
+        }
+    }
+
+    private func flushSecondaryAPIKeyIfNeeded() {
+        secondaryAPIKeySaveTask?.cancel()
+        secondaryAPIKeySaveTask = nil
+        guard !isHydratingSecondaryKey else { return }
+        commitSecondaryAPIKeyInput(secondaryAPIKeyInput)
+    }
+
+    private func commitSecondaryAPIKeyInput(_ rawValue: String) {
+        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed != lastPersistedSecondaryAPIKey else { return }
+        if settings.saveSecondaryAPIKey(trimmed) {
+            lastPersistedSecondaryAPIKey = trimmed
+        }
+    }
+
+    private func handleSettingsPagePopped() {
+        flushAPIKeyInputIfNeeded()
+        flushSecondaryAPIKeyIfNeeded()
+        // 用户决策：仅在真正退出翻译设置页（排除 List 回收、弹键盘或弹出模型选择 Sheet）且未完整填写二级服务商时，静默关闭开关并保留已填内容。
+        if settings.routeSensitiveToSecondary {
+            let hasURL = !settings.secondaryBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let hasModel = !settings.secondaryModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let hasKey = settings.hasSecondaryAPIKey
+            if !(hasURL && hasModel && hasKey) {
+                settings.routeSensitiveToSecondary = false
+            }
+        }
+    }
+
     private func handleTranslateImagesToggle(_ desiredOn: Bool) {
         guard desiredOn else {
             settings.translateImages = false
@@ -1110,5 +1182,96 @@ private struct UsageStatCard: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(Color(uiColor: .separator).opacity(0.18), lineWidth: 0.5)
         )
+    }
+}
+
+// MARK: - Navigation Pop Observer
+
+/// Lightweight UIKit lifecycle probe attached to the settings page root so we only trigger
+/// exit validation when the page actually pops/dismisses (never on List cell recycling or sheet presentation).
+private struct AITranslationSettingsPopObserver: UIViewControllerRepresentable {
+    let onPop: () -> Void
+
+    func makeUIViewController(context: Context) -> ObserverViewController {
+        let vc = ObserverViewController()
+        vc.onPop = onPop
+        return vc
+    }
+
+    func updateUIViewController(_ uiViewController: ObserverViewController, context: Context) {
+        uiViewController.onPop = onPop
+    }
+
+    final class ObserverViewController: UIViewController {
+        var onPop: (() -> Void)?
+        private var hasTriggeredForCurrentVisit = false
+        private var wasMovingOut = false
+        private var hadNavigationController = false
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            hasTriggeredForCurrentVisit = false
+            wasMovingOut = false
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            if navigationController != nil {
+                hadNavigationController = true
+            }
+        }
+
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            wasMovingOut = isHostMovingOut()
+        }
+
+        override func viewDidDisappear(_ animated: Bool) {
+            super.viewDidDisappear(animated)
+            guard !hasTriggeredForCurrentVisit else { return }
+            // Exclude modal presentations (e.g., model picker sheet or system translation pack dialog).
+            if hasActivePresentedChild() { return }
+            let detachedFromNav = hadNavigationController && navigationController == nil
+            if wasMovingOut || isHostMovingOut() || parent == nil || detachedFromNav {
+                hasTriggeredForCurrentVisit = true
+                onPop?()
+            }
+        }
+
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            if parent == nil, !hasTriggeredForCurrentVisit, !hasActivePresentedChild() {
+                hasTriggeredForCurrentVisit = true
+                onPop?()
+            }
+        }
+
+        private func isHostMovingOut() -> Bool {
+            var cursor: UIViewController? = self
+            while let vc = cursor {
+                if vc.isMovingFromParent || vc.isBeingDismissed {
+                    return true
+                }
+                if vc is UINavigationController || vc is UITabBarController {
+                    break
+                }
+                cursor = vc.parent
+            }
+            return false
+        }
+
+        private func hasActivePresentedChild() -> Bool {
+            var cursor: UIViewController? = self
+            while let vc = cursor {
+                if vc.presentedViewController != nil {
+                    return true
+                }
+                if vc is UINavigationController || vc is UITabBarController {
+                    break
+                }
+                cursor = vc.parent
+            }
+            return false
+        }
     }
 }

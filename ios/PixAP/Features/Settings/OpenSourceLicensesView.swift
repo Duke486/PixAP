@@ -223,6 +223,7 @@ private struct LicenseDetailDocumentView: View {
             }
             .padding(16)
         }
+        .macSettingsDetailContainer()
         .background(Color.pixapGroupedBackground.ignoresSafeArea())
         .navigationTitle(entry.name)
         .navigationBarTitleDisplayMode(.inline)

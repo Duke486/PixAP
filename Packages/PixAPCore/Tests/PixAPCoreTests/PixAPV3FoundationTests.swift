@@ -132,8 +132,10 @@ final class PixAPV3FoundationTests: XCTestCase {
         XCTAssertEqual(dstSettings.novelRankingModeList, ["week", "day"])
         XCTAssertTrue(dstSettings.macOpenArtworkInNewWindow)
         XCTAssertTrue(dstSettings.aiAllowSensitiveTranslation)
-        XCTAssertTrue(dstSettings.aiRouteSensitiveToSecondary)
-        // Security invariant: base URLs are never exported/restored from backup JSON.
+        // Security invariant: base URLs are never exported/restored from backup JSON, so
+        // `aiRouteSensitiveToSecondary` resets to false to prevent deadlocking sensitive
+        // translations on `.secondaryNotConfigured` until the user re-enters the endpoint.
+        XCTAssertFalse(dstSettings.aiRouteSensitiveToSecondary)
         XCTAssertEqual(dstSettings.aiSecondaryBaseURL, "")
         XCTAssertEqual(dstSettings.aiSecondaryModel, "secondary-model")
 

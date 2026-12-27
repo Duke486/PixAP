@@ -183,13 +183,62 @@ public enum VLMImageCompressor {
         guard let outputImage = cg.makeImage() else { return nil }
 
         let maxBytes = 380 * 1024
-        for quality in [CGFloat(0.80), 0.70, 0.58] {
-            if let data = encodeJPEG(outputImage, quality: quality), data.count <= maxBytes {
-                return (data, targetW, targetH)
+        let initialQualities: [CGFloat] = [0.80, 0.70, 0.58, 0.50, 0.40, 0.32]
+        let retryQualities: [CGFloat] = [0.58, 0.45, 0.35, 0.25]
+        var currentImage = outputImage
+        var currentW = targetW
+        var currentH = targetH
+        var smallestData: Data?
+        var smallestW = currentW
+        var smallestH = currentH
+
+        for round in 0...2 {
+            if round > 0 {
+                let nextW = max(1, (currentW * 0.80).rounded())
+                let nextH = max(1, (currentH * 0.80).rounded())
+                guard let downscaled = downscaleCGImage(currentImage, width: Int(nextW), height: Int(nextH)) else {
+                    break
+                }
+                currentImage = downscaled
+                currentW = nextW
+                currentH = nextH
+            }
+            let qualities = round == 0 ? initialQualities : retryQualities
+            for quality in qualities {
+                if let data = encodeJPEG(currentImage, quality: quality) {
+                    if smallestData == nil || data.count < smallestData!.count {
+                        smallestData = data
+                        smallestW = currentW
+                        smallestH = currentH
+                    }
+                    if data.count <= maxBytes {
+                        return (data, currentW, currentH)
+                    }
+                }
             }
         }
-        guard let fallback = encodeJPEG(outputImage, quality: 0.50) else { return nil }
-        return (fallback, targetW, targetH)
+        guard let fallback = smallestData else { return nil }
+        return (fallback, smallestW, smallestH)
+    }
+
+    private static func downscaleCGImage(_ image: CGImage, width: Int, height: Int) -> CGImage? {
+        guard width > 0, height > 0 else { return nil }
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue)
+        guard let ctx = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo.rawValue
+        ) else {
+            return nil
+        }
+        ctx.interpolationQuality = .high
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return ctx.makeImage()
     }
 
     private static func makeBoldCTFont(size: CGFloat) -> CTFont {

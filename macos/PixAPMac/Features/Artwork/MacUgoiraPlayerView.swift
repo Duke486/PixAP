@@ -91,7 +91,6 @@ struct MacUgoiraPlayerView: View {
 
             if controller.frameCount > 1 {
                 VStack {
-                    Spacer()
                     HStack {
                         Spacer()
                         Text("UGOIRA · \(controller.currentFrameIndex + 1)/\(controller.frameCount)")
@@ -102,6 +101,7 @@ struct MacUgoiraPlayerView: View {
                             .background(.black.opacity(0.52), in: Capsule())
                             .padding(14)
                     }
+                    Spacer()
                 }
                 .allowsHitTesting(false)
             }
@@ -510,6 +510,7 @@ private final class MacUgoiraSurfaceView: NSView {
 
     private let frameLayer = CALayer()
     nonisolated(unsafe) private var displayLink: CADisplayLink?
+    nonisolated(unsafe) private var windowObservers: [NSObjectProtocol] = []
 
     var currentLanguage: AppLanguage = .zhCN
     var onTick: ((CFTimeInterval) -> Void)?
@@ -530,6 +531,9 @@ private final class MacUgoiraSurfaceView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     deinit {
+        for observer in windowObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
         if let link = displayLink {
             link.invalidate()
         }
@@ -546,11 +550,58 @@ private final class MacUgoiraSurfaceView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window != nil {
-            startDisplayLinkIfNeeded()
+        removeWindowObservers()
+        if let win = window {
+            registerWindowObservers(for: win)
+            updateDisplayLinkPlaybackState()
         } else {
             stopDisplayLink()
         }
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        updateDisplayLinkPlaybackState()
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        updateDisplayLinkPlaybackState()
+    }
+
+    private func registerWindowObservers(for win: NSWindow) {
+        let center = NotificationCenter.default
+        for name in [
+            NSWindow.didChangeOcclusionStateNotification,
+            NSWindow.didMiniaturizeNotification,
+            NSWindow.didDeminiaturizeNotification,
+        ] {
+            let obs = center.addObserver(forName: name, object: win, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.updateDisplayLinkPlaybackState()
+                }
+            }
+            windowObservers.append(obs)
+        }
+    }
+
+    private func removeWindowObservers() {
+        for observer in windowObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        windowObservers.removeAll()
+    }
+
+    private func updateDisplayLinkPlaybackState() {
+        guard let win = window,
+              !isHiddenOrHasHiddenAncestor,
+              !win.isMiniaturized,
+              win.occlusionState.contains(.visible) else {
+            displayLink?.isPaused = true
+            return
+        }
+        startDisplayLinkIfNeeded()
+        displayLink?.isPaused = false
     }
 
     func render(cgImage: CGImage?) {

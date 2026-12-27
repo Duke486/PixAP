@@ -429,6 +429,9 @@ extension ArtworkZoomViewController {
     }
 
     func setComicTranslationGuideInteractionLocked(_ locked: Bool) {
+        topBar.isUserInteractionEnabled = !locked
+        bottomBar.isUserInteractionEnabled = !locked
+        ugoiraBar.isUserInteractionEnabled = !locked
         if locked {
             currentPageController?.setInteractionLockedForGuide(true)
             if let pagerScroll = pageScrollView {

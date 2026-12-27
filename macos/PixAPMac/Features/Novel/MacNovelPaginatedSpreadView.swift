@@ -708,6 +708,7 @@ struct MacNovelPaginatedSpreadView: View {
     @State private var isSpreadTwoColumns: Bool = true
     @State private var lastLayoutSignature: String = ""
     @State private var lastSizeSignature: String = ""
+    @State private var lastTypographySignature: String = ""
     @State private var resizeDebounceTask: Task<Void, Never>?
     @State private var hoverLeftEdge: Bool = false
     @State private var hoverRightEdge: Bool = false
@@ -732,7 +733,8 @@ struct MacNovelPaginatedSpreadView: View {
             let colW = twoCols ? floor((usableW - centerGutter) / 2) : min(680, usableW)
             let colH = max(200, floor(safeH - topPad - bottomPad - footerBarH))
             let sizeSig = "\(Int(colW))x\(Int(colH))x\(twoCols ? 2 : 1)"
-            let layoutSig = "\(novelId)|\(document.blocks.count)|\(sizeSig)|\(settings.novelReaderFontFamily)|\(Int(settings.novelFontSize * 10))|\(settings.novelBoldText ? 1 : 0)|\(Int(settings.novelLineSpacing * 100))|\(Int(settings.novelParagraphSpacing))|\(settings.novelFirstLineIndent ? 1 : 0)|\(showTranslation ? 1 : 0)|\(translationRevision)|\(theme.rawValue)|\(prevEpisode?.id ?? 0)|\(nextEpisode?.id ?? 0)"
+            let typographySig = "\(Int(settings.novelFontSize * 10))|\(Int(settings.novelLineSpacing * 100))|\(Int(settings.novelParagraphSpacing))"
+            let layoutSig = "\(novelId)|\(document.blocks.count)|\(sizeSig)|\(settings.novelReaderFontFamily)|\(typographySig)|\(settings.novelBoldText ? 1 : 0)|\(settings.novelFirstLineIndent ? 1 : 0)|\(showTranslation ? 1 : 0)|\(translationRevision)|\(theme.rawValue)|\(prevEpisode?.id ?? 0)|\(nextEpisode?.id ?? 0)"
 
             VStack(spacing: 0) {
                 ZStack {
@@ -794,6 +796,7 @@ struct MacNovelPaginatedSpreadView: View {
                     pendingJumpBlockId = nil
                 }
                 lastSizeSignature = sizeSig
+                lastTypographySignature = typographySig
                 recomputePages(colW: colW, colH: colH, twoCols: twoCols, signature: layoutSig)
             }
             .onDisappear {
@@ -801,10 +804,11 @@ struct MacNovelPaginatedSpreadView: View {
                 resizeDebounceTask = nil
             }
             .onChange(of: layoutSig) { _, nextSig in
-                let isResizeOnly = (sizeSig != lastSizeSignature) && !pages.isEmpty
+                let shouldDebounce = (sizeSig != lastSizeSignature || typographySig != lastTypographySignature) && !pages.isEmpty
                 lastSizeSignature = sizeSig
+                lastTypographySignature = typographySig
                 resizeDebounceTask?.cancel()
-                if isResizeOnly {
+                if shouldDebounce {
                     resizeDebounceTask = Task { @MainActor in
                         try? await Task.sleep(nanoseconds: 90_000_000)
                         guard !Task.isCancelled else { return }

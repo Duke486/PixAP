@@ -417,7 +417,7 @@ public final class TranslationSettingsStore: ObservableObject {
             guard !isSuppressingPropertyPersistence, oldValue != baseURL else { return }
             writeDefault(baseURL, forKey: Keys.baseURL)
             refreshCachedVisionSupportStatus()
-            broadcastStateChange()
+            broadcastStateChangeClearingNegativeCache()
         }
     }
 
@@ -426,7 +426,7 @@ public final class TranslationSettingsStore: ObservableObject {
             guard !isSuppressingPropertyPersistence, oldValue != model else { return }
             writeDefault(model, forKey: Keys.model)
             refreshCachedVisionSupportStatus()
-            broadcastStateChange()
+            broadcastStateChangeClearingNegativeCache()
         }
     }
 
@@ -448,7 +448,7 @@ public final class TranslationSettingsStore: ObservableObject {
         didSet {
             guard !isSuppressingPropertyPersistence, oldValue != appleNativeFallbackEnabled else { return }
             writeDefault(appleNativeFallbackEnabled, forKey: Keys.appleNativeFallback)
-            broadcastStateChange()
+            broadcastStateChangeClearingNegativeCache()
         }
     }
 
@@ -724,7 +724,7 @@ public final class TranslationSettingsStore: ObservableObject {
         }
         circuitBrokenMessage = nil
         TranslationCircuitBreaker.shared.reset()
-        broadcastStateChange()
+        broadcastStateChangeClearingNegativeCache()
         return true
     }
 
@@ -987,5 +987,17 @@ public final class TranslationSettingsStore: ObservableObject {
             _ = self.snapshot
         }
         NotificationCenter.default.post(name: .pixapTranslationStateDidChange, object: self)
+    }
+
+    private func broadcastStateChangeClearingNegativeCache() {
+        if publishesToBridge {
+            _ = self.snapshot
+        }
+        Task {
+            await TranslationCacheStore.shared.clearNegativeEntries()
+            await MainActor.run {
+                NotificationCenter.default.post(name: .pixapTranslationStateDidChange, object: self)
+            }
+        }
     }
 }

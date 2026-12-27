@@ -768,10 +768,21 @@ public final class TranslationService {
             }
             return res
         } catch let err as TranslationClientError {
+            let route = config.routeDecision(isSensitive: context.isR18)
             if case .visionUnsupported = err {
-                settings.recordVisionSupportStatus(.unsupported, baseURL: config.baseURL, model: config.model)
+                if case .useSecondary = route {
+                    settings.recordVisionSupportStatus(
+                        .unsupported,
+                        baseURL: config.secondaryBaseURL,
+                        model: config.secondaryModel
+                    )
+                } else {
+                    settings.recordVisionSupportStatus(.unsupported, baseURL: config.baseURL, model: config.model)
+                }
             } else if case .unauthorized(_, let msg) = err {
-                if TranslationCircuitBreaker.shared.trip(message: msg) {
+                if case .useSecondary = route {
+                    // Secondary provider auth failure must not trip primary provider global circuit breaker.
+                } else if TranslationCircuitBreaker.shared.trip(message: msg) {
                     handleCircuitBreakNotice(message: msg)
                 }
             }

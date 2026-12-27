@@ -135,7 +135,12 @@ struct StatsRootView: View {
             viewModel.handleAppear()
         }
         .onDisappear {
-            if !showReplayStory && !showPosterStudio && !showHiddenTagsSheet && !pendingOpenPosterAfterReplay {
+            let hasPresentedUIKitModal = UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .contains { scene in
+                    scene.windows.contains { $0.isKeyWindow && $0.rootViewController?.presentedViewController != nil }
+                }
+            if !showReplayStory && !showPosterStudio && !showHiddenTagsSheet && !pendingOpenPosterAfterReplay && !hasPresentedUIKitModal {
                 showTemporaryPrivacyBlur = false
                 viewModel.handleDisappear()
             }

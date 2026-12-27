@@ -59,45 +59,64 @@ struct MacSettingsView: View {
 
     public var body: some View {
         let _ = appState.settingsRevision
+        let isLocked = appState.appLockManager.isAppLocked
 
-        TabView(selection: $selectedTab) {
-            MacGeneralSettingsTab()
-                .tabItem {
-                    Label(t("general", "通用"), systemImage: "gearshape")
-                }
-                .tag(MacSettingsTab.general)
+        ZStack(alignment: .top) {
+            TabView(selection: $selectedTab) {
+                MacGeneralSettingsTab()
+                    .tabItem {
+                        Label(t("general", "通用"), systemImage: "gearshape")
+                    }
+                    .tag(MacSettingsTab.general)
 
-            MacReaderSettingsTab()
-                .tabItem {
-                    Label(t("mac_settings_tab_reader", "阅读器"), systemImage: "book")
-                }
-                .tag(MacSettingsTab.reader)
+                MacReaderSettingsTab()
+                    .tabItem {
+                        Label(t("mac_settings_tab_reader", "阅读器"), systemImage: "book")
+                    }
+                    .tag(MacSettingsTab.reader)
 
-            MacTranslationSettingsTab()
-                .tabItem {
-                    Label(t("translation_title", "翻译"), systemImage: "translate")
-                }
-                .tag(MacSettingsTab.translation)
+                MacTranslationSettingsTab()
+                    .tabItem {
+                        Label(t("translation_title", "翻译"), systemImage: "translate")
+                    }
+                    .tag(MacSettingsTab.translation)
 
-            MacShieldSettingsTab()
-                .tabItem {
-                    Label(shieldTabTitle, systemImage: "eye.slash")
-                }
-                .tag(MacSettingsTab.shield)
+                MacShieldSettingsTab()
+                    .tabItem {
+                        Label(shieldTabTitle, systemImage: "eye.slash")
+                    }
+                    .tag(MacSettingsTab.shield)
 
-            MacDataSettingsTab()
-                .tabItem {
-                    Label(t("app_data", "数据"), systemImage: "externaldrive")
-                }
-                .tag(MacSettingsTab.data)
+                MacDataSettingsTab()
+                    .tabItem {
+                        Label(t("app_data", "数据"), systemImage: "externaldrive")
+                    }
+                    .tag(MacSettingsTab.data)
 
-            MacAboutSettingsTab()
-                .tabItem {
-                    Label(t("about", "关于"), systemImage: "info.circle")
-                }
-                .tag(MacSettingsTab.about)
+                MacAboutSettingsTab()
+                    .tabItem {
+                        Label(t("about", "关于"), systemImage: "info.circle")
+                    }
+                    .tag(MacSettingsTab.about)
+            }
+            .disabled(isLocked)
+
+            if let toast = appState.toast {
+                MacToastBannerView(item: toast)
+                    .padding(.top, 12)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .zIndex(50)
+            }
+
+            if isLocked {
+                MacAppLockOverlayView()
+                    .transition(.opacity)
+                    .zIndex(100)
+            }
         }
-        .frame(width: 740, height: 580)
+        .animation(.easeInOut(duration: 0.2), value: appState.toast?.id)
+        .animation(.easeInOut(duration: 0.2), value: isLocked)
+        .frame(minWidth: 700, idealWidth: 740, maxWidth: 840, minHeight: 540, idealHeight: 620)
         .preferredColorScheme(resolvedColorScheme)
         #if DEBUG
         .onAppear {

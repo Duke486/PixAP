@@ -20,6 +20,7 @@ struct MacSpotlightListView: View {
     @State private var errorMessage: String?
     @State private var fetchGeneration: UInt64 = 0
     @State private var fetchTask: Task<Void, Never>?
+    @State private var hoveredArticleId: Int?
 
     private var lang: AppLanguage {
         _ = appState.settingsRevision
@@ -135,9 +136,15 @@ struct MacSpotlightListView: View {
         let style = MacSpotlightBadgeStyle.resolve(for: article)
         let parsed = MacSpotlightBadgeStyle.parseTitles(for: article)
         let pub = article.shortPublishDate
+        let isHovered = hoveredArticleId == article.id
+        let articleURL = article.articleUrl.isEmpty ? "https://www.pixivision.net/a/\(article.id)" : article.articleUrl
 
         return Button {
-            openArticle(article)
+            if NSEvent.modifierFlags.contains(.command), let url = URL(string: articleURL) {
+                NSWorkspace.shared.open(url)
+            } else {
+                openArticle(article)
+            }
         } label: {
             VStack(alignment: .leading, spacing: 0) {
                 ZStack(alignment: .topLeading) {
@@ -189,11 +196,41 @@ struct MacSpotlightListView: View {
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(style.color.opacity(colorScheme == .dark ? 0.28 : 0.22), lineWidth: 0.85)
+                    .strokeBorder(
+                        isHovered ? Color.accentColor.opacity(0.65) : style.color.opacity(colorScheme == .dark ? 0.28 : 0.22),
+                        lineWidth: isHovered ? 1.2 : 0.85
+                    )
             )
-            .shadow(color: .black.opacity(colorScheme == .dark ? 0.22 : 0.06), radius: 8, y: 3)
+            .shadow(color: .black.opacity(isHovered ? (colorScheme == .dark ? 0.38 : 0.14) : (colorScheme == .dark ? 0.22 : 0.06)), radius: isHovered ? 11 : 8, y: isHovered ? 5 : 3)
+            .offset(y: isHovered ? -2 : 0)
+            .animation(.easeOut(duration: 0.16), value: isHovered)
         }
         .buttonStyle(.plain)
+        .onHover { hovering in
+            if hovering { hoveredArticleId = article.id }
+            else if hoveredArticleId == article.id { hoveredArticleId = nil }
+        }
+        .contextMenu {
+            Button {
+                openArticle(article)
+            } label: {
+                Label(PixAPL10n.text("open", language: lang, fallback: "打开"), systemImage: "sparkles.rectangle.stack")
+            }
+            if let url = URL(string: articleURL) {
+                Button {
+                    NSWorkspace.shared.open(url)
+                } label: {
+                    Label(PixAPL10n.text("open_in_browser", language: lang, fallback: "在浏览器中打开"), systemImage: "safari")
+                }
+            }
+            Button {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(articleURL, forType: .string)
+                appState.showToast(PixAPL10n.text("copied", language: lang, fallback: "已复制链接"))
+            } label: {
+                Label(PixAPL10n.text("copy_link", language: lang, fallback: "复制链接"), systemImage: "link")
+            }
+        }
     }
 
     private func openArticle(_ article: PixivSpotlightArticle) {

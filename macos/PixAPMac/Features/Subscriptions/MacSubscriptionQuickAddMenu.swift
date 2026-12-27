@@ -491,9 +491,7 @@ struct MacModalSubscriptionEditorSheet: View {
     var pendingNewList: SubscriptionList? = nil
 
     var body: some View {
-        NavigationStack {
-            MacSubscriptionListEditorView(listId: listId, pendingNewList: pendingNewList, isModalSheet: true)
-        }
-        .frame(minWidth: 660, idealWidth: 740, minHeight: 580, idealHeight: 680)
+        MacSubscriptionListEditorView(listId: listId, pendingNewList: pendingNewList, isModalSheet: true)
+            .frame(minWidth: 660, idealWidth: 740, minHeight: 580, idealHeight: 680)
     }
 }

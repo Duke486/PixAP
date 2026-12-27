@@ -45,26 +45,29 @@ enum MacWatchlistFilter: String, CaseIterable, Identifiable, Hashable {
 
 /// Shared pill button used by Feed scope & watchlist filters.
 struct MacFeedPillButton: View {
-    @Environment(\.colorScheme) private var colorScheme
     let title: String
     let isSelected: Bool
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: MacLayoutTokens.segmentFontSize, weight: isSelected ? .semibold : .medium))
-                .foregroundStyle(isSelected ? Color.white : Color.primary)
-                .padding(.horizontal, MacLayoutTokens.segmentItemHorizontalPadding)
-                .padding(.vertical, MacLayoutTokens.segmentItemVerticalPadding)
-                .background(
-                    isSelected
-                        ? AnyShapeStyle(Color.accentColor)
-                        : AnyShapeStyle(colorScheme == .dark ? Color.white.opacity(0.08) : Color.primary.opacity(0.06)),
-                    in: Capsule()
-                )
+        let label = Text(title)
+            .font(.system(size: MacLayoutTokens.segmentFontSize, weight: isSelected ? .semibold : .medium))
+            .foregroundStyle(isSelected ? Color.white : Color.primary)
+            .padding(.horizontal, MacLayoutTokens.segmentItemHorizontalPadding)
+            .padding(.vertical, MacLayoutTokens.segmentItemVerticalPadding)
+
+        if isSelected {
+            Button(action: action) {
+                label.background(Color.accentColor, in: Capsule())
+            }
+            .buttonStyle(.plain)
+        } else {
+            Button(action: action) {
+                label.contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .capsule)
         }
-        .buttonStyle(.plain)
     }
 }
 
@@ -201,7 +204,7 @@ struct MacFeedArtistStripView: View {
         let key = "artist_\(artist.userId)"
         let isHovered = hoveredKey == key
         return Button {
-            if isSelected {
+            if NSEvent.modifierFlags.contains(.command) || isSelected {
                 onOpenArtistProfile(artist)
             } else {
                 onSelectArtist(artist)
@@ -245,6 +248,34 @@ struct MacFeedArtistStripView: View {
         .onHover { hovering in
             if hovering { hoveredKey = key }
             else if hoveredKey == key { hoveredKey = nil }
+        }
+        .contextMenu {
+            if !isSelected {
+                Button {
+                    onSelectArtist(artist)
+                } label: {
+                    Label(PixAPL10n.text("feed_filter_by_artist", language: lang, fallback: "筛选该画师动态"), systemImage: "line.3.horizontal.decrease.circle")
+                }
+            }
+            Button {
+                onOpenArtistProfile(artist)
+            } label: {
+                Label(PixAPL10n.text("view_artist", language: lang, fallback: "查看画师主页"), systemImage: "person.crop.circle")
+            }
+            Button {
+                let link = "https://www.pixiv.net/users/\(artist.userId)"
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(link, forType: .string)
+                appState.showToast(PixAPL10n.text("copied", language: lang, fallback: "已复制链接"))
+            } label: {
+                Label(PixAPL10n.text("copy_link", language: lang, fallback: "复制画师链接"), systemImage: "link")
+            }
+            Divider()
+            Button(role: .destructive) {
+                appState.muteUser(userId: artist.userId, name: artist.name)
+            } label: {
+                Label(PixAPL10n.text("mute_artist", language: lang, fallback: "屏蔽该画师"), systemImage: "hand.raised")
+            }
         }
     }
 
@@ -338,10 +369,15 @@ struct MacFeedWatchlistHeaderView: View {
 struct MacFeedWatchlistNovelCard: View {
     @Environment(\.colorScheme) private var colorScheme
     let novel: PixivNovel
-    let onOpen: () -> Void
+    let language: AppLanguage
+    let onAction: (MacNovelCardAction) -> Void
+
+    @State private var isHovered = false
 
     var body: some View {
-        Button(action: onOpen) {
+        Button {
+            onAction(.open(novel, openInNewWindow: NSEvent.modifierFlags.contains(.command)))
+        } label: {
             HStack(spacing: 10) {
                 MacAsyncImageView(urlString: novel.imageUrls.medium, maxPixelSize: 320, contentMode: .fill)
                     .frame(width: 86, height: 118)
@@ -378,9 +414,64 @@ struct MacFeedWatchlistNovelCard: View {
             }
             .padding(10)
             .frame(height: MacLayoutTokens.watchlistNovelCardHeight)
-            .background(colorScheme == .dark ? Color.white.opacity(0.05) : Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(
+                colorScheme == .dark ? Color.white.opacity(isHovered ? 0.08 : 0.05) : Color.primary.opacity(isHovered ? 0.065 : 0.04),
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(
+                        isHovered ? Color.accentColor.opacity(0.45) : Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05),
+                        lineWidth: isHovered ? 1 : 0.6
+                    )
+            )
+            .offset(y: isHovered ? -2 : 0)
+            .animation(.easeOut(duration: 0.16), value: isHovered)
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .contextMenu {
+            Button {
+                onAction(.open(novel, openInNewWindow: false))
+            } label: {
+                Label(PixAPL10n.text("open", language: language, fallback: "打开"), systemImage: "book")
+            }
+            Button {
+                onAction(.open(novel, openInNewWindow: true))
+            } label: {
+                Label(PixAPL10n.text("mac_open_in_new_window", language: language, fallback: "在新窗口中打开"), systemImage: "macwindow.badge.plus")
+            }
+            Divider()
+            Button {
+                onAction(.toggleBookmark(novel, forcePrivate: nil))
+            } label: {
+                Label(
+                    novel.isBookmarked
+                        ? PixAPL10n.text("unbookmark", language: language, fallback: "取消收藏")
+                        : PixAPL10n.text("bookmark", language: language, fallback: "收藏"),
+                    systemImage: novel.isBookmarked ? "heart.slash" : "heart"
+                )
+            }
+            Button {
+                onAction(.toggleBookmark(novel, forcePrivate: true))
+            } label: {
+                Label(PixAPL10n.text("private_bookmark", language: language, fallback: "私密收藏"), systemImage: "lock.heart")
+            }
+            if novel.user.id > 0 {
+                Divider()
+                Button {
+                    onAction(.openArtist(userId: novel.user.id, name: novel.user.name))
+                } label: {
+                    Label(PixAPL10n.text("view_artist", language: language, fallback: "查看画师主页"), systemImage: "person.crop.circle")
+                }
+            }
+            Button {
+                onAction(.copyLink(novel))
+            } label: {
+                Label(PixAPL10n.text("copy_link", language: language, fallback: "复制作品链接"), systemImage: "link")
+            }
+        }
     }
 }
 

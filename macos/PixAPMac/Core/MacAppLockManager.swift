@@ -13,8 +13,9 @@ final class MacAppLockManager: ObservableObject {
     @Published private(set) var lastAuthError: String?
 
     private var resignedAt: Date?
-    private var resignObserver: NSObjectProtocol?
-    private var becomeActiveObserver: NSObjectProtocol?
+    private var defaultCenterObservers: [NSObjectProtocol] = []
+    private var workspaceObservers: [NSObjectProtocol] = []
+    private var distributedObservers: [NSObjectProtocol] = []
     private let settingsProvider: () -> AppSettingsStore
 
     init(settingsProvider: @escaping () -> AppSettingsStore) {
@@ -22,33 +23,85 @@ final class MacAppLockManager: ObservableObject {
         let settings = settingsProvider()
         self.isAppLocked = !settings.isDemoMode && settings.appLockEnabled && Self.canEvaluateDeviceOwnerAuth()
 
-        resignObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didResignActiveNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.handleAppDidResignActive()
+        defaultCenterObservers.append(
+            NotificationCenter.default.addObserver(
+                forName: NSApplication.didResignActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.handleAppDidResignActive()
+                }
             }
+        )
+
+        defaultCenterObservers.append(
+            NotificationCenter.default.addObserver(
+                forName: NSApplication.didHideNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.handleAppDidHide()
+                }
+            }
+        )
+
+        defaultCenterObservers.append(
+            NotificationCenter.default.addObserver(
+                forName: NSApplication.didBecomeActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.handleAppDidBecomeActive()
+                }
+            }
+        )
+
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+        for name in [
+            NSWorkspace.screensDidSleepNotification,
+            NSWorkspace.willSleepNotification,
+            NSWorkspace.sessionDidResignActiveNotification,
+        ] {
+            workspaceObservers.append(
+                workspaceCenter.addObserver(
+                    forName: name,
+                    object: nil,
+                    queue: .main
+                ) { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        self?.lockImmediatelyIfEnabled()
+                    }
+                }
+            )
         }
 
-        becomeActiveObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didBecomeActiveNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.handleAppDidBecomeActive()
+        distributedObservers.append(
+            DistributedNotificationCenter.default().addObserver(
+                forName: Notification.Name("com.apple.screenIsLocked"),
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.lockImmediatelyIfEnabled()
+                }
             }
-        }
+        )
     }
 
     deinit {
-        if let resignObserver {
-            NotificationCenter.default.removeObserver(resignObserver)
+        for observer in defaultCenterObservers {
+            NotificationCenter.default.removeObserver(observer)
         }
-        if let becomeActiveObserver {
-            NotificationCenter.default.removeObserver(becomeActiveObserver)
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+        for observer in workspaceObservers {
+            workspaceCenter.removeObserver(observer)
+        }
+        let distributedCenter = DistributedNotificationCenter.default()
+        for observer in distributedObservers {
+            distributedCenter.removeObserver(observer)
         }
     }
 
@@ -117,6 +170,25 @@ final class MacAppLockManager: ObservableObject {
     private func handleAppDidResignActive() {
         resignedAt = Date()
         isHistoryStatsUnlocked = false
+        let settings = settingsProvider()
+        if !settings.isDemoMode, settings.appLockEnabled, settings.appLockTimeoutSeconds == 0,
+           Self.canEvaluateDeviceOwnerAuth() {
+            isAppLocked = true
+        }
+    }
+
+    private func handleAppDidHide() {
+        handleAppDidResignActive()
+    }
+
+    private func lockImmediatelyIfEnabled() {
+        isHistoryStatsUnlocked = false
+        resignedAt = nil
+        let settings = settingsProvider()
+        guard !settings.isDemoMode, settings.appLockEnabled, Self.canEvaluateDeviceOwnerAuth() else {
+            return
+        }
+        isAppLocked = true
     }
 
     private func handleAppDidBecomeActive() {

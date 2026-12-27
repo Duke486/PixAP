@@ -62,6 +62,13 @@ struct MacStatsDashboardView: View {
         }
         .task(id: loadTriggerID) { await loadSnapshot() }
         .onReceive(NotificationCenter.default.publisher(for: .pixapBrowsingStatsDidChange)) { _ in reloadToken = UUID() }
+        .onChange(of: appState.appLockManager.isHistoryStatsUnlocked) { _, unlocked in
+            if !unlocked {
+                pendingOpenPosterAfterReplay = false
+                showReplaySheet = false
+                showPosterSheet = false
+            }
+        }
         .sheet(isPresented: $showReplaySheet, onDismiss: {
             if pendingOpenPosterAfterReplay {
                 pendingOpenPosterAfterReplay = false

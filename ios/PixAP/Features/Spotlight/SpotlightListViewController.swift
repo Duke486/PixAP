@@ -235,7 +235,8 @@ final class SpotlightListViewController: UIViewController,
         layout collectionViewLayout: UICollectionViewLayout,
         insetForSectionAt section: Int
     ) -> UIEdgeInsets {
-        let hPad: CGFloat = PixAPLayoutTokens.pageSideInset(isPadLayout: UIDevice.current.isPadOrMac)
+        let containerWidth = collectionView.bounds.width > 0 ? collectionView.bounds.width : view.bounds.width
+        let hPad: CGFloat = PixAPLayoutTokens.pageSideInset(isPadLayout: containerWidth >= 600)
         let safe = view.safeAreaInsets
         let adjusted = collectionView.adjustedContentInset
         return UIEdgeInsets(
@@ -251,10 +252,11 @@ final class SpotlightListViewController: UIViewController,
         layout collectionViewLayout: UICollectionViewLayout,
         sizeForItemAt indexPath: IndexPath
     ) -> CGSize {
-        let isPad = UIDevice.current.isPadOrMac
-        let gap: CGFloat = PixAPLayoutTokens.gridSpacing(containerWidth: view.bounds.width)
-        // Requirement #6: This popup ALWAYS displays 2 columns!
-        let cols: CGFloat = 2
+        let containerWidth = collectionView.bounds.width > 0 ? collectionView.bounds.width : view.bounds.width
+        let isWide = containerWidth >= 600
+        let gap: CGFloat = PixAPLayoutTokens.gridSpacing(containerWidth: containerWidth)
+        // Adapt to narrow iPad Slide Over / Split View (< 380pt) by falling back to 1 column.
+        let cols: CGFloat = containerWidth < 380 ? 1 : 2
         let adjusted = collectionView.adjustedContentInset
         let sectionInset = self.collectionView(
             collectionView,
@@ -271,7 +273,7 @@ final class SpotlightListViewController: UIViewController,
         )
         let w = floor((totalW - (cols - 1) * gap) / cols)
         let coverH = round(w * 0.56)
-        let textAreaH: CGFloat = isPad ? 92 : 96
+        let textAreaH: CGFloat = isWide ? 92 : 96
         return CGSize(width: w, height: coverH + textAreaH)
     }
 

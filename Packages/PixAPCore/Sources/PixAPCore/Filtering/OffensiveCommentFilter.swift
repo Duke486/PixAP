@@ -110,9 +110,158 @@ public enum OffensiveCommentFilter {
         }
 
         if aiEngineEnabled && canUseRemoteAI {
+            if !hasTierB && isObviouslyBenignShortComment(trimmed) {
+                return OffensiveCommentEvaluation(disposition: .allow, tier: 0)
+            }
             return OffensiveCommentEvaluation(disposition: .needsAI, tier: 0)
         }
         return OffensiveCommentEvaluation(disposition: .allow, tier: 0)
+    }
+
+    // MARK: - Zero-Suspicion Fast-Allow for Benign Short Comments
+
+    private static let benignShortPraiseSet: Set<String> = [
+        // zh-Hans / zh-Hant
+        "好看", "好美", "好可爱", "好可愛", "可爱", "可愛", "太强了", "太強了", "太好看了", "太美了",
+        "太棒了", "太赞了", "太讚了", "好棒", "好赞", "好讚", "神", "神作", "神仙", "神仙画画", "神仙畫畫",
+        "绝美", "絕美", "绝了", "絕了", "爱了", "愛了", "喜欢", "喜歡", "好喜欢", "好喜歡", "超喜欢", "超喜歡",
+        "超可爱", "超可愛", "超好看", "超美", "超棒", "好帅", "好帥", "帅", "帥", "美", "赞", "讚", "棒",
+        "强", "強", "厉害", "厲害", "牛", "好耶", "贴贴", "貼貼", "香", "真香", "好香",
+        "谢谢", "謝謝", "感谢", "感謝", "谢谢分享", "謝謝分享", "感谢分享", "感謝分享", "辛苦了",
+        "老师好强", "老師好強", "大佬", "大触", "大觸", "awsl", "tql", "yyds", "草",
+        // ja
+        "かわいい", "可愛い", "カワイイ", "かわよい", "かわいすぎる", "可愛すぎる", "かわいいです", "可愛いです",
+        "すき", "好き", "大好き", "だいすき", "好きです", "大好きです", "好きすぎる", "すきすぎる",
+        "素敵", "すてき", "素敵です", "最高", "さいこう", "最高です", "神絵", "神絵師",
+        "うまい", "上手い", "上手", "きれい", "綺麗", "綺麗です", "美しい",
+        "かっこいい", "カッコいい", "格好いい", "かっこいいです",
+        "尊い", "とうとい", "尊いです", "てぇてぇ", "エモい", "すごい", "凄い", "素晴らしい", "すばらしい", "素晴らしいです", "天才",
+        "ありがとう", "ありがとうございます", "ありがとうございました", "お疲れ様", "お疲れ様です", "おつかれさま",
+        "応援してます", "応援しています", "いい", "良い", "良き", "よき", "いいね", "ナイス", "グッド", "サイコー",
+        // en
+        "nice", "cute", "beautiful", "gorgeous", "amazing", "awesome", "great", "good",
+        "love", "love it", "love this", "loved it", "lovely", "pretty", "cool", "wow",
+        "peak", "masterpiece", "stunning", "wonderful", "fantastic", "brilliant", "incredible", "adorable",
+        "so cute", "very cute", "so pretty", "so good", "very nice", "nice art", "nice work",
+        "great work", "great art", "good job", "well done", "thank you", "thanks", "thx", "ty", "tyvm", "tysm",
+        "bless", "kawaii", "subarashii",
+        // ko
+        "귀여워", "귀여워요", "귀엽다", "예쁘다", "예뻐요", "예뻐", "이쁘다", "이뻐요",
+        "좋아", "좋아요", "최고", "최고예요", "멋져요", "멋있다", "대박",
+        "감사합니다", "감사해요", "고마워요", "사랑해요", "잘 그렸다", "금손", "갓",
+    ]
+
+    private static let benignKaomojiOrInterjectionSet: Set<String> = [
+        "qaq", "qwq", "awa", "ovo", "uwu", "tvt", "orz", "xd", "lol", "lmao", "39",
+    ]
+
+    private static let fastAllowForbiddenSubstrings: [String] = [
+        "http", "www.", ".com", ".cn", ".net", ".org", ".xyz", ".cc", ".me", ".top", ".vip", ".io",
+        "vx", "wx", "qq", "tg", "line", "微信", "加群", "私信", "链接", "地址", "入口", "提取码", "邀请码",
+    ]
+
+    private static let fiveDigitRunRegex = try! NSRegularExpression(pattern: #"\d{5,}"#)
+    private static let benignRepeatInterjectionRegex = try! NSRegularExpression(pattern: #"^(w+|8{3,}|6{3,}|23{2,})$"#)
+
+    /// Returns true only for zero-suspicion pure emoji, kaomoji, or very short conventional praise/thanks
+    /// comments that contain no URLs, invite/contact cues, or sarcastic/questioning punctuation.
+    internal static func isObviouslyBenignShortComment(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return true }
+
+        let compactLen = trimmed.unicodeScalars.reduce(into: 0) { count, scalar in
+            if !CharacterSet.whitespacesAndNewlines.contains(scalar) { count += 1 }
+        }
+        guard compactLen <= 28 else { return false }
+
+        // Reject sarcastic/questioning/quoted punctuation and URL/handle delimiters.
+        for scalar in trimmed.unicodeScalars {
+            switch scalar {
+            case "?", "？", "¿", "\"", "“", "”", "「", "」", "『", "』", "'", "‘", "’", "@", "/", "\\", ":", "：":
+                return false
+            default:
+                break
+            }
+        }
+
+        let normalized = normalize(trimmed)
+        let nsNorm = normalized as NSString
+        if fiveDigitRunRegex.firstMatch(in: normalized, range: NSRange(location: 0, length: nsNorm.length)) != nil {
+            return false
+        }
+        for forbidden in fastAllowForbiddenSubstrings where normalized.contains(forbidden) {
+            return false
+        }
+
+        // 1) Pure emoji / symbols / benign punctuation (no alphabetic or numeric characters).
+        let hasAlphaNumeric = normalized.unicodeScalars.contains { scalar in
+            (scalar.properties.isAlphabetic && !scalar.properties.isEmojiPresentation)
+                || CharacterSet.decimalDigits.contains(scalar)
+        }
+        if !hasAlphaNumeric {
+            return true
+        }
+
+        // 2) Short kaomoji or standard harmless interjections (e.g. `(*≧ω≦)`, `(・ω・)`, `QAQ`, `www`, `8888`).
+        let noWhitespace = String(normalized.unicodeScalars.filter { !CharacterSet.whitespacesAndNewlines.contains($0) })
+        if benignKaomojiOrInterjectionSet.contains(noWhitespace) {
+            return true
+        }
+        if benignRepeatInterjectionRegex.firstMatch(
+            in: noWhitespace,
+            range: NSRange(location: 0, length: (noWhitespace as NSString).length)
+        ) != nil {
+            return true
+        }
+        if compactLen <= 20, (trimmed.contains("(") && trimmed.contains(")")) || (trimmed.contains("（") && trimmed.contains("）")) {
+            let alphaNumCount = normalized.unicodeScalars.reduce(into: 0) { count, scalar in
+                if (scalar.properties.isAlphabetic && !scalar.properties.isEmojiPresentation)
+                    || CharacterSet.decimalDigits.contains(scalar) {
+                    count += 1
+                }
+            }
+            if alphaNumCount <= 2 {
+                return true
+            }
+        }
+
+        // 3) Very short conventional praise / thanks (1-2 benign segments after stripping decorative punctuation & emoji).
+        let segments = extractBenignPraiseSegments(from: normalized)
+        guard !segments.isEmpty, segments.count <= 2 else { return false }
+        return segments.allSatisfy { benignShortPraiseSet.contains($0) }
+    }
+
+    private static func extractBenignPraiseSegments(from normalized: String) -> [String] {
+        // Split on friendly exclamation/wave/pause separators while keeping spaces inside multi-word English praise (e.g. `thank you`).
+        let separatorScalars: Set<Unicode.Scalar> = [
+            "!", "！", "~", "～", "〜", "、", ",", "，", "。", ".", "♡", "♥", "❤", "★", "☆", "♪", "♫", "\n", "\r",
+        ]
+        var rawSegments: [String] = []
+        var current = ""
+        for scalar in normalized.unicodeScalars {
+            if separatorScalars.contains(scalar) || scalar.properties.isEmojiPresentation {
+                let piece = current.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !piece.isEmpty { rawSegments.append(piece) }
+                current = ""
+            } else if CharacterSet.symbols.contains(scalar) || CharacterSet.punctuationCharacters.contains(scalar) {
+                continue
+            } else {
+                current.unicodeScalars.append(scalar)
+            }
+        }
+        let tail = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !tail.isEmpty { rawSegments.append(tail) }
+
+        // If a single space-separated segment isn't in the set as a whole (e.g. `"好看 太强了"`), try splitting by whitespace.
+        if rawSegments.count == 1, !benignShortPraiseSet.contains(rawSegments[0]) {
+            let parts = rawSegments[0]
+                .components(separatedBy: .whitespaces)
+                .filter { !$0.isEmpty }
+            if parts.count == 2 {
+                return parts
+            }
+        }
+        return rawSegments
     }
 
     // MARK: - Word-Boundary Matching Helpers

@@ -187,7 +187,11 @@ final class RelatedEmptyStateView: UIView {
         leftLine.translatesAutoresizingMaskIntoConstraints = false
         rightLine.translatesAutoresizingMaskIntoConstraints = false
 
-        label.text = "暂无"
+        label.text = PixAPL10n.text(
+            "empty_feed",
+            language: PixAPRuntime.shared.settings.language,
+            fallback: "暂无"
+        )
         label.font = .systemFont(ofSize: 13, weight: .medium)
         label.textColor = .tertiaryLabel
         label.textAlignment = .center

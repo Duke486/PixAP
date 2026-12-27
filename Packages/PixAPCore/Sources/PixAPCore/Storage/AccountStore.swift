@@ -181,9 +181,11 @@ public final class AccountStore: @unchecked Sendable {
     /// row has been verified redacted in SQLite and safely readable from the credential vault.
     @discardableResult
     public func purgePreMigrationBackupIfMigrated() -> Bool {
-        guard !isDemo, credentialVault != nil else { return false }
-        guard let conn = try? db() else { return false }
-        return purgePreMigrationBackupIfMigrated(on: conn)
+        lock.withLock {
+            guard !isDemo, credentialVault != nil else { return false }
+            guard let conn = try? dbLocked() else { return false }
+            return purgePreMigrationBackupIfMigrated(on: conn)
+        }
     }
 
     @discardableResult
@@ -224,70 +226,76 @@ public final class AccountStore: @unchecked Sendable {
         return removedAny
     }
 
-    private func db(forWrite: Bool = false) throws -> SQLiteConnection {
-        try lock.withLock {
-            if forWrite {
-                _ = ensurePreMigrationBackupLocked()
-            }
-            if let existing = connection {
-                return existing
-            }
-            if !isDemo {
-                _ = ensurePreMigrationBackupLocked()
-            }
-            // Critical account store keeps classic rollback journal + FULL durability so single-file
-            // pre-migration backups and crash recovery never depend on `-wal`/`-shm` sidecars.
-            let conn = try SQLiteConnection(path: path, journalPolicy: .rollbackFull)
-            try conn.migrate(to: 1) { db in
-                try db.execute("""
-                CREATE TABLE IF NOT EXISTS \(Self.table) (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    access_token TEXT NOT NULL,
-                    refresh_token TEXT NOT NULL,
-                    device_token TEXT NOT NULL,
-                    user_id TEXT NOT NULL,
-                    user_image TEXT NOT NULL,
-                    name TEXT NOT NULL,
-                    password TEXT NOT NULL,
-                    account TEXT NOT NULL,
-                    mail_address TEXT NOT NULL,
-                    is_premium INTEGER NOT NULL,
-                    x_restrict INTEGER NOT NULL,
-                    is_mail_authorized INTEGER NOT NULL
-                );
-                """)
-            }
-            connection = conn
-            return conn
+    private func dbLocked(forWrite: Bool = false) throws -> SQLiteConnection {
+        if forWrite {
+            _ = ensurePreMigrationBackupLocked()
         }
+        if let existing = connection {
+            return existing
+        }
+        if !isDemo {
+            _ = ensurePreMigrationBackupLocked()
+        }
+        // Critical account store keeps classic rollback journal + FULL durability so single-file
+        // pre-migration backups and crash recovery never depend on `-wal`/`-shm` sidecars.
+        let conn = try SQLiteConnection(path: path, journalPolicy: .rollbackFull)
+        try conn.migrate(to: 1) { db in
+            try db.execute("""
+            CREATE TABLE IF NOT EXISTS \(Self.table) (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                access_token TEXT NOT NULL,
+                refresh_token TEXT NOT NULL,
+                device_token TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                user_image TEXT NOT NULL,
+                name TEXT NOT NULL,
+                password TEXT NOT NULL,
+                account TEXT NOT NULL,
+                mail_address TEXT NOT NULL,
+                is_premium INTEGER NOT NULL,
+                x_restrict INTEGER NOT NULL,
+                is_mail_authorized INTEGER NOT NULL
+            );
+            """)
+        }
+        connection = conn
+        return conn
     }
 
     public func allAccounts() throws -> [AccountRecord] {
-        let conn = try db()
-        let rows = try conn.query("SELECT * FROM \(Self.table) ORDER BY id ASC;")
-        let accounts = try rows.map { try decodeAndMigrateRow($0, on: conn) }
-        if shouldPurgeBackupAfterMigration {
-            _ = purgePreMigrationBackupIfMigrated(on: conn)
+        try lock.withLock {
+            let conn = try dbLocked()
+            let rows = try conn.query("SELECT * FROM \(Self.table) ORDER BY id ASC;")
+            let accounts = try rows.map { try decodeAndMigrateRow($0, on: conn) }
+            if shouldPurgeBackupAfterMigration {
+                _ = purgePreMigrationBackupIfMigrated(on: conn)
+            }
+            return accounts
         }
-        return accounts
     }
 
     public func account(id: Int) throws -> AccountRecord? {
-        let conn = try db()
-        let rows = try conn.query("SELECT * FROM \(Self.table) WHERE id = ? LIMIT 1;", params: [.int(id)])
-        return try rows.first.map { try decodeAndMigrateRow($0, on: conn) }
+        try lock.withLock {
+            let conn = try dbLocked()
+            let rows = try conn.query("SELECT * FROM \(Self.table) WHERE id = ? LIMIT 1;", params: [.int(id)])
+            return try rows.first.map { try decodeAndMigrateRow($0, on: conn) }
+        }
     }
 
     public func account(userId: String) throws -> AccountRecord? {
-        let conn = try db()
-        let rows = try conn.query("SELECT * FROM \(Self.table) WHERE user_id = ? LIMIT 1;", params: [.text(userId)])
-        return try rows.first.map { try decodeAndMigrateRow($0, on: conn) }
+        try lock.withLock {
+            let conn = try dbLocked()
+            let rows = try conn.query("SELECT * FROM \(Self.table) WHERE user_id = ? LIMIT 1;", params: [.text(userId)])
+            return try rows.first.map { try decodeAndMigrateRow($0, on: conn) }
+        }
     }
 
     @discardableResult
     public func insert(_ record: AccountRecord) throws -> AccountRecord {
-        let conn = try db(forWrite: true)
-        return try insert(record, on: conn)
+        try lock.withLock {
+            let conn = try dbLocked(forWrite: true)
+            return try insert(record, on: conn)
+        }
     }
 
     private func saveToVaultWithRetry(_ payload: AccountCredentialPayload, forUserId userId: String, vault: any AccountCredentialVault) -> Bool {
@@ -380,41 +388,47 @@ public final class AccountStore: @unchecked Sendable {
     /// Upserts by `user_id` without creating duplicate account rows for the same Pixiv user.
     @discardableResult
     public func upsertByUserId(_ record: AccountRecord) throws -> AccountRecord {
-        let conn = try db(forWrite: true)
-        return try conn.transaction {
-            let rows = try conn.query(
-                "SELECT id FROM \(Self.table) WHERE user_id = ? LIMIT 1;",
-                params: [.text(record.userId)]
-            )
-            if let existingId = rows.first?.int("id") {
-                var updated = record
-                updated.id = existingId
-                try update(updated, on: conn)
-                return updated
+        try lock.withLock {
+            let conn = try dbLocked(forWrite: true)
+            return try conn.transaction {
+                let rows = try conn.query(
+                    "SELECT id FROM \(Self.table) WHERE user_id = ? LIMIT 1;",
+                    params: [.text(record.userId)]
+                )
+                if let existingId = rows.first?.int("id") {
+                    var updated = record
+                    updated.id = existingId
+                    try update(updated, on: conn)
+                    return updated
+                }
+                return try insert(record, on: conn)
             }
-            return try insert(record, on: conn)
         }
     }
 
     public func update(_ record: AccountRecord) throws {
-        let conn = try db(forWrite: true)
-        try update(record, on: conn)
+        try lock.withLock {
+            let conn = try dbLocked(forWrite: true)
+            try update(record, on: conn)
+        }
     }
 
     /// Updates non-credential profile fields (`user_image`, `name`, `account`) directly in SQLite
     /// without touching the Keychain credential vault.
     public func updateProfileMetadata(id: Int, userImage: String, name: String, account: String) throws {
-        let conn = try db(forWrite: true)
-        try conn.execute("""
-        UPDATE \(Self.table)
-        SET user_image = ?, name = ?, account = ?
-        WHERE id = ?;
-        """, params: [
-            .text(userImage),
-            .text(name),
-            .text(account),
-            .int(id),
-        ])
+        try lock.withLock {
+            let conn = try dbLocked(forWrite: true)
+            try conn.execute("""
+            UPDATE \(Self.table)
+            SET user_image = ?, name = ?, account = ?
+            WHERE id = ?;
+            """, params: [
+                .text(userImage),
+                .text(name),
+                .text(account),
+                .int(id),
+            ])
+        }
     }
 
     private func update(_ record: AccountRecord, on conn: SQLiteConnection) throws {
@@ -450,20 +464,24 @@ public final class AccountStore: @unchecked Sendable {
     }
 
     public func delete(id: Int) throws {
-        let conn = try db(forWrite: true)
-        let userId = try conn.query("SELECT user_id FROM \(Self.table) WHERE id = ? LIMIT 1;", params: [.int(id)]).first?.string("user_id")
-        try conn.execute("DELETE FROM \(Self.table) WHERE id = ?;", params: [.int(id)])
-        if let userId, !userId.isEmpty {
-            let remaining = try conn.query("SELECT 1 FROM \(Self.table) WHERE user_id = ? LIMIT 1;", params: [.text(userId)])
-            if remaining.isEmpty {
-                credentialVault?.delete(userId: userId)
+        try lock.withLock {
+            let conn = try dbLocked(forWrite: true)
+            let userId = try conn.query("SELECT user_id FROM \(Self.table) WHERE id = ? LIMIT 1;", params: [.int(id)]).first?.string("user_id")
+            try conn.execute("DELETE FROM \(Self.table) WHERE id = ?;", params: [.int(id)])
+            if let userId, !userId.isEmpty {
+                let remaining = try conn.query("SELECT 1 FROM \(Self.table) WHERE user_id = ? LIMIT 1;", params: [.text(userId)])
+                if remaining.isEmpty {
+                    credentialVault?.delete(userId: userId)
+                }
             }
         }
     }
 
     public func deleteAll() throws {
-        try db(forWrite: true).execute("DELETE FROM \(Self.table);")
-        credentialVault?.deleteAll()
+        try lock.withLock {
+            try dbLocked(forWrite: true).execute("DELETE FROM \(Self.table);")
+            credentialVault?.deleteAll()
+        }
     }
 
     public func close() {

@@ -568,6 +568,7 @@ struct SubscriptionListEditorView: View {
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
+        .macSettingsDetailContainer()
         .background(Color.pixapGroupedBackground.ignoresSafeArea())
     }
 
@@ -653,37 +654,45 @@ struct SubscriptionListEditorView: View {
             }
             return tag.rawName
         }()
-        return HStack(spacing: 5) {
+        return HStack(spacing: 2) {
             Text("#\(label)")
                 .font(.footnote.weight(.medium))
                 .lineLimit(1)
+                .padding(.leading, 10)
+                .padding(.vertical, 6)
             Button(action: onRemove) {
                 Image(systemName: "xmark.circle.fill")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .frame(minWidth: 28, minHeight: 28)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(t("delete", "删除"))
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.trailing, 2)
         .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
     }
 
     private func removablePlainChip(_ text: String, tint: Color, onRemove: @escaping () -> Void) -> some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 2) {
             Text(text)
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(tint)
                 .lineLimit(1)
+                .padding(.leading, 10)
+                .padding(.vertical, 6)
             Button(action: onRemove) {
                 Image(systemName: "xmark.circle.fill")
                     .font(.caption)
                     .foregroundStyle(tint.opacity(0.65))
+                    .frame(minWidth: 28, minHeight: 28)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(t("delete", "删除"))
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.trailing, 2)
         .background(tint.opacity(0.10), in: Capsule())
     }
 

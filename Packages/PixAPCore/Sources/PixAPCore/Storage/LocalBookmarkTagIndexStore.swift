@@ -168,79 +168,102 @@ public final class LocalBookmarkTagIndexStore: @unchecked Sendable {
         tags: [BookmarkTagInput],
         updatedAtMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
     ) throws {
-        let safeAccount = accountKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !safeAccount.isEmpty, workId > 0 else { return }
+        try indexWorksBatch(
+            accountKey: accountKey,
+            mediaType: mediaType,
+            works: [(workId: workId, tags: tags)],
+            updatedAtMs: updatedAtMs
+        )
+    }
 
-        // Deduplicate by JP tag within the same work; latest non-empty translation in the array wins.
-        var normalizedOrder: [String] = []
-        var translationByJP: [String: String] = [:]
-        for raw in tags {
-            let jp = raw.jp.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !jp.isEmpty else { continue }
-            if translationByJP[jp] == nil {
-                normalizedOrder.append(jp)
-                translationByJP[jp] = ""
+    /// Batch-indexes tags for multiple bookmarked works in a single SQLite transaction.
+    public func indexWorksBatch(
+        accountKey: String,
+        mediaType: BookmarkIndexMediaType,
+        works: [(workId: Int, tags: [BookmarkTagInput])],
+        updatedAtMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+    ) throws {
+        let safeAccount = accountKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !safeAccount.isEmpty, !works.isEmpty else { return }
+
+        var preparedWorks: [(workId: Int, normalizedOrder: [String], translationByJP: [String: String])] = []
+        preparedWorks.reserveCapacity(works.count)
+        for work in works {
+            guard work.workId > 0 else { continue }
+            var normalizedOrder: [String] = []
+            var translationByJP: [String: String] = [:]
+            for raw in work.tags {
+                let jp = raw.jp.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !jp.isEmpty else { continue }
+                if translationByJP[jp] == nil {
+                    normalizedOrder.append(jp)
+                    translationByJP[jp] = ""
+                }
+                if let tr = raw.translated?.trimmingCharacters(in: .whitespacesAndNewlines), !tr.isEmpty {
+                    translationByJP[jp] = tr
+                }
             }
-            if let tr = raw.translated?.trimmingCharacters(in: .whitespacesAndNewlines), !tr.isEmpty {
-                translationByJP[jp] = tr
-            }
+            preparedWorks.append((workId: work.workId, normalizedOrder: normalizedOrder, translationByJP: translationByJP))
         }
+        guard !preparedWorks.isEmpty else { return }
 
         try lock.withLock {
             let db = try openDatabaseLocked()
             try db.transaction {
-                try db.execute(
-                    "DELETE FROM bookmark_tag_work_map WHERE account_key = ? AND media_type = ? AND work_id = ?;",
-                    params: [.text(safeAccount), .text(mediaType.rawValue), .int(workId)]
-                )
-                // Record authoritative live state even when the work currently has 0 tags so an
-                // older imported backup can never resurrect stale tags for this work.
-                try db.execute(
-                    """
-                    INSERT INTO bookmark_index_work_state (account_key, media_type, work_id, source, deleted, updated_at_ms)
-                    VALUES (?, ?, ?, 1, 0, ?)
-                    ON CONFLICT(account_key, media_type, work_id) DO UPDATE SET
-                        source = 1,
-                        deleted = 0,
-                        updated_at_ms = excluded.updated_at_ms;
-                    """,
-                    params: [.text(safeAccount), .text(mediaType.rawValue), .int(workId), .int(updatedAtMs)]
-                )
-                for jp in normalizedOrder {
-                    let translated = translationByJP[jp] ?? ""
-                    // 用户决策：收藏数据出现冲突时，联网获取的新数据（source = 1）无条件覆盖导入/旧本地数据。
+                for item in preparedWorks {
+                    try db.execute(
+                        "DELETE FROM bookmark_tag_work_map WHERE account_key = ? AND media_type = ? AND work_id = ?;",
+                        params: [.text(safeAccount), .text(mediaType.rawValue), .int(item.workId)]
+                    )
+                    // Record authoritative live state even when the work currently has 0 tags so an
+                    // older imported backup can never resurrect stale tags for this work.
                     try db.execute(
                         """
-                        INSERT INTO bookmark_tag_work_map (account_key, media_type, work_id, tag_jp, updated_at_ms, source)
-                        VALUES (?, ?, ?, ?, ?, 1);
+                        INSERT INTO bookmark_index_work_state (account_key, media_type, work_id, source, deleted, updated_at_ms)
+                        VALUES (?, ?, ?, 1, 0, ?)
+                        ON CONFLICT(account_key, media_type, work_id) DO UPDATE SET
+                            source = 1,
+                            deleted = 0,
+                            updated_at_ms = excluded.updated_at_ms;
                         """,
-                        params: [
-                            .text(safeAccount),
-                            .text(mediaType.rawValue),
-                            .int(workId),
-                            .text(jp),
-                            .int(updatedAtMs),
-                        ]
+                        params: [.text(safeAccount), .text(mediaType.rawValue), .int(item.workId), .int(updatedAtMs)]
                     )
-                    try db.execute(
-                        """
-                        INSERT INTO bookmark_tag_lexicon (account_key, tag_jp, tag_translated, updated_at_ms, source)
-                        VALUES (?, ?, ?, ?, 1)
-                        ON CONFLICT(account_key, tag_jp) DO UPDATE SET
-                            tag_translated = CASE
-                                WHEN excluded.tag_translated <> '' THEN excluded.tag_translated
-                                ELSE bookmark_tag_lexicon.tag_translated
-                            END,
-                            updated_at_ms = excluded.updated_at_ms,
-                            source = 1;
-                        """,
-                        params: [
-                            .text(safeAccount),
-                            .text(jp),
-                            .text(translated),
-                            .int(updatedAtMs),
-                        ]
-                    )
+                    for jp in item.normalizedOrder {
+                        let translated = item.translationByJP[jp] ?? ""
+                        // 用户决策：收藏数据出现冲突时，联网获取的新数据（source = 1）无条件覆盖导入/旧本地数据。
+                        try db.execute(
+                            """
+                            INSERT INTO bookmark_tag_work_map (account_key, media_type, work_id, tag_jp, updated_at_ms, source)
+                            VALUES (?, ?, ?, ?, ?, 1);
+                            """,
+                            params: [
+                                .text(safeAccount),
+                                .text(mediaType.rawValue),
+                                .int(item.workId),
+                                .text(jp),
+                                .int(updatedAtMs),
+                            ]
+                        )
+                        try db.execute(
+                            """
+                            INSERT INTO bookmark_tag_lexicon (account_key, tag_jp, tag_translated, updated_at_ms, source)
+                            VALUES (?, ?, ?, ?, 1)
+                            ON CONFLICT(account_key, tag_jp) DO UPDATE SET
+                                tag_translated = CASE
+                                    WHEN excluded.tag_translated <> '' THEN excluded.tag_translated
+                                    ELSE bookmark_tag_lexicon.tag_translated
+                                END,
+                                updated_at_ms = excluded.updated_at_ms,
+                                source = 1;
+                            """,
+                            params: [
+                                .text(safeAccount),
+                                .text(jp),
+                                .text(translated),
+                                .int(updatedAtMs),
+                            ]
+                        )
+                    }
                 }
             }
         }
@@ -515,7 +538,12 @@ public final class LocalBookmarkTagIndexStore: @unchecked Sendable {
                 }
             }
         }
+        NotificationCenter.default.postOnMain(name: .pixapBookmarkTagIndexDidChange, object: self)
     }
+}
+
+public extension Notification.Name {
+    static let pixapBookmarkTagIndexDidChange = Notification.Name("pixap.bookmarkTagIndexDidChange")
 }
 
 // MARK: - 3-State Include / Exclude Dynamic Tag Filter Engine
@@ -635,11 +663,29 @@ public enum BookmarkTagFilterEngine {
             inc = inc.filter { (survivingCounts[$0] ?? 0) > 0 }
         }
 
-        let matchingWorks: [Set<String>]
+        var matchingWorks: [Set<String>]
         if inc.isEmpty {
             matchingWorks = afterExclude
         } else if matchAll {
             matchingWorks = afterExclude.filter { inc.isSubset(of: $0) }
+            if inc.count > 1 && matchingWorks.isEmpty {
+                let orderedCandidates = allTags.map(\.jp).filter { inc.contains($0) }.reversed()
+                for candidate in orderedCandidates where inc.count > 1 && matchingWorks.isEmpty {
+                    let trial = inc.subtracting([candidate])
+                    let trialMatches = afterExclude.filter { trial.isSubset(of: $0) }
+                    if !trialMatches.isEmpty {
+                        inc = trial
+                        matchingWorks = trialMatches
+                        break
+                    }
+                }
+                if inc.count > 1 && matchingWorks.isEmpty {
+                    for candidate in orderedCandidates where inc.count > 1 && matchingWorks.isEmpty {
+                        inc.remove(candidate)
+                        matchingWorks = afterExclude.filter { inc.isSubset(of: $0) }
+                    }
+                }
+            }
         } else {
             matchingWorks = afterExclude.filter { !inc.isDisjoint(with: $0) }
         }

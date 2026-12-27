@@ -130,6 +130,14 @@ struct MacSeriesDetailView: View {
         .task(id: "\(appState.runtime.runtimeInstanceID)-\(kind)-\(seriesId)") {
             await loadSeries(reset: true)
         }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapMuteDidChange)) { _ in
+            refilterLoadedSeriesForPolicyChange()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapSettingsDidChange)) { note in
+            let cat = AppSettingsStore.changeCategory(from: note)
+            guard cat.requiresFeedRefetch else { return }
+            refilterLoadedSeriesForPolicyChange()
+        }
     }
 
     // MARK: - Main Content Body
@@ -376,33 +384,37 @@ struct MacSeriesDetailView: View {
         }
 
         let expectedGen = fetchGeneration
-        let api = appState.runtime.api
+        let rt = appState.runtime
+        let api = rt.api
 
         do {
             switch kind {
             case .manga:
                 let resp = try await api.getIllustSeries(seriesId: seriesId, nextURL: reset ? nil : nextURL)
                 guard !Task.isCancelled, expectedGen == fetchGeneration else { return }
+                let filtered = await rt.filterMuted(resp.illusts, allowAI: true)
+                guard !Task.isCancelled, expectedGen == fetchGeneration else { return }
                 mangaDetail = resp.illustSeriesDetail
                 if reset {
-                    mangaIllusts = resp.illusts
+                    mangaIllusts = filtered
                     watchlistAdded = resp.illustSeriesDetail.watchlistAdded
                 } else {
                     let seen = Set(mangaIllusts.map(\.id))
-                    mangaIllusts.append(contentsOf: resp.illusts.filter { !seen.contains($0.id) })
+                    mangaIllusts.append(contentsOf: filtered.filter { !seen.contains($0.id) })
                 }
                 nextURL = resp.nextUrl
 
             case .novel:
                 let resp = try await api.getNovelSeries(seriesId: seriesId, nextURL: reset ? nil : nextURL)
                 guard !Task.isCancelled, expectedGen == fetchGeneration else { return }
+                let visible = MacHomeNovelFilter.filterNovels(resp.novels, allowAI: true, runtime: rt)
                 novelDetail = resp.novelSeriesDetail
                 if reset {
-                    novels = resp.novels
+                    novels = visible
                     watchlistAdded = resp.novelSeriesDetail.watchlistAdded
                 } else {
                     let seen = Set(novels.map(\.id))
-                    novels.append(contentsOf: resp.novels.filter { !seen.contains($0.id) })
+                    novels.append(contentsOf: visible.filter { !seen.contains($0.id) })
                 }
                 nextURL = resp.nextUrl
             }
@@ -418,6 +430,26 @@ struct MacSeriesDetailView: View {
         if expectedGen == fetchGeneration {
             isLoadingInitial = false
             isLoadingMore = false
+        }
+    }
+
+    private func refilterLoadedSeriesForPolicyChange() {
+        let rt = appState.runtime
+        switch kind {
+        case .manga:
+            guard !mangaIllusts.isEmpty else { return }
+            let snapshot = mangaIllusts
+            let expectedGen = fetchGeneration
+            Task {
+                let filtered = await rt.filterMuted(snapshot, allowAI: true)
+                await MainActor.run {
+                    guard expectedGen == fetchGeneration else { return }
+                    mangaIllusts = filtered
+                }
+            }
+        case .novel:
+            guard !novels.isEmpty else { return }
+            novels = MacHomeNovelFilter.filterNovels(novels, allowAI: true, runtime: rt)
         }
     }
 

@@ -411,6 +411,22 @@ struct MacGeneralSettingsTab: View {
                     set: { settings.saveAfterStar = $0; bump() }
                 )
             )
+
+            Toggle(
+                t("follow_after_star", "收藏后自动关注"),
+                isOn: Binding(
+                    get: { settings.followAfterStar },
+                    set: { settings.followAfterStar = $0; bump() }
+                )
+            )
+
+            Toggle(
+                t("star_after_save", "保存后自动收藏"),
+                isOn: Binding(
+                    get: { settings.starAfterSave },
+                    set: { settings.starAfterSave = $0; bump() }
+                )
+            )
         }
     }
 

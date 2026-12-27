@@ -37,6 +37,7 @@ final class RankingContainerViewController: UIViewController,
     private let subModeControl = LiquidGlassSegmentedControl()
     private var subModeScrollTopConstraint: NSLayoutConstraint?
     private var subModeScrollLeadingConstraint: NSLayoutConstraint?
+    private var subModeScrollTrailingConstraint: NSLayoutConstraint?
 
     private let waterfallLayout = WaterfallLayout()
     private lazy var artworkCollectionView = UICollectionView(frame: .zero, collectionViewLayout: waterfallLayout)
@@ -48,7 +49,7 @@ final class RankingContainerViewController: UIViewController,
     private let novelRankModel = NovelRankModel()
     private var novelHostController: UIHostingController<RankingNovelListHostView>?
 
-    private let loadingIndicator = UIActivityIndicatorView(style: .medium)
+    private let loadingIndicator = TopDropLoadingIndicatorView()
     private let emptyLabel = UILabel()
     private let errorStateView = NativeErrorStateView()
 
@@ -62,6 +63,7 @@ final class RankingContainerViewController: UIViewController,
     private var novelNextURL: String?
     private var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
     private var isFetching = false
+    private var autoBackfillCount = 0
     private var fetchGeneration = 0
     private let aiFilterTasks = SmartWorkAIFilterTaskBag()
     private var fetchTask: Task<Void, Never>?
@@ -241,6 +243,7 @@ final class RankingContainerViewController: UIViewController,
             fetchTask?.cancel()
             aiFilterTasks.cancelAll()
             fetchGeneration += 1
+            autoBackfillCount = 0
             isFetching = true
             errorStateView.hide()
             emptyLabel.isHidden = true
@@ -328,15 +331,33 @@ final class RankingContainerViewController: UIViewController,
                         if reset {
                             self.artworks = snap.artworks
                             newlyAdded = snap.artworks
+                            self.artworkCache.store(key: cacheKey, items: self.artworks, nextUrl: self.artworkNextURL, sourceEpoch: epoch)
+                            self.waterfallLayout.invalidateLayout()
+                            self.artworkCollectionView.reloadData()
                         } else {
+                            let oldCount = self.artworks.count
                             let existing = Set(self.artworks.map(\.id))
                             let fresh = snap.artworks.filter { !existing.contains($0.id) }
                             newlyAdded = fresh
                             self.artworks.append(contentsOf: fresh)
+                            self.artworkCache.store(key: cacheKey, items: self.artworks, nextUrl: self.artworkNextURL, sourceEpoch: epoch)
+                            if oldCount > 0,
+                               !fresh.isEmpty,
+                               self.artworkCollectionView.window != nil,
+                               self.artworkCollectionView.numberOfSections == 1,
+                               self.artworkCollectionView.numberOfItems(inSection: 0) == oldCount {
+                                let paths = (oldCount..<self.artworks.count).map { IndexPath(item: $0, section: 0) }
+                                self.waterfallLayout.markNextUpdateAsPureTailAppend()
+                                UIView.performWithoutAnimation {
+                                    self.artworkCollectionView.performBatchUpdates {
+                                        self.artworkCollectionView.insertItems(at: paths)
+                                    }
+                                }
+                            } else if !fresh.isEmpty {
+                                self.waterfallLayout.invalidateLayout()
+                                self.artworkCollectionView.reloadData()
+                            }
                         }
-                        self.artworkCache.store(key: cacheKey, items: self.artworks, nextUrl: self.artworkNextURL, sourceEpoch: epoch)
-                        self.waterfallLayout.invalidateLayout()
-                        self.artworkCollectionView.reloadData()
                         self.activePager?.updateItems(self.artworks)
                         self.updateEmptyState()
                         if !newlyAdded.isEmpty {
@@ -359,6 +380,17 @@ final class RankingContainerViewController: UIViewController,
                                     }
                                 }
                             )
+                        }
+                        // Auto-backfill up to 2 pages when content filtering leaves fewer items than a full viewport.
+                        if let next = self.artworkNextURL, !next.isEmpty, self.autoBackfillCount < 2 {
+                            self.artworkCollectionView.layoutIfNeeded()
+                            let contentH = self.artworkCollectionView.collectionViewLayout.collectionViewContentSize.height
+                            let viewportH = max(self.artworkCollectionView.bounds.height, self.view.bounds.height)
+                            let minItems = max(1, self.config.columns) * 3
+                            if self.artworks.count < minItems || (viewportH > 0 && contentH < viewportH + 120) {
+                                self.autoBackfillCount += 1
+                                self.fetchRanking(reset: false)
+                            }
                         }
                     }
                 }
@@ -505,7 +537,6 @@ final class RankingContainerViewController: UIViewController,
     }
 
     private func buildStatusViews() {
-        loadingIndicator.hidesWhenStopped = true
         loadingIndicator.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(loadingIndicator)
 
@@ -600,6 +631,8 @@ final class RankingContainerViewController: UIViewController,
         subModeScrollTopConstraint = subTop
         let subLead = subModeScrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12)
         subModeScrollLeadingConstraint = subLead
+        let subTrail = subModeScrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12)
+        subModeScrollTrailingConstraint = subTrail
 
         NSLayoutConstraint.activate([
             topTabBar.topAnchor.constraint(equalTo: view.topAnchor),
@@ -608,7 +641,7 @@ final class RankingContainerViewController: UIViewController,
 
             subTop,
             subLead,
-            subModeScrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
+            subTrail,
             subModeScrollView.heightAnchor.constraint(equalToConstant: 42),
 
             subModeControl.leadingAnchor.constraint(equalTo: subModeScrollView.contentLayoutGuide.leadingAnchor),
@@ -688,7 +721,9 @@ final class RankingContainerViewController: UIViewController,
         let isNovel = selectedMedia == .novel
         artworkCollectionView.isHidden = isNovel
         novelHostController?.view.isHidden = !isNovel
-        if !isNovel {
+        if isNovel {
+            topTabBar.attach(to: nil)
+        } else {
             topTabBar.attach(to: artworkCollectionView)
         }
     }
@@ -808,7 +843,10 @@ final class RankingContainerViewController: UIViewController,
         let systemLeft = max(0, safe.left - additional.left)
         let systemRight = max(0, safe.right - additional.right)
         let effectiveLeft = max(systemLeft, additional.left)
-        subModeScrollLeadingConstraint?.constant = effectiveLeft + PixAPLayoutTokens.pageSideInset(isPadLayout: UIDevice.current.isPadOrMac(for: view.bounds.size))
+        let pad = UIDevice.current.isPadOrMac(for: view.bounds.size)
+        let side = PixAPLayoutTokens.pageSideInset(isPadLayout: pad)
+        subModeScrollLeadingConstraint?.constant = effectiveLeft + side
+        subModeScrollTrailingConstraint?.constant = -(systemRight + side)
 
         let subModeHeight: CGFloat = subModeScrollView.isHidden ? 6 : 50
         let contentTop = topBarBottom + subModeHeight
@@ -826,8 +864,6 @@ final class RankingContainerViewController: UIViewController,
             novelRankModel.isWideLayout = wideNovel
         }
 
-        let pad = UIDevice.current.isPadOrMac(for: view.bounds.size)
-        let side = PixAPLayoutTokens.pageSideInset(isPadLayout: pad)
         let spacing = PixAPLayoutTokens.gridSpacing(containerWidth: view.bounds.width)
         let sec = UIEdgeInsets(top: 6, left: side + effectiveLeft, bottom: 12, right: side + systemRight)
         if abs(novelRankModel.horizontalLeadingInset - side) > 0.5 { novelRankModel.horizontalLeadingInset = side }
@@ -1019,7 +1055,7 @@ final class RankingContainerViewController: UIViewController,
     }
 
     private func toggleNovelBookmark(novel: PixivNovel, isPrivate: Bool) {
-        let epoch = PixAPRuntime.shared.auth.activeScopeSnapshot.epoch
+        let expectedScope = NovelSeriesLastReadStore.currentScopeSnapshot()
         Task { [weak self] in
             guard let self else { return }
             guard await PixAPRuntime.shared.auth.isLoggedIn() else {
@@ -1029,9 +1065,19 @@ final class RankingContainerViewController: UIViewController,
             let target = isPrivate ? true : !novel.isBookmarked
             do {
                 try await PixAPRuntime.shared.api.setNovelBookmark(
-                    novelId: novel.id, bookmarked: target, restrict: isPrivate ? "private" : "public"
+                    novelId: novel.id, bookmarked: target, restrict: isPrivate ? "private" : "public", expectedScope: expectedScope
                 )
+                guard NovelSeriesLastReadStore.currentScopeSnapshot().matchesActiveSession(expectedScope) else { return }
                 await MainActor.run {
+                    if target {
+                        NativeCoreService.shared.silentlyIndexBookmarkedNovelTags(
+                            novelId: novel.id, tags: novel.tags, isBookmarked: true, expectedScope: expectedScope
+                        )
+                    } else {
+                        NativeCoreService.shared.silentlyRemoveNovelBookmarkIndex(
+                            novelId: novel.id, expectedScope: expectedScope
+                        )
+                    }
                     NotificationCenter.default.post(
                         name: .pixapNovelBookmarkDidChange, object: nil,
                         userInfo: ["novelId": novel.id, "bookmarked": target, "restrict": isPrivate ? "private" : "public"]
@@ -1076,6 +1122,52 @@ final class RankingContainerViewController: UIViewController,
         }
         activePager = pager
         present(pager, animated: true)
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        contextMenuConfigurationForItemAt indexPath: IndexPath,
+        point: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        guard !PixAPRuntime.shared.settings.longPressDirectDownload,
+              artworks.indices.contains(indexPath.item) else { return nil }
+        let item = artworks[indexPath.item]
+        let cacheKey = activeSelectionCacheKey()
+        let epoch = PixAPRuntime.shared.auth.activeScopeSnapshot.epoch
+        return ArtworkContextMenuFactory.makeConfiguration(
+            for: item,
+            onBookmark: { [weak self] isPrivate in
+                self?.toggleArtworkBookmark(id: item.id, forcePrivate: isPrivate ? true : nil, showPrivateTip: isPrivate)
+            },
+            onMuteWork: { [weak self] in
+                Task { @MainActor [weak self] in
+                    await NativeCoreService.shared.muteWork(id: item.id)
+                    guard let self else { return }
+                    self.artworks.removeAll { $0.id == item.id }
+                    if let cacheKey {
+                        self.artworkCache.store(key: cacheKey, items: self.artworks, nextUrl: self.artworkNextURL, sourceEpoch: epoch)
+                    }
+                    self.waterfallLayout.invalidateLayout()
+                    self.artworkCollectionView.reloadData()
+                    self.activePager?.updateItems(self.artworks)
+                    self.updateEmptyState()
+                }
+            },
+            onMuteAuthor: { [weak self] in
+                Task { @MainActor [weak self] in
+                    await NativeCoreService.shared.muteAuthor(id: item.authorId)
+                    guard let self else { return }
+                    self.artworks.removeAll { $0.authorId == item.authorId }
+                    if let cacheKey {
+                        self.artworkCache.store(key: cacheKey, items: self.artworks, nextUrl: self.artworkNextURL, sourceEpoch: epoch)
+                    }
+                    self.waterfallLayout.invalidateLayout()
+                    self.artworkCollectionView.reloadData()
+                    self.activePager?.updateItems(self.artworks)
+                    self.updateEmptyState()
+                }
+            }
+        )
     }
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {

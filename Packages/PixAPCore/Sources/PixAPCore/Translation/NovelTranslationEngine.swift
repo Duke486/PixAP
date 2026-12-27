@@ -565,7 +565,9 @@ public final class NovelTranslationEngine: Sendable {
         } catch is CancellationError {
             return ([], true, nil)
         } catch TranslationClientError.unauthorized(_, let msg) {
-            if circuitBreaker.trip(message: msg) {
+            if case .useSecondary = config.routeDecision(isSensitive: metadata.isR18) {
+                // Secondary provider auth failure must not trip primary provider global circuit breaker.
+            } else if circuitBreaker.trip(message: msg) {
                 onCircuitBroken(msg)
             }
             if config.appleNativeFallbackEnabled && config.hasInstalledAppleOfflinePack {
@@ -851,7 +853,9 @@ public final class NovelTranslationEngine: Sendable {
                 } catch is CancellationError {
                     return true
                 } catch TranslationClientError.unauthorized(_, let msg) {
-                    if circuitBreaker.trip(message: msg) {
+                    if case .useSecondary = config.routeDecision(isSensitive: metadata.isR18) {
+                        // Secondary provider auth failure must not trip primary provider global circuit breaker.
+                    } else if circuitBreaker.trip(message: msg) {
                         onCircuitBroken(msg)
                     }
                     if config.appleNativeFallbackEnabled,
@@ -1173,7 +1177,9 @@ public final class NovelTranslationEngine: Sendable {
         } catch is CancellationError {
             return []
         } catch TranslationClientError.unauthorized(_, let msg) {
-            if circuitBreaker.trip(message: msg) {
+            if case .useSecondary = config.routeDecision(isSensitive: metadata.isR18) {
+                // Secondary provider auth failure must not trip primary provider global circuit breaker.
+            } else if circuitBreaker.trip(message: msg) {
                 onCircuitBroken(msg)
             }
             if config.appleNativeFallbackEnabled && config.hasInstalledAppleOfflinePack {
@@ -1415,7 +1421,9 @@ public final class NovelTranslationEngine: Sendable {
             } catch is CancellationError {
                 return
             } catch TranslationClientError.unauthorized(_, let msg) {
-                if circuitBreaker.trip(message: msg) {
+                if case .useSecondary = config.routeDecision(isSensitive: metadata.isR18) {
+                    // Secondary provider auth failure must not trip primary provider global circuit breaker.
+                } else if circuitBreaker.trip(message: msg) {
                     onCircuitBroken(msg)
                 }
                 if config.appleNativeFallbackEnabled,

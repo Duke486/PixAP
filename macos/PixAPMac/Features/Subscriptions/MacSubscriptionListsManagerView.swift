@@ -256,20 +256,17 @@ struct MacSubscriptionListsManagerView: View {
                     Button {
                         togglePin(list)
                     } label: {
-                        Label(
-                            list.isPinnedToMacSidebar
-                                ? t("subscription_unpin_short", "取消固定")
-                                : t("subscription_pin_short", "固定"),
-                            systemImage: list.isPinnedToMacSidebar ? "pin.fill" : "pin"
-                        )
-                        .font(.caption.weight(.medium))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                        .frame(maxWidth: .infinity)
+                        Image(systemName: list.isPinnedToMacSidebar ? "pin.fill" : "pin")
+                            .font(.caption.weight(.medium))
                     }
                     .buttonStyle(.bordered)
                     .tint(list.isPinnedToMacSidebar ? .accentColor : nil)
                     .controlSize(.small)
+                    .help(
+                        list.isPinnedToMacSidebar
+                            ? t("subscription_unpin_short", "取消固定")
+                            : t("subscription_pin_short", "固定")
+                    )
                     .disabled(isSelecting)
                 }
             }

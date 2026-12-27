@@ -16,6 +16,12 @@ struct MacHomeMangaTabView: View {
     @State private var reorderTask: Task<Void, Never>?
     @State private var coverRepairTask: Task<Void, Never>?
     @State private var repairedIds: Set<Int> = []
+    @State private var hoveredContinueId: Int?
+    @State private var needsRefreshOnBecomeActive = false
+
+    private var isVisiblyActive: Bool {
+        appState.isSectionVisiblyActive(.home) && appState.homeTab == .manga
+    }
 
     private var lang: AppLanguage {
         _ = appState.settingsRevision
@@ -24,6 +30,7 @@ struct MacHomeMangaTabView: View {
 
     var body: some View {
         MacHomeArtworkFeedTabView(
+            homeTab: .manga,
             newestTitleKey: "manga_tab_newest",
             fetchPage: { runtime, mode, cursor in
                 mode == .recommended
@@ -52,7 +59,24 @@ struct MacHomeMangaTabView: View {
             }
         }
         .onChange(of: appState.refreshRevision) { _, _ in
-            reloadContinueReading(preserveOrder: false, animated: false)
+            if isVisiblyActive {
+                needsRefreshOnBecomeActive = false
+                reloadContinueReading(preserveOrder: false, animated: false)
+            } else {
+                needsRefreshOnBecomeActive = true
+            }
+        }
+        .onChange(of: appState.selectedSection) { _, _ in
+            if needsRefreshOnBecomeActive && isVisiblyActive {
+                needsRefreshOnBecomeActive = false
+                reloadContinueReading(preserveOrder: false, animated: false)
+            }
+        }
+        .onChange(of: appState.homeTab) { _, _ in
+            if needsRefreshOnBecomeActive && isVisiblyActive {
+                needsRefreshOnBecomeActive = false
+                reloadContinueReading(preserveOrder: false, animated: false)
+            }
         }
         .onChange(of: appState.settingsRevision) { _, _ in
             reloadContinueReading(preserveOrder: true, animated: false)
@@ -98,10 +122,16 @@ struct MacHomeMangaTabView: View {
             allowAI: false
         )
         let coverDecision: ContentFilterDecision = decision == .hide ? .replace : decision
+        let isHovered = hoveredContinueId == entry.illustId
 
         return Button {
             hasPendingContinueReorder = true
-            appState.openIllust(id: entry.illustId, title: entry.title, initialPageIndex: entry.pageIndex)
+            appState.openIllust(
+                id: entry.illustId,
+                title: entry.title,
+                initialPageIndex: entry.pageIndex,
+                forceNewWindow: NSEvent.modifierFlags.contains(.command)
+            )
         } label: {
             VStack(alignment: .leading, spacing: 6) {
                 ZStack(alignment: .bottomLeading) {
@@ -139,8 +169,12 @@ struct MacHomeMangaTabView: View {
                 .clipShape(RoundedRectangle(cornerRadius: MacLayoutTokens.cardCornerRadius, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: MacLayoutTokens.cardCornerRadius, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08), lineWidth: 0.75)
+                        .strokeBorder(
+                            isHovered ? Color.accentColor.opacity(0.65) : Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08),
+                            lineWidth: isHovered ? 1.2 : 0.75
+                        )
                 )
+                .shadow(color: .black.opacity(isHovered ? (colorScheme == .dark ? 0.38 : 0.14) : 0.0), radius: isHovered ? 9 : 0, y: isHovered ? 3 : 0)
 
                 MacTranslatedText(entry.seriesTitle ?? entry.title, priority: .normal, debounceMs: 30)
                     .font(.caption.weight(.medium))
@@ -148,9 +182,43 @@ struct MacHomeMangaTabView: View {
                     .lineLimit(1)
                     .frame(width: MacLayoutTokens.continueReadingMangaCardWidth, height: 16, alignment: .leading)
             }
+            .offset(y: isHovered ? -2 : 0)
+            .animation(.easeOut(duration: 0.16), value: isHovered)
         }
         .buttonStyle(.plain)
+        .onHover { hovering in
+            if hovering { hoveredContinueId = entry.illustId }
+            else if hoveredContinueId == entry.illustId { hoveredContinueId = nil }
+        }
         .contextMenu {
+            Button {
+                hasPendingContinueReorder = true
+                appState.openIllust(id: entry.illustId, title: entry.title, initialPageIndex: entry.pageIndex, forceNewWindow: false)
+            } label: {
+                Label(macL10n("continue_reading", language: lang, fallback: "继续阅读"), systemImage: "book.pages")
+            }
+            Button {
+                hasPendingContinueReorder = true
+                appState.openIllust(id: entry.illustId, title: entry.title, initialPageIndex: entry.pageIndex, forceNewWindow: true)
+            } label: {
+                Label(macL10n("mac_open_in_new_window", language: lang, fallback: "在新窗口中打开"), systemImage: "macwindow.badge.plus")
+            }
+            if entry.authorId > 0 {
+                Button {
+                    appState.openArtist(userId: entry.authorId, name: entry.authorName, sourceMode: .illust)
+                } label: {
+                    Label(macL10n("view_artist", language: lang, fallback: "查看画师主页"), systemImage: "person.crop.circle")
+                }
+            }
+            Button {
+                let link = "https://www.pixiv.net/artworks/\(entry.illustId)"
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(link, forType: .string)
+                appState.showToast(macL10n("copied", language: lang, fallback: "已复制链接"))
+            } label: {
+                Label(macL10n("copy_link", language: lang, fallback: "复制作品链接"), systemImage: "link")
+            }
+            Divider()
             Button(role: .destructive) {
                 let scope = appState.runtime.auth.activeScopeSnapshot
                 appState.runtime.mangaContinueReadingStore.remove(illustId: entry.illustId, for: scope)

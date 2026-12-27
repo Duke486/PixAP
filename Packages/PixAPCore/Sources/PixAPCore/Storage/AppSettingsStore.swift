@@ -2285,6 +2285,9 @@ extension AppSettingsStore {
         if let allowSensitiveAI = v3.aiAllowSensitiveTranslation { aiAllowSensitiveTranslation = allowSensitiveAI }
         if let routeSecondaryAI = v3.aiRouteSensitiveToSecondary { aiRouteSensitiveToSecondary = routeSecondaryAI }
         // Security invariant: intentionally ignore any imported `aiSecondaryBaseURL`.
+        if aiSecondaryBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            aiRouteSensitiveToSecondary = false
+        }
         if let secModel = v3.aiSecondaryModel { aiSecondaryModel = secModel }
         if let bmIdxB64 = v3.bookmarkTagIndexJSONBase64, let bmIdxData = Data(base64Encoded: bmIdxB64) {
             try bookmarkTagIndexStore?.importJSON(bmIdxData)

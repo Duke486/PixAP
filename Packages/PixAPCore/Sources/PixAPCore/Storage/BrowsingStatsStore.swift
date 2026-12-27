@@ -511,9 +511,9 @@ public final class BrowsingStatsStore: @unchecked Sendable {
             try c.execute("DELETE FROM stats_view_events WHERE account_key = ?;", params: [.text(accountKey)])
             try c.execute("DELETE FROM stats_usage_sessions WHERE account_key = ?;", params: [.text(accountKey)])
             try c.execute("DELETE FROM stats_hidden_tags WHERE account_key = ?;", params: [.text(accountKey)])
-            clearEpochLock.withLock { state in
-                state.byAccount[accountKey] = (state.byAccount[accountKey] ?? 0) &+ 1
-            }
+        }
+        clearEpochLock.withLock { state in
+            state.byAccount[accountKey] = (state.byAccount[accountKey] ?? 0) &+ 1
         }
     }
 
@@ -524,9 +524,9 @@ public final class BrowsingStatsStore: @unchecked Sendable {
             try c.execute("DELETE FROM stats_view_events;")
             try c.execute("DELETE FROM stats_usage_sessions;")
             try c.execute("DELETE FROM stats_hidden_tags;")
-            clearEpochLock.withLock { state in
-                state.global &+= 1
-            }
+        }
+        clearEpochLock.withLock { state in
+            state.global &+= 1
         }
     }
 

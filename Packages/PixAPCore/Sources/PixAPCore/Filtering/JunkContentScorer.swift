@@ -509,6 +509,18 @@ public enum JunkContentScorer {
             if clamped >= aiAssistedDirectKillThreshold {
                 return JunkContentEvaluation(score: clamped, disposition: .blockLocal, reasons: reasons)
             }
+            if clamped == 0,
+               !hasExternalLink,
+               !hasContactHandle,
+               storefrontHits == 0,
+               blackMarketHits == 0,
+               videoResourceHits == 0,
+               promoHits == 0,
+               privateHits == 0,
+               scamHits == 0,
+               OffensiveCommentFilter.isObviouslyBenignShortComment(trimmed) {
+                return JunkContentEvaluation(score: 0, disposition: .allow, reasons: reasons)
+            }
             return JunkContentEvaluation(score: clamped, disposition: .needsAI, reasons: reasons)
         } else {
             let disp: ContentFilterDisposition = clamped >= localOnlyBlockThreshold ? .blockLocal : .allow

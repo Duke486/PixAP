@@ -760,7 +760,6 @@ enum BookmarkTagEditorController {
             sheet.detents = [.medium(), .large()]
             sheet.prefersGrabberVisible = true
             sheet.prefersScrollingExpandsWhenScrolledToEdge = true
-            sheet.preferredCornerRadius = 28
         }
         presenter.present(host, animated: true)
     }

@@ -563,6 +563,8 @@ final class SearchResultViewController: UIViewController,
 
         queryButton.backgroundColor = .clear
         queryButton.translatesAutoresizingMaskIntoConstraints = false
+        queryButton.accessibilityTraits = .button
+        queryButton.accessibilityLabel = queryWord
         queryButton.addTarget(self, action: #selector(handleEditQuery), for: .touchUpInside)
 
         // 用户决策：将搜索领域（插画 / 漫画 / 小说 / 画师）放在搜索框内部右侧作为下拉选单，节约一行高度。
@@ -1484,6 +1486,7 @@ final class SearchResultViewController: UIViewController,
             guard next != self.queryWord else { return }
             self.queryWord = next
             self.queryLabel.text = next
+            self.queryButton.accessibilityLabel = next
             self.resetAllTabsForNewQuery()
         })
         present(alert, animated: true)
@@ -2788,6 +2791,19 @@ final class SearchResultViewController: UIViewController,
             do {
                 try await PixAPRuntime.shared.api.setNovelBookmark(novelId: current.id, bookmarked: next, restrict: isPrivate ? "private" : "public", expectedScope: expectedScope)
                 guard NovelSeriesLastReadStore.currentScopeSnapshot().matchesActiveSession(expectedScope) else { return }
+                if next {
+                    NativeCoreService.shared.silentlyIndexBookmarkedNovelTags(
+                        novelId: current.id,
+                        tags: current.tags,
+                        isBookmarked: true,
+                        expectedScope: expectedScope
+                    )
+                } else {
+                    NativeCoreService.shared.silentlyRemoveNovelBookmarkIndex(
+                        novelId: current.id,
+                        expectedScope: expectedScope
+                    )
+                }
                 NovelBookmarkSyncRegistry.postChange(novelId: current.id, bookmarked: next, isPrivate: isPrivate)
                 let lang = PixAPRuntime.shared.settings.language
                 NativeHUD.showSuccess(next ? PixAPL10n.text(isPrivate ? "novel_bookmarked_private" : "novel_bookmarked_public", language: lang, fallback: isPrivate ? "已悄悄收藏" : "已收藏小说") : PixAPL10n.text("bookmark_removed", language: lang, fallback: "已取消收藏"))

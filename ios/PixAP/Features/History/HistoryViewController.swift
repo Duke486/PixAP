@@ -74,16 +74,34 @@ final class HistoryViewController: UIViewController,
     var isUnlocked: Bool = false
     private var isAuthenticating: Bool = false
     private var isShowingAuthFailedHint: Bool = false
+    private var isShowingAuthUnavailableHint: Bool = false
     private let lockHintLabel = UILabel()
     private let unlockButton = UIButton(type: .system)
 
+    struct ToolbarState: Equatable {
+        let isUnlocked: Bool
+        let hasIllustHistory: Bool
+        let hasNovelHistory: Bool
+        var canClearHistory: Bool { isUnlocked && (hasIllustHistory || hasNovelHistory) }
+    }
+
     var onCanClearChanged: ((Bool) -> Void)?
+    var onToolbarStateChanged: ((ToolbarState) -> Void)?
+    var toolbarState: ToolbarState {
+        ToolbarState(
+            isUnlocked: isUnlocked,
+            hasIllustHistory: hasAnyIllustHistory,
+            hasNovelHistory: hasAnyNovelHistory
+        )
+    }
     var canClearHistory: Bool {
-        isUnlocked && (hasAnyIllustHistory || hasAnyNovelHistory)
+        toolbarState.canClearHistory
     }
 
     func notifyCanClearChanged() {
-        onCanClearChanged?(canClearHistory)
+        let state = toolbarState
+        onCanClearChanged?(state.canClearHistory)
+        onToolbarStateChanged?(state)
     }
 
     init() {
@@ -179,9 +197,13 @@ final class HistoryViewController: UIViewController,
         } else {
             categorySegmented.setSelectedIndex(selectedCategory.rawValue, animated: false)
         }
-        lockHintLabel.text = isShowingAuthFailedHint
-            ? l10n("lock_minimal_failed", fallback: "验证未通过，请重试")
-            : l10n("lock_minimal_hint", fallback: "使用屏锁即可查看")
+        if isShowingAuthUnavailableHint {
+            lockHintLabel.text = l10n("lock_minimal_unavailable", fallback: "设备未开启面容 ID 或锁屏密码，无法解锁查看")
+        } else if isShowingAuthFailedHint {
+            lockHintLabel.text = l10n("lock_minimal_failed", fallback: "验证未通过，请重试")
+        } else {
+            lockHintLabel.text = l10n("lock_minimal_hint", fallback: "使用屏锁即可查看")
+        }
         if var cfg = unlockButton.configuration {
             cfg.title = l10n("lock_minimal_unlock", fallback: "解锁")
             unlockButton.configuration = cfg
@@ -267,10 +289,10 @@ final class HistoryViewController: UIViewController,
     @objc private func handleAppDidEnterBackground() {
         removeTemporaryPrivacyBlur()
         guard isHistoryLockRequired else { return }
-        // Dismiss any presented artwork pager / artist profile immediately so
-        // returning from background can never resume browsing unlocked history.
+        // Dismiss the entire presented modal chain (e.g. pager -> artist -> profile)
+        // immediately so returning from background can never resume unlocked history.
         if let presented = presentedViewController {
-            presented.dismiss(animated: false)
+            (presented.presentingViewController ?? self).dismiss(animated: false)
         }
         lockHistory(clearData: true)
     }
@@ -564,6 +586,7 @@ final class HistoryViewController: UIViewController,
         isUnlocked = false
         skipNextViewDidAppearReload = false
         isShowingAuthFailedHint = false
+        isShowingAuthUnavailableHint = false
         collectionView.isHidden = true
         novelHostingController?.view.isHidden = true
         searchCapsule.isHidden = true
@@ -607,6 +630,7 @@ final class HistoryViewController: UIViewController,
         let lang = PixAPRuntime.shared.settings.language
         let reason = PixAPL10n.text("lock_minimal_hint", language: lang, fallback: "使用屏锁即可查看")
         let failHint = PixAPL10n.text("lock_minimal_failed", language: lang, fallback: "验证未通过，请重试")
+        let unavailableHint = PixAPL10n.text("lock_minimal_unavailable", language: lang, fallback: "设备未开启面容 ID 或锁屏密码，无法解锁查看")
 
         // 用户决策：历史记录统一使用 `.deviceOwnerAuthentication`（自动优先 Face ID / Touch ID 并支持回退设备锁屏密码），不可用时严格 fail-closed。
         if ctx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &ownerError) {
@@ -619,9 +643,11 @@ final class HistoryViewController: UIViewController,
                     self.isAuthenticating = false
                     if ok {
                         self.isShowingAuthFailedHint = false
+                        self.isShowingAuthUnavailableHint = false
                         self.unlockAndLoad()
                     } else {
                         self.isShowingAuthFailedHint = true
+                        self.isShowingAuthUnavailableHint = false
                         self.lockHintLabel.text = failHint
                     }
                 }
@@ -632,12 +658,14 @@ final class HistoryViewController: UIViewController,
             #if targetEnvironment(simulator)
             if PixAPRuntime.shared.isDemoMode {
                 isShowingAuthFailedHint = false
+                isShowingAuthUnavailableHint = false
                 unlockAndLoad()
                 return
             }
             #endif
             isShowingAuthFailedHint = false
-            lockHintLabel.text = reason
+            isShowingAuthUnavailableHint = true
+            lockHintLabel.text = unavailableHint
         }
     }
 

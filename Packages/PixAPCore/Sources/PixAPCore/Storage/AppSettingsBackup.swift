@@ -90,6 +90,8 @@ extension AppSettingsStore {
         public var importedIllustHistory: Bool
         public var importedNovelHistory: Bool
         public var importedBrowsingStats: Bool
+        public var importedBookmarkIndex: Bool
+        public var importedSubscriptionLists: Bool
         public var skippedAppLockDueToUnsupportedDevice: Bool
 
         public init(
@@ -98,6 +100,8 @@ extension AppSettingsStore {
             importedIllustHistory: Bool = false,
             importedNovelHistory: Bool = false,
             importedBrowsingStats: Bool = false,
+            importedBookmarkIndex: Bool = false,
+            importedSubscriptionLists: Bool = false,
             skippedAppLockDueToUnsupportedDevice: Bool = false
         ) {
             self.importedSettings = importedSettings
@@ -105,6 +109,8 @@ extension AppSettingsStore {
             self.importedIllustHistory = importedIllustHistory
             self.importedNovelHistory = importedNovelHistory
             self.importedBrowsingStats = importedBrowsingStats
+            self.importedBookmarkIndex = importedBookmarkIndex
+            self.importedSubscriptionLists = importedSubscriptionLists
             self.skippedAppLockDueToUnsupportedDevice = skippedAppLockDueToUnsupportedDevice
         }
     }
@@ -808,13 +814,14 @@ extension AppSettingsStore {
             return FullBackupImportSummary(importedBrowsingStats: true)
         }
         if (try? dec.decode(LocalBookmarkTagIndexSnapshot.self, from: data)) != nil, let bookmarkTagIndexStore {
-            try bookmarkTagIndexStore.importJSON(data); return FullBackupImportSummary()
+            try bookmarkTagIndexStore.importJSON(data)
+            return FullBackupImportSummary(importedBookmarkIndex: true)
         }
         if let subSnap = try? dec.decode(SubscriptionListsBackupSnapshot.self, from: data),
            subSnap.backupFormat == SubscriptionListsBackupSnapshot.formatIdentifier,
            let subscriptionListStore {
             try subscriptionListStore.importJSON(data)
-            return FullBackupImportSummary()
+            return FullBackupImportSummary(importedSubscriptionLists: true)
         }
         if let combinedHistory = try? dec.decode(CombinedBrowsingHistoryPayload.self, from: data),
            combinedHistory.backupFormat == CombinedBrowsingHistoryPayload.formatIdentifier,

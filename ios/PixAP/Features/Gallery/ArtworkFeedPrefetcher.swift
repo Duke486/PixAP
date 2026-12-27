@@ -41,7 +41,16 @@ final class ArtworkFeedPrefetcher: NSObject, UICollectionViewDataSourcePrefetchi
         guard !indexPaths.isEmpty else { return }
         let nsfwMode = nsfwModeProvider()
         let cols = max(1, columnsProvider())
-        let availW = max(120, collectionView.bounds.width - 24 - CGFloat(cols - 1) * 10)
+        let horizontalInsets: CGFloat
+        let columnSpacing: CGFloat
+        if let waterfall = collectionView.collectionViewLayout as? WaterfallLayout {
+            horizontalInsets = waterfall.sectionInsets.left + waterfall.sectionInsets.right
+            columnSpacing = waterfall.columnSpacing
+        } else {
+            horizontalInsets = 24
+            columnSpacing = 10
+        }
+        let availW = max(120, collectionView.bounds.width - horizontalInsets - CGFloat(cols - 1) * columnSpacing)
         let cardWidth = availW / CGFloat(cols)
         let scale = max(collectionView.traitCollection.displayScale, 2.0)
 

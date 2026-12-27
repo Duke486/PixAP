@@ -125,12 +125,17 @@ struct MeHeroCardAndTilesView: View {
                             model.toggleHideEmail()
                         } label: {
                             Image(systemName: model.hideEmail ? "eye" : "eye.slash")
-                                .font(.system(size: 11.5, weight: .medium))
+                                .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(.tertiary)
-                                .frame(width: 22, height: 15)
+                                .frame(minWidth: 36, minHeight: 30)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.borderless)
+                        .accessibilityLabel(
+                            model.hideEmail
+                                ? model.l10n("show_email", fallback: "显示邮箱")
+                                : model.l10n("hide_email", fallback: "隐藏邮箱")
+                        )
                     }
                 } else {
                     Text("ID \(account.userId)")

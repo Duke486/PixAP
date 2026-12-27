@@ -58,11 +58,19 @@ struct MacMainWindowView: View {
             }
 
             if appState.appLockManager.isAppLocked {
-                appLockOverlay
+                MacAppLockOverlayView()
                     .transition(.opacity)
                     .zIndex(50)
             }
         }
+        .focusedSceneValue(
+            \.macNavigateBack,
+            appState.navigationPath.isEmpty ? nil : {
+                if !appState.navigationPath.isEmpty {
+                    appState.navigationPath.removeLast()
+                }
+            }
+        )
         .sheet(isPresented: $appState.isPresentingOOBE) {
             MacOOBEView(dryRun: appState.isOOBEDryRun).environmentObject(appState)
         }
@@ -116,6 +124,10 @@ struct MacMainWindowView: View {
         .onChange(of: appState.pendingNovelRequest) { _, _ in
             guard let request = appState.consumePendingNovelRequest() else { return }
             openWindow(id: "novel-window", value: request)
+        }
+        .onChange(of: appState.reopenMainWindowRevision) { _, _ in
+            openWindow(id: "main")
+            NSApp.activate(ignoringOtherApps: true)
         }
         .task(id: showDownloadsPopover) {
             guard showDownloadsPopover else { return }
@@ -512,7 +524,7 @@ struct MacMainWindowView: View {
                         appState.inspectorVisible.toggle()
                     }
                 } label: {
-                    Image(systemName: "sidebar.right")
+                    Image(systemName: "sidebar.trailing")
                         .foregroundStyle(appState.inspectorVisible ? Color.accentColor : Color.primary)
                 }
                 .help(appState.l10n("mac_menu_toggle_inspector", fallback: "切换检查器"))
@@ -777,17 +789,6 @@ struct MacMainWindowView: View {
             title: appState.l10n("history_stats_lock_title", fallback: "历史与统计锁"),
             action: { appState.appLockManager.unlockHistoryStats(language: lang) }
         )
-    }
-
-    private var appLockOverlay: some View {
-        ZStack {
-            canvasBackground.ignoresSafeArea()
-            lockPromptView(
-                symbol: "lock.fill",
-                title: appState.l10n("app_lock_title", fallback: "应用锁"),
-                action: { appState.appLockManager.unlockApp(language: lang) }
-            )
-        }
     }
 
     private func lockPromptView(symbol: String, title: String, action: @escaping () -> Void) -> some View {

@@ -339,8 +339,8 @@ final class NativeArtistPreviewCell: UICollectionViewCell {
 
     func transitionImageView(forArtworkID id: Int) -> UIView? {
         guard let idx = currentIllusts.firstIndex(where: { $0.id == id }),
-              idx < thumbImageViews.count else { return nil }
-        return thumbImageViews[idx]
+              idx < thumbSlots.count else { return nil }
+        return thumbSlots[idx]
     }
 
     private func updateFollowButton(isFollowed: Bool) {

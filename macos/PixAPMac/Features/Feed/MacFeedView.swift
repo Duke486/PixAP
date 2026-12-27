@@ -23,6 +23,7 @@ struct MacFeedView: View {
     }
 
     @State private var mountedTabs: Set<MacFeedTab> = []
+    @State private var needsRefreshOnBecomeActive = false
 
     // Illust / Manga feed state
     @State private var illustScope: MacFeedScopeFilter = {
@@ -158,7 +159,26 @@ struct MacFeedView: View {
                 }
             }
         }
-        .onChange(of: appState.refreshRevision) { _, _ in reloadActiveTab() }
+        .onChange(of: appState.refreshRevision) { _, _ in
+            if appState.isSectionVisiblyActive(.feed) {
+                needsRefreshOnBecomeActive = false
+                reloadActiveTab()
+            } else {
+                needsRefreshOnBecomeActive = true
+            }
+        }
+        .onChange(of: appState.selectedSection) { _, _ in
+            if needsRefreshOnBecomeActive && appState.isSectionVisiblyActive(.feed) {
+                needsRefreshOnBecomeActive = false
+                reloadActiveTab()
+            }
+        }
+        .onChange(of: appState.selectedPinnedSubscriptionId) { _, _ in
+            if needsRefreshOnBecomeActive && appState.isSectionVisiblyActive(.feed) {
+                needsRefreshOnBecomeActive = false
+                reloadActiveTab()
+            }
+        }
         .onChange(of: appState.activeAccount?.userId) { _, _ in resetAllTabsAndReload() }
         .onChange(of: appState.isDemoMode) { _, _ in resetAllTabsAndReload() }
         .onReceive(NotificationCenter.default.publisher(for: .pixapSettingsDidChange)) { note in
@@ -178,6 +198,25 @@ struct MacFeedView: View {
         if !novels.isEmpty {
             novels = MacHomeNovelFilter.filterNovels(novels, allowAI: false, runtime: rt)
             novelCache[currentNovelCacheKey] = NovelPageCache(items: novels, nextURL: novelNextURL)
+        }
+        if !novelEpisodes.isEmpty {
+            for (seriesId, eps) in novelEpisodes {
+                novelEpisodes[seriesId] = MacHomeNovelFilter.filterNovels(eps, allowAI: true, runtime: rt)
+            }
+        }
+        if !mangaEpisodes.isEmpty {
+            let currentEpisodes = mangaEpisodes
+            let expectedGen = watchlistGen
+            Task {
+                var updated: [Int: [PixivIllust]] = [:]
+                for (seriesId, eps) in currentEpisodes {
+                    updated[seriesId] = await rt.filterMuted(eps, allowAI: true)
+                }
+                await MainActor.run {
+                    guard watchlistGen == expectedGen else { return }
+                    mangaEpisodes = updated
+                }
+            }
         }
         if !illusts.isEmpty {
             let currentIllusts = illusts
@@ -447,7 +486,18 @@ struct MacFeedView: View {
                 MacHorizontalScrollView(stepWidth: 360, showsIndicators: false) {
                     LazyHStack(spacing: MacLayoutTokens.shelfTileSpacing) {
                         ForEach(episodes) { novel in
-                            MacFeedWatchlistNovelCard(novel: novel) { appState.openNovel(novel) }
+                            MacFeedWatchlistNovelCard(
+                                novel: novel,
+                                language: lang,
+                                onAction: { action in
+                                    appState.handleNovelAction(action) { id, state in
+                                        if var list = novelEpisodes[series.id], let idx = list.firstIndex(where: { $0.id == id }) {
+                                            list[idx].isBookmarked = state
+                                            novelEpisodes[series.id] = list
+                                        }
+                                    }
+                                }
+                            )
                         }
                     }
                 }
@@ -795,9 +845,10 @@ struct MacFeedView: View {
         Task {
             defer { Task { @MainActor in loadingSeriesKeys.remove(key) } }
             guard let resp = try? await rt.api.getNovelSeries(seriesId: seriesId) else { return }
+            let filtered = MacHomeNovelFilter.filterNovels(resp.novels, allowAI: true, runtime: rt)
             await MainActor.run {
                 guard watchlistGen == gen, rt.auth.activeScopeSnapshot.matchesActiveSession(expected) else { return }
-                novelEpisodes[seriesId] = Array(resp.novels.prefix(10))
+                novelEpisodes[seriesId] = Array(filtered.prefix(10))
             }
         }
     }

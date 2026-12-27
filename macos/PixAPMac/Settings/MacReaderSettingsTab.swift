@@ -5,6 +5,7 @@ import SwiftUI
 
 struct MacReaderSettingsTab: View {
     @EnvironmentObject private var appState: MacAppState
+    @Environment(\.colorScheme) private var colorScheme
     @State private var localRevision = 0
 
     private var settings: AppSettingsStore { appState.runtime.settings }
@@ -135,13 +136,13 @@ struct MacReaderSettingsTab: View {
     // MARK: - Novel Reader Theme
 
     private var novelThemeSection: some View {
-        let activeTheme = settings.novelReaderTheme == "auto" ? "paper" : settings.novelReaderTheme
+        let resolvedTheme = MacNovelTheme(settingValue: settings.novelReaderTheme, systemColorScheme: colorScheme)
 
         // 用户决策：阅读器主题与小说阅读器完全双向同步，深色阅读采用纯黑（#000000）。
         return Section(t("novel_reader_theme_section", "阅读主题")) {
             HStack(spacing: 12) {
                 ForEach(MacNovelTheme.allCases) { choice in
-                    let isSelected = activeTheme == choice.rawValue
+                    let isSelected = resolvedTheme == choice
                     Button {
                         settings.novelReaderTheme = choice.rawValue
                         bump()

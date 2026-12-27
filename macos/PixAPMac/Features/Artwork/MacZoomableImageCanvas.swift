@@ -78,7 +78,6 @@ struct MacZoomableImageCanvas: View {
 
             if isPromotingOriginal && !isLoading && !loadFailed {
                 VStack {
-                    Spacer()
                     HStack {
                         Spacer()
                         HStack(spacing: 6) {
@@ -89,6 +88,7 @@ struct MacZoomableImageCanvas: View {
                         .padding(.horizontal, 10).padding(.vertical, 5)
                         .background(.ultraThinMaterial, in: Capsule()).padding(14)
                     }
+                    Spacer()
                 }
                 .allowsHitTesting(false)
             }
@@ -318,6 +318,8 @@ private final class MacCanvasDocumentView: NSView {
     private var currentTargetLanguage: AppLanguagePolicy = .zhCN
     private var currentMagnification: CGFloat = 1.0
     private var lastLaidOutSize: NSSize = .zero
+    private var lastBubbleLayoutAt: CFTimeInterval = 0
+    nonisolated(unsafe) private var pendingBubbleLayoutWorkItem: DispatchWorkItem?
     override var isFlipped: Bool { true }
 
     override init(frame frameRect: NSRect) {
@@ -328,12 +330,23 @@ private final class MacCanvasDocumentView: NSView {
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    deinit {
+        pendingBubbleLayoutWorkItem?.cancel()
+    }
+
     override func layout() {
         super.layout()
         CATransaction.begin(); CATransaction.setDisableActions(true)
         imageLayer.contentsScale = window?.backingScaleFactor ?? 2.0; imageLayer.frame = bounds
         CATransaction.commit()
-        if abs(bounds.width - lastLaidOutSize.width) > 0.5 || abs(bounds.height - lastLaidOutSize.height) > 0.5 { layoutBubbleViews() }
+        if abs(bounds.width - lastLaidOutSize.width) > 0.5 || abs(bounds.height - lastLaidOutSize.height) > 0.5 {
+            scheduleBubbleLayout(immediate: false)
+        }
+    }
+
+    override func viewDidEndLiveResize() {
+        super.viewDidEndLiveResize()
+        scheduleBubbleLayout(immediate: true)
     }
 
     func setCGImage(_ cgImage: CGImage?) {
@@ -351,7 +364,9 @@ private final class MacCanvasDocumentView: NSView {
             lastLaidOutSize = .zero
         }
         bubbleViews.forEach { $0.isHidden = !visible }
-        if needsRebuild || abs(bounds.width - lastLaidOutSize.width) > 0.5 || abs(bounds.height - lastLaidOutSize.height) > 0.5 { layoutBubbleViews() }
+        if needsRebuild || abs(bounds.width - lastLaidOutSize.width) > 0.5 || abs(bounds.height - lastLaidOutSize.height) > 0.5 {
+            scheduleBubbleLayout(immediate: needsRebuild)
+        }
     }
 
     func updateBubbleBackingScale(magnification: CGFloat) {
@@ -359,9 +374,36 @@ private final class MacCanvasDocumentView: NSView {
         bubbleViews.forEach { $0.updateBackingScale(magnification: magnification) }
     }
 
+    private func scheduleBubbleLayout(immediate: Bool) {
+        guard !bubbleViews.isEmpty else {
+            lastLaidOutSize = bounds.size
+            return
+        }
+        pendingBubbleLayoutWorkItem?.cancel()
+        pendingBubbleLayoutWorkItem = nil
+
+        if inLiveResize && !immediate {
+            return
+        }
+        let now = CACurrentMediaTime()
+        if immediate || lastLaidOutSize == .zero || (now - lastBubbleLayoutAt) >= 0.09 {
+            layoutBubbleViews()
+            return
+        }
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                self?.pendingBubbleLayoutWorkItem = nil
+                self?.layoutBubbleViews()
+            }
+        }
+        pendingBubbleLayoutWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: work)
+    }
+
     private func layoutBubbleViews() {
         guard bounds.width > 1, bounds.height > 1 else { return }
         lastLaidOutSize = bounds.size
+        lastBubbleLayoutAt = CACurrentMediaTime()
         for (idx, view) in bubbleViews.enumerated() where currentBlocks.indices.contains(idx) {
             let n = currentBlocks[idx].block.normalizedRect
             let rawRect = CGRect(x: n.minX * bounds.width, y: n.minY * bounds.height, width: n.width * bounds.width, height: n.height * bounds.height)

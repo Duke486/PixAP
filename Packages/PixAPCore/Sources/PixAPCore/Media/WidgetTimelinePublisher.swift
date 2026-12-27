@@ -27,7 +27,9 @@ public actor WidgetTimelinePublisher {
     private var lastAppliedHideAI: Bool
     private var lastAppliedWidgetType: String
     private var lastPurgedForPolicy: WidgetNsfwPolicy?
+    private var publishedIllustTagsById: [Int: [(String, String?)]] = [:]
     nonisolated(unsafe) private var settingsObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var muteObserver: NSObjectProtocol?
 
     public init(
         glanceStore: GlanceIllustStore,
@@ -60,12 +62,25 @@ public actor WidgetTimelinePublisher {
                 _ = await self.reconcileWithCurrentSettings()
             }
         }
+        self.muteObserver = NotificationCenter.default.addObserver(
+            forName: .pixapMuteDidChange,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            guard let self else { return }
+            Task {
+                await self.reconcileWithCurrentMuteRules()
+            }
+        }
         #endif
     }
 
     deinit {
         if let settingsObserver {
             NotificationCenter.default.removeObserver(settingsObserver)
+        }
+        if let muteObserver {
+            NotificationCenter.default.removeObserver(muteObserver)
         }
     }
 
@@ -217,6 +232,12 @@ public actor WidgetTimelinePublisher {
         }
 
         let nowMicros = Int64(Date().timeIntervalSince1970 * 1_000_000)
+        if publishedIllustTagsById.count > 256 {
+            publishedIllustTagsById.removeAll(keepingCapacity: true)
+        }
+        for ill in postAwaitCandidates {
+            publishedIllustTagsById[ill.id] = ill.tags.map { ($0.name, $0.translatedName) }
+        }
         let records = postAwaitCandidates.map { ill in
             GlanceIllustRecord(
                 illustId: ill.id,
@@ -397,6 +418,48 @@ public actor WidgetTimelinePublisher {
             reloadWidgetTimelines(selectedSourceType: newType)
         }
         return true
+    }
+
+    /// Removes cached widget records matching updated `MuteStore` rules (artwork, author, or known tags)
+    /// and reloads the widget timeline whenever any cached source changes.
+    public func reconcileWithCurrentMuteRules() async {
+        #if targetEnvironment(macCatalyst)
+        return
+        #endif
+        guard !settings.isDemoMode else { return }
+        let muteSnapshot = muteStore.snapshot()
+        let sources = Set(["recom", "rank", "follow_illust", settings.widgetIllustType])
+        let ownerKey = currentOwnerScopeKey()
+        var didChangeAny = false
+
+        for sourceType in sources {
+            guard let existing = try? glanceStore.fetch(type: sourceType, limit: 100, readOnly: false),
+                  !existing.isEmpty else {
+                continue
+            }
+            let filtered = existing.filter { rec in
+                let tags = publishedIllustTagsById[rec.illustId] ?? []
+                return !muteSnapshot.isMuted(
+                    illustId: rec.illustId,
+                    userId: rec.userId,
+                    tags: tags,
+                    isAI: false,
+                    banAIEnabled: false
+                )
+            }
+            guard filtered.count != existing.count else { continue }
+            let expectedEpoch = publishEpoch
+            let committed = await executeStoreWriteWithRetry(expectedEpoch: expectedEpoch) { [glanceStore] in
+                try glanceStore.replaceSource(type: sourceType, entries: filtered, ownerScope: ownerKey)
+            }
+            if committed {
+                didChangeAny = true
+            }
+        }
+
+        if didChangeAny {
+            reloadWidgetTimelines(selectedSourceType: settings.widgetIllustType)
+        }
     }
 
     /// Purges cached widget artworks immediately when the user tightens `widgetNsfwPolicy`

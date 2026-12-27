@@ -325,6 +325,8 @@ struct UnifiedBookmarksWatchlistGridView: View {
     let onLoadMoreNovel: () -> Void
     let onRetryManga: () -> Void
     let onRetryNovel: () -> Void
+    let onRefresh: () async -> Void
+    let onScrollOffsetChanged: (CGFloat) -> Void
 
     private enum GridEntry: Identifiable {
         case manga(PixivWatchlistMangaSeries)
@@ -358,115 +360,121 @@ struct UnifiedBookmarksWatchlistGridView: View {
             return nil
         }()
 
-        GeometryReader { geo in
-            let isWide = geo.size.width >= 620
-            let gridSpacing = model.gridSpacing
-            let columns = isWide
-                ? [GridItem(.flexible(), spacing: gridSpacing), GridItem(.flexible(), spacing: gridSpacing)]
-                : [GridItem(.flexible())]
+        let isWide = model.isWatchlistWideLayout
+        let gridSpacing = model.gridSpacing
+        let columns = isWide
+            ? [GridItem(.flexible(), spacing: gridSpacing), GridItem(.flexible(), spacing: gridSpacing)]
+            : [GridItem(.flexible())]
 
-            ScrollView {
-                if let err = activeError, entries.isEmpty, !model.isLoadingAnyWatchlist {
-                    VStack(spacing: 12) {
-                        Text(err).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                        Button(PixAPL10n.text("retry", language: lang, fallback: "重试")) {
-                            if showManga { onRetryManga() }
-                            if showNovel { onRetryNovel() }
-                        }
-                        .buttonStyle(.borderedProminent)
+        ScrollView {
+            if let err = activeError, entries.isEmpty, !model.isLoadingAnyWatchlist {
+                VStack(spacing: 12) {
+                    Text(err).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    Button(PixAPL10n.text("retry", language: lang, fallback: "重试")) {
+                        if showManga { onRetryManga() }
+                        if showNovel { onRetryNovel() }
                     }
+                    .buttonStyle(.borderedProminent)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 72)
+                .padding(.horizontal, 24)
+            } else if entries.isEmpty && !model.isLoadingAnyWatchlist {
+                Text(PixAPL10n.text("empty_state_generic", language: lang, fallback: "这里什么也没有喵"))
+                    .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
                     .padding(.top, 72)
-                    .padding(.horizontal, 24)
-                } else if entries.isEmpty && !model.isLoadingAnyWatchlist {
-                    Text(PixAPL10n.text("empty_state_generic", language: lang, fallback: "这里什么也没有喵"))
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 72)
-                } else {
-                    LazyVGrid(columns: columns, spacing: gridSpacing) {
-                        ForEach(entries) { entry in
-                            switch entry {
-                            case .manga(let series):
-                                Button { onTapMangaSeries(series) } label: {
-                                    WatchlistSeriesCoverCardView(
-                                        coverRef: series.url,
-                                        title: series.title,
-                                        authorName: series.user.name,
-                                        authorAvatarRef: series.user.profileImageUrls.medium,
-                                        mediaBadge: PixAPL10n.text("home_tab_manga", language: lang, fallback: "漫画"),
-                                        placeholderSymbol: "book.pages",
-                                        episodeCount: series.publishedContentCount,
-                                        updatedTimestamp: series.lastPublishedContentTimestamp,
-                                        language: lang
-                                    )
+            } else {
+                LazyVGrid(columns: columns, spacing: gridSpacing) {
+                    ForEach(entries) { entry in
+                        switch entry {
+                        case .manga(let series):
+                            Button { onTapMangaSeries(series) } label: {
+                                WatchlistSeriesCoverCardView(
+                                    coverRef: series.url,
+                                    title: series.title,
+                                    authorName: series.user.name,
+                                    authorAvatarRef: series.user.profileImageUrls.medium,
+                                    mediaBadge: PixAPL10n.text("home_tab_manga", language: lang, fallback: "漫画"),
+                                    placeholderSymbol: "book.pages",
+                                    episodeCount: series.publishedContentCount,
+                                    updatedTimestamp: series.lastPublishedContentTimestamp,
+                                    language: lang
+                                )
+                            }
+                            .buttonStyle(PixAPCardPressButtonStyle())
+                            .onAppear {
+                                if series.id == model.mangaSeries.last?.id && model.hasMoreMangaWatchlist {
+                                    onLoadMoreManga()
                                 }
-                                .buttonStyle(PixAPCardPressButtonStyle())
-                                .onAppear {
-                                    if series.id == model.mangaSeries.last?.id && model.hasMoreMangaWatchlist {
-                                        onLoadMoreManga()
-                                    }
-                                }
+                            }
 
-                            case .novel(let series):
-                                Button { onTapNovelSeries(series) } label: {
-                                    WatchlistSeriesCoverCardView(
-                                        coverRef: series.url,
-                                        title: series.title,
-                                        authorName: series.user?.name ?? "",
-                                        authorAvatarRef: series.user?.profileImageUrls.medium,
-                                        mediaBadge: PixAPL10n.text("home_tab_novel", language: lang, fallback: "小说"),
-                                        placeholderSymbol: "text.book.closed",
-                                        episodeCount: series.publishedContentCount,
-                                        updatedTimestamp: series.lastPublishedContentDatetime,
-                                        language: lang
-                                    )
-                                }
-                                .buttonStyle(PixAPCardPressButtonStyle())
-                                .onAppear {
-                                    if series.id == model.novelSeries.last?.id && model.hasMoreNovelWatchlist {
-                                        onLoadMoreNovel()
-                                    }
+                        case .novel(let series):
+                            Button { onTapNovelSeries(series) } label: {
+                                WatchlistSeriesCoverCardView(
+                                    coverRef: series.url,
+                                    title: series.title,
+                                    authorName: series.user?.name ?? "",
+                                    authorAvatarRef: series.user?.profileImageUrls.medium,
+                                    mediaBadge: PixAPL10n.text("home_tab_novel", language: lang, fallback: "小说"),
+                                    placeholderSymbol: "text.book.closed",
+                                    episodeCount: series.publishedContentCount,
+                                    updatedTimestamp: series.lastPublishedContentDatetime,
+                                    language: lang
+                                )
+                            }
+                            .buttonStyle(PixAPCardPressButtonStyle())
+                            .onAppear {
+                                if series.id == model.novelSeries.last?.id && model.hasMoreNovelWatchlist {
+                                    onLoadMoreNovel()
                                 }
                             }
                         }
                     }
-                    .padding(.leading, model.horizontalLeadingInset)
-                    .padding(.trailing, model.horizontalTrailingInset)
-                    .padding(.top, 6)
-                    .padding(.bottom, 16)
+                }
+                .padding(.leading, model.horizontalLeadingInset)
+                .padding(.trailing, model.horizontalTrailingInset)
+                .padding(.top, 6)
+                .padding(.bottom, 16)
 
-                    if model.isLoadingAnyWatchlist {
-                        ProgressView().padding(.vertical, 20)
+                if model.isLoadingAnyWatchlist {
+                    ProgressView().padding(.vertical, 20)
+                }
+
+                // P2-03: In "All" mode, surface single-side errors inline with Retry instead of hiding them.
+                if showManga && showNovel {
+                    if let mangaErr = model.mangaWatchlistError, !model.isLoadingMangaWatchlist {
+                        inlinePartialErrorBanner(
+                            label: PixAPL10n.text("watchlist_filter_manga", language: lang, fallback: "漫画系列"),
+                            message: mangaErr,
+                            retryTitle: PixAPL10n.text("retry", language: lang, fallback: "重试"),
+                            action: onRetryManga
+                        )
+                        .padding(.leading, model.horizontalLeadingInset)
+                        .padding(.trailing, model.horizontalTrailingInset)
+                        .padding(.bottom, 12)
                     }
-
-                    // P2-03: In "All" mode, surface single-side errors inline with Retry instead of hiding them.
-                    if showManga && showNovel {
-                        if let mangaErr = model.mangaWatchlistError, !model.isLoadingMangaWatchlist {
-                            inlinePartialErrorBanner(
-                                label: PixAPL10n.text("watchlist_filter_manga", language: lang, fallback: "漫画系列"),
-                                message: mangaErr,
-                                retryTitle: PixAPL10n.text("retry", language: lang, fallback: "重试"),
-                                action: onRetryManga
-                            )
-                            .padding(.leading, model.horizontalLeadingInset)
-                            .padding(.trailing, model.horizontalTrailingInset)
-                            .padding(.bottom, 12)
-                        }
-                        if let novelErr = model.novelWatchlistError, !model.isLoadingNovelWatchlist {
-                            inlinePartialErrorBanner(
-                                label: PixAPL10n.text("watchlist_filter_novel", language: lang, fallback: "小说系列"),
-                                message: novelErr,
-                                retryTitle: PixAPL10n.text("retry", language: lang, fallback: "重试"),
-                                action: onRetryNovel
-                            )
-                            .padding(.leading, model.horizontalLeadingInset)
-                            .padding(.trailing, model.horizontalTrailingInset)
-                            .padding(.bottom, 12)
-                        }
+                    if let novelErr = model.novelWatchlistError, !model.isLoadingNovelWatchlist {
+                        inlinePartialErrorBanner(
+                            label: PixAPL10n.text("watchlist_filter_novel", language: lang, fallback: "小说系列"),
+                            message: novelErr,
+                            retryTitle: PixAPL10n.text("retry", language: lang, fallback: "重试"),
+                            action: onRetryNovel
+                        )
+                        .padding(.leading, model.horizontalLeadingInset)
+                        .padding(.trailing, model.horizontalTrailingInset)
+                        .padding(.bottom, 12)
                     }
                 }
             }
+        }
+        .refreshable {
+            await onRefresh()
+        }
+        .onScrollGeometryChange(for: CGFloat.self) { geo in
+            geo.contentOffset.y + geo.contentInsets.top
+        } action: { _, newY in
+            onScrollOffsetChanged(newY)
         }
     }
 
@@ -502,6 +510,8 @@ private struct WatchlistSeriesCoverCardView: View {
 
     @State private var coverImage: UIImage?
     @State private var avatarImage: UIImage?
+    @State private var coverLoadToken: UUID?
+    @State private var avatarLoadToken: UUID?
     @State private var translatedTitle: String?
     @State private var translationHandle: TranslationHandle?
 
@@ -628,7 +638,18 @@ private struct WatchlistSeriesCoverCardView: View {
             await loadAvatar()
         }
         .onAppear { requestTranslation() }
-        .onDisappear { translationHandle?.cancel(); translationHandle = nil }
+        .onDisappear {
+            translationHandle?.cancel()
+            translationHandle = nil
+            if let token = coverLoadToken {
+                NativeArtworkImageLoader.shared.cancel(token)
+                coverLoadToken = nil
+            }
+            if let token = avatarLoadToken {
+                NativeArtworkImageLoader.shared.cancel(token)
+                avatarLoadToken = nil
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .pixapTranslationStateDidChange)) { _ in requestTranslation() }
         .onReceive(NotificationCenter.default.publisher(for: .pixapTranslationCacheDidClear)) { _ in
             translatedTitle = nil
@@ -637,6 +658,10 @@ private struct WatchlistSeriesCoverCardView: View {
     }
 
     private func loadCover() async {
+        if let token = coverLoadToken {
+            NativeArtworkImageLoader.shared.cancel(token)
+            coverLoadToken = nil
+        }
         guard let ref = coverRef, !ref.isEmpty else {
             coverImage = nil
             return
@@ -648,14 +673,21 @@ private struct WatchlistSeriesCoverCardView: View {
             coverImage = cached
             return
         }
-        _ = NativeArtworkImageLoader.shared.loadImage(
+        coverImage = nil
+        coverLoadToken = NativeArtworkImageLoader.shared.loadImage(
             path: path, url: url, blurred: false, maxPixelDimension: 360
         ) { img in
+            guard coverRef == ref else { return }
+            coverLoadToken = nil
             if let img { coverImage = img }
         }
     }
 
     private func loadAvatar() async {
+        if let token = avatarLoadToken {
+            NativeArtworkImageLoader.shared.cancel(token)
+            avatarLoadToken = nil
+        }
         guard let ref = authorAvatarRef, !ref.isEmpty else {
             avatarImage = nil
             return
@@ -667,9 +699,12 @@ private struct WatchlistSeriesCoverCardView: View {
             avatarImage = cached
             return
         }
-        _ = NativeArtworkImageLoader.shared.loadImage(
+        avatarImage = nil
+        avatarLoadToken = NativeArtworkImageLoader.shared.loadImage(
             path: path, url: url, blurred: false, maxPixelDimension: 96
         ) { img in
+            guard authorAvatarRef == ref else { return }
+            avatarLoadToken = nil
             if let img { avatarImage = img }
         }
     }
@@ -723,15 +758,33 @@ struct UnifiedBookmarksNovelView: View {
     let onLoadMore: () -> Void
     let onContinueTagSearch: () -> Void
     let onRetry: () -> Void
+    let onRefresh: () async -> Void
+    let onScrollOffsetChanged: (CGFloat) -> Void
+
+    private struct NovelPair<Item>: Identifiable {
+        let id: Int
+        let left: Item
+        let right: Item?
+    }
+
+    private func chunkedPairs<Item>(_ items: [Item], idFor: (Item) -> Int) -> [NovelPair<Item>] {
+        var result: [NovelPair<Item>] = []
+        result.reserveCapacity((items.count + 1) / 2)
+        var i = 0
+        while i < items.count {
+            let left = items[i]
+            let right = (i + 1 < items.count) ? items[i + 1] : nil
+            result.append(NovelPair(id: idFor(left), left: left, right: right))
+            i += 2
+        }
+        return result
+    }
 
     var body: some View {
         let _ = model.revision
         let lang = PixAPRuntime.shared.settings.language
         let isWide = model.isWideLayout
         let novelSpacing = model.gridSpacing
-        let gridCols = isWide
-            ? [GridItem(.flexible(), spacing: novelSpacing, alignment: .top), GridItem(.flexible(), spacing: novelSpacing, alignment: .top)]
-            : [GridItem(.flexible())]
         ScrollView {
             Group {
                 if let err = model.novelErrorMessage,
@@ -750,21 +803,29 @@ struct UnifiedBookmarksNovelView: View {
                         Text(PixAPL10n.text("empty_state_generic", language: lang, fallback: "这里什么也没有喵"))
                             .font(.callout)
                             .foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 72)
-                    } else {
-                        LazyVGrid(columns: gridCols, spacing: novelSpacing) {
-                            ForEach(model.markedNovels, id: \.novel.id) { item in
-                                NovelCardRowView(
-                                    novel: item.novel, allowAI: true, isLargeCover: isWide, zoomSourceGroup: "bookmarks_novel",
-                                    onTap: { onTapMarker(item) },
-                                    onTapAuthor: { onTapAuthor(item.novel.user) },
-                                    onTapSeries: onTapSeries,
-                                    onToggleBookmark: { isPrivate in onToggleBookmark(item.novel, isPrivate) }
-                                )
-                                .onAppear {
-                                    if item.novel.id == model.markedNovels.last?.novel.id && model.hasMoreNovels {
-                                        onLoadMore()
+                    } else if isWide {
+                        let pairs = chunkedPairs(model.markedNovels, idFor: { $0.novel.id })
+                        LazyVStack(spacing: novelSpacing) {
+                            ForEach(pairs) { pair in
+                                HStack(alignment: .top, spacing: novelSpacing) {
+                                    markerCard(pair.left, isWide: true)
+                                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                                    if let right = pair.right {
+                                        markerCard(right, isWide: true)
+                                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                                    } else {
+                                        Color.clear.frame(maxWidth: .infinity)
                                     }
                                 }
+                                .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .padding(.leading, model.horizontalLeadingInset)
+                        .padding(.trailing, model.horizontalTrailingInset)
+                    } else {
+                        LazyVStack(spacing: novelSpacing) {
+                            ForEach(model.markedNovels, id: \.novel.id) { item in
+                                markerCard(item, isWide: false)
                             }
                         }
                         .padding(.leading, model.horizontalLeadingInset)
@@ -784,21 +845,29 @@ struct UnifiedBookmarksNovelView: View {
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.top, 72)
-                    } else {
-                        LazyVGrid(columns: gridCols, spacing: novelSpacing) {
-                            ForEach(model.novels, id: \.id) { novel in
-                                NovelCardRowView(
-                                    novel: novel, allowAI: true, isLargeCover: isWide, zoomSourceGroup: "bookmarks_novel",
-                                    onTap: { onTapNovel(novel) },
-                                    onTapAuthor: { onTapAuthor(novel.user) },
-                                    onTapSeries: onTapSeries,
-                                    onToggleBookmark: { isPrivate in onToggleBookmark(novel, isPrivate) }
-                                )
-                                .onAppear {
-                                    if novel.id == model.novels.last?.id && model.hasMoreNovels {
-                                        onLoadMore()
+                    } else if isWide {
+                        let pairs = chunkedPairs(model.novels, idFor: { $0.id })
+                        LazyVStack(spacing: novelSpacing) {
+                            ForEach(pairs) { pair in
+                                HStack(alignment: .top, spacing: novelSpacing) {
+                                    novelCard(pair.left, isWide: true)
+                                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                                    if let right = pair.right {
+                                        novelCard(right, isWide: true)
+                                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                                    } else {
+                                        Color.clear.frame(maxWidth: .infinity)
                                     }
                                 }
+                                .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .padding(.leading, model.horizontalLeadingInset)
+                        .padding(.trailing, model.horizontalTrailingInset)
+                    } else {
+                        LazyVStack(spacing: novelSpacing) {
+                            ForEach(model.novels, id: \.id) { novel in
+                                novelCard(novel, isWide: false)
                             }
                         }
                         .padding(.leading, model.horizontalLeadingInset)
@@ -809,6 +878,46 @@ struct UnifiedBookmarksNovelView: View {
             }
             .padding(.top, 6)
             .padding(.bottom, 16)
+        }
+        .refreshable {
+            await onRefresh()
+        }
+        .onScrollGeometryChange(for: CGFloat.self) { geo in
+            geo.contentOffset.y + geo.contentInsets.top
+        } action: { _, newY in
+            onScrollOffsetChanged(newY)
+        }
+    }
+
+    @ViewBuilder
+    private func markerCard(_ item: PixivMarkedNovel, isWide: Bool) -> some View {
+        NovelCardRowView(
+            novel: item.novel, allowAI: true, isLargeCover: isWide, zoomSourceGroup: "bookmarks_novel",
+            onTap: { onTapMarker(item) },
+            onTapAuthor: { onTapAuthor(item.novel.user) },
+            onTapSeries: onTapSeries,
+            onToggleBookmark: { isPrivate in onToggleBookmark(item.novel, isPrivate) }
+        )
+        .onAppear {
+            if item.novel.id == model.markedNovels.last?.novel.id && model.hasMoreNovels {
+                onLoadMore()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func novelCard(_ novel: PixivNovel, isWide: Bool) -> some View {
+        NovelCardRowView(
+            novel: novel, allowAI: true, isLargeCover: isWide, zoomSourceGroup: "bookmarks_novel",
+            onTap: { onTapNovel(novel) },
+            onTapAuthor: { onTapAuthor(novel.user) },
+            onTapSeries: onTapSeries,
+            onToggleBookmark: { isPrivate in onToggleBookmark(novel, isPrivate) }
+        )
+        .onAppear {
+            if novel.id == model.novels.last?.id && model.hasMoreNovels {
+                onLoadMore()
+            }
         }
     }
 }

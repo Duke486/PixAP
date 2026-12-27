@@ -1353,7 +1353,12 @@ public actor PixivAPIClient {
                 let parsedRetry = retryAfterHeader.flatMap(Double.init) ?? 5.0
                 let cooldown = min(max(parsedRetry, 3.0), 15.0)
                 rateLimitedUntil = Date().addingTimeInterval(cooldown)
-                let msg = Self.extractPixivErrorMessage(from: resp.data)
+                let msg = Self.extractPixivErrorMessage(
+                    from: resp.data,
+                    statusCode: resp.statusCode,
+                    headers: resp.headers,
+                    networkMode: settings.networkMode
+                )
                 throw PixivAPIError.apiError(statusCode: 429, message: msg)
             }
 
@@ -1374,7 +1379,12 @@ public actor PixivAPIClient {
                 }
             }
 
-            let msg = Self.extractPixivErrorMessage(from: resp.data)
+            let msg = Self.extractPixivErrorMessage(
+                from: resp.data,
+                statusCode: resp.statusCode,
+                headers: resp.headers,
+                networkMode: settings.networkMode
+            )
             throw PixivAPIError.apiError(statusCode: resp.statusCode, message: msg)
         }
     }
@@ -1414,11 +1424,34 @@ public actor PixivAPIClient {
         return false
     }
 
-    private static func extractPixivErrorMessage(from data: Data) -> String {
+    private static func looksLikeHTMLErrorPage(_ data: Data) -> Bool {
+        guard let preview = String(data: data.prefix(512), encoding: .utf8)?.lowercased() else {
+            return false
+        }
+        return preview.contains("<html") || preview.contains("<!doctype")
+    }
+
+    private static func extractPixivErrorMessage(
+        from data: Data,
+        statusCode: Int = 0,
+        headers: [String: String] = [:],
+        networkMode: NetworkMode? = nil
+    ) -> String {
         if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            let err = json["error"] as? [String: Any] {
             if let userMsg = err["user_message"] as? String, !userMsg.isEmpty { return userMsg }
             if let msg = err["message"] as? String, !msg.isEmpty { return msg }
+        }
+        if (statusCode == 403 || (502...504).contains(statusCode)),
+           looksLikeHTMLErrorPage(data) {
+            let modeLabel: String = {
+                guard let networkMode else { return "unknown" }
+                return networkMode == .standard ? "standard" : "compat"
+            }()
+            let serverRaw = headers.first(where: { $0.key.caseInsensitiveCompare("Server") == .orderedSame })?.value
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let serverLabel = serverRaw.isEmpty ? "unknown" : serverRaw
+            return "HTTP \(statusCode) (mode: \(modeLabel), server: \(serverLabel))"
         }
         return String(data: data.prefix(200), encoding: .utf8) ?? "Unknown Pixiv API error"
     }

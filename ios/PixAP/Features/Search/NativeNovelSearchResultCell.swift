@@ -287,8 +287,13 @@ final class NativeNovelSearchResultCell: UICollectionViewCell {
         titleLabel.text = novel.title
         authorLabel.text = novel.user.name
         let isNsfw = novel.isR18 || novel.xRestrict > 0 || novel.isXRestricted
-        r18Badge.text = novel.xRestrict >= 2 ? " R-18G " : " R-18 "
-        r18Badge.isHidden = !isNsfw
+        if PixAPRuntime.shared.isDemoMode {
+            r18Badge.text = nil
+            r18Badge.isHidden = true
+        } else {
+            r18Badge.text = novel.xRestrict >= 2 ? " R-18G " : " R-18 "
+            r18Badge.isHidden = !isNsfw
+        }
         aiBadge.isHidden = !novel.isAI
 
         let lang = PixAPRuntime.shared.settings.language

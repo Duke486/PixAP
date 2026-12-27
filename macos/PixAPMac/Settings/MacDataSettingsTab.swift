@@ -182,6 +182,8 @@ struct MacDataSettingsTab: View {
                             try importAction(data)
                         }.value
                         appState.showToast(t("import_success", language.pick(en: "Import Succeeded", zhCN: "导入成功", zhTW: "匯入成功", ja: "インポート完了", ko: "가져오기 완료")))
+                        appState.settingsRevision &+= 1
+                        appState.refreshRevision &+= 1
                         bump()
                     }
                 }
@@ -446,6 +448,9 @@ struct MacDataSettingsTab: View {
                 }
             }
             appState.showToast(t("full_settings_backup_imported", "已导入完整设置与数据备份"))
+            appState.settingsRevision &+= 1
+            appState.refreshRevision &+= 1
+            NotificationCenter.default.post(name: Notification.Name("pixap.bookmarkTagIndexDidChange"), object: nil)
             bump()
         }
     }
@@ -464,6 +469,9 @@ struct MacDataSettingsTab: View {
                 try store.importJSON(data)
             }.value
             appState.showToast(t("bookmark_index_imported", "已导入收藏数据"))
+            appState.settingsRevision &+= 1
+            appState.refreshRevision &+= 1
+            NotificationCenter.default.post(name: Notification.Name("pixap.bookmarkTagIndexDidChange"), object: nil)
             bump()
         }
     }

@@ -78,7 +78,7 @@ final class UserProfileViewController: UIViewController,
     private let bookmarkFloatingBar = UIStackView()
     private let bookmarkRestrictControl = LiquidGlassSegmentedControl(items: [
         PixAPL10n.text("public", language: PixAPRuntime.shared.settings.language, fallback: "公开"),
-        PixAPL10n.text("private", language: PixAPRuntime.shared.settings.language, fallback: "非公开"),
+        PixAPL10n.text("filter_private", language: PixAPRuntime.shared.settings.language, fallback: "私密"),
     ])
     private let bookmarkTagButton = UIButton(type: .system)
     private var bookmarkFloatingBarHidden = false
@@ -720,6 +720,8 @@ final class UserProfileViewController: UIViewController,
 
     private func applyPinnedBarVisualState(showPinned: Bool, animated: Bool) {
         isShowingPinnedSegmented = showPinned
+        collectionView.topEdgeEffect.style = .soft
+        collectionView.topEdgeEffect.isHidden = !showPinned
 
         if showPinned {
             pinnedSegmented.isHidden = false
@@ -794,7 +796,7 @@ final class UserProfileViewController: UIViewController,
         let lang = PixAPRuntime.shared.settings.language
         let restrictTitles = [
             PixAPL10n.text("public", language: lang, fallback: "公开"),
-            PixAPL10n.text("private", language: lang, fallback: "非公开"),
+            PixAPL10n.text("filter_private", language: lang, fallback: "私密"),
         ]
         if bookmarkRestrictControl.titles != restrictTitles {
             bookmarkRestrictControl.configure(titles: restrictTitles, selectedIndex: bookmarkRestrictIndex)
@@ -1763,12 +1765,38 @@ final class UserProfileViewController: UIViewController,
     }
 
     func openNovel(_ novel: PixivNovel) {
+        let novelId = novel.id
         PixAPNovelZoomPresenter.present(
-            novelId: novel.id,
+            novelId: novelId,
             preloadedNovel: novel,
             from: self,
-            preferNavigationPush: navigationController != nil
+            preferNavigationPush: navigationController != nil,
+            explicitSourceProvider: { [weak self] in
+                self?.sourceNovelView(forNovelID: novelId)
+            }
         )
+    }
+
+    private func sourceNovelView(forNovelID id: Int) -> UIView? {
+        guard isViewLoaded, let win = view.window, collectionView.window === win,
+              primaryTab == PrimaryTab.novels.rawValue,
+              let idx = novelsItems.firstIndex(where: { $0.id == id }) else { return nil }
+        let section = Section.content.rawValue
+        guard collectionView.numberOfSections > section,
+              idx < collectionView.numberOfItems(inSection: section) else { return nil }
+        let indexPath = IndexPath(item: idx, section: section)
+        let resolveCover: (ProfileNovelCell?) -> UIView? = { cell in
+            guard let cell else { return nil }
+            let candidate = cell.contentView.subviews.first?.subviews.first ?? cell.contentView
+            return PixAPZoomTransitionValidator.validSourceView(candidate, in: win)
+        }
+        if let cell = collectionView.cellForItem(at: indexPath) as? ProfileNovelCell,
+           let valid = resolveCover(cell) {
+            return valid
+        }
+        collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: false)
+        collectionView.layoutIfNeeded()
+        return resolveCover(collectionView.cellForItem(at: indexPath) as? ProfileNovelCell)
     }
 
     private func triggerPaginationIfNeeded() {

@@ -969,6 +969,23 @@ struct MacSubscriptionCreatorPickerSheet: View {
         }
         limitNotice = nil
         selectedCreators.append(creator)
+        if creator.avatarURL == nil && creator.name == "ID \(creator.userId)" {
+            let targetUid = creator.userId
+            let api = appState.runtime.api
+            Task {
+                guard let detail = try? await api.getUserDetail(userId: targetUid) else { return }
+                let enriched = SubscriptionCreatorItem(
+                    userId: detail.user.id,
+                    name: detail.user.name,
+                    avatarURL: detail.user.profileImageUrls.medium
+                )
+                await MainActor.run {
+                    if let idx = selectedCreators.firstIndex(where: { $0.userId == targetUid }) {
+                        selectedCreators[idx] = enriched
+                    }
+                }
+            }
+        }
     }
 
     private func scheduleUserSearch(for raw: String) {

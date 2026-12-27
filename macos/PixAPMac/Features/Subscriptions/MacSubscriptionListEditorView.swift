@@ -24,6 +24,7 @@ struct MacSubscriptionListEditorView: View {
     @State private var newMustIncludeKeyword = ""
     @State private var mustIncludeSuggestions: [SubscriptionTagItem] = []
     @State private var mustIncludeAutocompleteTask: Task<Void, Never>?
+    @State private var creatorEnrichTask: Task<Void, Never>?
     @State private var showTagPicker = false
     @State private var showCreatorPicker = false
     @State private var showDeleteConfirm = false
@@ -65,7 +66,143 @@ struct MacSubscriptionListEditorView: View {
             || hasPendingTypedKeywords
     }
 
+    private var editorTitle: String {
+        isNewUnsavedList
+            ? t("subscription_menu_create_new", "新建订阅清单")
+            : t("subscription_edit_title", "编辑清单")
+    }
+
     var body: some View {
+        Group {
+            if isModalSheet {
+                VStack(spacing: 0) {
+                    modalHeaderBar
+                    Divider()
+                    editorContent
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if let toast = appState.toast {
+                        MacToastBannerView(item: toast)
+                            .padding(16)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+                .interactiveDismissDisabled(hasUnsavedChanges)
+            } else {
+                editorContent
+                    .navigationTitle(editorTitle)
+                    .navigationBarBackButtonHidden(hasUnsavedChanges)
+                    .interactiveDismissDisabled(hasUnsavedChanges)
+                    .toolbar {
+                        if hasUnsavedChanges {
+                            ToolbarItem(placement: .navigation) {
+                                Button {
+                                    handleAttemptBack()
+                                } label: {
+                                    Label(t("back", "返回"), systemImage: "chevron.left")
+                                }
+                                .accessibilityLabel(t("back", "返回"))
+                                .confirmationDialog(
+                                    t("subscription_unsaved_changes_title", "是否保存更改？"),
+                                    isPresented: $showUnsavedDialog,
+                                    titleVisibility: .visible
+                                ) {
+                                    Button(t("save", "保存")) {
+                                        saveAndDismiss()
+                                    }
+                                    Button(t("subscription_discard_changes", "放弃更改"), role: .destructive) {
+                                        dismiss()
+                                    }
+                                    Button(t("cancel", "取消"), role: .cancel) {}
+                                }
+                            }
+                        }
+
+                        // 用户决策：清单编辑页右上角保存按钮整个按主题色着色。
+                        ToolbarItem(placement: .primaryAction) {
+                            Button {
+                                saveAndDismiss()
+                            } label: {
+                                Text(t("save", "保存"))
+                                    .fontWeight(.semibold)
+                            }
+                            .buttonStyle(.glassProminent)
+                            .tint(Color.accentColor)
+                            .disabled(draft == nil)
+                            .keyboardShortcut("s", modifiers: .command)
+                        }
+                    }
+            }
+        }
+        .task(id: listId) {
+            if !hasLoadedOnce {
+                loadList()
+            }
+        }
+        .onDisappear {
+            blockedAutocompleteTask?.cancel()
+            mustIncludeAutocompleteTask?.cancel()
+            creatorEnrichTask?.cancel()
+        }
+        .onChange(of: newBlockedKeyword) { _, next in
+            scheduleBlockedAutocomplete(for: next)
+        }
+        .onChange(of: newMustIncludeKeyword) { _, next in
+            scheduleMustIncludeAutocomplete(for: next)
+        }
+        .onChange(of: appState.sessionIdentity) { _, _ in
+            blockedAutocompleteTask?.cancel()
+            mustIncludeAutocompleteTask?.cancel()
+            creatorEnrichTask?.cancel()
+            isDeleted = true
+            dismiss()
+        }
+    }
+
+    /// Explicit sheet header bar for macOS modal sheets (macOS `.sheet` has no window `NSToolbar`,
+    /// so `.toolbar` navigation/primaryAction items do not render inside modal sheets).
+    private var modalHeaderBar: some View {
+        HStack(spacing: 10) {
+            Text(editorTitle)
+                .font(.headline)
+            Spacer()
+            Button(t("cancel", "取消")) {
+                handleAttemptBack()
+            }
+            .buttonStyle(.glass)
+            .keyboardShortcut(.cancelAction)
+            .confirmationDialog(
+                t("subscription_unsaved_changes_title", "是否保存更改？"),
+                isPresented: $showUnsavedDialog,
+                titleVisibility: .visible
+            ) {
+                Button(t("save", "保存")) {
+                    saveAndDismiss()
+                }
+                Button(t("subscription_discard_changes", "放弃更改"), role: .destructive) {
+                    dismiss()
+                }
+                Button(t("cancel", "取消"), role: .cancel) {}
+            }
+
+            // 用户决策：清单编辑页右上角保存按钮整个按主题色着色。
+            Button {
+                saveAndDismiss()
+            } label: {
+                Text(t("save", "保存"))
+                    .fontWeight(.semibold)
+            }
+            .buttonStyle(.glassProminent)
+            .tint(Color.accentColor)
+            .disabled(draft == nil)
+            .keyboardShortcut("s", modifiers: .command)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+    }
+
+    @ViewBuilder
+    private var editorContent: some View {
         Group {
             if let list = draft {
                 editorBody(list)
@@ -83,73 +220,6 @@ struct MacSubscriptionListEditorView: View {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-        }
-        .navigationTitle(t("subscription_edit_title", "编辑清单"))
-        .navigationBarBackButtonHidden(hasUnsavedChanges || isModalSheet)
-        .interactiveDismissDisabled(hasUnsavedChanges)
-        .toolbar {
-            if hasUnsavedChanges || isModalSheet {
-                ToolbarItem(placement: .navigation) {
-                    Button {
-                        handleAttemptBack()
-                    } label: {
-                        if isModalSheet {
-                            Image(systemName: "xmark")
-                                .fontWeight(.semibold)
-                        } else {
-                            Label(t("back", "返回"), systemImage: "chevron.left")
-                        }
-                    }
-                    .accessibilityLabel(isModalSheet ? t("cancel", "取消") : t("back", "返回"))
-                    .confirmationDialog(
-                        t("subscription_unsaved_changes_title", "是否保存更改？"),
-                        isPresented: $showUnsavedDialog,
-                        titleVisibility: .visible
-                    ) {
-                        Button(t("save", "保存")) {
-                            saveAndDismiss()
-                        }
-                        Button(t("subscription_discard_changes", "放弃更改"), role: .destructive) {
-                            dismiss()
-                        }
-                        Button(t("cancel", "取消"), role: .cancel) {}
-                    }
-                }
-            }
-
-            // 用户决策：清单编辑页右上角保存按钮整个按主题色着色。
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    saveAndDismiss()
-                } label: {
-                    Text(t("save", "保存"))
-                        .fontWeight(.semibold)
-                }
-                .buttonStyle(.glassProminent)
-                .tint(Color.accentColor)
-                .disabled(draft == nil)
-            }
-        }
-        .task(id: listId) {
-            if !hasLoadedOnce {
-                loadList()
-            }
-        }
-        .onDisappear {
-            blockedAutocompleteTask?.cancel()
-            mustIncludeAutocompleteTask?.cancel()
-        }
-        .onChange(of: newBlockedKeyword) { _, next in
-            scheduleBlockedAutocomplete(for: next)
-        }
-        .onChange(of: newMustIncludeKeyword) { _, next in
-            scheduleMustIncludeAutocomplete(for: next)
-        }
-        .onChange(of: appState.sessionIdentity) { _, _ in
-            blockedAutocompleteTask?.cancel()
-            mustIncludeAutocompleteTask?.cancel()
-            isDeleted = true
-            dismiss()
         }
     }
 
@@ -568,6 +638,7 @@ struct MacSubscriptionListEditorView: View {
                 currentTagCount: list.tags.count,
                 onCommit: { updatedCreators in
                     draft?.creators = updatedCreators
+                    enrichDraftCreatorsIfNeeded(updatedCreators)
                 }
             )
             .environmentObject(appState)
@@ -911,6 +982,30 @@ struct MacSubscriptionListEditorView: View {
         } catch {
             isDeleted = false
             appState.showToast(error.localizedDescription, isError: true)
+        }
+    }
+
+    private func enrichDraftCreatorsIfNeeded(_ creators: [SubscriptionCreatorItem]) {
+        let placeholders = creators.filter { $0.avatarURL == nil && $0.name == "ID \($0.userId)" }
+        guard !placeholders.isEmpty else { return }
+        creatorEnrichTask?.cancel()
+        let api = appState.runtime.api
+        creatorEnrichTask = Task {
+            for creator in placeholders {
+                guard !Task.isCancelled else { return }
+                guard let detail = try? await api.getUserDetail(userId: creator.userId) else { continue }
+                guard !Task.isCancelled else { return }
+                let enriched = SubscriptionCreatorItem(
+                    userId: detail.user.id,
+                    name: detail.user.name,
+                    avatarURL: detail.user.profileImageUrls.medium
+                )
+                await MainActor.run {
+                    guard !Task.isCancelled,
+                          let idx = draft?.creators.firstIndex(where: { $0.userId == enriched.userId }) else { return }
+                    draft?.creators[idx] = enriched
+                }
+            }
         }
     }
 

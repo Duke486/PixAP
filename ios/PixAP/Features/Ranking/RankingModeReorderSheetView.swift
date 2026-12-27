@@ -220,6 +220,13 @@ struct RankingModeReorderSheetView: View {
         .padding(.horizontal, 20)
         .padding(.top, 22)
         .padding(.bottom, 18)
+        .onDrop(of: [UTType.plainText], isTargeted: nil) { _ in
+            draggedKey = nil
+            return false
+        }
+        .onDisappear {
+            draggedKey = nil
+        }
     }
 }
 

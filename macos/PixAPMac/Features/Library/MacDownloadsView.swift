@@ -186,7 +186,7 @@ struct MacDownloadsView: View {
                     appState.openIllust(id: job.illustId, title: job.title)
                 }
             } label: {
-                thumbnailView(urlString: thumbURL, xRestrict: job.xRestrict ?? 0)
+                thumbnailView(urlString: thumbURL, xRestrict: job.xRestrict ?? 0, seed: job.illustId)
                     .frame(width: 60, height: 60)
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .overlay(
@@ -269,21 +269,17 @@ struct MacDownloadsView: View {
     }
 
     @ViewBuilder
-    private func thumbnailView(urlString: String, xRestrict: Int) -> some View {
-        let shouldMask = xRestrict > 0 && appState.runtime.settings.r18FilterRule != .show
-        ZStack {
-            MacAsyncImageView(urlString: urlString, maxPixelSize: 240, contentMode: .fill)
-            if shouldMask {
-                Rectangle()
-                    .fill(.ultraThinMaterial)
-                    .environment(\.colorScheme, .dark)
-                    .overlay {
-                        Image(systemName: "sparkles")
-                            .font(.caption)
-                            .foregroundStyle(.white.opacity(0.9))
-                    }
-            }
-        }
+    private func thumbnailView(urlString: String, xRestrict: Int, seed: Int) -> some View {
+        let rawDecision = appState.runtime.settings.evaluateContentFilter(
+            isR18: xRestrict == 1,
+            isR18G: xRestrict >= 2,
+            isSpoiler: false,
+            isAI: false,
+            allowAI: true
+        )
+        let overlayDecision: ContentFilterDecision = (rawDecision == .hide) ? .replace : rawDecision
+        MacAsyncImageView(urlString: urlString, maxPixelSize: 240, contentMode: .fill)
+            .macContentFilterOverlay(decision: overlayDecision, seed: seed)
     }
 
     private func statusBadge(for status: DownloadTaskStatus) -> some View {

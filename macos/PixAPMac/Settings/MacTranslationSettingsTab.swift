@@ -24,6 +24,9 @@ struct MacTranslationSettingsTab: View {
     @State private var cacheEntryCount = 0
     @State private var showClearCacheConfirm = false
     @State private var isRecheckingPacks = false
+    @State private var appleDownloadConfig: TranslationSession.Configuration?
+    @State private var activeDownloadPairID: String?
+    @State private var activeDownloadToken = UUID()
 
     private var language: AppLanguage { appState.runtime.settings.language }
 
@@ -90,6 +93,24 @@ struct MacTranslationSettingsTab: View {
         .onDisappear {
             flushAPIKeyInputIfNeeded()
         }
+        .translationTask(appleDownloadConfig) { session in
+            let token = await MainActor.run { activeDownloadToken }
+            var prepareError: Error?
+            do {
+                try await session.prepareTranslation()
+            } catch {
+                prepareError = error
+            }
+            await settings.refreshAppleOfflineAvailability()
+            await MainActor.run {
+                guard activeDownloadToken == token else { return }
+                activeDownloadPairID = nil
+                appleDownloadConfig = nil
+                if let prepareError, !Task.isCancelled {
+                    appState.showToast(prepareError.localizedDescription, isError: true)
+                }
+            }
+        }
         .confirmationDialog(
             t("translation_clear_cache_confirm_title", "清空翻译缓存？"),
             isPresented: $showClearCacheConfirm,
@@ -131,7 +152,25 @@ struct MacTranslationSettingsTab: View {
                 ForEach(applePairs) { pair in
                     let status = settings.applePairStatuses[pair.id] ?? .unknown
                     LabeledContent("\(localizedLang(pair.sourceCode, pair.sourceDisplayName)) → \(localizedTargetName)") {
-                        statusBadge(for: status)
+                        HStack(spacing: 8) {
+                            if status == .supported {
+                                if activeDownloadPairID == pair.id {
+                                    ProgressView().controlSize(.small)
+                                } else {
+                                    Button(t("translation_pack_download", "下载")) {
+                                        activeDownloadToken = UUID()
+                                        activeDownloadPairID = pair.id
+                                        appleDownloadConfig = TranslationSession.Configuration(
+                                            source: pair.sourceLanguage,
+                                            target: pair.targetLanguage
+                                        )
+                                    }
+                                    .controlSize(.small)
+                                    .disabled(activeDownloadPairID != nil)
+                                }
+                            }
+                            statusBadge(for: status)
+                        }
                     }
                 }
 
@@ -296,13 +335,17 @@ struct MacTranslationSettingsTab: View {
                     .disabled(isPendingVision)
                     .opacity(isPendingVision ? 0.45 : 1.0)
 
-                    Picker(
-                        t("translation_image_prefetch_pages", "预先翻译页数"),
-                        selection: $settings.imagePrefetchPages
-                    ) {
+                    Picker(selection: $settings.imagePrefetchPages) {
                         Text(t("translation_image_prefetch_none", "无")).tag(0)
                         ForEach(1...TranslationSettingsStore.maxImagePrefetchPages, id: \.self) { count in
                             Text("\(count)").tag(count)
+                        }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(t("translation_image_prefetch_pages", "预先翻译页数"))
+                            Text(t("translation_image_prefetch_subtitle", "提前翻译后续页面，翻页更流畅"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         }
                     }
                     .disabled(isPendingVision || !settings.autoTranslateImagesOnSwipe)
@@ -341,7 +384,7 @@ struct MacTranslationSettingsTab: View {
 
     private var usageAndCacheSection: some View {
         Section(t("translation_cache_and_stats_section", "用量统计与缓存管理")) {
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                 MacTranslationStatCard(
                     title: t("translation_stat_total_usage", "累计用量"),
                     value: formatCount(usage.totalTokens),
@@ -439,7 +482,7 @@ struct MacTranslationSettingsTab: View {
             lastPersistedAPIKey = trimmed
         } else {
             testSucceeded = false
-            testStatusMessage = t("translation_api_key_save_failed", "密钥保存失败，请检查钥匙串权限后重试")
+            testStatusMessage = t("translation_api_key_save_failed", "密钥保存失败，请重试")
         }
     }
 

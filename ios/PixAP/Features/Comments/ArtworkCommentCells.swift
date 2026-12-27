@@ -26,8 +26,11 @@ final class CommentTableCell: UITableViewCell {
     private var avatarHeightConstraint: NSLayoutConstraint!
 
     private(set) var displayedCommentID: Int?
+    private var displayedUserID: Int = 0
+    private var displayedUserName: String = ""
     private var avatarToken: UUID?
     private var stampToken: UUID?
+    private var onTapUser: ((Int, String, UIView) -> Void)?
     private var onReply: (() -> Void)?
     private var onToggleTranslation: (() -> Void)?
     private var onToggleReplies: (() -> Void)?
@@ -45,6 +48,8 @@ final class CommentTableCell: UITableViewCell {
     override func prepareForReuse() {
         super.prepareForReuse()
         displayedCommentID = nil
+        displayedUserID = 0
+        displayedUserName = ""
         TranslationRevealAnimator.cancelAnimations(on: bodyLabel)
         NativeArtworkImageLoader.shared.cancel(avatarToken)
         NativeArtworkImageLoader.shared.cancel(stampToken)
@@ -58,6 +63,7 @@ final class CommentTableCell: UITableViewCell {
         repliesToggleContainer.isHidden = true
         translateToggleButton.isHidden = true
         replyGuideLine.isHidden = true
+        onTapUser = nil
         onReply = nil
         onToggleTranslation = nil
         onToggleReplies = nil
@@ -71,12 +77,16 @@ final class CommentTableCell: UITableViewCell {
         loadedReplyCount: Int,
         translatedText: String?,
         showingOriginal: Bool,
+        onTapUser: ((Int, String, UIView) -> Void)? = nil,
         onToggleTranslation: @escaping () -> Void,
         onReply: @escaping () -> Void,
         onToggleReplies: @escaping () -> Void
     ) {
         let lang = PixAPRuntime.shared.settings.language
         self.displayedCommentID = item.id
+        self.displayedUserID = item.userId
+        self.displayedUserName = item.userName
+        self.onTapUser = onTapUser
         self.onReply = onReply
         self.onToggleTranslation = onToggleTranslation
         self.onToggleReplies = onToggleReplies
@@ -225,6 +235,8 @@ final class CommentTableCell: UITableViewCell {
         avatarView.image = UIImage(systemName: "person.crop.circle.fill")
         avatarView.layer.cornerRadius = 18
         avatarView.clipsToBounds = true
+        avatarView.isUserInteractionEnabled = true
+        avatarView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(handleTapUser)))
         contentView.addSubview(avatarView)
 
         nameLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -232,6 +244,8 @@ final class CommentTableCell: UITableViewCell {
         nameLabel.textColor = .label
         nameLabel.numberOfLines = 1
         nameLabel.lineBreakMode = .byTruncatingTail
+        nameLabel.isUserInteractionEnabled = true
+        nameLabel.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(handleTapUser)))
         nameLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         nameLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
 
@@ -376,6 +390,11 @@ final class CommentTableCell: UITableViewCell {
             repliesToggleButton.bottomAnchor.constraint(equalTo: repliesToggleContainer.bottomAnchor),
             repliesToggleButton.trailingAnchor.constraint(lessThanOrEqualTo: repliesToggleContainer.trailingAnchor),
         ])
+    }
+
+    @objc private func handleTapUser() {
+        guard displayedUserID > 0 else { return }
+        onTapUser?(displayedUserID, displayedUserName, avatarView)
     }
 
     @objc private func handleToggleTranslation() {

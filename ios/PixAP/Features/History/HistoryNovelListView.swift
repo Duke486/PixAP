@@ -868,48 +868,123 @@ final class HistorySectionHeaderView: UICollectionReusableView {
 /// `MoreRootView`'s `NavigationStack` (on iPhone) and `NavigationSplitView`
 /// secondary column (on iPad) with a clean toolbar Clear button.
 struct NativeHistoryContainerView: View {
+    private enum PendingClearAction: Identifiable {
+        case illust
+        case novel
+        case all
+
+        var id: Int {
+            switch self {
+            case .illust: return 0
+            case .novel: return 1
+            case .all: return 2
+            }
+        }
+    }
+
     let title: String
     @State private var controllerRef = WeakBox<HistoryViewController>()
     @State private var language: AppLanguage = PixAPRuntime.shared.settings.language
-    @State private var canClearHistory: Bool = false
+    @State private var toolbarState = HistoryViewController.ToolbarState(
+        isUnlocked: false,
+        hasIllustHistory: false,
+        hasNovelHistory: false
+    )
+    @State private var pendingClearAction: PendingClearAction?
+
+    private func clearTitle(for action: PendingClearAction) -> String {
+        switch action {
+        case .illust:
+            return PixAPL10n.text("history_clear_illusts", language: language, fallback: "清空插画")
+        case .novel:
+            return PixAPL10n.text("history_clear_novels", language: language, fallback: "清空小说")
+        case .all:
+            return PixAPL10n.text("history_clear_all_option", language: language, fallback: "清空全部历史")
+        }
+    }
+
+    private func clearMessage(for action: PendingClearAction) -> String {
+        switch action {
+        case .illust:
+            return PixAPL10n.text("history_clear_illusts_confirm", language: language, fallback: "确定要清空全部插画与漫画浏览记录吗？此操作无法撤销。")
+        case .novel:
+            return PixAPL10n.text("history_clear_novels_confirm", language: language, fallback: "确定要清空全部小说浏览记录吗？此操作无法撤销。")
+        case .all:
+            return PixAPL10n.text("history_clear_all_confirm", language: language, fallback: "确定要清空全部浏览记录吗？此操作无法撤销。")
+        }
+    }
 
     var body: some View {
-        HistoryControllerRepresentable(box: controllerRef, canClearHistory: $canClearHistory)
+        HistoryControllerRepresentable(box: controllerRef, toolbarState: $toolbarState)
             .ignoresSafeArea()
             .background(Color.pixapGroupedBackground.ignoresSafeArea())
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
             .toolbar {
-                // 用户决策：历史记录右上角放无字圆形图标按钮（搜索 + 更多三点），更多展开三项清空选项。
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button {
-                        controllerRef.value?.toggleSearchBar()
-                    } label: {
-                        Image(systemName: "magnifyingglass")
-                    }
-                    .accessibilityLabel(PixAPL10n.text("search", language: language, fallback: "搜索"))
+                // 用户决策：历史记录右上角放无字圆形图标按钮（搜索 + 更多三点），更多展开三项清空选项；未解锁时隐藏/禁用。
+                if toolbarState.isUnlocked {
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        Button {
+                            controllerRef.value?.toggleSearchBar()
+                        } label: {
+                            Image(systemName: "magnifyingglass")
+                        }
+                        .accessibilityLabel(PixAPL10n.text("search", language: language, fallback: "搜索"))
 
-                    Menu {
-                        Button(role: .destructive) { controllerRef.value?.performClearIllustHistory() } label: {
-                            Label(PixAPL10n.text("history_clear_illusts", language: language, fallback: "清空插画"), systemImage: "photo")
+                        Menu {
+                            Button(role: .destructive) { pendingClearAction = .illust } label: {
+                                Label(PixAPL10n.text("history_clear_illusts", language: language, fallback: "清空插画"), systemImage: "photo")
+                            }
+                            .disabled(!toolbarState.hasIllustHistory)
+
+                            Button(role: .destructive) { pendingClearAction = .novel } label: {
+                                Label(PixAPL10n.text("history_clear_novels", language: language, fallback: "清空小说"), systemImage: "book")
+                            }
+                            .disabled(!toolbarState.hasNovelHistory)
+
+                            Button(role: .destructive) { pendingClearAction = .all } label: {
+                                Label(PixAPL10n.text("history_clear_all_option", language: language, fallback: "清空全部历史"), systemImage: "trash")
+                            }
+                            .disabled(!toolbarState.canClearHistory)
+                        } label: {
+                            Image(systemName: "ellipsis")
                         }
-                        Button(role: .destructive) { controllerRef.value?.performClearNovelHistory() } label: {
-                            Label(PixAPL10n.text("history_clear_novels", language: language, fallback: "清空小说"), systemImage: "book")
-                        }
-                        Button(role: .destructive) { controllerRef.value?.performClearAllHistory() } label: {
-                            Label(PixAPL10n.text("history_clear_all_option", language: language, fallback: "清空全部历史"), systemImage: "trash")
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis")
+                        .disabled(!toolbarState.canClearHistory)
+                        .accessibilityLabel(PixAPL10n.text("history_clear_title", language: language, fallback: "清空历史记录"))
                     }
-                    .disabled(!canClearHistory)
-                    .accessibilityLabel(PixAPL10n.text("history_clear_title", language: language, fallback: "清空历史记录"))
                 }
+            }
+            .alert(
+                pendingClearAction.map { clearTitle(for: $0) } ?? "",
+                isPresented: Binding(
+                    get: { pendingClearAction != nil },
+                    set: { if !$0 { pendingClearAction = nil } }
+                ),
+                presenting: pendingClearAction
+            ) { action in
+                Button(PixAPL10n.text("cancel", language: language, fallback: "取消"), role: .cancel) {
+                    pendingClearAction = nil
+                }
+                Button(clearTitle(for: action), role: .destructive) {
+                    switch action {
+                    case .illust:
+                        controllerRef.value?.performClearIllustHistory()
+                    case .novel:
+                        controllerRef.value?.performClearNovelHistory()
+                    case .all:
+                        controllerRef.value?.performClearAllHistory()
+                    }
+                    pendingClearAction = nil
+                }
+            } message: { action in
+                Text(clearMessage(for: action))
             }
             .onAppear {
                 language = PixAPRuntime.shared.settings.language
-                canClearHistory = controllerRef.value?.canClearHistory ?? false
+                if let vc = controllerRef.value {
+                    toolbarState = vc.toolbarState
+                }
             }
             .onReceive(NotificationCenter.default.publisher(for: .pixapSettingsDidChange)) { _ in
                 language = PixAPRuntime.shared.settings.language
@@ -924,15 +999,15 @@ private final class WeakBox<T: AnyObject> {
 
 private struct HistoryControllerRepresentable: UIViewControllerRepresentable {
     let box: WeakBox<HistoryViewController>
-    @Binding var canClearHistory: Bool
+    @Binding var toolbarState: HistoryViewController.ToolbarState
 
     func makeUIViewController(context: Context) -> HistoryViewController {
         let vc = HistoryViewController()
         box.value = vc
-        vc.onCanClearChanged = { canClear in
+        vc.onToolbarStateChanged = { state in
             DispatchQueue.main.async {
-                if canClearHistory != canClear {
-                    canClearHistory = canClear
+                if toolbarState != state {
+                    toolbarState = state
                 }
             }
         }
@@ -941,10 +1016,10 @@ private struct HistoryControllerRepresentable: UIViewControllerRepresentable {
 
     func updateUIViewController(_ uiViewController: HistoryViewController, context: Context) {
         box.value = uiViewController
-        uiViewController.onCanClearChanged = { canClear in
+        uiViewController.onToolbarStateChanged = { state in
             DispatchQueue.main.async {
-                if canClearHistory != canClear {
-                    canClearHistory = canClear
+                if toolbarState != state {
+                    toolbarState = state
                 }
             }
         }

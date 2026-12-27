@@ -755,8 +755,19 @@ final class MoreSettingsModel: ObservableObject {
                     guard rt === self.runtime else { return }
                     if kind == .browsingStats {
                         NotificationCenter.default.postOnMain(name: .pixapBrowsingStatsDidChange)
+                    } else if kind == .bookmarkIndex {
+                        NotificationCenter.default.postOnMain(name: .pixapBookmarkTagIndexDidChange)
                     }
-                    NativeHUD.showSuccess(self.l10n("import_title"))
+                    let toast: String
+                    switch kind {
+                    case .browsingHistory:
+                        toast = self.l10n("history_imported", fallback: "已导入历史记录")
+                    case .browsingStats:
+                        toast = self.l10n("stats_backup_imported", fallback: "已导入统计数据")
+                    case .bookmarkIndex:
+                        toast = self.l10n("bookmark_index_imported", fallback: "已导入收藏标签索引")
+                    }
+                    NativeHUD.showSuccess(toast)
                     self.bumpRevision()
                 } catch {
                     NativeHUD.showError(error.localizedDescription)
@@ -867,11 +878,21 @@ final class MoreSettingsModel: ObservableObject {
                             forcePortraitIfLocked: !rt.settings.allowPhoneLandscape
                         )
                     }
+                    if summary.importedBookmarkIndex {
+                        NotificationCenter.default.postOnMain(name: .pixapBookmarkTagIndexDidChange)
+                    }
+                    if summary.importedSubscriptionLists {
+                        NotificationCenter.default.postOnMain(name: .pixapSubscriptionListsDidChange)
+                    }
                     let toast: String
                     if summary.importedSettings {
                         toast = self.l10n("full_settings_backup_imported", fallback: "已导入完整设置与数据备份")
                     } else if summary.importedBrowsingStats {
                         toast = self.l10n("stats_backup_imported", fallback: "已导入统计数据")
+                    } else if summary.importedBookmarkIndex {
+                        toast = self.l10n("bookmark_index_imported", fallback: "已导入收藏标签索引")
+                    } else if summary.importedSubscriptionLists {
+                        toast = self.l10n("subscription_lists_imported", fallback: "已导入订阅清单")
                     } else if summary.importedIllustHistory && summary.importedNovelHistory {
                         toast = self.l10n("history_imported", fallback: "已导入历史记录")
                     } else if summary.importedIllustHistory {
@@ -937,6 +958,13 @@ final class MoreSettingsModel: ObservableObject {
                 }
                 NativeArtworkImageLoader.shared.clearMemoryCache()
                 StatsLocalAuthorAvatarView.invalidateCache(clearResolvedImages: true)
+                SubscriptionFeedSessionCache.shared.clearAll()
+                await SubscriptionSourcePageCache.shared.invalidateAll()
+                await SubscriptionPickerCache.shared.invalidateAll()
+                let feedDiskSlots = Self.discoverNativeFeedDiskCacheSlots()
+                if !feedDiskSlots.isEmpty {
+                    NativeFeedDiskCache.removeAll(slots: feedDiskSlots, allAccounts: true)
+                }
                 if widgetPurgeOK {
                     NativeHUD.showSuccess(self.l10n("clear_all_cache"))
                 } else {
@@ -946,6 +974,36 @@ final class MoreSettingsModel: ObservableObject {
                 self.bumpRevision()
             }
         }
+    }
+
+    private static func discoverNativeFeedDiskCacheSlots() -> [String] {
+        var slots: Set<String> = [
+            "home", "search",
+            "v3_bookmarks_illust_public", "v3_bookmarks_illust_private",
+        ]
+        if let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first,
+           let entries = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
+            let v3Prefixes = [
+                "pixap_native_feed_v3_live_",
+                "pixap_native_feed_v3_demo_",
+                "pixez_native_feed_v3_live_",
+                "pixez_native_feed_v3_demo_",
+            ]
+            for url in entries {
+                let name = url.lastPathComponent
+                guard name.hasSuffix(".json") else { continue }
+                let stem = String(name.dropLast(5))
+                for prefix in v3Prefixes where stem.hasPrefix(prefix) {
+                    let remainder = stem.dropFirst(prefix.count)
+                    if let sep = remainder.firstIndex(of: "_") {
+                        let slot = String(remainder[remainder.index(after: sep)...])
+                        if !slot.isEmpty { slots.insert(slot) }
+                    }
+                    break
+                }
+            }
+        }
+        return Array(slots)
     }
 
     // MARK: - About & Update Actions
@@ -1149,7 +1207,7 @@ struct MoreRootView: View {
     @State private var accountDragOffset: CGFloat = 0
     @State private var pendingAccountSheetOutcome: (sheet: AccountsSheetModel, outcome: AccountSheetOutcome?)?
 
-    private var usesPadSheetStyle: Bool { model.wide || UIDevice.current.isPadOrMac }
+    private var usesPadSheetStyle: Bool { model.wide }
 
     var body: some View {
         let _ = model.settingsRevision

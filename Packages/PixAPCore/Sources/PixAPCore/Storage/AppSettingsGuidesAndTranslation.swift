@@ -349,7 +349,7 @@ extension AppSettingsStore {
     public var longPressDirectDownload: Bool {
         get {
             #if targetEnvironment(macCatalyst)
-            // Mac 端偏好设置已隐藏触控长按直接下载开关，避免导入 iOS 备份时永久禁用全端鼠标右键菜单。
+            // Mac Catalyst 端复用 UIKit 长按菜单且偏好设置隐藏该开关，避免导入 iOS 备份时禁用鼠标右键菜单。
             return false
             #else
             return defaults.bool(forKey: k("long_press_direct_download"))

@@ -418,14 +418,21 @@ private struct AIModelPickerSheet: View {
 // 用户决策：翻译设置新增「允许 AI 翻译特定内容」（小字：您将承担服务商风险）与「特定内容发至另一个 AI 服务」（开启后下方默认展开「特定内容 AI 服务商」）。
 struct AITranslationSensitiveSectionsView: View {
     @ObservedObject var settings: TranslationSettingsStore
+    @Binding var secondaryAPIKeyInput: String
+    let onScheduleSecondaryKeySave: (String) -> Void
+    let onFlushSecondaryKey: () -> Void
+    let formatClientError: (TranslationClientError) -> String
     let l10n: (String, String) -> String
 
     @State private var showSecondaryProvider = true
-    @State private var secondaryAPIKeyInput: String = ""
-    @State private var isHydratingSecondaryKey = false
     @State private var isTestingSecondary = false
     @State private var secondaryTestMessage: String?
     @State private var secondaryTestOK = false
+
+    private var hasSecondaryAPIKeyInput: Bool {
+        settings.hasSecondaryAPIKey
+            || !secondaryAPIKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     var body: some View {
         Group {
@@ -474,20 +481,22 @@ struct AITranslationSensitiveSectionsView: View {
                             ),
                             l10n: l10n
                         )
+                        .onChange(of: settings.secondaryBaseURL) { _, _ in
+                            secondaryTestMessage = nil
+                        }
 
                         AIProviderAPIKeyRow(
                             title: l10n("translation_secondary_api_key", "独立服务商 API 密钥"),
-                            placeholder: "sk-...",
+                            placeholder: l10n("translation_api_key_placeholder", "输入 API 密钥"),
                             apiKey: $secondaryAPIKeyInput,
                             l10n: l10n,
                             onCommit: {
-                                guard !isHydratingSecondaryKey else { return }
-                                _ = settings.saveSecondaryAPIKey(secondaryAPIKeyInput)
+                                onFlushSecondaryKey()
                             }
                         )
                         .onChange(of: secondaryAPIKeyInput) { _, newValue in
-                            guard !isHydratingSecondaryKey else { return }
-                            _ = settings.saveSecondaryAPIKey(newValue)
+                            secondaryTestMessage = nil
+                            onScheduleSecondaryKeySave(newValue)
                         }
 
                         AIProviderModelFieldRow(
@@ -500,8 +509,14 @@ struct AITranslationSensitiveSectionsView: View {
                             baseURL: settings.secondaryBaseURL,
                             apiKey: secondaryAPIKeyInput,
                             isDemoMode: settings.isDemoMode,
-                            l10n: l10n
+                            l10n: l10n,
+                            onBeforeFetch: {
+                                onFlushSecondaryKey()
+                            }
                         )
+                        .onChange(of: settings.secondaryModel) { _, _ in
+                            secondaryTestMessage = nil
+                        }
 
                         Button {
                             runSecondaryConnectionTest()
@@ -519,7 +534,7 @@ struct AITranslationSensitiveSectionsView: View {
                             isTestingSecondary
                                 || settings.secondaryBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                                 || settings.secondaryModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                || !settings.hasSecondaryAPIKey
+                                || !hasSecondaryAPIKeyInput
                         )
 
                         if let msg = secondaryTestMessage {
@@ -537,34 +552,10 @@ struct AITranslationSensitiveSectionsView: View {
                 }
             }
         }
-        .onAppear {
-            hydrateSecondaryAPIKey()
-        }
-        .onDisappear {
-            // 用户决策：若用户未完整填写特定内容 AI 服务商即返回，静默关闭「特定内容发至另一个 AI 服务」开关并保留已填写内容。
-            if settings.routeSensitiveToSecondary {
-                let hasURL = !settings.secondaryBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                let hasModel = !settings.secondaryModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                let hasKey = settings.hasSecondaryAPIKey
-                if !(hasURL && hasModel && hasKey) {
-                    settings.routeSensitiveToSecondary = false
-                }
-            }
-        }
-        .onChange(of: settings.isDemoMode) { _, _ in
-            hydrateSecondaryAPIKey()
-        }
-    }
-
-    private func hydrateSecondaryAPIKey() {
-        isHydratingSecondaryKey = true
-        secondaryAPIKeyInput = settings.loadSecondaryAPIKey()
-        DispatchQueue.main.async {
-            isHydratingSecondaryKey = false
-        }
     }
 
     private func runSecondaryConnectionTest() {
+        onFlushSecondaryKey()
         isTestingSecondary = true
         secondaryTestMessage = nil
         let snap = settings.snapshot.applying(
@@ -580,13 +571,32 @@ struct AITranslationSensitiveSectionsView: View {
                 await MainActor.run {
                     isTestingSecondary = false
                     secondaryTestOK = true
-                    secondaryTestMessage = "\(res.latencyMs) ms"
+                    switch res.visionSupport {
+                    case .supported:
+                        let fmt = l10n("translation_test_success_vision_format", "连接成功 · %d ms · 支持图片")
+                        secondaryTestMessage = String(format: fmt, res.latencyMs)
+                    case .unsupported:
+                        let fmt = l10n("translation_test_success_text_only_format", "连接成功 · %d ms · 仅支持文本")
+                        secondaryTestMessage = String(format: fmt, res.latencyMs)
+                    case .unknown:
+                        let fmt = l10n("translation_test_success_simple_format", "连接成功 · %d ms")
+                        secondaryTestMessage = String(format: fmt, res.latencyMs)
+                    }
+                }
+            } catch let err as TranslationClientError {
+                await MainActor.run {
+                    isTestingSecondary = false
+                    secondaryTestOK = false
+                    secondaryTestMessage = formatClientError(err)
                 }
             } catch {
                 await MainActor.run {
                     isTestingSecondary = false
                     secondaryTestOK = false
-                    secondaryTestMessage = error.localizedDescription
+                    secondaryTestMessage = String(
+                        format: l10n("translation_test_failed_format", "连接失败：%@"),
+                        error.localizedDescription
+                    )
                 }
             }
         }

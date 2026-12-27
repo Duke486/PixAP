@@ -110,7 +110,7 @@ final class UnifiedFeedViewController: UIViewController {
     // Subscriptions (4th tab: custom dual-mode feed)
     private lazy var subscriptionFeedController = SubscriptionDynamicFeedController()
 
-    let loadingIndicator = UIActivityIndicatorView(style: .medium)
+    let loadingIndicator = TopDropLoadingIndicatorView()
     let emptyLabel = UILabel()
     let errorStateView = NativeErrorStateView()
     private let guestContainer = UIStackView()
@@ -156,6 +156,7 @@ final class UnifiedFeedViewController: UIViewController {
     var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
     var isLoggedIn = true
     var isFetchingIllust = false
+    var illustAutoBackfillCount = 0
     var isFetchingNovel = false
     var isFetchingWatchlist = false
     var illustFetchGen = 0
@@ -170,7 +171,8 @@ final class UnifiedFeedViewController: UIViewController {
     private var subTabSwipeCoordinator: SubTabHorizontalSwipeCoordinator?
     private var lastSyncedBoundsSize: CGSize = .zero
     var pendingRefetch = false
-    weak var activePager: ArtworkPagerViewController?
+    weak var activeIllustPager: ArtworkPagerViewController?
+    weak var activeWatchlistPager: ArtworkPagerViewController?
 
     var onRequestLogin: (() -> Void)?
     var railInset: CGFloat = 0 {
@@ -527,7 +529,6 @@ final class UnifiedFeedViewController: UIViewController {
     }
 
     private func buildStatusAndGuestViews() {
-        loadingIndicator.hidesWhenStopped = true
         loadingIndicator.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(loadingIndicator)
 
@@ -1044,6 +1045,7 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
             illustFetchTask?.cancel()
             illustAIFilterTasks.cancelAll()
             illustFetchGen += 1
+            illustAutoBackfillCount = 0
             isFetchingIllust = true
             errorStateView.hide()
             emptyLabel.isHidden = true
@@ -1068,6 +1070,7 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                 let mapped: [ArtworkCardItem]
                 let nextURL: String?
                 var liveArtists: [CachedFeedArtist] = []
+                var widgetIllusts: [PixivIllust]?
 
                 if let artist = artistFilter {
                     let page = await core.fetchUserWorksPage(userId: artist.userId, workType: "illust", nextUrl: cursor)
@@ -1081,10 +1084,23 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                         CachedFeedArtist(userId: $0.user.id, name: $0.user.name, avatarURL: $0.user.profileImageUrls.medium)
                     }
                     let filtered = await core.filterMuted(resp.illusts, allowAI: false)
+                    if reset && (filter == .all || filter == .publicOnly) {
+                        widgetIllusts = filtered
+                    }
                     mapped = filtered.map { core.cardItem(from: $0) }
                     nextURL = resp.nextUrl
                 }
                 guard !Task.isCancelled else { return }
+
+                if let widgetIllusts {
+                    Task(priority: .utility) {
+                        await PixAPRuntime.shared.widgetPublisher.publish(
+                            sourceType: "follow_illust",
+                            illusts: widgetIllusts,
+                            expectedScope: expectedScope
+                        )
+                    }
+                }
 
                 await MainActor.run {
                     guard self.illustFetchGen == gen,
@@ -1094,41 +1110,65 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                     self.illustRefreshControl.endRefreshing()
                     self.artworkNextURL = nextURL
                     let newlyAdded: [ArtworkCardItem]
-                    if reset {
-                        self.artworks = mapped
-                        newlyAdded = mapped
-                    } else {
-                        let existing = Set(self.artworks.map(\.id))
-                        let fresh = mapped.filter { !existing.contains($0.id) }
-                        newlyAdded = fresh
-                        self.artworks.append(contentsOf: fresh)
-                    }
                     var shouldCrossfadeAvatars = false
-                    if artistFilter == nil {
+                    if reset && artistFilter == nil {
+                        if filter != .friends {
+                            PixAPRuntime.shared.feedArtistCacheStore.recordFeedArtists(
+                                liveArtists, scopeKey: scopeKey, media: .illustManga
+                            )
+                        }
                         self.illustArtists = PixAPRuntime.shared.feedArtistCacheStore.resolvedAvatars(
                             liveFeedArtists: liveArtists, scopeKey: scopeKey, media: .illustManga, limit: limit
                         )
                         self.illustArtistsByFilter[filter] = self.illustArtists
                         shouldCrossfadeAvatars = true
-                        if reset && !self.artworks.isEmpty {
+                    }
+                    if reset {
+                        self.artworks = mapped
+                        newlyAdded = mapped
+                        if artistFilter == nil && !self.artworks.isEmpty {
                             NativeFeedDiskCache.save(
                                 FeedDiskSnapshot(artworks: Array(self.artworks.prefix(40))),
                                 slot: self.illustSnapshotSlot(for: filter)
                             )
                         }
+                        self.waterfallLayout.invalidateLayout()
+                        self.illustCollectionView.reloadData()
+                        self.illustCollectionView.layoutIfNeeded()
+                        if shouldCrossfadeAvatars {
+                            self.illustAvatarStrip.configure(
+                                artists: self.illustArtists,
+                                selectedArtistId: self.selectedIllustArtist?.userId,
+                                language: PixAPRuntime.shared.settings.language,
+                                animated: true
+                            )
+                        }
+                    } else {
+                        let oldCount = self.artworks.count
+                        let existing = Set(self.artworks.map(\.id))
+                        let fresh = mapped.filter { !existing.contains($0.id) }
+                        newlyAdded = fresh
+                        self.artworks.append(contentsOf: fresh)
+                        if oldCount > 0,
+                           !fresh.isEmpty,
+                           self.illustCollectionView.window != nil,
+                           self.illustCollectionView.numberOfSections == IllustSection.allCases.count,
+                           self.illustCollectionView.numberOfItems(inSection: IllustSection.artworks.rawValue) == oldCount {
+                            let paths = (oldCount..<self.artworks.count).map {
+                                IndexPath(item: $0, section: IllustSection.artworks.rawValue)
+                            }
+                            self.waterfallLayout.markNextUpdateAsPureTailAppend()
+                            UIView.performWithoutAnimation {
+                                self.illustCollectionView.performBatchUpdates {
+                                    self.illustCollectionView.insertItems(at: paths)
+                                }
+                            }
+                        } else if !fresh.isEmpty {
+                            self.waterfallLayout.invalidateLayout()
+                            self.illustCollectionView.reloadData()
+                        }
                     }
-                    self.waterfallLayout.invalidateLayout()
-                    self.illustCollectionView.reloadData()
-                    self.illustCollectionView.layoutIfNeeded()
-                    if shouldCrossfadeAvatars {
-                        self.illustAvatarStrip.configure(
-                            artists: self.illustArtists,
-                            selectedArtistId: self.selectedIllustArtist?.userId,
-                            language: PixAPRuntime.shared.settings.language,
-                            animated: true
-                        )
-                    }
-                    self.activePager?.updateItems(self.artworks)
+                    self.activeIllustPager?.updateItems(self.artworks)
                     self.updateEmptyState()
                     if !newlyAdded.isEmpty {
                         self.illustAIFilterTasks.track(
@@ -1145,17 +1185,28 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                                         commitItems: { self.artworks = $0 }
                                     )
                                     if !removed.isEmpty {
-                                        self.activePager?.updateItems(self.artworks)
+                                        self.activeIllustPager?.updateItems(self.artworks)
                                         self.updateEmptyState()
                                     }
                                 } else {
                                     self.artworks.removeAll { blockedIDs.contains($0.id) }
                                     self.waterfallLayout.invalidateLayout()
                                     self.illustCollectionView.reloadData()
-                                    self.activePager?.updateItems(self.artworks)
+                                    self.activeIllustPager?.updateItems(self.artworks)
                                 }
                             }
                         )
+                    }
+                    // Auto-backfill up to 2 pages when content filtering leaves fewer items than a full viewport.
+                    if let next = self.artworkNextURL, !next.isEmpty, self.illustAutoBackfillCount < 2 {
+                        self.illustCollectionView.layoutIfNeeded()
+                        let contentH = self.illustCollectionView.collectionViewLayout.collectionViewContentSize.height
+                        let viewportH = max(self.illustCollectionView.bounds.height, self.view.bounds.height)
+                        let minItems = max(1, self.config.columns) * 3
+                        if self.artworks.count < minItems || (viewportH > 0 && contentH < viewportH + 120) {
+                            self.illustAutoBackfillCount += 1
+                            self.fetchIllustFeed(reset: false)
+                        }
                     }
                 }
             } catch {
@@ -1230,18 +1281,23 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                         newlyAdded = fresh
                         self.novelModel.novels.append(contentsOf: fresh)
                     }
-                    if artistFilter == nil {
+                    if reset && artistFilter == nil {
+                        if filter != .friends {
+                            PixAPRuntime.shared.feedArtistCacheStore.recordFeedArtists(
+                                liveArtists, scopeKey: scopeKey, media: .novel
+                            )
+                        }
                         self.novelArtists = PixAPRuntime.shared.feedArtistCacheStore.resolvedAvatars(
                             liveFeedArtists: liveArtists, scopeKey: scopeKey, media: .novel, limit: limit
                         )
                         self.novelArtistsByFilter[filter] = self.novelArtists
+                        self.novelAvatarStrip.configure(
+                            artists: self.novelArtists,
+                            selectedArtistId: self.selectedNovelArtist?.userId,
+                            language: PixAPRuntime.shared.settings.language,
+                            animated: true
+                        )
                     }
-                    self.novelAvatarStrip.configure(
-                        artists: self.novelArtists,
-                        selectedArtistId: self.selectedNovelArtist?.userId,
-                        language: PixAPRuntime.shared.settings.language,
-                        animated: true
-                    )
                     self.updateEmptyState()
                     if !newlyAdded.isEmpty {
                         self.novelAIFilterTasks.track(
@@ -1641,7 +1697,17 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
             items: &artworks, id: event.illustId, isBookmarked: event.isBookmarked,
             collectionView: illustCollectionView, section: IllustSection.artworks.rawValue
         ) {
-            activePager?.updateItems(artworks)
+            activeIllustPager?.updateItems(artworks)
+        }
+        for rIdx in watchlistRows.indices {
+            if case .manga(let series, var eps, let loading) = watchlistRows[rIdx],
+               let eIdx = eps.firstIndex(where: { $0.id == event.illustId }),
+               eps[eIdx].isBookmarked != event.isBookmarked {
+                eps[eIdx] = eps[eIdx].withBookmarked(event.isBookmarked)
+                watchlistRows[rIdx] = .manga(series, episodes: eps, loading: loading)
+                reloadDisplayedWatchlistRow(forKey: "m_\(series.id)")
+                activeWatchlistPager?.updateItems(eps)
+            }
         }
     }
 
@@ -1783,7 +1849,7 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                         guard let self, let pager else { return nil }
                         return self.sourceImageView(forArtworkID: pager.currentArtworkID)
                     }
-                    self.activePager = pager
+                    self.activeWatchlistPager = pager
                     self.present(pager, animated: true)
                 }
             case .novel(let series, let episodes, let loading):
@@ -1865,8 +1931,48 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
             guard let self, let pager else { return nil }
             return self.sourceImageView(forArtworkID: pager.currentArtworkID)
         }
-        activePager = pager
+        activeIllustPager = pager
         present(pager, animated: true)
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        contextMenuConfigurationForItemAt indexPath: IndexPath,
+        point: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        guard collectionView === illustCollectionView,
+              !PixAPRuntime.shared.settings.longPressDirectDownload,
+              IllustSection(rawValue: indexPath.section) == .artworks,
+              artworks.indices.contains(indexPath.item) else { return nil }
+        let item = artworks[indexPath.item]
+        return ArtworkContextMenuFactory.makeConfiguration(
+            for: item,
+            onBookmark: { [weak self] isPrivate in
+                self?.toggleArtworkBookmark(id: item.id, forcePrivate: isPrivate ? true : nil, showPrivateTip: isPrivate)
+            },
+            onMuteWork: { [weak self] in
+                Task { @MainActor [weak self] in
+                    await NativeCoreService.shared.muteWork(id: item.id)
+                    guard let self else { return }
+                    self.artworks.removeAll { $0.id == item.id }
+                    self.waterfallLayout.invalidateLayout()
+                    self.illustCollectionView.reloadData()
+                    self.activeIllustPager?.updateItems(self.artworks)
+                    self.updateEmptyState()
+                }
+            },
+            onMuteAuthor: { [weak self] in
+                Task { @MainActor [weak self] in
+                    await NativeCoreService.shared.muteAuthor(id: item.authorId)
+                    guard let self else { return }
+                    self.artworks.removeAll { $0.authorId == item.authorId }
+                    self.waterfallLayout.invalidateLayout()
+                    self.illustCollectionView.reloadData()
+                    self.activeIllustPager?.updateItems(self.artworks)
+                    self.updateEmptyState()
+                }
+            }
+        )
     }
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
@@ -1911,6 +2017,7 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
             eps[eIdx] = old.withBookmarked(next)
             self.watchlistRows[rIdx] = .manga(series, episodes: eps, loading: loading)
             self.reloadDisplayedWatchlistRow(forKey: "m_\(series.id)")
+            self.activeWatchlistPager?.updateItems(eps)
             PixAPHaptics.impact(.light)
             let confirmed = await NativeCoreService.shared.toggleArtworkBookmark(
                 id: id, currentlyBookmarked: old.isBookmarked, forcePrivate: forcePrivate, expectedScope: scope
@@ -1929,6 +2036,7 @@ extension UnifiedFeedViewController: UICollectionViewDataSource, UICollectionVie
                     liveEps[liveEpIdx] = liveEps[liveEpIdx].withBookmarked(decision.targetState)
                     self.watchlistRows[liveRowIdx] = .manga(liveSeries, episodes: liveEps, loading: liveLoading)
                     self.reloadDisplayedWatchlistRow(forKey: "m_\(liveSeries.id)")
+                    self.activeWatchlistPager?.updateItems(liveEps)
                 }
                 if decision.showError {
                     let lang = PixAPRuntime.shared.settings.language

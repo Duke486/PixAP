@@ -153,7 +153,7 @@ final class ArtworkZoomViewController: UIViewController,
     private var lastAppliedMangaRTL = false
 
     // 用户决策：全屏大图直接自动播放 Ugoira 动图并配备液态玻璃风格帧进度条，不做倍速控制。
-    private let ugoiraBar = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+    let ugoiraBar = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let ugoiraPlayPauseButton = UIButton(type: .system)
     private let ugoiraSlider = UISlider()
     private let ugoiraFrameLabel = UILabel()
@@ -423,7 +423,6 @@ final class ArtworkZoomViewController: UIViewController,
             guard let self else { return }
             self.fallbackRightEdgePan?.isEnabled = PixAPRuntime.shared.settings.artworkRightEdgeBack
             self.rebuildTopMoreMenu()
-            self.rebuildShareMenu()
             let nextRTL = self.isMangaRTL
             if nextRTL != self.lastAppliedMangaRTL {
                 self.lastAppliedMangaRTL = nextRTL
@@ -1033,9 +1032,7 @@ final class ArtworkZoomViewController: UIViewController,
         // 用户决策：开启图片翻译功能后，在大图浏览底部工具栏的收藏（爱心）与分享按钮之间展示无对话气泡的纯净「文A」图标入口。
         // 保留单入口直达底栏（不重复堆回右上角菜单）：4 按钮总宽仅 228pt（4×46 + 3×8 + 20），在 375pt 小屏也留有充足余量，且加载菊花/高亮/引导防误触均由 `updateTranslateButtonAppearance()` 统一同步。
         configureActionButton(translateButton, symbol: "translate", label: l10n("ocr_translate_image", fallback: "翻译图片文字"), action: #selector(handleTranslateButtonTap))
-        configureActionButton(shareButton, symbol: "square.and.arrow.up", label: l10n("share", fallback: "分享"), action: nil)
-        shareButton.showsMenuAsPrimaryAction = true
-        rebuildShareMenu()
+        configureActionButton(shareButton, symbol: "square.and.arrow.up", label: l10n("share", fallback: "分享"), action: #selector(handleShare))
 
         [saveButton, bookmarkButton, translateButton, shareButton].forEach { bottomStack.addArrangedSubview($0) }
         updateTranslateButtonAppearance()
@@ -1478,22 +1475,6 @@ final class ArtworkZoomViewController: UIViewController,
             self?.handleCopyImage()
         }
         moreButton.menu = UIMenu(title: "", children: [reverseSearchAction, copyAction])
-    }
-
-    private func rebuildShareMenu() {
-        let shareAction = UIAction(
-            title: l10n("share_image", fallback: "分享图片"),
-            image: UIImage(systemName: "square.and.arrow.up")
-        ) { [weak self] _ in
-            self?.handleShare()
-        }
-        let copyAction = UIAction(
-            title: l10n("copy_original_image", fallback: "复制原图"),
-            image: UIImage(systemName: "photo.on.rectangle")
-        ) { [weak self] _ in
-            self?.handleCopyImage()
-        }
-        shareButton.menu = UIMenu(title: "", children: [shareAction, copyAction])
     }
 
     func updatePageIndicator() {

@@ -24,8 +24,8 @@ struct Provider: TimelineProvider {
     func getSnapshot(in context: Context, completion: @escaping (SimpleEntry) -> ()) {
         let displaySize = context.displaySize
         Task.detached(priority: .utility) {
-            let (commitToken, _, entry) = resolveCachedEntry(displaySize: displaySize)
-            let authorizedEntry = AppWidgetDBManager.isTimelineCommitAuthorized(commitToken) ? entry : nil
+            let (commitToken, _, entries) = resolveCachedEntries(displaySize: displaySize, maxEntries: 1)
+            let authorizedEntry = AppWidgetDBManager.isTimelineCommitAuthorized(commitToken) ? entries.first : nil
             completion(authorizedEntry ?? placeHolderEntry)
         }
     }
@@ -33,9 +33,13 @@ struct Provider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> ()) {
         let displaySize = context.displaySize
         Task.detached(priority: .utility) {
-            let (commitToken, illusts, cached) = resolveCachedEntry(displaySize: displaySize)
-            var entry = cached
-            if entry == nil, AppWidgetDBManager.isTimelineCommitAuthorized(commitToken) {
+            let (commitToken, illusts, cachedEntries) = resolveCachedEntries(displaySize: displaySize, maxEntries: 8)
+            if !cachedEntries.isEmpty, AppWidgetDBManager.isTimelineCommitAuthorized(commitToken) {
+                completion(Timeline(entries: cachedEntries, policy: .atEnd))
+                return
+            }
+            var entry: SimpleEntry?
+            if AppWidgetDBManager.isTimelineCommitAuthorized(commitToken) {
                 entry = await downloadedEntry(from: illusts, displaySize: displaySize, commitToken: commitToken)
             }
             if !AppWidgetDBManager.isTimelineCommitAuthorized(commitToken) {
@@ -56,12 +60,16 @@ struct Provider: TimelineProvider {
         return URLSession(configuration: cfg)
     }()
 
-    private func resolveCachedEntry(displaySize: CGSize) -> (GlanceIllustStore.WidgetReadCommitToken, [AppWidgetIllust], SimpleEntry?) {
+    private func resolveCachedEntries(
+        displaySize: CGSize,
+        maxEntries: Int = 8
+    ) -> (GlanceIllustStore.WidgetReadCommitToken, [AppWidgetIllust], [SimpleEntry]) {
+        let clampedMax = max(1, min(maxEntries, 8))
         // Copy raw JPEG BLOBs inside the read transaction and close the SQLite SHARED lock immediately
         // BEFORE running ImageIO Lanczos decoding so Main App `.rollbackFull` writes never hit SQLITE_BUSY.
         let (commitToken, illusts, rawCandidates): (GlanceIllustStore.WidgetReadCommitToken, [AppWidgetIllust], [(AppWidgetIllust, Data)]) = AppWidgetDBManager.withReadSession { illusts, readThumbnail, token in
             var pairs: [(AppWidgetIllust, Data)] = []
-            pairs.reserveCapacity(3)
+            pairs.reserveCapacity(clampedMax)
             for illust in illusts {
                 guard let data = readThumbnail(illust) else {
                     // Metadata query orders `(thumbnail IS NOT NULL) DESC`, so the first nil ends BLOB rows.
@@ -69,36 +77,46 @@ struct Provider: TimelineProvider {
                 }
                 if !data.isEmpty {
                     pairs.append((illust, data))
-                    if pairs.count >= 3 { break }
+                    if pairs.count >= clampedMax { break }
                 }
             }
             return (token, illusts, pairs)
         }
         guard AppWidgetDBManager.isTimelineCommitAuthorized(commitToken) else {
-            return (commitToken, [], nil)
+            return (commitToken, [], [])
         }
+        let baseDate = Date.now
+        var entries: [SimpleEntry] = []
+        entries.reserveCapacity(clampedMax)
         for (illust, data) in rawCandidates {
             if let found: SimpleEntry = autoreleasepool(invoking: {
                 guard let source = CGImageSourceCreateWithData(data as CFData, Self.sourceOptions),
                       let image = thumbnail(from: source, displaySize: displaySize) else {
                     return nil
                 }
-                return illust.toSimple(uiImage: image)
+                let entryDate = baseDate.addingTimeInterval(TimeInterval(entries.count) * 30 * 60)
+                return illust.toSimple(uiImage: image, date: entryDate)
             }) {
-                return (commitToken, illusts, found)
+                entries.append(found)
+                if entries.count >= clampedMax { break }
             }
         }
-        guard let folder = AppWidgetDBManager.illustFolder() else { return (commitToken, illusts, nil) }
+        if !entries.isEmpty {
+            return (commitToken, illusts, entries)
+        }
+        guard let folder = AppWidgetDBManager.illustFolder() else { return (commitToken, illusts, []) }
         for illust in illusts {
             let url = illust.largeUrl ?? illust.pictureUrl
             let suffix = url.split(separator: ".").last ?? "png"
             let path = folder.appendingPathComponent("\(illust.id).\(suffix)")
             if let source = CGImageSourceCreateWithURL(path as CFURL, Self.sourceOptions),
                let image = thumbnail(from: source, displaySize: displaySize) {
-                return (commitToken, illusts, illust.toSimple(uiImage: image))
+                let entryDate = baseDate.addingTimeInterval(TimeInterval(entries.count) * 30 * 60)
+                entries.append(illust.toSimple(uiImage: image, date: entryDate))
+                if entries.count >= clampedMax { break }
             }
         }
-        return (commitToken, illusts, nil)
+        return (commitToken, illusts, entries)
     }
 
     private func downloadedEntry(
@@ -180,8 +198,8 @@ struct Provider: TimelineProvider {
 }
 
 extension AppWidgetIllust {
-    func toSimple(uiImage: UIImage) -> SimpleEntry {
-        SimpleEntry(date: .now, uiImage: uiImage, id: id, illustId: illustId, userId: userId, pictureUrl: pictureUrl, title: title, userName: userName, time: time, type: type)
+    func toSimple(uiImage: UIImage, date: Date = .now) -> SimpleEntry {
+        SimpleEntry(date: date, uiImage: uiImage, id: id, illustId: illustId, userId: userId, pictureUrl: pictureUrl, title: title, userName: userName, time: time, type: type)
     }
 }
 
@@ -408,6 +426,7 @@ private struct TinkerModernEntryView: View {
                     }
                     Spacer()
                     HStack {
+                        let needsStandByEmptyPlate = !showsContainerBackground && entry.uiImage == nil && isFullColor
                         VStack(alignment: .leading, spacing: isLargeCanvas ? 3 : 2) {
                             widgetText(
                                 entry.title ?? String(localized: "Open PixAP to load artworks"),
@@ -420,6 +439,14 @@ private struct TinkerModernEntryView: View {
                                     font: isLargeCanvas ? .subheadline.weight(.medium) : .caption.weight(.medium),
                                     opacity: 0.92
                                 )
+                            }
+                        }
+                        .padding(.horizontal, needsStandByEmptyPlate ? 10 : 0)
+                        .padding(.vertical, needsStandByEmptyPlate ? 6 : 0)
+                        .background {
+                            if needsStandByEmptyPlate {
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(Color.black.opacity(0.55))
                             }
                         }
                         Spacer()

@@ -319,7 +319,12 @@ extension MacAppState {
         case let .reverseImageSearch(illust):
             if let url = URL(string: illust.imageUrls.medium) {
                 pendingReverseSearchImageURL = url
+                if selectedPinnedSubscriptionId != nil {
+                    selectedPinnedSubscriptionId = nil
+                }
                 selectedSection = .reverseSearch
+                reopenMainWindowRevision &+= 1
+                NSApp.activate(ignoringOtherApps: true)
             }
         }
     }

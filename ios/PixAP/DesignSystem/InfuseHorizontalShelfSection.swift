@@ -311,6 +311,7 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
 
         headerTapButton.translatesAutoresizingMaskIntoConstraints = false
         headerTapButton.backgroundColor = .clear
+        headerTapButton.accessibilityTraits = .button
         headerTapButton.addTarget(self, action: #selector(handleHeaderTap), for: .touchUpInside)
         headerContainer.addSubview(headerTapButton)
 
@@ -326,6 +327,7 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
 
         avatarTapButton.translatesAutoresizingMaskIntoConstraints = false
         avatarTapButton.backgroundColor = .clear
+        avatarTapButton.accessibilityTraits = .button
         avatarTapButton.addTarget(self, action: #selector(handleAvatarTap), for: .touchUpInside)
         headerContainer.addSubview(avatarTapButton)
 
@@ -460,6 +462,13 @@ final class InfuseHorizontalShelfView: UIView, UICollectionViewDataSource, UICol
         titleLabel.text = config.title
         subtitleLabel.text = config.subtitle
         subtitleLabel.isHidden = (config.subtitle?.isEmpty ?? true)
+        if let subtitle = config.subtitle, !subtitle.isEmpty {
+            headerTapButton.accessibilityLabel = "\(config.title), \(subtitle)"
+        } else {
+            headerTapButton.accessibilityLabel = config.title
+        }
+        avatarTapButton.accessibilityLabel = config.title
+        avatarTapButton.isAccessibilityElement = hasAvatar
         triggerHeaderTranslations(for: config)
 
         avatarView.isHidden = !hasAvatar

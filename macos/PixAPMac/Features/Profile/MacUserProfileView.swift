@@ -91,6 +91,14 @@ struct MacUserProfileView: View {
         .onDisappear { tabTask?.cancel() }
         .onChange(of: selectedTab) { _, nextTab in loadTabIfNeeded(nextTab) }
         .onChange(of: appState.refreshRevision) { _, _ in loadUserDetail(); fetchTab(selectedTab, reset: true) }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapMuteDidChange)) { _ in
+            refilterLoadedTabsForPolicyChange()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapSettingsDidChange)) { note in
+            let cat = AppSettingsStore.changeCategory(from: note)
+            guard cat.requiresFeedRefetch else { return }
+            refilterLoadedTabsForPolicyChange()
+        }
     }
 
     // MARK: - Centered 720pt Profile Header (1:1 iOS ProfileHeaderCell)
@@ -415,9 +423,15 @@ struct MacUserProfileView: View {
                 allowAI: true, enableAIFilter: false, headerView: AnyView(profileHeaderSection),
                 onReachEnd: { fetchTab(tab, reset: false) },
                 onAction: { action in
-                    appState.handleArtworkAction(action, onBookmarkChanged: { id, state in
-                        if let idx = items.wrappedValue.firstIndex(where: { $0.id == id }) { items.wrappedValue[idx].isBookmarked = state }
-                    })
+                    appState.handleArtworkAction(
+                        action,
+                        onBookmarkChanged: { id, state in
+                            if let idx = items.wrappedValue.firstIndex(where: { $0.id == id }) { items.wrappedValue[idx].isBookmarked = state }
+                        },
+                        onMuted: { _ in
+                            refilterLoadedTabsForPolicyChange()
+                        }
+                    )
                 }
             )
         }
@@ -484,11 +498,15 @@ struct MacUserProfileView: View {
                 case .illust:
                     let resp = try await rt.api.getUserIllusts(userId: uid, type: "illust", nextURL: cursor)
                     guard !Task.isCancelled else { return }
-                    await MainActor.run { applyIllustPage(resp, reset: reset, gen: gen, items: &illusts, nextURL: &illustNextURL, loaded: &illustLoaded) }
+                    let filtered = await rt.filterMuted(resp.illusts, allowAI: true)
+                    guard !Task.isCancelled else { return }
+                    await MainActor.run { applyIllustPage(filtered, nextUrl: resp.nextUrl, reset: reset, gen: gen, items: &illusts, nextURL: &illustNextURL, loaded: &illustLoaded) }
                 case .manga:
                     let resp = try await rt.api.getUserIllusts(userId: uid, type: "manga", nextURL: cursor)
                     guard !Task.isCancelled else { return }
-                    await MainActor.run { applyIllustPage(resp, reset: reset, gen: gen, items: &mangas, nextURL: &mangaNextURL, loaded: &mangaLoaded) }
+                    let filtered = await rt.filterMuted(resp.illusts, allowAI: true)
+                    guard !Task.isCancelled else { return }
+                    await MainActor.run { applyIllustPage(filtered, nextUrl: resp.nextUrl, reset: reset, gen: gen, items: &mangas, nextURL: &mangaNextURL, loaded: &mangaLoaded) }
                 case .novel:
                     let resp = try await rt.api.getUserNovels(userId: uid, nextURL: cursor)
                     guard !Task.isCancelled else { return }
@@ -503,7 +521,9 @@ struct MacUserProfileView: View {
                 case .bookmarks:
                     let resp = try await rt.api.getUserBookmarks(userId: uid, restrict: restrict, nextURL: cursor)
                     guard !Task.isCancelled else { return }
-                    await MainActor.run { applyIllustPage(resp, reset: reset, gen: gen, items: &bookmarks, nextURL: &bookmarkNextURL, loaded: &bookmarkLoaded) }
+                    let filtered = await rt.filterMuted(resp.illusts, allowAI: true)
+                    guard !Task.isCancelled else { return }
+                    await MainActor.run { applyIllustPage(filtered, nextUrl: resp.nextUrl, reset: reset, gen: gen, items: &bookmarks, nextURL: &bookmarkNextURL, loaded: &bookmarkLoaded) }
                 }
             } catch {
                 guard !Task.isCancelled else { return }
@@ -522,14 +542,36 @@ struct MacUserProfileView: View {
     }
 
     private func applyIllustPage(
-        _ resp: PixivIllustsResponse, reset: Bool, gen: UInt64,
+        _ filteredIllusts: [PixivIllust], nextUrl: String?, reset: Bool, gen: UInt64,
         items: inout [PixivIllust], nextURL: inout String?, loaded: inout Bool
     ) {
         guard tabGen == gen else { return }
         isLoadingTab = false; isLoadingMoreTab = false; loaded = true
-        nextURL = (resp.nextUrl?.isEmpty == false) ? resp.nextUrl : nil
-        if reset { items = resp.illusts }
-        else { let s = Set(items.map(\.id)); items.append(contentsOf: resp.illusts.filter { !s.contains($0.id) }) }
+        nextURL = (nextUrl?.isEmpty == false) ? nextUrl : nil
+        if reset { items = filteredIllusts }
+        else { let s = Set(items.map(\.id)); items.append(contentsOf: filteredIllusts.filter { !s.contains($0.id) }) }
+    }
+
+    private func refilterLoadedTabsForPolicyChange() {
+        let rt = appState.runtime
+        if !novels.isEmpty {
+            novels = MacHomeNovelFilter.filterNovels(novels, allowAI: true, runtime: rt)
+        }
+        let curIllusts = illusts
+        let curMangas = mangas
+        let curBookmarks = bookmarks
+        guard !curIllusts.isEmpty || !curMangas.isEmpty || !curBookmarks.isEmpty else { return }
+        Task {
+            async let fIllusts = curIllusts.isEmpty ? [] : rt.filterMuted(curIllusts, allowAI: true)
+            async let fMangas = curMangas.isEmpty ? [] : rt.filterMuted(curMangas, allowAI: true)
+            async let fBookmarks = curBookmarks.isEmpty ? [] : rt.filterMuted(curBookmarks, allowAI: true)
+            let (nextIllusts, nextMangas, nextBookmarks) = await (fIllusts, fMangas, fBookmarks)
+            await MainActor.run {
+                if !curIllusts.isEmpty { illusts = nextIllusts }
+                if !curMangas.isEmpty { mangas = nextMangas }
+                if !curBookmarks.isEmpty { bookmarks = nextBookmarks }
+            }
+        }
     }
 
     private func updateFollow(follow: Bool, restrict: String) {

@@ -1295,6 +1295,76 @@
         }
       }
     },
+    "ai_filter_engine_subtitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Requires AI Translation; uses tokens"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI 翻訳を有効にする必要があります（トークン消費）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI 번역 활성화 필요, 토큰 소모"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需开启 AI 翻译，消耗 Token"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需開啟 AI 翻譯，消耗 Token"
+          }
+        }
+      }
+    },
+    "ai_filter_engine_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use AI Filter Engine"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI フィルタエンジンを使用"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI 필터 엔진 사용"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用 AI 过滤引擎"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用 AI 過濾引擎"
+          }
+        }
+      }
+    },
     "ai_generated_badge": {
       "localizations": {
         "en": {
@@ -4839,6 +4909,41 @@
           "stringUnit": {
             "state": "translated",
             "value": "關閉"
+          }
+        }
+      }
+    },
+    "collapse": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Collapse"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "折りたたむ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "접기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收起"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收起"
           }
         }
       }
@@ -8893,6 +8998,41 @@
         }
       }
     },
+    "expand": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expand"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "展開"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "펼치기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "展开"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "展開"
+          }
+        }
+      }
+    },
     "expand_replies": {
       "localizations": {
         "en": {
@@ -9539,6 +9679,74 @@
         }
       }
     },
+    "filter_dimension_r18": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Age-Restricted Works"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "年齢制限作品"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "연령 제한 작품"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "特定内容"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "特定內容"
+          }
+        }
+      }
+    },
+    "filter_dimension_r18g": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Extreme Restricted Works"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "過激な年齢制限作品"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "극단적 연령 제한 작품"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "特定怪诞内容"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "特定怪誕內容"
+          }
+        }
+      }
+    },
     "filter_dimension_spoiler": {
       "localizations": {
         "en": {
@@ -9743,251 +9951,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "過濾攻擊內容"
-          }
-        }
-      }
-    },
-    "ai_filter_engine_subtitle": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Requires AI Translation; uses tokens"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI 翻訳を有効にする必要があります（トークン消費）"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI 번역 활성화 필요, 토큰 소모"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "需开启 AI 翻译，消耗 Token"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "需開啟 AI 翻譯，消耗 Token"
-          }
-        }
-      }
-    },
-    "ai_filter_engine_title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Use AI Filter Engine"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI フィルタエンジンを使用"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI 필터 엔진 사용"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "使用 AI 过滤引擎"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "使用 AI 過濾引擎"
-          }
-        }
-      }
-    },
-    "smart_content_filter_section": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Smart Filtering"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "スマートフィルタ"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "스마트 필터링"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "智能过滤"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "智慧過濾"
-          }
-        }
-      }
-    },
-    "smart_filter_stat_junk": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Junk"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "スパム"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "스팸"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "垃圾"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "垃圾"
-          }
-        }
-      }
-    },
-    "smart_filter_stat_offensive": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Offensive"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "攻撃"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "공격"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "攻击"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "攻擊"
-          }
-        }
-      }
-    },
-    "smart_filter_stat_reviewed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reviewed"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "総審査"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "총 검토"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "总审查"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "總審查"
-          }
-        }
-      }
-    },
-    "smart_filter_stat_tokens": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tokens"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Token"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Token"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Token"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Token"
           }
         }
       }
@@ -10337,31 +10300,31 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Preferences, tags, mute lists & search history"
+            "value": "Preferences, subscription lists, bookmark & mute data"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "設定・タグ・ミュート・検索履歴"
+            "value": "設定・購読リスト・ブックマーク・ミュートデータ"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "환경설정, 태그, 차단 목록 및 검색 기록"
+            "value": "환경설정, 구독 목록, 북마크 및 차단 데이터"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "偏好、标签、屏蔽与搜索历史"
+            "value": "偏好设置、订阅清单、收藏与屏蔽数据"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "偏好、標籤、封鎖與搜尋紀錄"
+            "value": "偏好設定、訂閱清單、收藏與封鎖資料"
           }
         }
       }
@@ -11731,40 +11694,6 @@
         }
       }
     },
-    "home_artists_empty": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No recommended artists yet"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "おすすめユーザーはまだありません"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "추천 작가가 없습니다"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "暂无推荐画师"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "暫無推薦畫師"
-          }
-        }
-      }
-    },
     "home_login_card_subtitle": {
       "localizations": {
         "en": {
@@ -11863,40 +11792,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "全站最新插畫"
-          }
-        }
-      }
-    },
-    "home_novel_empty": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No novels yet"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "小説はまだありません"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "소설이 없습니다"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "暂无小说内容"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "暫無小說內容"
           }
         }
       }
@@ -16122,74 +16017,6 @@
         }
       }
     },
-    "manga_empty_newest": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No latest manga"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "最新のマンガがありません"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "최신 만화가 없습니다"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "暂无最新漫画"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "暫無最新漫畫"
-          }
-        }
-      }
-    },
-    "manga_empty_recommended": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No recommended manga"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "おすすめマンガがありません"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "추천 만화가 없습니다"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "暂无推荐漫画"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "暫無推薦漫畫"
-          }
-        }
-      }
-    },
     "manga_series": {
       "localizations": {
         "en": {
@@ -19393,31 +19220,31 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Enable Translation in More → Translation first"
+            "value": "Enable Translation in Me → Translation first"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "先に「その他 → 翻訳」で翻訳を有効にしてください"
+            "value": "先に「マイページ → 翻訳」で翻訳を有効にしてください"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "먼저 「더보기 → 번역」에서 번역을 활성화해 주세요"
+            "value": "먼저 「마이 → 번역」에서 번역을 활성화해 주세요"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "请先在「更多 → 翻译」中启用翻译"
+            "value": "请先在「我的 → 翻译」中启用翻译"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "請先在「更多 → 翻譯」中啟用翻譯"
+            "value": "請先在「我的 → 翻譯」中啟用翻譯"
           }
         }
       }
@@ -26278,31 +26105,31 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "You can adjust this anytime in More → Preferences → Network"
+            "value": "You can adjust this anytime in Me → Preferences → Network"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "「もっと見る → 設定 → ネットワーク」からいつでも変更できます"
+            "value": "「マイページ → 設定 → ネットワーク」からいつでも変更できます"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "언제든지 '더 보기 → 설정 → 네트워크'에서 변경할 수 있습니다"
+            "value": "언제든지 '마이 → 설정 → 네트워크'에서 변경할 수 있습니다"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "随时可以在「更多 → 偏好设置 → 网络」中调整"
+            "value": "随时可以在「我的 → 偏好设置 → 网络」中调整"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "隨時可以在「更多 → 偏好設定 → 網路」中調整"
+            "value": "隨時可以在「我的 → 偏好設定 → 網路」中調整"
           }
         }
       }
@@ -35086,40 +34913,6 @@
         }
       }
     },
-    "share_image": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Share Image"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "画像を共有"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "이미지 공유"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "分享图片"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "分享圖片"
-          }
-        }
-      }
-    },
     "show": {
       "localizations": {
         "en": {
@@ -35354,6 +35147,286 @@
           "stringUnit": {
             "state": "translated",
             "value": "完成 MarkDown 整理"
+          }
+        }
+      }
+    },
+    "smart_content_filter_section": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Smart Filtering"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スマートフィルタ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "스마트 필터링"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "智能过滤"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "智慧過濾"
+          }
+        }
+      }
+    },
+    "smart_filter_clear_cache_and_records": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear Filter Cache & Records"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "フィルタキャッシュと履歴を消去"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "필터 캐시 및 기록 지우기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清空过滤缓存与记录"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清空過濾快取與記錄"
+          }
+        }
+      }
+    },
+    "smart_filter_clear_done": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filter cache & records cleared"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "フィルタキャッシュと履歴を消去しました"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "필터 캐시 및 기록을 지웠습니다"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已清空过滤缓存与记录"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已清空過濾快取與記錄"
+          }
+        }
+      }
+    },
+    "smart_filter_recent_records_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recent Filtered Items"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近のフィルタ履歴"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "최근 필터링 기록"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近过滤记录"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近過濾記錄"
+          }
+        }
+      }
+    },
+    "smart_filter_stat_junk": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Junk"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スパム"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "스팸"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "垃圾"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "垃圾"
+          }
+        }
+      }
+    },
+    "smart_filter_stat_offensive": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Offensive"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "攻撃"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "공격"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "攻击"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "攻擊"
+          }
+        }
+      }
+    },
+    "smart_filter_stat_reviewed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reviewed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "総審査"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "총 검토"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "总审查"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "總審查"
+          }
+        }
+      }
+    },
+    "smart_filter_stat_tokens": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tokens"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Token"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Token"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Token"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Token"
           }
         }
       }
@@ -36723,31 +36796,31 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hide Restricted Content"
+            "value": "Hide Specific Content"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "年齢制限作品を非表示"
+            "value": "特定コンテンツを非表示"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "연령 제한 콘텐츠 숨기기"
+            "value": "특정 콘텐츠 숨기기"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "隐藏限制级内容"
+            "value": "隐藏特定内容"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "隱藏限制級內容"
+            "value": "隱藏特定內容"
           }
         }
       }
@@ -36757,31 +36830,31 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hide R-18"
+            "value": "Hide Specific"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "R-18 を隠す"
+            "value": "特定内容を隠す"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "R-18 숨기기"
+            "value": "특정 내용 숨기기"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "隐藏限制级"
+            "value": "隐藏特定内容"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "隱藏限制級"
+            "value": "隱藏特定內容"
           }
         }
       }
@@ -37780,31 +37853,31 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Restricted content is currently hidden. Turn off Hide R-18 below to include it in your poster."
+            "value": "Specific content is currently hidden. Turn off Hide Specific below to include it in your poster."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "現在、年齢制限作品は非表示です。下の「R-18 を隠す」をオフにするとポスターに含まれます。"
+            "value": "現在、特定コンテンツは非表示です。下の「特定内容を隠す」をオフにするとポスターに含まれます。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "현재 연령 제한 콘텐츠가 숨겨져 있습니다. 아래 'R-18 숨기기'를 끄면 포스터에 포함됩니다."
+            "value": "현재 특정 콘텐츠가 숨겨져 있습니다. 아래 '특정 내용 숨기기'를 끄면 포스터에 포함됩니다."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "当前已隐藏限制级内容，关闭下方「隐藏限制级」后即可生成海报。"
+            "value": "当前已隐藏特定内容，关闭下方「隐藏特定内容」后即可生成海报。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "目前已隱藏限制級內容，關閉下方「隱藏限制級」後即可產生海報。"
+            "value": "目前已隱藏特定內容，關閉下方「隱藏特定內容」後即可產生海報。"
           }
         }
       }
@@ -39716,6 +39789,41 @@
         }
       }
     },
+    "subscription_add_to_list_short": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add to List"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リストに追加"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "목록에 추가"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加入清单"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加入清單"
+          }
+        }
+      }
+    },
     "subscription_added_to_list_format": {
       "localizations": {
         "en": {
@@ -39855,18 +39963,6 @@
     "subscription_batch_delete_message": {
       "extractionState": "manual",
       "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "确定删除已选的 %d 个清单吗？"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "確定刪除已選的 %d 個清單嗎？"
-          }
-        },
         "en": {
           "stringUnit": {
             "state": "translated",
@@ -39883,6 +39979,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "선택한 %d개의 목록을 삭제할까요?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "确定删除已选的 %d 个清单吗？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "確定刪除已選的 %d 個清單嗎？"
           }
         }
       }
@@ -40193,21 +40301,44 @@
         }
       }
     },
-    "subscription_cross_mode_tag_confirm": {
+    "subscription_cross_mode_creator_confirm": {
       "extractionState": "manual",
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You opened this creator from a %@ work. Add them to the %@ list anyway?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」作品からこの作者のページを開きました。「%@」リストに追加してもよろしいですか？"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」 작품을 통해 방문한 작가입니다. 「%@」 목록에 추가할까요?"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "这是「%@」作品的标签，确定要添加到「%@」清单吗？"
+            "value": "你通过「%@」作品访问作者的主页，确定要将其加入「%@」清单中吗？"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "這是「%@」作品的標籤，確定要加入到「%@」清單嗎？"
+            "value": "你透過「%@」作品造訪作者的主頁，確定要將其加入「%@」清單中嗎？"
           }
-        },
+        }
+      }
+    },
+    "subscription_cross_mode_tag_confirm": {
+      "extractionState": "manual",
+      "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
@@ -40224,6 +40355,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "「%@」 작품의 태그입니다. 「%@」 목록에 추가할까요?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这是「%@」作品的标签，确定要添加到「%@」清单吗？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這是「%@」作品的標籤，確定要加入到「%@」清單嗎？"
           }
         }
       }
@@ -40265,18 +40408,6 @@
     "subscription_delete_confirm_message": {
       "extractionState": "manual",
       "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "确定删除这个清单吗？"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "確定刪除這個清單嗎？"
-          }
-        },
         "en": {
           "stringUnit": {
             "state": "translated",
@@ -40293,6 +40424,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "이 목록을 삭제할까요?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "确定删除这个清单吗？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "確定刪除這個清單嗎？"
           }
         }
       }
@@ -40433,6 +40576,146 @@
         }
       }
     },
+    "subscription_empty_card_summary": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No tags or creators yet"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "まだ項目がありません"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "아직 항목이 없습니다"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂未添加内容"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未新增內容"
+          }
+        }
+      }
+    },
+    "subscription_empty_dynamic_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select any tag on a work to subscribe right away,\nor combine tags and creators in Subscription Lists."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "作品ページのタグを選ぶだけですぐ購読でき、\n購読リストで自由に組み合わせることもできます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작품 페이지에서 태그를 선택해 바로 구독하거나,\n구독 목록에서 자유롭게 조합해 보세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在作品页点按标签即可直接订阅，\n也可以在订阅清单里自由组合。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在作品頁點按標籤即可直接訂閱，\n也可以在訂閱清單裡自由組合。"
+          }
+        }
+      }
+    },
+    "subscription_empty_dynamic_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Subscribe to Tags & Creators"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "好きなタグや作者を購読"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "좋아하는 태그와 작가 구독하기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "订阅喜欢的标签与作者"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "訂閱喜歡的標籤與作者"
+          }
+        }
+      }
+    },
+    "subscription_empty_manager_hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select any tag on a work to add it right away,\nor open the default list or + to organize."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "作品ページのタグを選ぶだけですぐ追加でき、\nデフォルトリストや右上の＋からも整理できます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작품 페이지에서 태그를 선택해 바로 추가하거나,\n기본 목록 또는 오른쪽 위 +에서 정리할 수 있습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在作品页点按标签即可直接加入，\n也可点按默认清单或右上角 + 整理"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在作品頁點按標籤即可直接加入，\n也可點按預設清單或右上角 + 整理"
+          }
+        }
+      }
+    },
     "subscription_filter_ai": {
       "localizations": {
         "en": {
@@ -40463,6 +40746,41 @@
           "stringUnit": {
             "state": "translated",
             "value": "AI 作品"
+          }
+        }
+      }
+    },
+    "subscription_filter_any": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべて"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "전체"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不限"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不限"
           }
         }
       }
@@ -40535,21 +40853,254 @@
         }
       }
     },
-    "subscription_guide_title": {
+    "subscription_go_to_manager": {
       "extractionState": "manual",
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manage Lists"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "購読リストへ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "구독 목록으로 이동"
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "使用说明"
+            "value": "前往订阅清单"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "使用說明"
+            "value": "前往訂閱清單"
+          }
+        }
+      }
+    },
+    "subscription_guide_creator_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use \"Add to List\" on any creator's profile to follow your favorite creators together in one subscription list."
           }
         },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "作者ページの「リストに追加」から、お気に入りの作者を同じ購読リストにまとめて追えます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작가 페이지의 「목록에 추가」로 좋아하는 작가를 같은 구독 목록에 모아 함께 챙겨볼 수 있습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在作者主页点按「加入清单」，把喜欢的作者放进同一个订阅清单里一起追更。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在作者主頁點按「加入清單」，把喜歡的作者放進同一個訂閱清單裡一起追更。"
+          }
+        }
+      }
+    },
+    "subscription_guide_creator_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Creators from Their Profile"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "作者ページからすぐ追加"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작가 페이지에서 바로 추가"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "作者主页一键加入"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "作者主頁一鍵加入"
+          }
+        }
+      }
+    },
+    "subscription_guide_feed_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch between subscription themes anytime in Feed, browse illustrations and novels separately, with filters and muted words."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "フィードでさまざまな購読テーマをいつでも切り替え。イラストと小説を分けて楽しめ、絞り込みやミュートにも対応しています。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "피드에서 다양한 구독 주제를 언제든 전환하고 일러스트와 소설을 나누어 볼 수 있으며, 필터와 뮤트도 지원합니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在动态中随时切换不同订阅主题，插画与小说分开浏览，还支持筛选与屏蔽词。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在動態中隨時切換不同訂閱主題，插畫與小說分開瀏覽，還支援篩選與屏蔽詞。"
+          }
+        }
+      }
+    },
+    "subscription_guide_feed_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Build Your Own Feed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自分だけのフィードを作る"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "나만의 피드 만들기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打造专属动态"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打造專屬動態"
+          }
+        }
+      }
+    },
+    "subscription_guide_tag_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select any tag on a work to add it to a subscription list or create a new list—follow characters, series, and themes as you browse."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "作品ページのタグを選ぶだけで購読リストに追加・新規作成。推しキャラや作品、ジャンルを気軽に追えます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작품 페이지에서 태그를 선택해 구독 목록에 바로 추가하거나 새 목록을 만들어, 캐릭터·작품·장르를 손쉽게 모아볼 수 있습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在作品页点按任意标签，即可直接加入订阅清单或新建清单，刷图时随手追角色、作品与题材。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在作品頁點按任意標籤，即可直接加入訂閱清單或新建清單，看圖時隨手追角色、作品與題材。"
+          }
+        }
+      }
+    },
+    "subscription_guide_tag_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Subscribe from Any Tag"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タグからすぐ購読"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "태그로 바로 구독"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点按标签，直接订阅"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "點按標籤，直接訂閱"
+          }
+        }
+      }
+    },
+    "subscription_guide_title": {
+      "extractionState": "manual",
+      "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
@@ -40567,24 +41118,59 @@
             "state": "translated",
             "value": "사용 안내"
           }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用说明"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用說明"
+          }
+        }
+      }
+    },
+    "subscription_learn_more": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "How it works"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使い方を見る"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "사용 방법 보기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "了解使用方式"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "了解使用方式"
+          }
         }
       }
     },
     "subscription_limit_soft_footer": {
       "extractionState": "manual",
       "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "添加过多标签或作者可能会降低浏览体验"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "新增過多標籤或作者可能會降低瀏覽體驗"
-          }
-        },
         "en": {
           "stringUnit": {
             "state": "translated",
@@ -40601,6 +41187,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "태그나 작가를 너무 많이 추가하면 탐색 경험이 저하될 수 있습니다"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加过多标签或作者可能会降低浏览体验"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新增過多標籤或作者可能會降低瀏覽體驗"
           }
         }
       }
@@ -40916,18 +41514,6 @@
     "subscription_menu_create_new": {
       "extractionState": "manual",
       "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "新建订阅清单"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "新建訂閱清單"
-          }
-        },
         "en": {
           "stringUnit": {
             "state": "translated",
@@ -40944,6 +41530,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "새 구독 목록 만들기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建订阅清单"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建訂閱清單"
           }
         }
       }
@@ -41291,18 +41889,6 @@
     "subscription_rate_limited_hint": {
       "extractionState": "manual",
       "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请求较频繁，已自动放慢加载速度"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "請求較頻繁，已自動放慢載入速度"
-          }
-        },
         "en": {
           "stringUnit": {
             "state": "translated",
@@ -41319,6 +41905,53 @@
           "stringUnit": {
             "state": "translated",
             "value": "요청이 많아 불러오기 속도를 자동으로 늦추고 있습니다"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请求较频繁，已自动放慢加载速度"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請求較頻繁，已自動放慢載入速度"
+          }
+        }
+      }
+    },
+    "subscription_save_empty_hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add at least one tag or creator first"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タグまたは作者を1件以上追加してください"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "태그 또는 작가를 1개 이상 추가하세요"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先添加至少一个标签或作者"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請先新增至少一個標籤或作者"
           }
         }
       }
@@ -41594,6 +42227,76 @@
           "stringUnit": {
             "state": "translated",
             "value": "單個清單最多新增 %d 個標籤或作者"
+          }
+        }
+      }
+    },
+    "subscription_tag_match_all": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべて"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "모두 일치"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "满足全部"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "滿足全部"
+          }
+        }
+      }
+    },
+    "subscription_tag_match_any": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Any"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "いずれか"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "하나 이상"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "满足任一"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "滿足任一"
           }
         }
       }
@@ -47980,811 +48683,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "重設縮放 (⌘0)"
-          }
-        }
-      }
-    },
-    "subscription_empty_card_summary": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "暂未添加内容"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "尚未新增內容"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No tags or creators yet"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "まだ項目がありません"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "아직 항목이 없습니다"
-          }
-        }
-      }
-    },
-    "subscription_go_to_manager": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "前往订阅清单"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "前往訂閱清單"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Manage Lists"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "購読リストへ"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "구독 목록으로 이동"
-          }
-        }
-      }
-    },
-    "subscription_filter_any": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "不限"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "不限"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "All"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "すべて"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "전체"
-          }
-        }
-      }
-    },
-    "subscription_save_empty_hint": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请先添加至少一个标签或作者"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "請先新增至少一個標籤或作者"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Add at least one tag or creator first"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "タグまたは作者を1件以上追加してください"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "태그 또는 작가를 1개 이상 추가하세요"
-          }
-        }
-      }
-    },
-    "expand": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "展开"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "展開"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Expand"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "展開"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "펼치기"
-          }
-        }
-      }
-    },
-    "collapse": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "收起"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "收起"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Collapse"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "折りたたむ"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "접기"
-          }
-        }
-      }
-    },
-    "subscription_empty_dynamic_title": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "订阅喜欢的标签与作者"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "訂閱喜歡的標籤與作者"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Subscribe to Tags & Creators"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "好きなタグや作者を購読"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "좋아하는 태그와 작가 구독하기"
-          }
-        }
-      }
-    },
-    "subscription_empty_dynamic_body": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在作品页点按标签即可直接订阅，\n也可以在订阅清单里自由组合。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在作品頁點按標籤即可直接訂閱，\n也可以在訂閱清單裡自由組合。"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Select any tag on a work to subscribe right away,\nor combine tags and creators in Subscription Lists."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "作品ページのタグを選ぶだけですぐ購読でき、\n購読リストで自由に組み合わせることもできます。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "작품 페이지에서 태그를 선택해 바로 구독하거나,\n구독 목록에서 자유롭게 조합해 보세요."
-          }
-        }
-      }
-    },
-    "subscription_empty_manager_hint": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在作品页点按标签即可直接加入，\n也可点按默认清单或右上角 + 整理"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在作品頁點按標籤即可直接加入，\n也可點按預設清單或右上角 + 整理"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Select any tag on a work to add it right away,\nor open the default list or + to organize."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "作品ページのタグを選ぶだけですぐ追加でき、\nデフォルトリストや右上の＋からも整理できます。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "작품 페이지에서 태그를 선택해 바로 추가하거나,\n기본 목록 또는 오른쪽 위 +에서 정리할 수 있습니다."
-          }
-        }
-      }
-    },
-    "subscription_learn_more": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "了解使用方式"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "了解使用方式"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "How it works"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "使い方を見る"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "사용 방법 보기"
-          }
-        }
-      }
-    },
-    "subscription_add_to_list_short": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "加入清单"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "加入清單"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Add to List"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "リストに追加"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "목록에 추가"
-          }
-        }
-      }
-    },
-    "subscription_guide_tag_title": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "点按标签，直接订阅"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "點按標籤，直接訂閱"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Subscribe from Any Tag"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "タグからすぐ購読"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "태그로 바로 구독"
-          }
-        }
-      }
-    },
-    "subscription_guide_tag_body": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在作品页点按任意标签，即可直接加入订阅清单或新建清单，刷图时随手追角色、作品与题材。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在作品頁點按任意標籤，即可直接加入訂閱清單或新建清單，看圖時隨手追角色、作品與題材。"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Select any tag on a work to add it to a subscription list or create a new list—follow characters, series, and themes as you browse."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "作品ページのタグを選ぶだけで購読リストに追加・新規作成。推しキャラや作品、ジャンルを気軽に追えます。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "작품 페이지에서 태그를 선택해 구독 목록에 바로 추가하거나 새 목록을 만들어, 캐릭터·작품·장르를 손쉽게 모아볼 수 있습니다."
-          }
-        }
-      }
-    },
-    "subscription_guide_creator_title": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "作者主页一键加入"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "作者主頁一鍵加入"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Add Creators from Their Profile"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "作者ページからすぐ追加"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "작가 페이지에서 바로 추가"
-          }
-        }
-      }
-    },
-    "subscription_guide_creator_body": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在作者主页点按「加入清单」，把喜欢的作者放进同一个订阅清单里一起追更。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在作者主頁點按「加入清單」，把喜歡的作者放進同一個訂閱清單裡一起追更。"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Use \"Add to List\" on any creator's profile to follow your favorite creators together in one subscription list."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "作者ページの「リストに追加」から、お気に入りの作者を同じ購読リストにまとめて追えます。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "작가 페이지의 「목록에 추가」로 좋아하는 작가를 같은 구독 목록에 모아 함께 챙겨볼 수 있습니다."
-          }
-        }
-      }
-    },
-    "subscription_guide_feed_title": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "打造专属动态"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "打造專屬動態"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Build Your Own Feed"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "自分だけのフィードを作る"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "나만의 피드 만들기"
-          }
-        }
-      }
-    },
-    "subscription_guide_feed_body": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在动态中随时切换不同订阅主题，插画与小说分开浏览，还支持筛选与屏蔽词。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在動態中隨時切換不同訂閱主題，插畫與小說分開瀏覽，還支援篩選與屏蔽詞。"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Switch between subscription themes anytime in Feed, browse illustrations and novels separately, with filters and muted words."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "フィードでさまざまな購読テーマをいつでも切り替え。イラストと小説を分けて楽しめ、絞り込みやミュートにも対応しています。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "피드에서 다양한 구독 주제를 언제든 전환하고 일러스트와 소설을 나누어 볼 수 있으며, 필터와 뮤트도 지원합니다."
-          }
-        }
-      }
-    },
-    "subscription_tag_match_any": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "满足任一"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "滿足任一"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Any"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "いずれか"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "하나 이상"
-          }
-        }
-      }
-    },
-    "subscription_tag_match_all": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "满足全部"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "滿足全部"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "All"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "すべて"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "모두 일치"
-          }
-        }
-      }
-    },
-    "subscription_cross_mode_creator_confirm": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "你通过「%@」作品访问作者的主页，确定要将其加入「%@」清单中吗？"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "你透過「%@」作品造訪作者的主頁，確定要將其加入「%@」清單中嗎？"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "You opened this creator from a %@ work. Add them to the %@ list anyway?"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "「%@」作品からこの作者のページを開きました。「%@」リストに追加してもよろしいですか？"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "「%@」 작품을 통해 방문한 작가입니다. 「%@」 목록에 추가할까요?"
-          }
-        }
-      }
-    },
-    "smart_filter_clear_cache_and_records": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Clear Filter Cache & Records"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "フィルタキャッシュと履歴を消去"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "필터 캐시 및 기록 지우기"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "清空过滤缓存与记录"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "清空過濾快取與記錄"
-          }
-        }
-      }
-    },
-    "smart_filter_clear_done": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Filter cache & records cleared"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "フィルタキャッシュと履歴を消去しました"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "필터 캐시 및 기록을 지웠습니다"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已清空过滤缓存与记录"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已清空過濾快取與記錄"
-          }
-        }
-      }
-    },
-    "smart_filter_recent_records_title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recent Filtered Items"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "最近のフィルタ履歴"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "최근 필터링 기록"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "最近过滤记录"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "最近過濾記錄"
           }
         }
       }

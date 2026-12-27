@@ -247,7 +247,7 @@ final class SubscriptionDynamicFeedController: UIViewController,
         lists = [list]
         selectedListId = list.id
         if isViewLoaded && changed {
-            updateVisibleContainers()
+            updateVisibleContainers(deferSwiftUIState: true)
             startFeed(for: list, loadMode: .restoreOrLoad)
         }
     }
@@ -892,14 +892,13 @@ final class SubscriptionDynamicFeedController: UIViewController,
         let size = (isViewLoaded && view.bounds.width > 1 && view.bounds.height > 1)
             ? view.bounds.size : view.window?.bounds.size
         let next = NativeCoreService.shared.currentDisplayConfig(containerSize: size)
-        let isPadLayout = isViewLoaded ? UIDevice.current.isPadOrMac(for: view.bounds.size) : UIDevice.current.isPadOrMac
         let width = size?.width ?? 390
         config = next
         waterfallLayout.defaultColumns = max(1, next.columns)
         let spacing = PixAPLayoutTokens.gridSpacing(containerWidth: width)
         waterfallLayout.columnSpacing = spacing
         waterfallLayout.rowSpacing = spacing
-        novelState.isWideLayout = isPadLayout || width >= 680
+        novelState.isWideLayout = width >= 680
         novelState.gridSpacing = spacing
         novelState.revision &+= 1
         if isViewLoaded {
@@ -1000,7 +999,7 @@ final class SubscriptionDynamicFeedController: UIViewController,
         }
     }
 
-    private func updateVisibleContainers() {
+    private func updateVisibleContainers(deferSwiftUIState: Bool = false) {
         let onboarding = isSingleEmptyDefaultList
         onboardingHostController?.view.isHidden = !onboarding
         listBarContainer.isHidden = isPreviewMode || onboarding || lists.isEmpty
@@ -1009,7 +1008,7 @@ final class SubscriptionDynamicFeedController: UIViewController,
         illustCollectionView.isHidden = onboarding || mode != .illust
         illustCollectionView.scrollsToTop = isActiveTab && !onboarding && mode == .illust
         novelHostController?.view.isHidden = onboarding || mode != .novel
-        applyInsets()
+        applyInsets(deferSwiftUIState: deferSwiftUIState)
         updateEmptyOrPreparingViews()
         onActiveScrollViewChanged?()
     }
@@ -1040,7 +1039,7 @@ final class SubscriptionDynamicFeedController: UIViewController,
             } else if artworks.isEmpty && !isPreparingInitial {
                 emptyStateStack.isHidden = false
                 emptyKaomojiLabel.text = list.emptyKaomoji
-                emptyMessageLabel.text = (currentSnapshot?.isRateLimited == true)
+                emptyMessageLabel.text = (currentSnapshot?.isRateLimited == true || cachedIsRateLimited)
                     ? l10n("subscription_rate_limited_hint", fallback: "请求过于频繁，请稍后再试")
                     : l10n("subscription_preview_no_results", fallback: "这里什么也没有喵")
                 emptyActionButton.configuration?.title = l10n("edit", fallback: "编辑")
@@ -1977,7 +1976,11 @@ final class SubscriptionDynamicFeedController: UIViewController,
     // MARK: - UICollectionViewDataSource & Delegate (Illust Waterfall)
 
     private var shouldShowIllustFooter: Bool {
-        !artworks.isEmpty && (currentSnapshot?.isPreparingContent == true || currentSnapshot?.isRateLimited == true)
+        !artworks.isEmpty && (
+            currentSnapshot?.isPreparingContent == true
+                || currentSnapshot?.isRateLimited == true
+                || cachedIsRateLimited
+        )
     }
 
     func numberOfSections(in collectionView: UICollectionView) -> Int {
@@ -1997,7 +2000,7 @@ final class SubscriptionDynamicFeedController: UIViewController,
                 return UICollectionViewCell()
             }
             let preparingMore = (currentSnapshot?.isPreparingContent == true) && !artworks.isEmpty
-            let rateLimited = (currentSnapshot?.isRateLimited == true) && !artworks.isEmpty
+            let rateLimited = (currentSnapshot?.isRateLimited == true || cachedIsRateLimited) && !artworks.isEmpty
             cell.configure(
                 isPreparing: preparingMore,
                 isRateLimited: rateLimited,

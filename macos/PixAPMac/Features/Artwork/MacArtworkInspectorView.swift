@@ -72,7 +72,12 @@ struct MacArtworkInspectorView: View {
         .frame(width: 340)
         .frame(maxHeight: .infinity)
         .background(panelBackground)
-        .overlay(alignment: .leading) { Divider().opacity(colorScheme == .dark ? 0.25 : 0.45) }
+        .clipped()
+        .overlay(alignment: .leading) {
+            Rectangle()
+                .fill(colorScheme == .dark ? Color.white.opacity(0.09) : Color.primary.opacity(0.12))
+                .frame(width: 1)
+        }
         .sheet(isPresented: $showCommentsSheet) {
             MacArtworkCommentsSheet(illustId: illust.id, illustTitle: illust.title, isSensitive: illust.isNsfw)
                 .environmentObject(appState)
@@ -440,6 +445,82 @@ struct MacArtworkInspectorView: View {
         }
         .buttonStyle(.plain)
         .help(MacTranslatedText.cachedSync(item.title) ?? item.title)
+        .contextMenu {
+            Button {
+                navigateToRelated(item)
+            } label: {
+                Label(appState.l10n("open", fallback: "打开"), systemImage: "photo")
+            }
+            Button {
+                appState.openIllust(item, forceNewWindow: true)
+            } label: {
+                Label(appState.l10n("mac_open_in_new_window", fallback: "在新窗口中打开"), systemImage: "macwindow.badge.plus")
+            }
+            Divider()
+            Button {
+                appState.handleArtworkAction(.toggleBookmark(item, forcePrivate: nil)) { id, bookmarked in
+                    if let idx = relatedIllusts.firstIndex(where: { $0.id == id }) {
+                        relatedIllusts[idx].isBookmarked = bookmarked
+                    }
+                }
+            } label: {
+                Label(
+                    item.isBookmarked
+                        ? appState.l10n("unbookmark", fallback: "取消收藏")
+                        : appState.l10n("bookmark", fallback: "收藏"),
+                    systemImage: item.isBookmarked ? "heart.slash" : "heart"
+                )
+            }
+            Button {
+                appState.handleArtworkAction(.toggleBookmark(item, forcePrivate: true)) { id, bookmarked in
+                    if let idx = relatedIllusts.firstIndex(where: { $0.id == id }) {
+                        relatedIllusts[idx].isBookmarked = bookmarked
+                    }
+                }
+            } label: {
+                Label(appState.l10n("private_bookmark", fallback: "私密收藏"), systemImage: "lock.heart")
+            }
+            Button {
+                appState.handleArtworkAction(.download(item))
+            } label: {
+                Label(appState.l10n("save_all_pages", fallback: "下载原图"), systemImage: "arrow.down.circle")
+            }
+            Divider()
+            if item.user.id > 0 {
+                Button {
+                    routeDestination(.artist(userId: item.user.id, name: item.user.name, sourceMode: .illust))
+                } label: {
+                    Label(appState.l10n("view_artist", fallback: "查看画师主页"), systemImage: "person.crop.circle")
+                }
+            }
+            Button {
+                appState.handleArtworkAction(.copyLink(item))
+            } label: {
+                Label(appState.l10n("copy_link", fallback: "复制作品链接"), systemImage: "link")
+            }
+            Button {
+                appState.handleArtworkAction(.reverseImageSearch(item))
+            } label: {
+                Label(appState.l10n("reverse_image_search", fallback: "以图搜图"), systemImage: "sparkle.magnifyingglass")
+            }
+            Divider()
+            Button(role: .destructive) {
+                appState.handleArtworkAction(.muteIllust(item), onMuted: { mutedId in
+                    relatedIllusts.removeAll { $0.id == mutedId }
+                })
+            } label: {
+                Label(appState.l10n("mute_artwork", fallback: "屏蔽该作品"), systemImage: "eye.slash")
+            }
+            if item.user.id > 0 {
+                Button(role: .destructive) {
+                    appState.handleArtworkAction(.muteUser(userId: item.user.id, name: item.user.name), onMuted: { mutedUserId in
+                        relatedIllusts.removeAll { $0.user.id == mutedUserId }
+                    })
+                } label: {
+                    Label(appState.l10n("mute_artist", fallback: "屏蔽该画师"), systemImage: "hand.raised")
+                }
+            }
+        }
     }
 
     // MARK: - Actions & Networking

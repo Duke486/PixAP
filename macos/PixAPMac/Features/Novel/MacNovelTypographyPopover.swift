@@ -9,6 +9,7 @@ import SwiftUI
 /// `novelMarginPreset`, `novelBoldText`, `novelFirstLineIndent`).
 struct MacNovelTypographyPopover: View {
     @EnvironmentObject private var appState: MacAppState
+    @Environment(\.colorScheme) private var colorScheme
     @State private var localRevision = 0
 
     private var settings: AppSettingsStore { appState.runtime.settings }
@@ -28,10 +29,10 @@ struct MacNovelTypographyPopover: View {
                 .font(.headline)
 
             // 3 Theme Swatches: Paper / Sepia / Pure OLED Black #000000
+            let resolvedTheme = MacNovelTheme(settingValue: settings.novelReaderTheme, systemColorScheme: colorScheme)
             HStack(spacing: 10) {
                 ForEach(MacNovelTheme.allCases) { theme in
-                    let active = settings.novelReaderTheme == theme.rawValue
-                        || (settings.novelReaderTheme == "auto" && theme == .paper)
+                    let active = resolvedTheme == theme
                     Button {
                         settings.novelReaderTheme = theme.rawValue
                         bump()
@@ -121,6 +122,23 @@ struct MacNovelTypographyPopover: View {
                     value: Binding(get: { settings.novelLineSpacing }, set: { settings.novelLineSpacing = $0; bump() }),
                     in: 1.2...2.2,
                     step: 0.05
+                )
+            }
+
+            // Paragraph Spacing
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(appState.l10n("novel_paragraph_spacing", fallback: "段间距"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text("\(Int(settings.novelParagraphSpacing.rounded())) pt")
+                        .font(.caption.monospacedDigit())
+                }
+                Slider(
+                    value: Binding(get: { settings.novelParagraphSpacing }, set: { settings.novelParagraphSpacing = $0; bump() }),
+                    in: 4...28,
+                    step: 2
                 )
             }
 

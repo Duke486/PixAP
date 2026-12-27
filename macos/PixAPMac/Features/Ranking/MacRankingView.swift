@@ -216,18 +216,19 @@ struct MacRankingView: View {
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: "calendar")
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.system(size: 13.5, weight: .medium))
                 if let dateStr = formattedDate(selectedDate) {
                     Text(dateStr)
                         .font(.caption.monospacedDigit().weight(.medium))
                 }
             }
             .foregroundStyle(selectedDate != nil ? Color.accentColor : Color.primary)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5.5)
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .capsule)
         .help(PixAPL10n.text("date", language: lang, fallback: "选择日期"))
         .popover(isPresented: $showDatePopover, arrowEdge: .bottom) {
             datePickerPopoverContent
@@ -286,12 +287,13 @@ struct MacRankingView: View {
             showReorderPopover.toggle()
         } label: {
             Image(systemName: "slider.horizontal.3")
-                .font(.system(size: 14, weight: .medium))
+                .font(.system(size: 13.5, weight: .medium))
                 .foregroundStyle(.primary)
                 .frame(width: 30, height: 28)
-                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .capsule)
         .help(PixAPL10n.text("ranking_manage_title", language: lang, fallback: "榜单重选与排序"))
         .popover(isPresented: $showReorderPopover, arrowEdge: .bottom) {
             MacRankingModeReorderPopover(

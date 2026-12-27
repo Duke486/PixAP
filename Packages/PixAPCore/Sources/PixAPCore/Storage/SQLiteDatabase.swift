@@ -237,6 +237,10 @@ public final class SQLiteConnection: @unchecked Sendable {
 
     private func checkoutStatementLocked(sql: String, db: OpaquePointer) throws -> (stmt: OpaquePointer, cached: Bool) {
         if let existing = stmtCache[sql] {
+            if let idx = stmtCacheOrder.firstIndex(of: sql) {
+                stmtCacheOrder.remove(at: idx)
+                stmtCacheOrder.append(sql)
+            }
             sqlite3_reset(existing)
             sqlite3_clear_bindings(existing)
             return (existing, true)

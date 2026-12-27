@@ -88,6 +88,9 @@ struct StatsPosterStudioView: View {
         return !snap.isEmptyInScope
     }
 
+    private static let exportCanvasWidth: CGFloat = 390
+    @State private var canvasMeasuredHeight: CGFloat = 0
+
     private var layoutKind: StatsPosterLayoutKind {
         StatsPosterLayoutKind(rawValue: layoutKindIndex) ?? .longEditorial
     }
@@ -136,20 +139,36 @@ struct StatsPosterStudioView: View {
                 .padding(.top, 10)
                 .padding(.bottom, 12)
 
-                // Live WYSIWYG Poster Preview Stage
+                // Live WYSIWYG Poster Preview Stage (always laid out at 390pt export width, scaled proportionally)
                 GeometryReader { geo in
-                    let previewWidth = min(390, max(312, geo.size.width - 32))
+                    let availableWidth = max(260, geo.size.width - 32)
+                    let scale = min(1.0, availableWidth / Self.exportCanvasWidth)
+                    let displayWidth = Self.exportCanvasWidth * scale
                     ScrollView(showsIndicators: false) {
                         if let snap = cachedSnapshot {
                             if snap.isEmptyInScope {
                                 emptyPosterPlaceholder
-                                    .frame(maxWidth: 390)
+                                    .frame(maxWidth: Self.exportCanvasWidth)
                                     .padding(.horizontal, 20)
                                     .padding(.vertical, 24)
                                     .frame(maxWidth: .infinity, minHeight: max(260, geo.size.height - 16))
                             } else {
-                                posterCanvas(snapshot: snap, width: previewWidth)
+                                posterCanvas(snapshot: snap, width: Self.exportCanvasWidth)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .onGeometryChange(for: CGFloat.self) { proxy in
+                                        proxy.size.height
+                                    } action: { _, newHeight in
+                                        if abs(canvasMeasuredHeight - newHeight) > 0.5 {
+                                            canvasMeasuredHeight = newHeight
+                                        }
+                                    }
                                     .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                                    .scaleEffect(scale, anchor: .top)
+                                    .frame(
+                                        width: displayWidth,
+                                        height: canvasMeasuredHeight > 0 ? canvasMeasuredHeight * scale : nil,
+                                        alignment: .top
+                                    )
                                     .shadow(color: .black.opacity(0.22), radius: 22, y: 10)
                                     .padding(.horizontal, 16)
                                     .padding(.vertical, 8)
@@ -229,7 +248,10 @@ struct StatsPosterStudioView: View {
         }
         if let loaded {
             cachedSnapshot = loaded
-        } else if let fallback = viewModel.snapshot, fallback.hideR18 == targetHideR18 {
+        } else if let fallback = viewModel.snapshot,
+                  fallback.accountKey == accountKey,
+                  fallback.scope == targetScope,
+                  fallback.hideR18 == targetHideR18 {
             cachedSnapshot = fallback
         }
     }

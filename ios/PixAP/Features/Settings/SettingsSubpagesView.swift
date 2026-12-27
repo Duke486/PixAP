@@ -128,7 +128,7 @@ struct QualitySettingsView: View {
                 downloadAndSaveSection(s: s)
 
                 Section(header: Text(model.l10n("bookmark"))) {
-                    // 用户决策：3.0 废除旧版「收藏标签」，改为默认关闭的「使用标签筛选收藏」开关（小字：仅对本机浏览过的作品生效）。
+                    // 用户决策：3.0 废除旧版「收藏标签」，改为默认开启的「使用标签筛选收藏」开关（小字：仅对本机浏览过的作品生效）。
                     Toggle(
                         isOn: Binding(
                             get: { s.bookmarkTagFilterEnabled },

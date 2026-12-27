@@ -310,6 +310,23 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
                 }
             }
             notificationObservers.append(muteObs)
+
+            let translationObs = center.addObserver(
+                forName: .pixapTranslationStateDidChange,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.handleTranslationStateDidChange()
+                }
+            }
+            notificationObservers.append(translationObs)
+        }
+
+        private func handleTranslationStateDidChange() {
+            collectionView?.visibleItems().forEach { item in
+                (item as? MacArtworkCollectionItem)?.refreshTitleTranslation()
+            }
         }
 
         func applyUpdate(
@@ -640,6 +657,27 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
 
         // MARK: - Header & Footer Management
 
+        private final class AutoMeasuringHeaderHostingView: NSHostingView<AnyView> {
+            var onIntrinsicContentSizeChanged: (() -> Void)?
+
+            override func invalidateIntrinsicContentSize() {
+                super.invalidateIntrinsicContentSize()
+                onIntrinsicContentSizeChanged?()
+            }
+        }
+
+        private var headerHeightRemeasureScheduled = false
+
+        private func scheduleHeaderHeightRemeasure() {
+            guard hasHeader, !headerHeightRemeasureScheduled else { return }
+            headerHeightRemeasureScheduled = true
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.headerHeightRemeasureScheduled = false
+                self.measureAndApplyHeaderHeight(force: true)
+            }
+        }
+
         private func updateHeaderView(_ headerView: AnyView?) {
             guard let layout else { return }
             if let headerView {
@@ -647,7 +685,11 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
                 if let hosting = headerHostingView {
                     hosting.rootView = headerView
                 } else {
-                    headerHostingView = NSHostingView(rootView: headerView)
+                    let hosting = AutoMeasuringHeaderHostingView(rootView: headerView)
+                    hosting.onIntrinsicContentSizeChanged = { [weak self] in
+                        self?.scheduleHeaderHeightRemeasure()
+                    }
+                    headerHostingView = hosting
                 }
                 measureAndApplyHeaderHeight(force: true)
             } else {
@@ -775,12 +817,18 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
 
         private func schedulePrefetchForVisibleWindow() {
             guard let collectionView, !entries.isEmpty else { return }
-            let visibleIndexPaths = collectionView.indexPathsForVisibleItems()
-            let maxVisibleIndex = visibleIndexPaths.map(\.item).max() ?? -1
+            let visibleRect = collectionView.visibleRect
+            let allVisibleIndexPaths = collectionView.indexPathsForVisibleItems()
+            let intersectingIndexPaths = allVisibleIndexPaths.filter { ip in
+                guard let attrs = collectionView.layoutAttributesForItem(at: ip) else { return false }
+                return attrs.frame.intersects(visibleRect)
+            }
+            let maxVisibleIndex = intersectingIndexPaths.map(\.item).max() ?? -1
             if entries.indices.contains(maxVisibleIndex) {
                 onVisibleMaxIllustIDChanged?(entries[maxVisibleIndex].illust.id)
             }
-            let start = max(0, maxVisibleIndex + 1)
+            let prefetchAnchorIndex = maxVisibleIndex >= 0 ? maxVisibleIndex : (allVisibleIndexPaths.map(\.item).max() ?? -1)
+            let start = max(0, prefetchAnchorIndex + 1)
             let end = min(entries.count, start + 12)
             guard start < end else { return }
 
@@ -831,7 +879,6 @@ struct MacWaterfallCollectionView: NSViewRepresentable {
                entries.indices.contains(indexPath.item),
                let onAction {
                 let entry = entries[indexPath.item]
-                onVisibleMaxIllustIDChanged?(entry.illust.id)
                 artworkItem.configure(
                     illust: entry.illust,
                     rank: entry.rank,

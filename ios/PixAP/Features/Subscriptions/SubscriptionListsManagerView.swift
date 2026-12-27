@@ -1,5 +1,6 @@
 import PixAPCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 // MARK: - Subscription Lists Management Page (Me -> Below Preferences)
 
@@ -15,6 +16,7 @@ struct SubscriptionListsManagerView: View {
     @State private var showGuideSheet = false
     @State private var showBatchDeleteConfirm = false
     @State private var deletingList: SubscriptionList?
+    @State private var draggedListId: UUID?
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     private var language: AppLanguage { model.settings.language }
@@ -60,6 +62,26 @@ struct SubscriptionListsManagerView: View {
                                 model.triggerHaptic()
                                 deletingList = list
                             }
+                        )
+                        .opacity(draggedListId == list.id ? 0.55 : 1)
+                        .onDrag {
+                            guard !isMultiSelecting, lists.count > 1 else {
+                                return NSItemProvider()
+                            }
+                            draggedListId = list.id
+                            PixAPHaptics.selection()
+                            return NSItemProvider(object: list.id.uuidString as NSString)
+                        }
+                        .onDrop(
+                            of: [.text],
+                            delegate: SubscriptionListReorderDropDelegate(
+                                targetId: list.id,
+                                lists: $lists,
+                                draggedId: $draggedListId,
+                                onCommitOrder: { orderedIds in
+                                    commitReorder(orderedIds)
+                                }
+                            )
                         )
                     }
                 }
@@ -292,6 +314,22 @@ struct SubscriptionListsManagerView: View {
         }
     }
 
+    private func commitReorder(_ orderedIds: [UUID]) {
+        guard !orderedIds.isEmpty else { return }
+        do {
+            try PixAPRuntime.shared.subscriptionListStore.reorderLists(
+                orderedIds: orderedIds,
+                forAccountKey: accountKey
+            )
+        } catch let storeErr as SubscriptionListStoreError {
+            NativeHUD.showError(storeErr.localizedMessage(language: language))
+            reloadLists()
+        } catch {
+            NativeHUD.showError(error.localizedDescription)
+            reloadLists()
+        }
+    }
+
     private func performBatchDelete() {
         guard !selectedIds.isEmpty else { return }
         do {
@@ -384,8 +422,9 @@ private struct SubscriptionListCardView: View {
                 HStack(spacing: 8) {
                     Button(role: .destructive, action: onTapDelete) {
                         Image(systemName: "trash")
-                            .font(.system(size: 12.5, weight: .medium))
-                            .frame(width: 28, height: 26)
+                            .font(.system(size: 13, weight: .medium))
+                            .frame(minWidth: 36, minHeight: 30)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.bordered)
                     .tint(.red)
@@ -397,7 +436,7 @@ private struct SubscriptionListCardView: View {
                             .font(.caption.weight(.semibold))
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
-                            .frame(maxWidth: .infinity, minHeight: 26)
+                            .frame(maxWidth: .infinity, minHeight: 30)
                     }
                     .buttonStyle(.bordered)
                     .tint(.accentColor)
@@ -415,6 +454,46 @@ private struct SubscriptionListCardView: View {
                     lineWidth: isSelected ? 2 : 0.5
                 )
         )
+    }
+}
+
+// MARK: - Drag-to-Reorder Drop Delegate
+
+private struct SubscriptionListReorderDropDelegate: DropDelegate {
+    let targetId: UUID
+    @Binding var lists: [SubscriptionList]
+    @Binding var draggedId: UUID?
+    let onCommitOrder: ([UUID]) -> Void
+
+    func validateDrop(info: DropInfo) -> Bool {
+        draggedId != nil
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func dropEntered(info: DropInfo) {
+        guard let draggedId,
+              draggedId != targetId,
+              let fromIndex = lists.firstIndex(where: { $0.id == draggedId }),
+              let toIndex = lists.firstIndex(where: { $0.id == targetId }) else {
+            return
+        }
+        withAnimation(.snappy(duration: 0.22)) {
+            lists.move(
+                fromOffsets: IndexSet(integer: fromIndex),
+                toOffset: toIndex > fromIndex ? toIndex + 1 : toIndex
+            )
+        }
+        PixAPHaptics.selection()
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        guard draggedId != nil else { return false }
+        draggedId = nil
+        onCommitOrder(lists.map(\.id))
+        return true
     }
 }
 

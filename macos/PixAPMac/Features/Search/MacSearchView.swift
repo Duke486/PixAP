@@ -14,6 +14,7 @@ import UniformTypeIdentifiers
 @MainActor
 private enum MacSearchTriggerTracker {
     static var lastConsumedRevision: Int = 0
+    static var lastConsumedFocusRevision: Int = 0
 }
 
 struct MacSearchView: View {
@@ -33,6 +34,8 @@ struct MacSearchView: View {
     @State private var historyItems: [TagHistoryRecord] = []
     @State private var autocompleteTags: [PixivTag] = []
     @State private var autocompleteTask: Task<Void, Never>?
+    @State private var highlightedSuggestionIndex: Int?
+    @State private var suggestionKeyMonitor: Any?
 
     @State private var illustTrendTags: [PixivTrendTag] = []
     @State private var novelTrendTags: [PixivNovelTrendTag] = []
@@ -99,18 +102,46 @@ struct MacSearchView: View {
                 MacSearchTriggerTracker.lastConsumedRevision = appState.searchTriggerRevision
                 syncExternalQueryIfNeeded(triggerSearch: true)
             }
+            if appState.searchFocusRevision != MacSearchTriggerTracker.lastConsumedFocusRevision {
+                MacSearchTriggerTracker.lastConsumedFocusRevision = appState.searchFocusRevision
+                isSearchFocused = true
+            }
         }
-        .onDisappear { searchTask?.cancel(); autocompleteTask?.cancel() }
+        .onDisappear {
+            removeSuggestionKeyMonitor()
+            searchTask?.cancel()
+            autocompleteTask?.cancel()
+        }
         .onChange(of: isSearchFocused) { _, focused in
             withAnimation(.easeOut(duration: 0.16)) { showSuggestions = focused }
-            if focused { loadHistory(); scheduleAutocomplete(for: inputText) }
+            if focused {
+                highlightedSuggestionIndex = nil
+                loadHistory()
+                scheduleAutocomplete(for: inputText)
+                installSuggestionKeyMonitorIfNeeded()
+            } else {
+                highlightedSuggestionIndex = nil
+                removeSuggestionKeyMonitor()
+            }
+        }
+        .onChange(of: showSuggestions) { _, visible in
+            if visible {
+                installSuggestionKeyMonitorIfNeeded()
+            } else {
+                highlightedSuggestionIndex = nil
+                removeSuggestionKeyMonitor()
+            }
         }
         .onChange(of: appState.searchTriggerRevision) { _, newRevision in
             guard newRevision != MacSearchTriggerTracker.lastConsumedRevision else { return }
             MacSearchTriggerTracker.lastConsumedRevision = newRevision
             syncExternalQueryIfNeeded(triggerSearch: true)
         }
-        .onChange(of: appState.searchFocusRevision) { _, _ in isSearchFocused = true }
+        .onChange(of: appState.searchFocusRevision) { _, newRevision in
+            guard newRevision != MacSearchTriggerTracker.lastConsumedFocusRevision else { return }
+            MacSearchTriggerTracker.lastConsumedFocusRevision = newRevision
+            isSearchFocused = true
+        }
         .onChange(of: appState.refreshRevision) { _, _ in
             if hasActiveSearch { executeSearch(query: submittedQuery, reset: true) } else { loadTrendingTags(force: true) }
         }
@@ -166,6 +197,7 @@ struct MacSearchView: View {
                     .onSubmit { submitCurrentInput() }
                     .onChange(of: inputText) { _, val in
                         appState.searchQuery = val
+                        highlightedSuggestionIndex = nil
                         if handlePastedLinkIfPresent(val) { return }
                         if showSuggestions { scheduleAutocomplete(for: val) }
                     }
@@ -226,10 +258,13 @@ struct MacSearchView: View {
                     .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(isDropTargeted ? Color.accentColor : Color.primary)
                     .frame(width: 38, height: 38)
-                    .background(colorScheme == .dark ? Color.white.opacity(0.08) : Color(nsColor: .controlBackgroundColor), in: Circle())
-                    .overlay(Circle().strokeBorder(isDropTargeted ? Color.accentColor : Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10), lineWidth: isDropTargeted ? 1.8 : 0.85))
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
+            .glassEffect(
+                isDropTargeted ? .regular.tint(Color.accentColor).interactive() : .regular.interactive(),
+                in: .circle
+            )
             .help(PixAPL10n.text("reverse_image_search", language: lang, fallback: "以图搜图（支持拖入图片）"))
             .contextMenu {
                 Button { openReverseImageSearchPanel() } label: {
@@ -246,12 +281,88 @@ struct MacSearchView: View {
 
     // MARK: - Liquid Glass History & Autocomplete Popover
 
+    private var visibleSuggestionEntries: [(query: String, translated: String)] {
+        let trimmed = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        var entries: [(String, String)] = []
+        if !trimmed.isEmpty {
+            for tag in autocompleteTags.prefix(10) {
+                entries.append((tag.name, tag.translatedName ?? ""))
+            }
+        }
+        let matchingHistory = trimmed.isEmpty ? historyItems : historyItems.filter {
+            $0.name.localizedCaseInsensitiveContains(trimmed) || $0.translatedName.localizedCaseInsensitiveContains(trimmed)
+        }
+        for item in matchingHistory.prefix(10) {
+            entries.append((item.name, item.translatedName))
+        }
+        return entries
+    }
+
+    private func installSuggestionKeyMonitorIfNeeded() {
+        guard suggestionKeyMonitor == nil else { return }
+        suggestionKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard showSuggestions, !appState.appLockManager.isAppLocked else { return event }
+            guard let keyWindow = NSApp.keyWindow,
+                  keyWindow.attachedSheet == nil,
+                  event.window === keyWindow else { return event }
+
+            // Esc: dismiss suggestion popover.
+            if event.keyCode == 53 {
+                dismissSuggestions()
+                return nil
+            }
+
+            let entries = visibleSuggestionEntries
+            guard !entries.isEmpty else { return event }
+
+            // Down arrow (125)
+            if event.keyCode == 125 {
+                if let current = highlightedSuggestionIndex {
+                    highlightedSuggestionIndex = (current + 1) % entries.count
+                } else {
+                    highlightedSuggestionIndex = 0
+                }
+                return nil
+            }
+
+            // Up arrow (126)
+            if event.keyCode == 126 {
+                if let current = highlightedSuggestionIndex {
+                    highlightedSuggestionIndex = (current - 1 + entries.count) % entries.count
+                } else {
+                    highlightedSuggestionIndex = entries.count - 1
+                }
+                return nil
+            }
+
+            // Return / Enter (36 / 76): submit highlighted suggestion directly.
+            if (event.keyCode == 36 || event.keyCode == 76),
+               let idx = highlightedSuggestionIndex,
+               entries.indices.contains(idx) {
+                let entry = entries[idx]
+                highlightedSuggestionIndex = nil
+                runTagSearch(entry.query, translated: entry.translated)
+                return nil
+            }
+
+            return event
+        }
+    }
+
+    private func removeSuggestionKeyMonitor() {
+        if let monitor = suggestionKeyMonitor {
+            NSEvent.removeMonitor(monitor)
+            suggestionKeyMonitor = nil
+        }
+    }
+
     private var suggestionsPopover: some View {
         MacSearchSuggestionsPopover(
             inputText: inputText,
             language: lang,
             autocompleteTags: autocompleteTags,
             historyItems: historyItems,
+            highlightedIndex: highlightedSuggestionIndex,
             onSelectQuery: { runTagSearch($0, translated: $1) },
             onDeleteHistory: deleteHistoryItem,
             onClearHistory: clearHistory

@@ -14,6 +14,7 @@ struct MacTranslationSpecificRoutingSection: View {
     @State private var isTestingSecondary = false
     @State private var secondaryTestMessage: String?
     @State private var secondaryTestOK = false
+    @State private var isSecondaryModelPickerPresented = false
 
     var body: some View {
         // 用户决策：特定内容路由含「允许 AI 翻译特定内容（新装关/老用户开，提示服务商风险）」与「特定内容发至另一个 AI 服务（默认展开，未填完返回静默关闭保留内容）」。
@@ -78,7 +79,12 @@ struct MacTranslationSpecificRoutingSection: View {
                         baseURL: settings.secondaryBaseURL,
                         apiKey: secondaryAPIKeyInput,
                         isDemoMode: settings.isDemoMode,
-                        l10n: l10n
+                        l10n: l10n,
+                        onBeforeFetch: {
+                            guard !isHydratingSecondaryKey else { return }
+                            _ = settings.saveSecondaryAPIKey(secondaryAPIKeyInput)
+                        },
+                        onPickerPresentedChange: { isSecondaryModelPickerPresented = $0 }
                     )
 
                     HStack(spacing: 10) {
@@ -118,15 +124,31 @@ struct MacTranslationSpecificRoutingSection: View {
             hydrateSecondaryKey()
         }
         .onDisappear {
-            // 用户决策：若用户未完整填写特定内容 AI 服务商即返回，静默关闭「特定内容发至另一个 AI 服务」开关并保留已填写内容。
-            if settings.routeSensitiveToSecondary {
-                let hasURL = !settings.secondaryBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                let hasModel = !settings.secondaryModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                let hasKey = settings.hasSecondaryAPIKey
-                if !(hasURL && hasModel && hasKey) {
-                    settings.routeSensitiveToSecondary = false
-                }
-            }
+            revertIncompleteSecondaryIfNeeded()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
+            guard !isSecondaryModelPickerPresented, !isEditingTextInKeyWindow else { return }
+            revertIncompleteSecondaryIfNeeded()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            guard !isSecondaryModelPickerPresented, !isEditingTextInKeyWindow else { return }
+            revertIncompleteSecondaryIfNeeded()
+        }
+    }
+
+    private var isEditingTextInKeyWindow: Bool {
+        guard let responder = NSApp.keyWindow?.firstResponder else { return false }
+        return responder is NSTextView
+    }
+
+    private func revertIncompleteSecondaryIfNeeded() {
+        // 用户决策：若用户未完整填写特定内容 AI 服务商即返回，静默关闭「特定内容发至另一个 AI 服务」开关并保留已填写内容。
+        guard settings.routeSensitiveToSecondary else { return }
+        let hasURL = !settings.secondaryBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasModel = !settings.secondaryModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasKey = settings.hasSecondaryAPIKey
+        if !(hasURL && hasModel && hasKey) {
+            settings.routeSensitiveToSecondary = false
         }
     }
 
@@ -153,12 +175,37 @@ struct MacTranslationSpecificRoutingSection: View {
                 let res = try await OpenAICompatibleClient.shared.testConnection(config: snap)
                 secondaryTestOK = true
                 secondaryTestMessage = String(format: l10n("translation_test_success_simple_format", "连接成功 · %d ms"), res.latencyMs)
+            } catch let err as TranslationClientError {
+                secondaryTestOK = false
+                secondaryTestMessage = macLocalizedTranslationClientError(err, l10n: l10n)
             } catch {
                 secondaryTestOK = false
-                secondaryTestMessage = error.localizedDescription
+                secondaryTestMessage = String(format: l10n("translation_test_failed_format", "连接失败：%@"), error.localizedDescription)
             }
             isTestingSecondary = false
         }
+    }
+}
+
+private func macLocalizedTranslationClientError(
+    _ err: TranslationClientError,
+    l10n: (String, String) -> String
+) -> String {
+    switch err {
+    case .unauthorized(_, let msg):
+        return String(format: l10n("translation_error_invalid_key_format", "密钥无效：%@"), msg)
+    case .rateLimited:
+        return l10n("translation_error_rate_limited", "请求过于频繁，请稍后再试")
+    case .invalidConfiguration(let msg):
+        return msg
+    case .contentFiltered(let msg):
+        return String(format: l10n("translation_error_content_filtered_format", "内容被服务拦截：%@"), msg)
+    case .visionUnsupported:
+        return l10n("translation_vision_check_unsupported", "当前模型不支持图片输入")
+    case .transientNetwork(let msg):
+        return String(format: l10n("translation_error_network_format", "网络错误：%@"), msg)
+    case .invalidResponse(let msg):
+        return String(format: l10n("translation_error_invalid_response_format", "返回格式异常：%@"), msg)
     }
 }
 
@@ -335,6 +382,7 @@ struct MacAIProviderModelRow: View {
     let isDemoMode: Bool
     let l10n: (String, String) -> String
     var onBeforeFetch: () -> Void = {}
+    var onPickerPresentedChange: ((Bool) -> Void)? = nil
 
     @State private var isFetching = false
     @State private var fetchedModels: [String] = []
@@ -369,6 +417,9 @@ struct MacAIProviderModelRow: View {
                     .font(.caption)
                     .foregroundStyle(.orange)
             }
+        }
+        .onChange(of: showPicker) { _, presented in
+            onPickerPresentedChange?(presented)
         }
         .sheet(isPresented: $showPicker) {
             VStack(spacing: 12) {
@@ -424,8 +475,10 @@ struct MacAIProviderModelRow: View {
                 fetchedModels = models
                 searchQuery = ""
                 showPicker = true
+            } catch let err as TranslationClientError {
+                fetchError = macLocalizedTranslationClientError(err, l10n: l10n)
             } catch {
-                fetchError = error.localizedDescription
+                fetchError = String(format: l10n("translation_test_failed_format", "连接失败：%@"), error.localizedDescription)
             }
             isFetching = false
         }

@@ -37,18 +37,25 @@ struct NovelBookDetailSurfaceView<TagsContent: View, SeriesNavContent: View>: Vi
 
     @State private var coverTint: Color = Color.accentColor
     @State private var coverTintToken: UInt64 = 0
+    @State private var isLandscapeSplit: Bool = false
 
     var body: some View {
         let maskMode = NovelContentFilter.coverMaskMode(for: novel, allowAI: allowAI)
-        GeometryReader { geo in
-            let isLandscapeSplit = UIDevice.current.isPadOrMac
-                && geo.size.width >= 820
-                && geo.size.width > geo.size.height
-
+        Group {
             if isLandscapeSplit {
                 landscapeSplitBody(coverMaskMode: maskMode)
             } else {
                 portraitBody(coverMaskMode: maskMode)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onGeometryChange(for: Bool.self) { proxy in
+            UIDevice.current.isPadOrMac
+                && proxy.size.width >= 820
+                && proxy.size.width > proxy.size.height
+        } action: { newValue in
+            if isLandscapeSplit != newValue {
+                isLandscapeSplit = newValue
             }
         }
         .onAppear {

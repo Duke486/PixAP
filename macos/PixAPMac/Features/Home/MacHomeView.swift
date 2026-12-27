@@ -63,6 +63,7 @@ enum MacHomeFeedMode: Int, CaseIterable, Identifiable {
 struct MacHomeArtworkFeedTabView<TopStrip: View>: View {
     @EnvironmentObject private var appState: MacAppState
 
+    let homeTab: MacHomeTab
     let newestTitleKey: String
     var resetModeOnSectionReset: Bool = false
     let fetchPage: (_ runtime: PixAPRuntime, _ mode: MacHomeFeedMode, _ cursor: String?) async throws -> PixivIllustsResponse
@@ -77,6 +78,11 @@ struct MacHomeArtworkFeedTabView<TopStrip: View>: View {
     @State private var errorMessage: String?
     @State private var fetchGeneration = 0
     @State private var fetchTask: Task<Void, Never>?
+    @State private var needsRefreshOnBecomeActive = false
+
+    private var isVisiblyActive: Bool {
+        appState.isSectionVisiblyActive(.home) && appState.homeTab == homeTab
+    }
 
     private var lang: AppLanguage {
         _ = appState.settingsRevision
@@ -109,8 +115,34 @@ struct MacHomeArtworkFeedTabView<TopStrip: View>: View {
             fetchTask?.cancel()
         }
         .onChange(of: appState.refreshRevision) { _, _ in
-            cachedByMode.removeAll()
-            loadFeed(reset: true)
+            if isVisiblyActive {
+                needsRefreshOnBecomeActive = false
+                cachedByMode.removeAll()
+                loadFeed(reset: true)
+            } else {
+                needsRefreshOnBecomeActive = true
+            }
+        }
+        .onChange(of: appState.selectedSection) { _, _ in
+            if needsRefreshOnBecomeActive && isVisiblyActive {
+                needsRefreshOnBecomeActive = false
+                cachedByMode.removeAll()
+                loadFeed(reset: true)
+            }
+        }
+        .onChange(of: appState.selectedPinnedSubscriptionId) { _, _ in
+            if needsRefreshOnBecomeActive && isVisiblyActive {
+                needsRefreshOnBecomeActive = false
+                cachedByMode.removeAll()
+                loadFeed(reset: true)
+            }
+        }
+        .onChange(of: appState.homeTab) { _, _ in
+            if needsRefreshOnBecomeActive && isVisiblyActive {
+                needsRefreshOnBecomeActive = false
+                cachedByMode.removeAll()
+                loadFeed(reset: true)
+            }
         }
         .onChange(of: appState.sectionResetRevision) { _, _ in
             guard resetModeOnSectionReset, appState.selectedSection == .home else { return }
@@ -385,14 +417,21 @@ private struct MacHomeIllustTabView: View {
 
     @State private var spotlights: [PixivSpotlightArticle] = []
     @State private var spotlightTask: Task<Void, Never>?
+    @State private var hoveredSpotlightId: Int?
+    @State private var needsSpotlightRefreshOnActive = false
 
     private var lang: AppLanguage {
         _ = appState.settingsRevision
         return appState.language
     }
 
+    private var isVisiblyActive: Bool {
+        appState.isSectionVisiblyActive(.home) && appState.homeTab == .illust
+    }
+
     var body: some View {
         MacHomeArtworkFeedTabView(
+            homeTab: .illust,
             newestTitleKey: "home_tab_newest",
             resetModeOnSectionReset: true,
             fetchPage: { runtime, mode, cursor in
@@ -412,7 +451,24 @@ private struct MacHomeIllustTabView: View {
             spotlightTask?.cancel()
         }
         .onChange(of: appState.refreshRevision) { _, _ in
-            loadSpotlights()
+            if isVisiblyActive {
+                needsSpotlightRefreshOnActive = false
+                loadSpotlights()
+            } else {
+                needsSpotlightRefreshOnActive = true
+            }
+        }
+        .onChange(of: appState.selectedSection) { _, _ in
+            if needsSpotlightRefreshOnActive && isVisiblyActive {
+                needsSpotlightRefreshOnActive = false
+                loadSpotlights()
+            }
+        }
+        .onChange(of: appState.homeTab) { _, _ in
+            if needsSpotlightRefreshOnActive && isVisiblyActive {
+                needsSpotlightRefreshOnActive = false
+                loadSpotlights()
+            }
         }
         .onChange(of: appState.settingsRevision) { _, _ in
             loadSpotlights()
@@ -461,9 +517,15 @@ private struct MacHomeIllustTabView: View {
     private func spotlightCard(_ article: PixivSpotlightArticle) -> some View {
         let badge = MacSpotlightBadgeStyle.resolve(for: article)
         let parsed = MacSpotlightBadgeStyle.parseTitles(for: article)
+        let isHovered = hoveredSpotlightId == article.id
+        let articleURL = article.articleUrl.isEmpty ? "https://www.pixivision.net/a/\(article.id)" : article.articleUrl
 
         return Button {
-            appState.openSpotlight(articleId: String(article.id), title: article.title)
+            if NSEvent.modifierFlags.contains(.command), let url = URL(string: articleURL) {
+                NSWorkspace.shared.open(url)
+            } else {
+                appState.openSpotlight(articleId: String(article.id), title: article.title)
+            }
         } label: {
             ZStack {
                 Color.clear
@@ -519,10 +581,41 @@ private struct MacHomeIllustTabView: View {
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08), lineWidth: 0.75)
+                    .strokeBorder(
+                        isHovered ? Color.accentColor.opacity(0.65) : Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08),
+                        lineWidth: isHovered ? 1.2 : 0.75
+                    )
             )
+            .shadow(color: .black.opacity(isHovered ? (colorScheme == .dark ? 0.42 : 0.16) : 0.0), radius: isHovered ? 10 : 0, y: isHovered ? 4 : 0)
+            .offset(y: isHovered ? -2 : 0)
+            .animation(.easeOut(duration: 0.16), value: isHovered)
         }
         .buttonStyle(.plain)
+        .onHover { hovering in
+            if hovering { hoveredSpotlightId = article.id }
+            else if hoveredSpotlightId == article.id { hoveredSpotlightId = nil }
+        }
+        .contextMenu {
+            Button {
+                appState.openSpotlight(articleId: String(article.id), title: article.title)
+            } label: {
+                Label(macL10n("open", language: lang, fallback: "打开"), systemImage: "sparkles.rectangle.stack")
+            }
+            if let url = URL(string: articleURL) {
+                Button {
+                    NSWorkspace.shared.open(url)
+                } label: {
+                    Label(macL10n("open_in_browser", language: lang, fallback: "在浏览器中打开"), systemImage: "safari")
+                }
+            }
+            Button {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(articleURL, forType: .string)
+                appState.showToast(macL10n("copied", language: lang, fallback: "已复制链接"))
+            } label: {
+                Label(macL10n("copy_link", language: lang, fallback: "复制链接"), systemImage: "link")
+            }
+        }
     }
 
     private func loadSpotlights() {

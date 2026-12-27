@@ -18,9 +18,19 @@ private extension NSView {
 
 private final class MacAspectFillImageView: NSView {
     private static let blurContext = CIContext(options: [.useSoftwareRenderer: false])
+    private static let blurredImageCache: NSCache<NSString, CGImage> = {
+        let cache = NSCache<NSString, CGImage>()
+        cache.countLimit = 160
+        return cache
+    }()
+
     private let imageLayer = CALayer()
     private var isBlurred: Bool = false
     private var rawCGImage: CGImage?
+    private var currentCacheKey: String = ""
+    private var blurGeneration: Int = 0
+    private var blurTask: Task<Void, Never>?
+
     var displayedNSImage: NSImage? {
         rawCGImage.map { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) }
     }
@@ -36,6 +46,10 @@ private final class MacAspectFillImageView: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    deinit {
+        blurTask?.cancel()
+    }
+
     override func layout() {
         super.layout()
         CATransaction.begin()
@@ -50,18 +64,45 @@ private final class MacAspectFillImageView: NSView {
         applyDisplayedContents(animated: false)
     }
 
-    func setImage(_ image: NSImage?, animated: Bool) {
+    func setImage(_ image: NSImage?, animated: Bool, cacheKey: String = "") {
+        currentCacheKey = cacheKey
         rawCGImage = image?.cgImage(forProposedRect: nil, context: nil, hints: nil)
         applyDisplayedContents(animated: animated, fallbackImage: image)
     }
 
     private func applyDisplayedContents(animated: Bool, fallbackImage: NSImage? = nil) {
-        let displayed: Any?
+        blurTask?.cancel()
+        blurTask = nil
+        blurGeneration &+= 1
+        let expectedGen = blurGeneration
+
         if isBlurred, let src = rawCGImage {
-            displayed = Self.makeBlurredCGImage(from: src) ?? src
-        } else {
-            displayed = rawCGImage ?? fallbackImage
+            let cacheKey = (currentCacheKey.isEmpty ? "\(ObjectIdentifier(src).hashValue)_\(src.width)x\(src.height)" : currentCacheKey) as NSString
+            if let cachedBlurred = Self.blurredImageCache.object(forKey: cacheKey) {
+                commitLayerContents(cachedBlurred, animated: animated)
+                return
+            }
+            // Clear unblurred contents immediately so masked content never flashes clear while blurring off-main.
+            commitLayerContents(nil, animated: false)
+            blurTask = Task.detached(priority: .userInitiated) { [weak self] in
+                guard !Task.isCancelled else { return }
+                let blurred = Self.makeBlurredCGImage(from: src)
+                if let blurred {
+                    Self.blurredImageCache.setObject(blurred, forKey: cacheKey)
+                }
+                await MainActor.run { [weak self] in
+                    guard let self, !Task.isCancelled, self.blurGeneration == expectedGen, self.isBlurred else { return }
+                    self.commitLayerContents(blurred, animated: animated)
+                }
+            }
+            return
         }
+
+        let displayed: Any? = rawCGImage ?? fallbackImage
+        commitLayerContents(displayed, animated: animated)
+    }
+
+    private func commitLayerContents(_ displayed: Any?, animated: Bool) {
         if animated && displayed != nil && imageLayer.contents == nil {
             let transition = CATransition()
             transition.type = .fade
@@ -76,7 +117,7 @@ private final class MacAspectFillImageView: NSView {
         CATransaction.commit()
     }
 
-    private static func makeBlurredCGImage(from source: CGImage) -> CGImage? {
+    private nonisolated static func makeBlurredCGImage(from source: CGImage) -> CGImage? {
         let ciImage = CIImage(cgImage: source)
         let extent = ciImage.extent
         guard extent.width > 2, extent.height > 2 else { return source }
@@ -191,7 +232,6 @@ final class MacArtworkCollectionItem: NSCollectionViewItem {
     private var titleTranslationHandle: TranslationHandle?
     private var boundIllustId: Int = 0
     private var boundRawTitle: String = ""
-    private var translationStateObserver: NSObjectProtocol?
     private var onAction: ((MacArtworkCardAction) -> Void)?
     private var isHovered: Bool = false
 
@@ -199,7 +239,6 @@ final class MacArtworkCollectionItem: NSCollectionViewItem {
         view = rootView
         setupHierarchy()
         setupInteractions()
-        setupTranslationObserver()
         applyThemeStyling()
     }
 
@@ -225,9 +264,6 @@ final class MacArtworkCollectionItem: NSCollectionViewItem {
     deinit {
         imageLoadTask?.cancel()
         titleTranslationHandle?.cancel()
-        if let translationStateObserver {
-            NotificationCenter.default.removeObserver(translationStateObserver)
-        }
     }
 
     // MARK: - Public Configuration
@@ -304,7 +340,7 @@ final class MacArtworkCollectionItem: NSCollectionViewItem {
             maxPixelSize: maxPixelSize,
             isDemoMode: runtime.settings.isDemoMode
         ) {
-            artworkImageView.setImage(cached, animated: false)
+            artworkImageView.setImage(cached, animated: false, cacheKey: requestKey)
             holidayOverlayView.configure(
                 image: cached,
                 illustId: illust.id,
@@ -324,7 +360,7 @@ final class MacArtworkCollectionItem: NSCollectionViewItem {
                 runtime: runtime
             )
             guard let self, !Task.isCancelled, self.currentImageKey == requestKey else { return }
-            self.artworkImageView.setImage(image, animated: true)
+            self.artworkImageView.setImage(image, animated: true, cacheKey: requestKey)
             if let image {
                 self.holidayOverlayView.configure(
                     image: image,
@@ -542,17 +578,8 @@ final class MacArtworkCollectionItem: NSCollectionViewItem {
         }
     }
 
-    private func setupTranslationObserver() {
-        guard translationStateObserver == nil else { return }
-        translationStateObserver = NotificationCenter.default.addObserver(
-            forName: .pixapTranslationStateDidChange,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.handleTranslationStateChanged()
-            }
-        }
+    func refreshTitleTranslation() {
+        handleTranslationStateChanged()
     }
 
     private func applyTitleTranslation(for illust: PixivIllust) {

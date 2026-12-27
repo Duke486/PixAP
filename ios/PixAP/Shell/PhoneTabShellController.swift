@@ -254,6 +254,9 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
         add(.pixapSettingsDidChange) { [weak self] _ in
             self?.applySettingsFromCore()
         }
+        add(.pixapOOBEDidComplete) { [weak self] _ in
+            self?.applyInitialLaunchSubrouteIfNeeded()
+        }
         add(.pixapAccountDidChange) { [weak self] _ in
             guard let self else { return }
             if self.isQuickViewLoaded {
@@ -583,7 +586,7 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
         switch index {
         case 0: homeFeed.fetchFeed(reset: true)
         case 1: rankingFeed.fetchRanking(reset: true)
-        case 2: quickViewFeed.refreshForAccountChange()
+        case 2: quickViewFeed.refreshActiveTab(reset: true)
         case 3: searchFeed.fetchLanding()
         case 4: moreModel.reload()
         default: break

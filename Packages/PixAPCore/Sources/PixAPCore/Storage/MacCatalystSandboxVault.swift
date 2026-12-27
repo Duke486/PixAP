@@ -343,6 +343,7 @@ public enum PixAPKeychainSupport {
                         kSecAttrAccount as String: account,
                         kSecReturnData as String: true,
                         kSecMatchLimit as String: kSecMatchLimitOne,
+                        kSecUseAuthenticationUI as String: kSecUseAuthenticationUISkip,
                     ]
                     var result: AnyObject?
                     let status = SecItemCopyMatching(query as CFDictionary, &result)
@@ -353,13 +354,17 @@ public enum PixAPKeychainSupport {
                                 kSecClass as String: kSecClassGenericPassword,
                                 kSecAttrService as String: service,
                                 kSecAttrAccount as String: account,
+                                kSecUseAuthenticationUI as String: kSecUseAuthenticationUISkip,
                             ]
                             _ = SecItemDelete(delQuery as CFDictionary)
                             UserDefaults.standard.set(true, forKey: markerKey)
                         }
                         return .data(legacyData)
-                    } else if status == errSecItemNotFound {
+                    } else if status == errSecItemNotFound
+                                || status == errSecInteractionNotAllowed
+                                || status == errSecAuthFailed {
                         UserDefaults.standard.set(true, forKey: markerKey)
+                        return .notFound
                     } else {
                         return .failure(Int32(status))
                     }
@@ -469,6 +474,7 @@ public enum PixAPKeychainSupport {
                     kSecClass as String: kSecClassGenericPassword,
                     kSecAttrService as String: service,
                     kSecAttrAccount as String: account,
+                    kSecUseAuthenticationUI as String: kSecUseAuthenticationUISkip,
                 ]
                 _ = SecItemDelete(query as CFDictionary)
                 UserDefaults.standard.set(true, forKey: legacyMigrationMarkerKey(service: service, account: account))
@@ -510,6 +516,8 @@ public enum PixAPKeychainSupport {
                 let query: [String: Any] = [
                     kSecClass as String: kSecClassGenericPassword,
                     kSecAttrService as String: service,
+                    kSecMatchLimit as String: kSecMatchLimitAll,
+                    kSecUseAuthenticationUI as String: kSecUseAuthenticationUISkip,
                 ]
                 _ = SecItemDelete(query as CFDictionary)
             }

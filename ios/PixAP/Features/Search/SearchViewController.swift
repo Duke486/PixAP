@@ -202,6 +202,17 @@ final class SearchViewController: UIViewController,
 
     private var pendingTranslationReload = false
 
+    override var keyCommands: [UIKeyCommand]? {
+        guard isSearching else { return nil }
+        let esc = UIKeyCommand(
+            input: UIKeyCommand.inputEscape,
+            modifierFlags: [],
+            action: #selector(dismissSearch)
+        )
+        esc.wantsPriorityOverSystemBehavior = true
+        return [esc]
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .pixapGroupedBackground
@@ -2008,7 +2019,7 @@ extension SearchViewController {
         tv.backgroundColor = .clear
         tv.dataSource = self
         tv.delegate = self
-        tv.rowHeight = 46
+        tv.rowHeight = UITableView.automaticDimension
         tv.estimatedRowHeight = 46
         tv.sectionHeaderTopPadding = 0
         tv.keyboardDismissMode = .none

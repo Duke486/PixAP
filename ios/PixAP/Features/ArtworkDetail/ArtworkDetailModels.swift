@@ -392,6 +392,10 @@ enum NovelReadingProgressRatioStore {
         return "\(keyPrefix)\(s.isDemoMode ? "demo" : "live").\(s.userId ?? "guest")"
     }
 
+    private static func orderStorageKey(for baseKey: String) -> String {
+        "\(baseKey).order"
+    }
+
     static func progress(forNovelId novelId: Int) -> Double? {
         guard novelId > 0 else { return nil }
         guard let dict = UserDefaults.standard.dictionary(forKey: storageKey()) as? [String: Double],
@@ -403,14 +407,28 @@ enum NovelReadingProgressRatioStore {
         guard novelId > 0, ratio.isFinite, ratio > 0 else { return }
         let clamped = min(max(ratio, 0.01), 1.0)
         let key = storageKey()
+        let orderKey = orderStorageKey(for: key)
+        let idKey = "\(novelId)"
         var dict = (UserDefaults.standard.dictionary(forKey: key) as? [String: Double]) ?? [:]
-        dict["\(novelId)"] = clamped
-        if dict.count > maxEntries {
-            let trimmed = Dictionary(uniqueKeysWithValues: dict.prefix(maxEntries).map { ($0.key, $0.value) })
-            UserDefaults.standard.set(trimmed, forKey: key)
-        } else {
-            UserDefaults.standard.set(dict, forKey: key)
+        var order = (UserDefaults.standard.stringArray(forKey: orderKey) ?? []).filter { dict[$0] != nil }
+        if order.count < dict.count {
+            let known = Set(order)
+            let legacyKeys = dict.keys.filter { !known.contains($0) }.sorted()
+            order.insert(contentsOf: legacyKeys, at: 0)
         }
+        dict[idKey] = clamped
+        order.removeAll { $0 == idKey }
+        order.append(idKey)
+        if order.count > maxEntries {
+            let overflow = order.count - maxEntries
+            let evicted = order.prefix(overflow)
+            for oldKey in evicted {
+                dict.removeValue(forKey: oldKey)
+            }
+            order.removeFirst(overflow)
+        }
+        UserDefaults.standard.set(dict, forKey: key)
+        UserDefaults.standard.set(order, forKey: orderKey)
     }
 }
 

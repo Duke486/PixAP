@@ -95,6 +95,13 @@ final class MacAppState: ObservableObject {
         observeCoreNotifications()
         applyInitialWelcomeSection()
 
+        appLockManager.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.objectWillChange.send()
+            }
+            .store(in: &cancellables)
+
         Task { [weak self] in
             await self?.reloadAccounts()
         }
@@ -346,9 +353,12 @@ final class MacAppState: ObservableObject {
         return request
     }
 
+    func isSectionVisiblyActive(_ section: MacSidebarSection) -> Bool {
+        selectedPinnedSubscriptionId == nil && selectedSection == section
+    }
+
     func requestFocusSearch() {
         let wasPinned = selectedPinnedSubscriptionId != nil
-        let needsMountDelay = wasPinned || selectedSection != .search || !navigationPath.isEmpty
         if wasPinned {
             selectedPinnedSubscriptionId = nil
         }
@@ -359,13 +369,9 @@ final class MacAppState: ObservableObject {
             activeToolbarSharePayload = nil
             activeToolbarSupportsInspector = false
         }
+        reopenMainWindowRevision &+= 1
+        NSApp.activate(ignoringOtherApps: true)
         searchFocusRevision &+= 1
-        if needsMountDelay {
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 80_000_000)
-                self?.searchFocusRevision &+= 1
-            }
-        }
     }
 
     func requestTokenLoginSheet() {
@@ -512,6 +518,8 @@ final class MacAppState: ObservableObject {
         if selectedSection != .search {
             selectedSection = .search
         }
+        reopenMainWindowRevision &+= 1
+        NSApp.activate(ignoringOtherApps: true)
         searchTriggerRevision &+= 1
     }
 
@@ -521,6 +529,7 @@ final class MacAppState: ObservableObject {
     }
 
     func handleOpenURL(_ url: URL) {
+        guard !appLockManager.isAppLocked else { return }
         if let target = PixivLinkParser.parse(url: url) {
             switch target {
             case let .artwork(id):

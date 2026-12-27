@@ -802,6 +802,7 @@ extension ArtworkDetailViewController {
                 maxPixelDimension: 1024,
                 completion: { [weak self] image in
                     guard let self, let image else { return }
+                    guard !(index == 0 && self.ugoiraPlayer?.hasFrames == true) else { return }
                     self.hidePageRetryButton(at: index)
                     self.applyLoadedImage(image, at: index, tier: resolvedLowerTier, tag: "low", animated: true)
                 }
@@ -823,6 +824,7 @@ extension ArtworkDetailViewController {
                     targetCompletedSynchronously = true
                 }
                 guard let self else { return }
+                guard !(index == 0 && self.ugoiraPlayer?.hasFrames == true) else { return }
                 // Cancel any residual lower-tier load token before applying final result.
                 self.cancelPageLoads(at: index)
                 if let image {
@@ -1222,6 +1224,7 @@ extension ArtworkDetailViewController {
             player = existing
         } else {
             player = UgoiraFramePlayer(maxPixelDimension: maxPx)
+            var didHandleFirstFrame = false
             player.onFrame = { [weak self] image, _, _ in
                 guard let self, let firstImageView = self.pageImageViews.first else { return }
                 firstImageView.image = image
@@ -1230,6 +1233,21 @@ extension ArtworkDetailViewController {
                 self.pageLoadingBars[0]?.stopAnimating(animated: false)
                 self.pageLoadingBars[0]?.isHidden = true
                 self.hidePageRetryButton(at: 0)
+                if !didHandleFirstFrame {
+                    didHandleFirstFrame = true
+                    self.cancelPageLoads(at: 0)
+                    self.pageFailedIndices.remove(0)
+                    self.pageLoadedTiers[0] = 3
+                    self.updatePageAspectRatioIfNeeded(at: 0, for: image)
+                    self.extractPaletteIfNeeded(from: image)
+                    if self.renderedPages.count == 1 {
+                        self.refreshBottomEdgeReflectionIfNeeded(animated: false)
+                    }
+                    self.updatePadAmbientGlow(from: image, animated: false)
+                    if self.isTwoColumnActive && self.padLoadStage == .stage1PrimaryPages {
+                        self.advancePadLoadStageIfReady()
+                    }
+                }
             }
             player.shouldContinuePlaying = { [weak self] in
                 guard let self else { return false }

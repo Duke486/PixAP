@@ -293,7 +293,7 @@ struct MacReverseImageSearchView: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 12) {
-                        ForEach(Array(results.enumerated()), id: \.offset) { _, item in resultCard(item) }
+                        ForEach(Array(results.enumerated()), id: \.offset) { idx, item in resultCard(item, index: idx) }
                     }
                     .padding(18)
                 }
@@ -302,7 +302,7 @@ struct MacReverseImageSearchView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func resultCard(_ item: ReverseSearchResultItem) -> some View {
+    private func resultCard(_ item: ReverseSearchResultItem, index: Int) -> some View {
         let thumbURL = item.illust?.imageUrls.medium ?? item.thumbnailURL ?? ""
         return HStack(alignment: .top, spacing: 14) {
             MacReverseThumbnailView(urlString: thumbURL, isPixiv: item.illust != nil)
@@ -364,6 +364,50 @@ struct MacReverseImageSearchView: View {
                 appState.openIllust(id: pixivId, title: item.title, forceNewWindow: NSEvent.modifierFlags.contains(.command))
             } else if let rawURL = item.externalURL, let url = URL(string: rawURL) {
                 NSWorkspace.shared.open(url)
+            }
+        }
+        .contextMenu {
+            if let pixivId = item.pixivIllustId, pixivId > 0 {
+                Button {
+                    appState.openIllust(id: pixivId, title: item.title, forceNewWindow: false)
+                } label: {
+                    Label(l10n("open_in_pixap", fallback: "在 PixAP 中打开"), systemImage: "photo")
+                }
+                Button {
+                    appState.openIllust(id: pixivId, title: item.title, forceNewWindow: true)
+                } label: {
+                    Label(l10n("mac_open_in_new_window", fallback: "在新窗口中打开"), systemImage: "macwindow.badge.plus")
+                }
+                if let illust = item.illust, illust.user.id > 0 {
+                    Button {
+                        appState.openArtist(userId: illust.user.id, name: illust.user.name, sourceMode: .illust)
+                    } label: {
+                        Label(l10n("view_artist", fallback: "查看画师主页"), systemImage: "person.crop.circle")
+                    }
+                }
+                Button {
+                    let link = "https://www.pixiv.net/artworks/\(pixivId)"
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(link, forType: .string)
+                    appState.showToast(l10n("copied", fallback: "已复制链接"))
+                } label: {
+                    Label(l10n("copy_link", fallback: "复制作品链接"), systemImage: "link")
+                }
+            }
+            if let rawURL = item.externalURL, let url = URL(string: rawURL) {
+                if item.pixivIllustId != nil { Divider() }
+                Button {
+                    NSWorkspace.shared.open(url)
+                } label: {
+                    Label(l10n("open_external_link", fallback: "打开来源链接"), systemImage: "safari")
+                }
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(rawURL, forType: .string)
+                    appState.showToast(l10n("copied", fallback: "已复制链接"))
+                } label: {
+                    Label(l10n("copy_external_link", fallback: "复制来源链接"), systemImage: "doc.on.doc")
+                }
             }
         }
     }

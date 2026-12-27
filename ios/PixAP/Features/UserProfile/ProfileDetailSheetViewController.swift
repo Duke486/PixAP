@@ -269,7 +269,7 @@ final class ProfileDetailSheetViewController: UIViewController {
         }
         metaLabel.text = metaParts.joined(separator: " · ")
 
-        var copyCfg = UIButton.Configuration.glass()
+        var copyCfg = UIButton.Configuration.filled()
         copyCfg.cornerStyle = .capsule
         copyCfg.image = UIImage(
             systemName: "doc.on.doc",
@@ -278,6 +278,7 @@ final class ProfileDetailSheetViewController: UIViewController {
         copyCfg.title = "ID"
         copyCfg.imagePadding = 4
         copyCfg.baseForegroundColor = .secondaryLabel
+        copyCfg.baseBackgroundColor = .tertiarySystemFill
         copyCfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 10, bottom: 6, trailing: 10)
         copyCfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var out = incoming
@@ -356,7 +357,7 @@ final class ProfileDetailSheetViewController: UIViewController {
         linksCard.isHidden = items.isEmpty
         for item in items {
             let btn = UIButton(type: .system)
-            var cfg = UIButton.Configuration.glass()
+            var cfg = UIButton.Configuration.tinted()
             cfg.cornerStyle = .capsule
             cfg.image = UIImage(
                 systemName: item.symbol,

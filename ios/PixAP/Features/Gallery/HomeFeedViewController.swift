@@ -691,7 +691,7 @@ final class HomeFeedViewController: UIViewController,
             return
         }
         let lang = PixAPRuntime.shared.settings.language
-        emptyLabel.text = PixAPL10n.text("empty_feed", language: lang, fallback: "暂无内容")
+        emptyLabel.text = PixAPL10n.text("empty_meow", language: lang, fallback: "这里什么也没有喵")
         emptyLabel.isHidden = isFetching || !artworks.isEmpty
     }
 

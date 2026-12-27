@@ -73,6 +73,16 @@ struct MacNovelReadingCanvasView: View {
             } action: { _, ratio in
                 onScrollProgressChanged(ratio)
             }
+            .onAppear {
+                if let targetId = pendingScrollTargetBlockId {
+                    DispatchQueue.main.async {
+                        proxy.scrollTo(targetId, anchor: .top)
+                        if pendingScrollTargetBlockId == targetId {
+                            pendingScrollTargetBlockId = nil
+                        }
+                    }
+                }
+            }
             .onChange(of: pendingScrollTargetBlockId) { _, targetId in
                 guard let targetId else { return }
                 withAnimation(.easeInOut(duration: 0.28)) {
@@ -309,8 +319,8 @@ struct MacNovelReadingCanvasView: View {
         let isBlockTranslating = segments.contains { activeTranslatingBlockIDs.contains($0.id) }
         let isMultiSegmentLongParagraph = segments.count > 1
         let originalLinesView = VStack(alignment: .leading, spacing: max(4, paraSpacing * 0.72)) {
-            ForEach(Array(lines.enumerated()), id: \.offset) { _, lineRuns in
-                Text(makeAttributedParagraph(runs: lineRuns, bodyFont: bodyFont, isBold: isBold))
+            ForEach(Array(lines.enumerated()), id: \.offset) { lineIdx, lineRuns in
+                Text(makeAttributedParagraph(runs: lineRuns, bodyFont: bodyFont, isBold: isBold, shouldIndent: lineIdx == 0))
                     .font(bodyFont)
                     .fontWeight(isBold ? .bold : .regular)
                     .bold(isBold)
@@ -458,11 +468,14 @@ struct MacNovelReadingCanvasView: View {
                                 .buttonStyle(.plain)
                                 .help(appState.l10n("copy_bilingual", fallback: "复制双语"))
                             }
-                            .padding(.top, 6)
-                            .padding(.trailing, 8)
+                            .padding(.top, 0)
+                            .padding(.trailing, 10)
+                            .offset(y: -11)
+                            .shadow(color: Color.black.opacity(theme == .night ? 0.35 : 0.12), radius: 4, y: 1)
                             .transition(.opacity)
                         }
                     }
+                    .zIndex(isHovered ? 2 : 0)
 
                     Rectangle()
                         .fill(theme.dividerColor.opacity(isHovered ? 0.0 : 0.35))
@@ -539,8 +552,9 @@ struct MacNovelReadingCanvasView: View {
             .filter { !$0.isEmpty }
 
         return VStack(alignment: .leading, spacing: max(4, paraSpacing * 0.72)) {
-            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                Text(settings.novelFirstLineIndent ? "　　\(line)" : line)
+            ForEach(Array(lines.enumerated()), id: \.offset) { idx, line in
+                let needsIndent = settings.novelFirstLineIndent && idx == 0 && !line.hasPrefix("　")
+                Text(needsIndent ? "　　\(line)" : line)
                     .font(bodyFont)
                     .fontWeight(isBold ? .bold : .regular)
                     .bold(isBold)
@@ -555,10 +569,17 @@ struct MacNovelReadingCanvasView: View {
     private func makeAttributedParagraph(
         runs: [MacNovelInlineRun],
         bodyFont: Font,
-        isBold: Bool
+        isBold: Bool,
+        shouldIndent: Bool = true
     ) -> AttributedString {
         var result = AttributedString()
-        if settings.novelFirstLineIndent {
+        let startsWithFullWidthIndent: Bool = {
+            if case let .text(str) = runs.first {
+                return str.hasPrefix("　")
+            }
+            return false
+        }()
+        if settings.novelFirstLineIndent && shouldIndent && !startsWithFullWidthIndent {
             var indent = AttributedString("　　")
             indent.font = bodyFont
             result.append(indent)
@@ -759,6 +780,8 @@ private final class MacHoverSegmentedTextNSView: NSTextView {
     private var lastContentKey: String = ""
     private var lastHighlightId: Int?
     private var lastHighlightColorKey: String = ""
+    private var cachedMeasuredWidth: CGFloat = 0
+    private var cachedMeasuredHeight: CGFloat = 0
     private var highlightColor: NSColor = NSColor.controlAccentColor.withAlphaComponent(0.16)
     private var hoverTrackingArea: NSTrackingArea?
     var contextActions: MacBilingualHoverContextActions?
@@ -818,10 +841,13 @@ private final class MacHoverSegmentedTextNSView: NSTextView {
         let contentKey = "\(segments.count)|\(segments.first?.id ?? 0)|\(segments.last?.id ?? 0)|\(segments.reduce(0) { $0 &+ $1.text.hashValue })|\(font.fontName)|\(Int(font.pointSize * 10))|\(Int(lineSpacing * 10))|\(firstLineIndent ? 1 : 0)|\(textColor.description)"
         if contentKey != lastContentKey {
             lastContentKey = contentKey
+            cachedMeasuredWidth = 0
+            cachedMeasuredHeight = 0
             let para = NSMutableParagraphStyle()
             para.lineSpacing = lineSpacing
             para.lineBreakMode = .byWordWrapping
-            if firstLineIndent {
+            let startsWithFullWidthIndent = segments.first?.text.hasPrefix("　") ?? false
+            if firstLineIndent && !startsWithFullWidthIndent {
                 para.firstLineHeadIndent = font.pointSize * 2.0
             }
             let baseAttrs: [NSAttributedString.Key: Any] = [
@@ -870,6 +896,10 @@ private final class MacHoverSegmentedTextNSView: NSTextView {
 
     func measuredHeight(forWidth width: CGFloat) -> CGFloat {
         guard let storage = textStorage, storage.length > 0 else { return 24 }
+        let quantizedW = floor(width * 2) / 2
+        if abs(quantizedW - cachedMeasuredWidth) < 0.5, cachedMeasuredHeight > 0 {
+            return cachedMeasuredHeight
+        }
         // Measure on a dedicated ephemeral layout container so probing never mutates live `textContainer`.
         let measureLM = NSLayoutManager()
         let measureTC = NSTextContainer(size: NSSize(width: width, height: CGFloat.greatestFiniteMagnitude))
@@ -878,7 +908,10 @@ private final class MacHoverSegmentedTextNSView: NSTextView {
         let copyStorage = NSTextStorage(attributedString: storage)
         copyStorage.addLayoutManager(measureLM)
         measureLM.ensureLayout(for: measureTC)
-        return ceil(max(20, measureLM.usedRect(for: measureTC).height))
+        let height = ceil(max(20, measureLM.usedRect(for: measureTC).height))
+        cachedMeasuredWidth = quantizedW
+        cachedMeasuredHeight = height
+        return height
     }
 
     override func updateTrackingAreas() {

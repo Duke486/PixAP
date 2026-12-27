@@ -378,11 +378,11 @@ enum MacNovelBlockParser {
         var currentPageIndex = 0
         var pendingLineRuns: [MacNovelInlineRun] = []
 
-        func hasRichRuns(_ runs: [MacNovelInlineRun]) -> Bool {
+        func hasNonSplittableRichRuns(_ runs: [MacNovelInlineRun]) -> Bool {
             runs.contains { run in
                 switch run {
-                case .ruby, .link, .pageJump: return true
-                case .text: return false
+                case .link, .pageJump: return true
+                case .text, .ruby: return false
                 }
             }
         }
@@ -397,7 +397,7 @@ enum MacNovelBlockParser {
             nextBlockId += 1
 
             let paraSegments: [MacNovelParagraphSegment]
-            if !hasRichRuns(pendingLineRuns) && plain.count > maxSubSegmentChars {
+            if !hasNonSplittableRichRuns(pendingLineRuns) && plain.count > maxSubSegmentChars {
                 let parts = NovelParagraphSplitter.splitLongParagraph(plain, maxChars: maxSubSegmentChars)
                 paraSegments = parts.map { part in
                     let segId = nextSegmentId
@@ -499,17 +499,17 @@ enum MacNovelProgressHelper {
         return "pixap.novel_progress_ratio.\(scope.isDemoMode ? "demo" : "live").\(scope.userId ?? "guest")"
     }
 
+    private static func scopedOrderKey(runtime: PixAPRuntime) -> String {
+        let scope = runtime.auth.activeScopeSnapshot
+        return "pixap.novel_progress_order.\(scope.isDemoMode ? "demo" : "live").\(scope.userId ?? "guest")"
+    }
+
     static func loadProgressRatio(novelId: Int, runtime: PixAPRuntime) -> Double? {
         guard novelId > 0 else { return nil }
         let key = scopedProgressKey(runtime: runtime)
         if let dict = UserDefaults.standard.dictionary(forKey: key) as? [String: Double],
            let val = dict["\(novelId)"], val.isFinite, val > 0 {
             return min(max(val, 0.01), 1.0)
-        }
-        let legacyKey = "pixap.novel_progress_ratio.\(novelId)"
-        let legacyVal = UserDefaults.standard.double(forKey: legacyKey)
-        if legacyVal.isFinite && legacyVal > 0 {
-            return min(max(legacyVal, 0.01), 1.0)
         }
         return nil
     }
@@ -533,16 +533,23 @@ enum MacNovelProgressHelper {
         let clamped = min(max(ratio, 0.01), 1.0)
 
         let key = scopedProgressKey(runtime: runtime)
-        var dict = (UserDefaults.standard.dictionary(forKey: key) as? [String: Double]) ?? [:]
-        dict["\(novelId)"] = clamped
-        if dict.count > maxStoredRatios {
-            dict = Dictionary(uniqueKeysWithValues: dict.prefix(maxStoredRatios).map { ($0.key, $0.value) })
-        }
-        UserDefaults.standard.set(dict, forKey: key)
+        let orderKey = scopedOrderKey(runtime: runtime)
+        let idStr = "\(novelId)"
 
-        if !runtime.settings.isDemoMode {
-            UserDefaults.standard.set(clamped, forKey: "pixap.novel_progress_ratio.\(novelId)")
+        var dict = (UserDefaults.standard.dictionary(forKey: key) as? [String: Double]) ?? [:]
+        var order = (UserDefaults.standard.stringArray(forKey: orderKey) ?? Array(dict.keys))
+            .filter { dict[$0] != nil && $0 != idStr }
+
+        dict[idStr] = clamped
+        order.append(idStr)
+
+        while order.count > maxStoredRatios {
+            let evicted = order.removeFirst()
+            dict.removeValue(forKey: evicted)
         }
+
+        UserDefaults.standard.set(dict, forKey: key)
+        UserDefaults.standard.set(order, forKey: orderKey)
 
         let offsetToPersist = blockId > 0 ? Double(blockId) : (clamped * 1000.0)
         try? runtime.novelViewerStore.saveOffset(offsetToPersist, forNovelId: novelId)
@@ -551,12 +558,37 @@ enum MacNovelProgressHelper {
     static func removeProgress(novelId: Int, runtime: PixAPRuntime) {
         guard novelId > 0 else { return }
         let key = scopedProgressKey(runtime: runtime)
+        let orderKey = scopedOrderKey(runtime: runtime)
+        let idStr = "\(novelId)"
+
         if var dict = UserDefaults.standard.dictionary(forKey: key) as? [String: Double] {
-            dict.removeValue(forKey: "\(novelId)")
+            dict.removeValue(forKey: idStr)
             UserDefaults.standard.set(dict, forKey: key)
         }
-        if !runtime.settings.isDemoMode {
-            UserDefaults.standard.removeObject(forKey: "pixap.novel_progress_ratio.\(novelId)")
+        if var order = UserDefaults.standard.stringArray(forKey: orderKey) {
+            order.removeAll { $0 == idStr }
+            UserDefaults.standard.set(order, forKey: orderKey)
+        }
+        try? runtime.novelViewerStore.delete(novelId: novelId)
+    }
+
+    static func clearAllProgress(novelIds: [Int], runtime: PixAPRuntime) {
+        let key = scopedProgressKey(runtime: runtime)
+        let orderKey = scopedOrderKey(runtime: runtime)
+
+        var allIds = Set(novelIds)
+        if let dict = UserDefaults.standard.dictionary(forKey: key) as? [String: Double] {
+            for idStr in dict.keys {
+                if let parsed = Int(idStr), parsed > 0 {
+                    allIds.insert(parsed)
+                }
+            }
+        }
+        UserDefaults.standard.removeObject(forKey: key)
+        UserDefaults.standard.removeObject(forKey: orderKey)
+
+        for id in allIds where id > 0 {
+            try? runtime.novelViewerStore.delete(novelId: id)
         }
     }
 }

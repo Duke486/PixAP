@@ -42,6 +42,7 @@ final class UnifiedBookmarksViewController: UIViewController,
         @Published var mangaWatchlistError: String?
         @Published var novelWatchlistError: String?
         @Published var isWideLayout: Bool = false
+        @Published var isWatchlistWideLayout: Bool = false
         @Published var horizontalLeadingInset: CGFloat = PixAPLayoutTokens.pageSideInsetPhone
         @Published var horizontalTrailingInset: CGFloat = PixAPLayoutTokens.pageSideInsetPhone
         @Published var gridSpacing: CGFloat = PixAPLayoutTokens.gridSpacingPhone
@@ -153,6 +154,7 @@ final class UnifiedBookmarksViewController: UIViewController,
     var unbookmarkedNovelVersions: [Int: UInt64] = [:]
     var lastSyncedBoundsSize: CGSize = .zero
     var lastIllustScrollY: CGFloat = 0
+    var lastSwiftUIScrollY: CGFloat = 0
     var isFloatingSubBarHidden = false
     var subTabSwipeCoordinator: SubTabHorizontalSwipeCoordinator?
     private let backButton = UIButton(type: .system)
@@ -230,6 +232,7 @@ final class UnifiedBookmarksViewController: UIViewController,
         nc.addObserver(self, selector: #selector(handleTranslationChanged), name: .pixapTranslationCacheDidClear, object: nil)
         FeedBookmarkSyncTracker.observe(target: self, selector: #selector(handleBookmarkChanged(_:)))
         nc.addObserver(self, selector: #selector(handleNovelBookmarkChanged(_:)), name: .pixapNovelBookmarkDidChange, object: nil)
+        nc.addObserver(self, selector: #selector(handleBookmarkTagIndexChanged(_:)), name: .pixapBookmarkTagIndexDidChange, object: nil)
 
         reloadLocalTagStrip()
         restoreIllustDiskSnapshotIfAvailable(for: illustRestrict)
@@ -326,6 +329,12 @@ final class UnifiedBookmarksViewController: UIViewController,
             onRetry: { [weak self] in
                 guard let self else { return }
                 self.fetchNovelBookmarks(for: self.novelSubTab, reset: true)
+            },
+            onRefresh: { [weak self] in
+                await self?.refreshNovelTabAsync()
+            },
+            onScrollOffsetChanged: { [weak self] y in
+                self?.handleSwiftUIScroll(normalizedY: y)
             }
         ))
         novelHC.view.backgroundColor = .clear
@@ -343,7 +352,13 @@ final class UnifiedBookmarksViewController: UIViewController,
             onLoadMoreManga: { [weak self] in self?.fetchWatchlistManga(reset: false) },
             onLoadMoreNovel: { [weak self] in self?.fetchWatchlistNovel(reset: false) },
             onRetryManga: { [weak self] in self?.fetchWatchlistManga(reset: true) },
-            onRetryNovel: { [weak self] in self?.fetchWatchlistNovel(reset: true) }
+            onRetryNovel: { [weak self] in self?.fetchWatchlistNovel(reset: true) },
+            onRefresh: { [weak self] in
+                await self?.refreshWatchlistTabAsync()
+            },
+            onScrollOffsetChanged: { [weak self] y in
+                self?.handleSwiftUIScroll(normalizedY: y)
+            }
         ))
         watchHC.view.backgroundColor = .clear
         watchHC.view.translatesAutoresizingMaskIntoConstraints = false
@@ -556,6 +571,10 @@ final class UnifiedBookmarksViewController: UIViewController,
         if swiftUIModel.isWideLayout != wide {
             swiftUIModel.isWideLayout = wide
         }
+        let watchWide = view.bounds.width >= 620
+        if swiftUIModel.isWatchlistWideLayout != watchWide {
+            swiftUIModel.isWatchlistWideLayout = watchWide
+        }
 
         let pad = UIDevice.current.isPadOrMac(for: view.bounds.size)
         let side = PixAPLayoutTokens.pageSideInset(isPadLayout: pad)
@@ -597,6 +616,50 @@ final class UnifiedBookmarksViewController: UIViewController,
         let size = (isViewLoaded && view.bounds.width > 1 && view.bounds.height > 1)
             ? view.bounds.size : view.window?.bounds.size
         return NativeCoreService.shared.currentDisplayConfig(containerSize: size)
+    }
+
+    func handleSwiftUIScroll(normalizedY: CGFloat) {
+        guard !UIDevice.current.isPadOrMac(for: view.bounds.size) else {
+            if isFloatingSubBarHidden { setFloatingSubBarHidden(false, animated: false) }
+            return
+        }
+        let clampedY = max(0, normalizedY)
+        let delta = clampedY - lastSwiftUIScrollY
+        lastSwiftUIScrollY = clampedY
+        if clampedY <= 18 {
+            setFloatingSubBarHidden(false, animated: true)
+        } else if delta > 14 {
+            setFloatingSubBarHidden(true, animated: true)
+        } else if delta < -10 {
+            setFloatingSubBarHidden(false, animated: true)
+        }
+    }
+
+    @MainActor
+    func refreshNovelTabAsync() async {
+        fetchNovelBookmarks(for: novelSubTab, reset: true)
+        if novelSubTab == 2 {
+            await novelMarkersBucket.task?.value
+        } else {
+            await novelBuckets[novelSubTab]?.task?.value
+        }
+    }
+
+    @MainActor
+    func refreshWatchlistTabAsync() async {
+        let filter = swiftUIModel.watchlistFilter
+        if filter == 0 || filter == 1 {
+            fetchWatchlistManga(reset: true)
+        }
+        if filter == 0 || filter == 2 {
+            fetchWatchlistNovel(reset: true)
+        }
+        if filter == 0 || filter == 1 {
+            await watchlistMangaBucket.task?.value
+        }
+        if filter == 0 || filter == 2 {
+            await watchlistNovelBucket.task?.value
+        }
     }
 
     // MARK: - Scroll Direction Auto-Hide (iPhone) & CollectionView Delegates
@@ -855,9 +918,15 @@ extension UnifiedBookmarksViewController {
         let tags = (try? store.indexedTags(accountKey: acctKey, mediaType: mediaType)) ?? []
         allIndexedTags = tags
         allIndexedWorkTagSets = (try? store.indexedWorkTagSets(accountKey: acctKey, mediaType: mediaType)) ?? [:]
-        let availableJPs = Set(tags.map(\.jp))
-        currentSelectedTagsJP = currentSelectedTagsJP.intersection(availableJPs)
-        currentExcludedTagsJP = currentExcludedTagsJP.intersection(availableJPs).subtracting(currentSelectedTagsJP)
+        let reconciled = BookmarkTagFilterEngine.reconcile(
+            allTags: tags,
+            workTagSets: allIndexedWorkTagSets,
+            included: currentSelectedTagsJP,
+            excluded: currentExcludedTagsJP,
+            matchAll: currentTagMatchAll
+        )
+        currentSelectedTagsJP = reconciled.includedTags
+        currentExcludedTagsJP = reconciled.excludedTags
         tagFilterButton.isHidden = false
         updateTagFilterButtonAppearance()
         applyInsets()
@@ -1035,6 +1104,8 @@ extension UnifiedBookmarksViewController {
     func switchTab(to tab: PrimaryTab) {
         guard tab != selectedTab else { return }
         selectedTab = tab
+        lastSwiftUIScrollY = 0
+        setFloatingSubBarHidden(false, animated: true)
         refreshChrome()
         updateVisibleCanvas()
         reloadLocalTagStrip()
@@ -1093,6 +1164,8 @@ extension UnifiedBookmarksViewController {
         case .novel:
             guard idx != novelSubTab else { return }
             novelSubTab = idx
+            lastSwiftUIScrollY = 0
+            setFloatingSubBarHidden(false, animated: true)
             reloadLocalTagStrip()
             syncActiveNovelBucketToModel()
             let needsLoad: Bool = idx == 2
@@ -1102,11 +1175,26 @@ extension UnifiedBookmarksViewController {
                 fetchNovelBookmarks(for: idx, reset: true)
             }
         case .watchlist:
+            lastSwiftUIScrollY = 0
+            setFloatingSubBarHidden(false, animated: true)
             swiftUIModel.watchlistFilter = idx
         }
     }
 
     // MARK: - Notifications
+
+    @objc func handleBookmarkTagIndexChanged(_ note: Notification) {
+        guard isViewLoaded else { return }
+        reloadLocalTagStrip()
+        switch selectedTab {
+        case .illustManga:
+            applyLocalTagFilter()
+        case .novel:
+            syncActiveNovelBucketToModel()
+        case .watchlist:
+            break
+        }
+    }
 
     @objc func handleSettingsChanged(_ note: Notification) {
         let cat = AppSettingsStore.changeCategory(from: note)
@@ -1277,13 +1365,26 @@ extension UnifiedBookmarksViewController {
                 }
 
                 // Silently index tags ONLY after scope + generation + mutation reconciliation succeed.
-                // Always record authoritative live state (including empty tag arrays) so older backups
-                // cannot resurrect removed tags.
-                for ill in survivingIllusts {
-                    let tagInputs = ill.tags.map { BookmarkTagInput(jp: $0.name, translated: $0.translatedName) }
-                    try? rt.bookmarkTagIndexStore.indexWorkTags(
-                        accountKey: acctKey, mediaType: .illustManga, workId: ill.id, tags: tagInputs
-                    )
+                // Run single-transaction batch indexing off the main thread, then reconcile tag strip on MainActor.
+                let worksToIndex: [(workId: Int, tags: [BookmarkTagInput])] = survivingIllusts.map { ill in
+                    (workId: ill.id, tags: ill.tags.map { BookmarkTagInput(jp: $0.name, translated: $0.translatedName) })
+                }
+                if !worksToIndex.isEmpty {
+                    let store = rt.bookmarkTagIndexStore
+                    Task.detached(priority: .utility) { [weak self] in
+                        try? store.indexWorksBatch(
+                            accountKey: acctKey,
+                            mediaType: .illustManga,
+                            works: worksToIndex
+                        )
+                        await MainActor.run {
+                            guard let self, self.isScopeStillCurrent(runtime: rt, expectedScope: expectedScope) else { return }
+                            if self.selectedTab == .illustManga && self.illustRestrict == restrictIndex {
+                                self.reloadLocalTagStrip()
+                                self.applyLocalTagFilter()
+                            }
+                        }
+                    }
                 }
 
                 let core = NativeCoreService.shared
@@ -1473,11 +1574,25 @@ extension UnifiedBookmarksViewController {
                     return true
                 }
                 let acctKey = NativeCoreService.bookmarkAccountKey(for: expectedScope)
-                for novel in surviving {
-                    let tagInputs = novel.tags.map { BookmarkTagInput(jp: $0.name, translated: $0.translatedName) }
-                    try? rt.bookmarkTagIndexStore.indexWorkTags(
-                        accountKey: acctKey, mediaType: .novel, workId: novel.id, tags: tagInputs
-                    )
+                let worksToIndex: [(workId: Int, tags: [BookmarkTagInput])] = surviving.map { novel in
+                    (workId: novel.id, tags: novel.tags.map { BookmarkTagInput(jp: $0.name, translated: $0.translatedName) })
+                }
+                if !worksToIndex.isEmpty {
+                    let store = rt.bookmarkTagIndexStore
+                    Task.detached(priority: .utility) { [weak self] in
+                        try? store.indexWorksBatch(
+                            accountKey: acctKey,
+                            mediaType: .novel,
+                            works: worksToIndex
+                        )
+                        await MainActor.run {
+                            guard let self, self.isScopeStillCurrent(runtime: rt, expectedScope: expectedScope) else { return }
+                            if self.selectedTab == .novel && self.novelSubTab == subTab {
+                                self.reloadLocalTagStrip()
+                                self.syncActiveNovelBucketToModel()
+                            }
+                        }
+                    }
                 }
                 var updated = self.novelBuckets[subTab] ?? NovelListBucket()
                 guard updated.generation == gen else { return }

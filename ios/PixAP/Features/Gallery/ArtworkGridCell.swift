@@ -185,7 +185,9 @@ final class ArtworkGridCell: UICollectionViewCell {
                 infoHeightConstraint.constant = measured
             }
         }
-        let targetCornerRadius: CGFloat = PixAPLayoutTokens.cardCornerRadius(isPadLayout: UIDevice.current.isPadOrMac)
+        let containerWidth = superview?.bounds.width ?? window?.bounds.width ?? 0
+        let isWideLayout = containerWidth > 0 ? (containerWidth >= 600) : UIDevice.current.isPadOrMac
+        let targetCornerRadius: CGFloat = PixAPLayoutTokens.cardCornerRadius(isPadLayout: isWideLayout)
         if contentView.layer.cornerRadius != targetCornerRadius {
             contentView.layer.cornerRadius = targetCornerRadius
             lastShadowBounds = .zero

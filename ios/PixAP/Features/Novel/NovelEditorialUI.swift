@@ -242,7 +242,8 @@ struct NovelCoverBookView: View {
                             .foregroundStyle(.white)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 2)
-                            .background(Color.black.opacity(0.65), in: Capsule())
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .environment(\.colorScheme, .dark)
                     }
                 }
                 .padding(5)

@@ -2281,6 +2281,7 @@ final class NovelReaderViewModel: ObservableObject {
                 // synopsis/tags never overwrites the user's real reading progress in the series.
                 if isReadingModeActive {
                     updateSeriesLastReadIfNeeded(for: detailNovel, fallbackSeriesId: web.seriesId)
+                    HomeNovelContinueMetadataStore.upsert(novel: detailNovel, expectedScope: sessionAccountScope)
                 }
                 PixAPRuntime.shared.recordStatsNovelView(novel: detailNovel)
             }
@@ -3143,6 +3144,7 @@ final class NovelReaderViewModel: ObservableObject {
         }
         // Always update series recency when switching or revisiting scroll episodes (e.g. 10 -> 11 -> back to 10).
         updateSeriesLastReadIfNeeded(for: episodeNovel, fallbackSeriesId: webData?.seriesId)
+        HomeNovelContinueMetadataStore.upsert(novel: episodeNovel, expectedScope: sessionAccountScope)
     }
 
     func retryFailedScrollAppendNow() {
@@ -3667,6 +3669,7 @@ final class NovelReaderViewModel: ObservableObject {
         } else {
             lastVisibleBlockID = match.blockID
             targetScrollBlockID = match.blockID
+            updateActiveScrollEpisodeForVisibleBlock(match.blockID)
             saveLocalReadingProgress()
         }
         showSeamlessTip(novelReaderL10nFormat("novel_search_located_format", fallback: "已定位「%@」", match.matchedTerm), icon: "magnifyingglass")
@@ -3734,17 +3737,25 @@ final class NovelReaderViewModel: ObservableObject {
             if currentPageIndex > 0 { hasLocalProgress = true }
             let ratio = renderedPages.count > 1 ? Double(currentPageIndex + 1) / Double(renderedPages.count) : 0.1
             NovelReadingProgressRatioStore.save(ratio: ratio, forNovelId: novelId)
+            if let rootNovel = novel {
+                HomeNovelContinueMetadataStore.upsert(novel: rootNovel, expectedScope: sessionAccountScope)
+            }
             guard blockID > 0 else { return }
             Self.enqueueProgressOffsetSave(Double(blockID), forNovelId: novelId, store: store)
         } else {
             let rawBlockID = max(0, lastVisibleBlockID)
             guard rawBlockID > 0 else { return }
             let loc = resolveScrollBlockLocation(rawBlockID)
-            let ratio = Double(max(1, loc.localBlockID)) / Double(max(1, allBlocks.count))
+            let denominator = Double(max(1, loc.episode?.blocks.count ?? allBlocks.count))
+            let ratio = Double(max(1, loc.localBlockID)) / denominator
             NovelReadingProgressRatioStore.save(ratio: ratio, forNovelId: loc.novelId)
             if loc.episode != nil || loc.localBlockID > 1 { hasLocalProgress = true }
-            if let ep = loc.episode { recordScrollHistoryIfNeeded(for: ep.novel) }
-            else if let rootNovel = novel { updateSeriesLastReadIfNeeded(for: rootNovel, fallbackSeriesId: webData?.seriesId) }
+            if let ep = loc.episode {
+                recordScrollHistoryIfNeeded(for: ep.novel)
+            } else if let rootNovel = novel {
+                updateSeriesLastReadIfNeeded(for: rootNovel, fallbackSeriesId: webData?.seriesId)
+                HomeNovelContinueMetadataStore.upsert(novel: rootNovel, expectedScope: sessionAccountScope)
+            }
             Self.enqueueProgressOffsetSave(Double(loc.localBlockID), forNovelId: loc.novelId, store: store)
         }
     }

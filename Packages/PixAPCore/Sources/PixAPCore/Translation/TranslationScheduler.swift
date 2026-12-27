@@ -598,13 +598,24 @@ public actor TranslationScheduler {
     ) async {
         switch error {
         case .unauthorized(_, let msg):
-            await handleCircuitBreak(
-                message: msg,
-                batchID: batchID,
-                items: items,
-                targetLanguage: targetLanguage,
-                config: config
-            )
+            if case .useSecondary = config.routeDecision(isSensitive: context.isR18) {
+                var affected: [(item: PendingItem, subs: [Subscriber], targetLanguage: AppLanguagePolicy, config: TranslationConfigSnapshot, trackInFlight: Bool)] = []
+                for item in items {
+                    let subs = activeSubscribers(batchID: batchID, cacheKey: item.cacheKey)
+                    if !subs.isEmpty {
+                        affected.append((item, subs, targetLanguage, config, true))
+                    }
+                }
+                await resolveCircuitBrokenItems(batchID: batchID, entries: affected)
+            } else {
+                await handleCircuitBreak(
+                    message: msg,
+                    batchID: batchID,
+                    items: items,
+                    targetLanguage: targetLanguage,
+                    config: config
+                )
+            }
 
         case .rateLimited(let retryAfter):
             recordAIMDThrottle(retryAfter: retryAfter)
@@ -927,6 +938,15 @@ public actor TranslationScheduler {
             }
             return nil
         case .unauthorized(let msg):
+            if case .useSecondary = config.routeDecision(isSensitive: context.isR18) {
+                if !currentSubs.isEmpty {
+                    await resolveCircuitBrokenItems(
+                        batchID: batchID,
+                        entries: [(doneItem, currentSubs, targetLanguage, config, true)]
+                    )
+                }
+                return nil
+            }
             await handleCircuitBreak(
                 message: msg,
                 batchID: batchID,

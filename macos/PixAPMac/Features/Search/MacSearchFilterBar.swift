@@ -124,9 +124,10 @@ struct MacSearchFilterBar: View {
                         Label(PixAPL10n.text("reset", language: language, fallback: "重置"), systemImage: "arrow.counterclockwise")
                             .font(.caption.weight(.medium)).foregroundStyle(.secondary)
                             .padding(.horizontal, 10).padding(.vertical, 6)
-                            .background(pillBackground(isActive: false), in: Capsule())
+                            .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .capsule)
                 }
             }
             .padding(.horizontal, 18)
@@ -243,15 +244,13 @@ struct MacSearchFilterBar: View {
             Text(title).font(.caption.weight(.semibold)).lineLimit(1)
             Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).opacity(0.7)
         }
-        .foregroundStyle(isActive ? Color.accentColor : Color.primary)
+        .foregroundStyle(isActive ? Color.white : Color.primary)
         .padding(.horizontal, 11).padding(.vertical, 6)
-        .background(pillBackground(isActive: isActive), in: Capsule())
-        .overlay(Capsule().strokeBorder(isActive ? Color.accentColor.opacity(0.45) : Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08), lineWidth: 0.75))
-    }
-
-    private func pillBackground(isActive: Bool) -> Color {
-        if isActive { return Color.accentColor.opacity(colorScheme == .dark ? 0.20 : 0.12) }
-        return colorScheme == .dark ? Color.white.opacity(0.08) : Color.primary.opacity(0.05)
+        .contentShape(Capsule())
+        .glassEffect(
+            isActive ? .regular.tint(Color.accentColor).interactive() : .regular.interactive(),
+            in: .capsule
+        )
     }
 }
 
@@ -399,28 +398,34 @@ struct MacSearchSuggestionsPopover: View {
     let language: AppLanguage
     let autocompleteTags: [PixivTag]
     let historyItems: [TagHistoryRecord]
+    var highlightedIndex: Int? = nil
     let onSelectQuery: (String, String) -> Void
     let onDeleteHistory: (TagHistoryRecord) -> Void
     let onClearHistory: () -> Void
 
     var body: some View {
         let trimmed = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let visibleAutocomplete = trimmed.isEmpty ? [] : Array(autocompleteTags.prefix(10))
         let matchingHistory = trimmed.isEmpty ? historyItems : historyItems.filter {
             $0.name.localizedCaseInsensitiveContains(trimmed) || $0.translatedName.localizedCaseInsensitiveContains(trimmed)
         }
+        let visibleHistory = Array(matchingHistory.prefix(10))
+        let historyStartIndex = visibleAutocomplete.count
+
         let bodyContent = VStack(alignment: .leading, spacing: 8) {
-            if !trimmed.isEmpty && !autocompleteTags.isEmpty {
+            if !visibleAutocomplete.isEmpty {
                 Text(PixAPL10n.text("search_suggestions", language: language, fallback: "搜索联想"))
                     .font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.horizontal, 6)
                 VStack(alignment: .leading, spacing: 2) {
-                    ForEach(autocompleteTags.prefix(10), id: \.name) { tag in
+                    ForEach(Array(visibleAutocomplete.enumerated()), id: \.element.name) { idx, tag in
                         let rowKey = "ac_\(tag.name)"
                         let isHovered = hoveredRowKey == rowKey
+                        let isHighlighted = highlightedIndex == idx
                         Button { onSelectQuery(tag.name, tag.translatedName ?? "") } label: {
                             HStack(spacing: 8) {
-                                Image(systemName: "magnifyingglass").font(.caption).foregroundStyle(.secondary)
+                                Image(systemName: "magnifyingglass").font(.caption).foregroundStyle(isHighlighted ? Color.accentColor : .secondary)
                                 Text(tag.name)
-                                    .font(.system(size: 13.5, weight: .regular))
+                                    .font(.system(size: 13.5, weight: isHighlighted ? .semibold : .regular))
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
                                 MacTranslatedSecondaryHint(tag.name, existingTranslation: tag.translatedName, priority: .high)
@@ -431,7 +436,9 @@ struct MacSearchSuggestionsPopover: View {
                             }
                             .padding(.horizontal, 10).padding(.vertical, 6)
                             .background(
-                                isHovered ? Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06) : Color.clear,
+                                isHighlighted
+                                    ? Color.accentColor.opacity(colorScheme == .dark ? 0.24 : 0.14)
+                                    : (isHovered ? Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06) : Color.clear),
                                 in: RoundedRectangle(cornerRadius: 8, style: .continuous)
                             )
                             .contentShape(Rectangle())
@@ -444,8 +451,8 @@ struct MacSearchSuggestionsPopover: View {
                     }
                 }
             }
-            if !matchingHistory.isEmpty {
-                if !trimmed.isEmpty && !autocompleteTags.isEmpty { Divider().opacity(0.4) }
+            if !visibleHistory.isEmpty {
+                if !visibleAutocomplete.isEmpty { Divider().opacity(0.4) }
                 HStack {
                     Text(PixAPL10n.text("search_history", language: language, fallback: "搜索历史"))
                         .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
@@ -454,15 +461,16 @@ struct MacSearchSuggestionsPopover: View {
                         .font(.caption).buttonStyle(.borderless).foregroundStyle(.secondary)
                 }.padding(.horizontal, 6)
                 VStack(alignment: .leading, spacing: 2) {
-                    ForEach(matchingHistory.prefix(10), id: \.name) { item in
+                    ForEach(Array(visibleHistory.enumerated()), id: \.element.name) { idx, item in
                         let rowKey = "hist_\(item.name)"
                         let isHovered = hoveredRowKey == rowKey
+                        let isHighlighted = highlightedIndex == (historyStartIndex + idx)
                         HStack(spacing: 8) {
                             Button { onSelectQuery(item.name, item.translatedName) } label: {
                                 HStack(spacing: 8) {
-                                    Image(systemName: "clock").font(.caption).foregroundStyle(.secondary)
+                                    Image(systemName: "clock").font(.caption).foregroundStyle(isHighlighted ? Color.accentColor : .secondary)
                                     Text(item.name)
-                                        .font(.system(size: 13.5, weight: .regular))
+                                        .font(.system(size: 13.5, weight: isHighlighted ? .semibold : .regular))
                                         .foregroundStyle(.primary)
                                         .lineLimit(1)
                                     MacTranslatedSecondaryHint(
@@ -482,7 +490,9 @@ struct MacSearchSuggestionsPopover: View {
                         }
                         .padding(.horizontal, 10).padding(.vertical, 5)
                         .background(
-                            isHovered ? Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06) : Color.clear,
+                            isHighlighted
+                                ? Color.accentColor.opacity(colorScheme == .dark ? 0.24 : 0.14)
+                                : (isHovered ? Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06) : Color.clear),
                             in: RoundedRectangle(cornerRadius: 8, style: .continuous)
                         )
                         .onHover { hovering in

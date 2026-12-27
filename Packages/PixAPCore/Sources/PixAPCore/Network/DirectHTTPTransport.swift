@@ -384,8 +384,13 @@ enum HTTP11WireCodec {
                 let value = String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
                 let lower = key.lowercased()
                 if let existing = lowerHeaders[lower] {
-                    headers[key] = existing + ", " + value
-                    lowerHeaders[lower] = existing + ", " + value
+                    let merged = existing + ", " + value
+                    if let existingEntry = headers.first(where: { $0.key.lowercased() == lower }) {
+                        headers[existingEntry.key] = merged
+                    } else {
+                        headers[key] = merged
+                    }
+                    lowerHeaders[lower] = merged
                 } else {
                     headers[key] = value
                     lowerHeaders[lower] = value
@@ -1323,6 +1328,9 @@ public actor PixivNetworkEngine {
     private let streamingDispatcher: StreamingSessionDispatcher
     private let streamingSession: URLSession
     private var pool: [PoolKey: [PooledEntry]] = [:]
+    private var http3VerifiedHosts: Set<String> = []
+    private var http3ConsecutiveFailureRounds: [String: Int] = [:]
+    private var http3BackoffUntil: [String: Date] = [:]
 
     public init(settings: AppSettingsStore, hoster: HosterStore) {
         self.settings = settings
@@ -1359,6 +1367,9 @@ public actor PixivNetworkEngine {
         pool.removeAll()
         http3Client.closeAll()
         healthTracker.reset()
+        http3VerifiedHosts.removeAll()
+        http3ConsecutiveFailureRounds.removeAll()
+        http3BackoffUntil.removeAll()
     }
 
     /// Closes all pooled TCP/QUIC connections and invalidates underlying `URLSession` instances
@@ -1437,7 +1448,7 @@ public actor PixivNetworkEngine {
                 onProgress: onProgress
             )
         case .http3WithCompatFallback(let host, let h3IPs, let compatIP):
-            if !healthTracker.isHTTP3InCooldown(for: host) {
+            if !isHTTP3BackoffActive(for: host) {
                 let h3IO = AttemptIOState()
                 do {
                     return try await sendViaHTTP3(
@@ -1445,6 +1456,7 @@ public actor PixivNetworkEngine {
                         innerHost: host,
                         candidateIPs: h3IPs,
                         ioState: h3IO,
+                        hasFallbackPath: true,
                         onProgress: onProgress
                     )
                 } catch {
@@ -1452,6 +1464,7 @@ public actor PixivNetworkEngine {
                         throw error
                     }
                     healthTracker.recordFailure(host: host, engine: .http3)
+                    recordHTTP3FailureRound(for: host)
                     guard Self.canFailoverAfterError(
                         method: request.method,
                         error: error,
@@ -1532,6 +1545,7 @@ public actor PixivNetworkEngine {
                         innerHost: innerHost,
                         candidateIPs: h3Candidates,
                         ioState: h3IO,
+                        hasFallbackPath: false,
                         onProgress: onProgress
                     )
                 } catch let h3Error {
@@ -1539,6 +1553,7 @@ public actor PixivNetworkEngine {
                         throw h3Error
                     }
                     healthTracker.recordFailure(host: innerHost, engine: .http3)
+                    recordHTTP3FailureRound(for: innerHost)
                     throw PixAPTransportError.connectionFailed(
                         "Primary (\(echError.localizedDescription)) & HTTP/3 (\(h3Error.localizedDescription))"
                     )
@@ -1546,6 +1561,24 @@ public actor PixivNetworkEngine {
             }
 
         case .http3:
+            if isHTTP3BackoffActive(for: innerHost) {
+                let echIO = AttemptIOState()
+                do {
+                    return try await sendViaECH(
+                        request,
+                        innerHost: innerHost,
+                        targetIPs: echFallbackIPs,
+                        ioState: echIO,
+                        onProgress: onProgress
+                    )
+                } catch let echError {
+                    if echError is CancellationError || Task.isCancelled {
+                        throw echError
+                    }
+                    healthTracker.recordFailure(host: innerHost, engine: .ech)
+                    throw echError
+                }
+            }
             let h3IO = AttemptIOState()
             do {
                 return try await sendViaHTTP3(
@@ -1553,6 +1586,7 @@ public actor PixivNetworkEngine {
                     innerHost: innerHost,
                     candidateIPs: h3Candidates,
                     ioState: h3IO,
+                    hasFallbackPath: true,
                     onProgress: onProgress
                 )
             } catch let h3Error {
@@ -1560,6 +1594,7 @@ public actor PixivNetworkEngine {
                     throw h3Error
                 }
                 healthTracker.recordFailure(host: innerHost, engine: .http3)
+                recordHTTP3FailureRound(for: innerHost)
                 guard Self.canFailoverAfterError(
                     method: request.method,
                     error: h3Error,
@@ -1589,6 +1624,30 @@ public actor PixivNetworkEngine {
         }
     }
 
+    private func isHTTP3BackoffActive(for host: String) -> Bool {
+        let key = host.lowercased()
+        if let until = http3BackoffUntil[key], until > Date() {
+            return true
+        }
+        return healthTracker.isHTTP3InCooldown(for: host)
+    }
+
+    private func recordHTTP3Success(for host: String) {
+        let key = host.lowercased()
+        http3VerifiedHosts.insert(key)
+        http3ConsecutiveFailureRounds.removeValue(forKey: key)
+        http3BackoffUntil.removeValue(forKey: key)
+    }
+
+    private func recordHTTP3FailureRound(for host: String) {
+        let key = host.lowercased()
+        let nextFailures = (http3ConsecutiveFailureRounds[key] ?? 0) + 1
+        http3ConsecutiveFailureRounds[key] = nextFailures
+        let backoffSteps: [TimeInterval] = [45, 120, 300]
+        let cooldown = backoffSteps[min(nextFailures - 1, backoffSteps.count - 1)]
+        http3BackoffUntil[key] = Date().addingTimeInterval(cooldown)
+    }
+
     private func sendViaECH(
         _ request: PixAPHTTPRequest,
         innerHost: String,
@@ -1596,13 +1655,7 @@ public actor PixivNetworkEngine {
         ioState: AttemptIOState,
         onProgress: (@Sendable (Int64, Int64?) -> Void)?
     ) async throws -> PixAPHTTPResponse {
-        let bootstrap = try await echProvider.fetchBootstrap()
-        let resolvedIPs = AliDnsECHConfigProvider.resolveTargetIPs(
-            ipv4Hints: bootstrap.ipv4Hints,
-            fallback: targetIPs
-        )
-        let prioritizedIPs = healthTracker.prioritizeIPs(resolvedIPs, engine: .ech)
-        let keyTarget = prioritizedIPs.first ?? "104.18.10.118"
+        let initialBootstrap = try await echProvider.fetchBootstrap()
         let provider = self.echProvider
         let tracker = self.healthTracker
         let connectedIP = OSAllocatedUnfairLock<String?>(initialState: nil)
@@ -1610,41 +1663,67 @@ public actor PixivNetworkEngine {
         let port = PixAPHTTPWireSanitizer.validatedPort(for: request.url)
         let resp = try await sendPooledDirect(
             request,
-            poolKey: PoolKey(mode: "ech", host: innerHost, target: keyTarget, port: port, verifyHost: innerHost),
+            poolKey: PoolKey(mode: "ech", host: innerHost, target: innerHost, port: port, verifyHost: innerHost),
             ioState: ioState,
             connect: {
                 let deadline = Date().addingTimeInterval(min(request.timeout, 15))
+                var currentBootstrap = initialBootstrap
+                var didForceRefreshBootstrap = false
                 var lastError: Error = PixAPTransportError.connectionFailed("No ECH IPs")
-                for (idx, ip) in prioritizedIPs.enumerated() {
-                    if Task.isCancelled { throw CancellationError() }
-                    let remaining = deadline.timeIntervalSinceNow
-                    if idx > 0 && remaining <= 1.0 {
-                        break
-                    }
-                    let attemptTimeout = max(3, min(remaining, min(request.timeout, 15)))
-                    do {
-                        let conn = try await TLS13ECHConnection.connect(
-                            targetIP: ip,
-                            port: port,
-                            innerHost: innerHost,
-                            echConfigs: bootstrap.configs,
-                            alpn: ["http/1.1"],
-                            timeoutSeconds: attemptTimeout,
-                            ioTimeoutSeconds: max(request.timeout, 30),
-                            onRetryConfigs: { retryConfigs in
-                                await provider.updateConfigs(retryConfigs)
+
+                while true {
+                    let resolvedIPs = AliDnsECHConfigProvider.resolveTargetIPs(
+                        ipv4Hints: currentBootstrap.ipv4Hints,
+                        fallback: targetIPs
+                    )
+                    let prioritizedIPs = tracker.prioritizeIPs(resolvedIPs, engine: .ech)
+                    var echRejectedWithoutRetryConfigs = false
+
+                    for (idx, ip) in prioritizedIPs.enumerated() {
+                        if Task.isCancelled { throw CancellationError() }
+                        let remaining = deadline.timeIntervalSinceNow
+                        if idx > 0 && remaining <= 1.0 {
+                            break
+                        }
+                        let attemptTimeout = max(3, min(remaining, min(request.timeout, 15)))
+                        do {
+                            let conn = try await TLS13ECHConnection.connect(
+                                targetIP: ip,
+                                port: port,
+                                innerHost: innerHost,
+                                echConfigs: currentBootstrap.configs,
+                                alpn: ["http/1.1"],
+                                timeoutSeconds: attemptTimeout,
+                                ioTimeoutSeconds: max(request.timeout, 30),
+                                onRetryConfigs: { retryConfigs in
+                                    await provider.updateConfigs(retryConfigs)
+                                }
+                            )
+                            connectedIP.withLock { $0 = ip }
+                            return conn
+                        } catch is CancellationError {
+                            throw CancellationError()
+                        } catch let echErr as TLS13ECHError {
+                            if case .echRejected(let retryConfigs) = echErr, retryConfigs.isEmpty {
+                                echRejectedWithoutRetryConfigs = true
+                                lastError = echErr
+                                break
                             }
-                        )
-                        connectedIP.withLock { $0 = ip }
-                        return conn
-                    } catch is CancellationError {
-                        throw CancellationError()
-                    } catch {
-                        tracker.recordIPFailure(ip, engine: .ech)
-                        lastError = error
+                            tracker.recordIPFailure(ip, engine: .ech)
+                            lastError = echErr
+                        } catch {
+                            tracker.recordIPFailure(ip, engine: .ech)
+                            lastError = error
+                        }
                     }
+
+                    if echRejectedWithoutRetryConfigs && !didForceRefreshBootstrap {
+                        didForceRefreshBootstrap = true
+                        currentBootstrap = try await provider.fetchBootstrap(forceRefresh: true)
+                        continue
+                    }
+                    throw lastError
                 }
-                throw lastError
             },
             onProgress: onProgress
         )
@@ -1657,6 +1736,7 @@ public actor PixivNetworkEngine {
         innerHost: String,
         candidateIPs: [String],
         ioState: AttemptIOState,
+        hasFallbackPath: Bool = false,
         onProgress: (@Sendable (Int64, Int64?) -> Void)?
     ) async throws -> PixAPHTTPResponse {
         let prioritizedIPs = healthTracker.prioritizeIPs(candidateIPs, engine: .http3)
@@ -1666,7 +1746,8 @@ public actor PixivNetworkEngine {
 
         let port = PixAPHTTPWireSanitizer.validatedPort(for: request.url)
         let isIdempotent = Self.isIdempotentMethod(request.method)
-        let connectBudget = min(request.timeout, 12)
+        let isUnverifiedHost = !http3VerifiedHosts.contains(innerHost.lowercased())
+        let connectBudget = (hasFallbackPath && isUnverifiedHost) ? min(request.timeout, 3.0) : min(request.timeout, 12)
         let deadline = Date().addingTimeInterval(connectBudget)
         let ioTimeout = max(request.timeout, 30)
         var lastError: Error = HTTP3Error.connectionFailed("No HTTP/3 edge IPs reachable")
@@ -1698,6 +1779,7 @@ public actor PixivNetworkEngine {
                     }
                 )
                 healthTracker.recordSuccess(host: innerHost, engine: .http3, ip: ip)
+                recordHTTP3Success(for: innerHost)
                 return response
             } catch is CancellationError {
                 throw CancellationError()

@@ -35,6 +35,12 @@ struct MacHomeNovelTabView: View {
     @State private var errorMessage: String?
     @State private var fetchGeneration = 0
     @State private var fetchTask: Task<Void, Never>?
+    @State private var hoveredContinueId: Int?
+    @State private var needsRefreshOnBecomeActive = false
+
+    private var isVisiblyActive: Bool {
+        appState.isSectionVisiblyActive(.home) && appState.homeTab == .novel
+    }
 
     private var lang: AppLanguage {
         _ = appState.settingsRevision
@@ -90,9 +96,30 @@ struct MacHomeNovelTabView: View {
             }
         }
         .onChange(of: appState.refreshRevision) { _, _ in
-            cachedByMode.removeAll()
-            reloadContinueReading(preserveOrder: false, animated: false)
-            loadNovels(reset: true)
+            if isVisiblyActive {
+                needsRefreshOnBecomeActive = false
+                cachedByMode.removeAll()
+                reloadContinueReading(preserveOrder: false, animated: false)
+                loadNovels(reset: true)
+            } else {
+                needsRefreshOnBecomeActive = true
+            }
+        }
+        .onChange(of: appState.selectedSection) { _, _ in
+            if needsRefreshOnBecomeActive && isVisiblyActive {
+                needsRefreshOnBecomeActive = false
+                cachedByMode.removeAll()
+                reloadContinueReading(preserveOrder: false, animated: false)
+                loadNovels(reset: true)
+            }
+        }
+        .onChange(of: appState.homeTab) { _, _ in
+            if needsRefreshOnBecomeActive && isVisiblyActive {
+                needsRefreshOnBecomeActive = false
+                cachedByMode.removeAll()
+                reloadContinueReading(preserveOrder: false, animated: false)
+                loadNovels(reset: true)
+            }
         }
         .onChange(of: appState.settingsRevision) { _, _ in
             cachedByMode.removeAll()
@@ -162,7 +189,8 @@ struct MacHomeNovelTabView: View {
     }
 
     private func continueNovelCardView(_ card: ContinueNovelCard) -> some View {
-        HStack(spacing: 12) {
+        let isHovered = hoveredContinueId == card.id
+        return HStack(spacing: 12) {
             MacAsyncImageView(urlString: card.coverURL, maxPixelSize: 480, contentMode: .fill)
                 .frame(width: 148, height: 198)
                 .clipShape(RoundedRectangle(cornerRadius: MacLayoutTokens.cardCornerRadius, style: .continuous))
@@ -196,7 +224,11 @@ struct MacHomeNovelTabView: View {
 
                     Button {
                         hasPendingContinueReorder = true
-                        appState.openNovel(id: card.id, title: card.title)
+                        appState.openNovel(
+                            id: card.id,
+                            title: card.title,
+                            forceNewWindow: NSEvent.modifierFlags.contains(.command)
+                        )
                     } label: {
                         Text(PixAPL10n.text("continue_reading", language: lang, fallback: "继续阅读"))
                             .font(.caption.weight(.semibold))
@@ -213,19 +245,53 @@ struct MacHomeNovelTabView: View {
         .padding(10)
         .frame(width: MacLayoutTokens.continueReadingNovelCardWidth, height: MacLayoutTokens.continueReadingCardHeight)
         .background(
-            colorScheme == .dark ? Color.white.opacity(0.06) : Color.primary.opacity(0.04),
+            colorScheme == .dark ? Color.white.opacity(isHovered ? 0.09 : 0.06) : Color.primary.opacity(isHovered ? 0.065 : 0.04),
             in: RoundedRectangle(cornerRadius: 14, style: .continuous)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08), lineWidth: 0.75)
+                .strokeBorder(
+                    isHovered ? Color.accentColor.opacity(0.55) : Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08),
+                    lineWidth: isHovered ? 1.1 : 0.75
+                )
         )
+        .offset(y: isHovered ? -2 : 0)
+        .animation(.easeOut(duration: 0.16), value: isHovered)
         .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .onHover { hovering in
+            if hovering { hoveredContinueId = card.id }
+            else if hoveredContinueId == card.id { hoveredContinueId = nil }
+        }
         .onTapGesture {
             hasPendingContinueReorder = true
-            appState.openNovel(id: card.id, title: card.title)
+            appState.openNovel(
+                id: card.id,
+                title: card.title,
+                forceNewWindow: NSEvent.modifierFlags.contains(.command)
+            )
         }
         .contextMenu {
+            Button {
+                hasPendingContinueReorder = true
+                appState.openNovel(id: card.id, title: card.title, forceNewWindow: false)
+            } label: {
+                Label(PixAPL10n.text("continue_reading", language: lang, fallback: "继续阅读"), systemImage: "book")
+            }
+            Button {
+                hasPendingContinueReorder = true
+                appState.openNovel(id: card.id, title: card.title, forceNewWindow: true)
+            } label: {
+                Label(PixAPL10n.text("mac_open_in_new_window", language: lang, fallback: "在新窗口中打开"), systemImage: "macwindow.badge.plus")
+            }
+            Button {
+                let link = "https://www.pixiv.net/novel/show.php?id=\(card.id)"
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(link, forType: .string)
+                appState.showToast(PixAPL10n.text("copied", language: lang, fallback: "已复制链接"))
+            } label: {
+                Label(PixAPL10n.text("copy_link", language: lang, fallback: "复制作品链接"), systemImage: "link")
+            }
+            Divider()
             Button(role: .destructive) {
                 removeNovelFromContinueReading(card.id)
             } label: {
@@ -240,6 +306,7 @@ struct MacHomeNovelTabView: View {
     private func removeNovelFromContinueReading(_ novelId: Int) {
         let rt = appState.runtime
         try? rt.novelHistoryStore.delete(novelId: novelId)
+        try? rt.novelViewerStore.delete(novelId: novelId)
         MacNovelProgressHelper.removeProgress(novelId: novelId, runtime: rt)
         withAnimation(.easeInOut(duration: 0.22)) {
             continueCards.removeAll { $0.id == novelId }

@@ -57,27 +57,41 @@ enum MacCatalystDataMigrator {
         // 3. Verify AccountStore readability and trigger pre-migration backup + Keychain vault migration safely.
         let accountStore = AccountStore(locations: locations)
         accountStore.ensurePreMigrationBackupIfNeeded()
-        let verifiedAccounts = (try? accountStore.allAccounts()) ?? []
+        var verifiedAccountCount = 0
+        var migrationSucceeded = false
+        var errorSummary: String?
+        do {
+            verifiedAccountCount = try accountStore.allAccounts().count
+            migrationSucceeded = true
+        } catch {
+            errorSummary = error.localizedDescription
+        }
         accountStore.close()
 
         let now = Date()
-        let status = [
+        var statusParts = [
             "db_dir=\(dbDirExists ? "ok" : "missing")",
             "existing_account_db=\(hadAccountDB ? "yes" : "no")",
             "existing_sandbox_vault=\(hadSandboxVault ? "yes" : "no")",
-            "accounts=\(verifiedAccounts.count)",
-        ].joined(separator: ";")
+            "accounts=\(verifiedAccountCount)",
+        ]
+        if let errorSummary {
+            statusParts.append("error=\(errorSummary)")
+        }
+        let status = statusParts.joined(separator: ";")
 
-        defaults.set(true, forKey: migrationVersionKey)
         defaults.set(now.timeIntervalSince1970, forKey: migrationTimestampKey)
         defaults.set(status, forKey: migrationStatusKey)
+        if migrationSucceeded {
+            defaults.set(true, forKey: migrationVersionKey)
+        }
 
         return MigrationReport(
             alreadyCompleted: false,
             hadExistingAccountDB: hadAccountDB,
             hadExistingSandboxVault: hadSandboxVault,
             databaseDirectoryExists: dbDirExists,
-            accountCountVerified: verifiedAccounts.count,
+            accountCountVerified: verifiedAccountCount,
             completedAt: now
         )
     }
