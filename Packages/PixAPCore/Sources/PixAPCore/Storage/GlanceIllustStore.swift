@@ -856,7 +856,6 @@ public final class GlanceIllustStore: @unchecked Sendable {
         appGroupIdentifier: String = StorageLocations.appGroupIdentifier
     ) -> Bool {
         guard token.isAuthorizedAtRead else { return false }
-        guard Self.personalizedSourceTypes.contains(token.sourceType) else { return true }
         guard let store = makeWidgetStore(appGroupIdentifier: appGroupIdentifier).store else { return false }
         return store.isTimelineCommitAuthorized(token)
     }

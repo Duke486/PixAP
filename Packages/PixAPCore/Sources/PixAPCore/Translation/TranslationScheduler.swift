@@ -131,8 +131,44 @@ public actor TranslationScheduler {
         }
     }
 
-    private func handleExternalBreakerTrip(slot: TranslationProviderSlot, message: String) {
+    private func handleExternalBreakerTrip(slot: TranslationProviderSlot, message: String) async {
         drainExternalSlotWaitersForCircuitBreak(message: message, for: slot)
+
+        let slotOfBatch: (QueuedBatch) -> TranslationProviderSlot = { batch in
+            if case .useSecondary = batch.config.routeDecision(isSensitive: batch.context.isR18) {
+                return .secondary
+            }
+            return .primary
+        }
+
+        var drainedReady: [QueuedBatch] = []
+        var keptReady: [QueuedBatch] = []
+        for batch in readyQueue {
+            if !batch.config.usesDemoMock && !batch.config.usesAppleNativeOnly && slotOfBatch(batch) == slot {
+                drainedReady.append(batch)
+            } else {
+                keptReady.append(batch)
+            }
+        }
+        readyQueue = keptReady
+
+        var drainedStaging: [QueuedBatch] = []
+        for (key, batch) in stagingByKey where !batch.config.usesDemoMock && !batch.config.usesAppleNativeOnly && slotOfBatch(batch) == slot {
+            stagingFlushTasks[key]?.cancel()
+            stagingFlushTasks.removeValue(forKey: key)
+            drainedStaging.append(batch)
+            stagingByKey.removeValue(forKey: key)
+        }
+
+        var affected: [(item: PendingItem, subs: [Subscriber], targetLanguage: AppLanguagePolicy, config: TranslationConfigSnapshot, trackInFlight: Bool)] = []
+        for batch in drainedReady + drainedStaging {
+            for item in batch.items where !item.subscribers.isEmpty {
+                affected.append((item, item.subscribers, batch.key.targetLanguage, batch.config, false))
+            }
+        }
+        if !affected.isEmpty {
+            await resolveCircuitBrokenItems(batchID: UUID(), entries: affected)
+        }
         pumpQueue()
     }
 
@@ -445,6 +481,22 @@ public actor TranslationScheduler {
 
                 let batch = readyQueue.remove(at: bestIndex)
                 guard batch.hasActiveSubscribers else { continue }
+                let batchSlot: TranslationProviderSlot = {
+                    if case .useSecondary = batch.config.routeDecision(isSensitive: batch.context.isR18) {
+                        return .secondary
+                    }
+                    return .primary
+                }()
+                if !batch.config.usesDemoMock && !batch.config.usesAppleNativeOnly && circuitBreaker.isBroken(for: batchSlot) {
+                    let affected = batch.items.compactMap { item -> (PendingItem, [Subscriber], AppLanguagePolicy, TranslationConfigSnapshot, Bool)? in
+                        guard !item.subscribers.isEmpty else { return nil }
+                        return (item, item.subscribers, batch.key.targetLanguage, batch.config, false)
+                    }
+                    if !affected.isEmpty {
+                        Task { await self.resolveCircuitBrokenItems(batchID: UUID(), entries: affected) }
+                    }
+                    continue
+                }
                 launch(batch: batch)
             } else if let readyIdx = externalSlotWaiters.firstIndex(where: { !circuitBreaker.isBroken(for: $0.slot) }) {
                 let waiter = externalSlotWaiters.remove(at: readyIdx)

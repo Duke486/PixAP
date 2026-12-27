@@ -357,8 +357,14 @@ struct MacHomeNovelTabView: View {
     private func removeNovelFromContinueReading(_ novelId: Int) {
         let rt = appState.runtime
         let scope = rt.auth.activeScopeSnapshot
-        try? rt.novelHistoryStore.delete(novelId: novelId)
-        try? rt.novelViewerStore.delete(novelId: novelId)
+        do {
+            try rt.novelHistoryStore.delete(novelId: novelId)
+            try rt.novelViewerStore.delete(novelId: novelId)
+        } catch {
+            appState.showToast(error.localizedDescription, isError: true)
+            return
+        }
+        NovelSeriesResumeStore.shared.removeNovel(novelId: novelId, scope: scope)
         NovelContinueReadingStore.shared.remove(
             novelId: novelId,
             scope: scope,

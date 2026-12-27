@@ -232,7 +232,7 @@ public final class LocalBookmarkTagIndexStore: @unchecked Sendable {
 
         try lock.withLock {
             let db = try openDatabaseLocked()
-            var explicitlyMutatedKeys: [String] = []
+            var committedMutatedKeys: [String] = []
             try db.transaction {
                 for item in preparedWorks {
                     let revKey = Self.workRevisionKey(accountKey: safeAccount, mediaType: mediaType, workId: item.workId)
@@ -256,8 +256,6 @@ public final class LocalBookmarkTagIndexStore: @unchecked Sendable {
                                 continue
                             }
                         }
-                    } else {
-                        explicitlyMutatedKeys.append(revKey)
                     }
 
                     try db.execute(
@@ -313,12 +311,13 @@ public final class LocalBookmarkTagIndexStore: @unchecked Sendable {
                             ]
                         )
                     }
+                    committedMutatedKeys.append(revKey)
                 }
             }
-            // Commit memory mutation revisions strictly AFTER the SQLite transaction commits.
-            if !explicitlyMutatedKeys.isEmpty {
+            // Commit memory mutation revisions strictly AFTER the SQLite transaction commits for ALL written works.
+            if !committedMutatedKeys.isEmpty {
                 mutationRevision &+= 1
-                for revKey in explicitlyMutatedKeys {
+                for revKey in committedMutatedKeys {
                     lastMutationRevisionByKey[revKey] = mutationRevision
                 }
                 if lastMutationRevisionByKey.count > 2048 {

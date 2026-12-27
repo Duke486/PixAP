@@ -251,6 +251,29 @@ final class PixAPV3FoundationTests: XCTestCase {
 
         let workSets = try store.indexedWorkTagSets(accountKey: "u1", mediaType: .illustManga)
         XCTAssertEqual(workSets[101], Set(["freshTag"]))
+
+        // Two concurrent batches capturing the same millisecond timestamp: once newer batch commits,
+        // mutationRevision advances so an older batch captured before it cannot overwrite the newer tags.
+        let olderRev = store.currentMutationRevision()
+        let newerRev = store.currentMutationRevision()
+        let sameMs: Int64 = 20_000
+        try store.indexWorksBatch(
+            accountKey: "u1",
+            mediaType: .illustManga,
+            works: [(workId: 202, tags: [BookmarkTagInput(jp: "newerBatchTag", translated: "新批次")])],
+            updatedAtMs: sameMs,
+            capturedRevision: newerRev
+        )
+        XCTAssertGreaterThan(store.currentMutationRevision(), olderRev)
+        try store.indexWorksBatch(
+            accountKey: "u1",
+            mediaType: .illustManga,
+            works: [(workId: 202, tags: [BookmarkTagInput(jp: "olderBatchTag", translated: "旧批次")])],
+            updatedAtMs: sameMs,
+            capturedRevision: olderRev
+        )
+        let afterBatchRace = try store.indexedWorkTagSets(accountKey: "u1", mediaType: .illustManga)
+        XCTAssertEqual(afterBatchRace[202], Set(["newerBatchTag"]))
     }
 
     func testGlanceTimelineCommitTokenRejectedWhenPublicRankMutedAfterRead() throws {

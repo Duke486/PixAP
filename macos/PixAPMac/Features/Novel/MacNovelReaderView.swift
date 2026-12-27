@@ -536,6 +536,22 @@ struct MacNovelReaderView: View {
         let runtime = appState.runtime
         let targetId = activeNovelId
 
+        // Capture account scope, history clear epoch, and per-novel deletion versions BEFORE the first
+        // network await so clearing/deleting history from the main window while this standalone reader
+        // is still loading can never resurrect deleted history or continue-reading records.
+        let capturedScope = runtime.auth.activeScopeSnapshot
+        let capturedHistoryClearEpoch = runtime.novelHistoryStore.currentClearEpoch
+        let capturedResumeGuard = (
+            scope: capturedScope,
+            clearEpoch: NovelSeriesResumeStore.shared.currentClearEpoch(for: capturedScope),
+            deletionVersion: NovelSeriesResumeStore.shared.currentNovelDeletionVersion(novelId: targetId, for: capturedScope)
+        )
+        let capturedContinueGuard = (
+            scope: capturedScope,
+            clearEpoch: NovelContinueReadingStore.shared.currentClearEpoch(for: capturedScope),
+            deletionVersion: NovelContinueReadingStore.shared.currentNovelDeletionVersion(novelId: targetId, for: capturedScope)
+        )
+
         do {
             async let detailTask = runtime.api.getNovelDetail(id: targetId)
             async let webTask = runtime.api.getNovelWebData(id: targetId)
@@ -546,16 +562,9 @@ struct MacNovelReaderView: View {
             let parsed = MacNovelBlockParser.buildDocument(from: segments)
 
             let liveScope = runtime.auth.activeScopeSnapshot
-            resumeGuard = (
-                liveScope,
-                NovelSeriesResumeStore.shared.currentClearEpoch(for: liveScope),
-                NovelSeriesResumeStore.shared.currentNovelDeletionVersion(novelId: fetchedNovel.id, for: liveScope)
-            )
-            continueGuard = (
-                liveScope,
-                NovelContinueReadingStore.shared.currentClearEpoch(for: liveScope),
-                NovelContinueReadingStore.shared.currentNovelDeletionVersion(novelId: fetchedNovel.id, for: liveScope)
-            )
+            resumeGuard = capturedResumeGuard
+            continueGuard = capturedContinueGuard
+            initialHistoryClearEpoch = capturedHistoryClearEpoch
 
             novel = fetchedNovel
             webData = fetchedWeb
@@ -563,9 +572,15 @@ struct MacNovelReaderView: View {
             localBookmarks = (try? runtime.novelBookmarkStore.bookmarks(forNovelId: targetId)) ?? []
             isLoading = false
 
-            recordNovelOpened(fetchedNovel, scope: liveScope, runtime: runtime)
+            if liveScope.matchesActiveSession(capturedScope) {
+                recordNovelOpened(
+                    fetchedNovel,
+                    scope: liveScope,
+                    expectedHistoryClearEpoch: capturedHistoryClearEpoch,
+                    runtime: runtime
+                )
+            }
             restoreSavedPosition(for: targetId, in: parsed, runtime: runtime)
-            initialHistoryClearEpoch = runtime.novelHistoryStore.currentClearEpoch
             hasRestoredInitialPosition = true
 
             if let seriesId = fetchedNovel.series.id ?? fetchedWeb.seriesId, seriesId > 0 {
@@ -592,6 +607,7 @@ struct MacNovelReaderView: View {
     private func recordNovelOpened(
         _ detail: PixivNovel,
         scope: AuthSessionManager.ActiveAccountScopeSnapshot,
+        expectedHistoryClearEpoch: UInt64,
         runtime: PixAPRuntime
     ) {
         let cover = [detail.imageUrls.medium, detail.imageUrls.large, detail.imageUrls.squareMedium]
@@ -603,9 +619,15 @@ struct MacNovelReaderView: View {
             title: detail.title,
             userName: detail.user.name
         )
-        let expectedHistoryClearEpoch = runtime.novelHistoryStore.currentClearEpoch
-        Task.detached(priority: .utility) {
-            _ = try? runtime.novelHistoryStore.insert(record, expectedClearEpoch: expectedHistoryClearEpoch)
+        let isSingleDeleteStillValid: Bool = {
+            guard let guardInfo = continueGuard else { return true }
+            return NovelContinueReadingStore.shared.currentClearEpoch(for: scope) == guardInfo.clearEpoch
+                && NovelContinueReadingStore.shared.currentNovelDeletionVersion(novelId: detail.id, for: scope) == guardInfo.deletionVersion
+        }()
+        if isSingleDeleteStillValid && runtime.novelHistoryStore.currentClearEpoch == expectedHistoryClearEpoch {
+            Task.detached(priority: .utility) {
+                _ = try? runtime.novelHistoryStore.insert(record, expectedClearEpoch: expectedHistoryClearEpoch)
+            }
         }
         runtime.recordStatsNovelView(novel: detail)
 
@@ -654,10 +676,19 @@ struct MacNovelReaderView: View {
     }
 
     private func persistCurrentProgress(force: Bool) {
+        let runtime = appState.runtime
         guard novel != nil,
               !document.blocks.isEmpty,
               hasRestoredInitialPosition,
-              appState.runtime.novelHistoryStore.currentClearEpoch == initialHistoryClearEpoch else { return }
+              runtime.novelHistoryStore.currentClearEpoch == initialHistoryClearEpoch else { return }
+        if let cg = continueGuard {
+            let liveScope = runtime.auth.activeScopeSnapshot
+            guard liveScope.matchesActiveSession(cg.scope),
+                  NovelContinueReadingStore.shared.currentClearEpoch(for: liveScope) == cg.clearEpoch,
+                  NovelContinueReadingStore.shared.currentNovelDeletionVersion(novelId: activeNovelId, for: liveScope) == cg.deletionVersion else {
+                return
+            }
+        }
         let now = Date()
         if !force && now.timeIntervalSince(lastPersistedProgressTime) < 1.2 { return }
         lastPersistedProgressTime = now
@@ -666,7 +697,7 @@ struct MacNovelReaderView: View {
             novelId: activeNovelId,
             ratio: effectiveRatio,
             blockId: currentBlockId,
-            runtime: appState.runtime
+            runtime: runtime
         )
     }
 
