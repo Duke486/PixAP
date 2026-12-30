@@ -416,11 +416,15 @@ final class MoreSettingsModel: ObservableObject {
     }
 
     func setWidgetRecommendType(_ type: String) {
-        Task { [weak self] in
-            guard let self else { return }
-            await self.runtime.widgetPublisher.setRecommendType(type)
-            self.bumpRevision()
-        }
+        triggerHaptic()
+        runtime.settings.widgetIllustType = type
+        bumpRevision()
+    }
+
+    func setWidgetHideText(_ hide: Bool) {
+        triggerHaptic()
+        runtime.settings.widgetHideText = hide
+        bumpRevision()
     }
 
     func toggleDemoMode(_ enabled: Bool) {

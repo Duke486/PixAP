@@ -2386,37 +2386,37 @@
         }
       }
     },
-    "appwidget_face_id_note": {
+    "appwidget_long_press_source_hint": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Enabling \"Require Face ID\" in iOS disables widgets"
+            "value": "Long-press a widget on the Home Screen to set its own source"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "iOSで「Face IDを必要にする」を有効にするとウィジェットが無効になります"
+            "value": "ホーム画面のウィジェットを長押しして個別に表示元を変更できます"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "iOS에서 'Face ID 필요'를 켜면 위젯이 비활성화됩니다"
+            "value": "홈 화면 위젯을 길게 눌러 출처를 개별 변경할 수 있습니다"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "iOS开启'需要Face ID'会禁用小组件"
+            "value": "长按桌面小组件可单独切换来源"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "iOS 開啟「需要 Face ID」會停用小工具"
+            "value": "長按桌面小工具可單獨切換來源"
           }
         }
       }
@@ -5651,7 +5651,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "关键词大小写不敏感，评论正文包含即整条隐藏，最多 100 字。"
+            "value": "关键词不区分大小写，评论正文包含即整条隐藏，最多 100 字。"
           }
         },
         "zh-Hant": {
@@ -5821,7 +5821,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "正则大小写不敏感，最多 200 字；嵌套量词、被量化的分支组、反向引用与过多的可变长片段组合会被拒绝以防卡死。"
+            "value": "正则不区分大小写，最多 200 字；嵌套量词、被量化的分支组、反向引用与过多的可变长片段组合会被拒绝以防卡死。"
           }
         },
         "zh-Hant": {
@@ -48375,6 +48375,41 @@
         }
       }
     },
+    "widget_hide_text_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide Widget Text"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ウィジェットの文字を非表示"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "위젯 텍스트 숨기기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "小组件隐藏文字"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "小工具隱藏文字"
+          }
+        }
+      }
+    },
     "widget_nsfw_policy_allow_r18": {
       "extractionState": "manual",
       "localizations": {
@@ -48511,6 +48546,356 @@
           "stringUnit": {
             "state": "translated",
             "value": "桌面小工具"
+          }
+        }
+      }
+    },
+    "widget_tip_faceid_detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOS disables widgets when the app is locked with Face ID."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "システムでアプリをロックすると iOS がウィジェットを止めます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "앱에 시스템 Face ID 잠금을 켜면 iOS가 위젯을 비활성화합니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统锁定应用时，iOS 会自动停用小组件。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系統鎖定應用時，iOS 會自動停用小工具。"
+          }
+        }
+      }
+    },
+    "widget_tip_faceid_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\"Require Face ID\" Is On"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「Face ID を必要にする」がオン"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "'Face ID 필요'가 켜져 있음"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启了「需要面容 ID」"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開啟了「需要 Face ID」"
+          }
+        }
+      }
+    },
+    "widget_tip_sign_general_detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some signers strip widget access. Try another signer."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一部の署名ツールは権限を外します。別の方法をお試しください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "일부 서명 도구는 권한을 제거합니다. 다른 방식으로 재설치해 보세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部分自签工具会移除权限，更换签名方式即可。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部分自簽工具會移除權限，更換簽名方式即可。"
+          }
+        }
+      }
+    },
+    "widget_tip_sign_general_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sideload Stripped Permissions"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "署名時に権限が外れた可能性"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "사이드로드 서명에서 권한 누락"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "签名缺少小组件权限"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "簽名缺少小工具權限"
+          }
+        }
+      }
+    },
+    "widget_tip_sign_missing_detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reinstall with a signer that supports widgets."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ウィジェット対応の署名方法で再インストールしてください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "위젯을 지원하는 서명 방식으로 다시 설치해 주세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请更换支持小组件的签名方式重装。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請改用支援小工具的簽名方式重裝。"
+          }
+        }
+      }
+    },
+    "widget_tip_sign_missing_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Missing Widget Permission"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "署名にウィジェット権限がありません"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "현재 서명에 위젯 권한 없음"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前签名缺少小组件权限"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前簽名缺少小工具權限"
+          }
+        }
+      }
+    },
+    "widget_tip_system_throttle_detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap refresh on the widget, or remove and re-add it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "右上の更新を押すか、一度削除して追加し直してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "우측 상단 새로 고침을 누르거나 위젯을 다시 추가해 보세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点击小组件右上角刷新，或移除后重新添加。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "點選小工具右上角重新整理，或移除後重新加入。"
+          }
+        }
+      }
+    },
+    "widget_tip_system_throttle_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System Refresh Delayed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "システムの更新待ち"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "시스템 새로 고침 지연"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统暂缓了刷新"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系統暫緩了重新整理"
+          }
+        }
+      }
+    },
+    "widget_unavailable_help_link": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Why isn't the widget showing artworks?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ウィジェットが表示されない場合"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "위젯에 작품이 표시되지 않나요?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "小组件无法显示内容？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "小工具無法顯示內容？"
+          }
+        }
+      }
+    },
+    "widget_unavailable_tip_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Common Causes"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "よくある原因"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "주요 원인"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "常见原因"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "常見原因"
           }
         }
       }

@@ -4524,4 +4524,307 @@ final class PixAPStorageTests: XCTestCase {
         XCTAssertEqual(storeB.saveImageMetadataFieldOrder, [.artworkUrl, .userId, .title, .part, .illustId, .translatedTitle])
         XCTAssertEqual(storeB.orderedEnabledImageMetadataFields, [.artworkUrl, .userId, .title])
     }
+
+    func testWidgetHideTextProvisioningExtractionAndBackupRoundTrip() throws {
+        let suiteA = "com.duke486.pixap.widgetprefs.a.\(UUID().uuidString)"
+        let suiteB = "com.duke486.pixap.widgetprefs.b.\(UUID().uuidString)"
+        let groupSuite = "com.duke486.pixap.widgetprefs.group.\(UUID().uuidString)"
+        let defaultsA = UserDefaults(suiteName: suiteA)!
+        let defaultsB = UserDefaults(suiteName: suiteB)!
+        let groupDefaults = UserDefaults(suiteName: groupSuite)!
+        defer {
+            defaultsA.removePersistentDomain(forName: suiteA)
+            defaultsB.removePersistentDomain(forName: suiteB)
+            groupDefaults.removePersistentDomain(forName: groupSuite)
+        }
+
+        let storeA = AppSettingsStore(defaults: defaultsA, appGroupDefaults: groupDefaults, isDemoMode: false)
+        XCTAssertFalse(storeA.widgetHideText)
+        XCTAssertEqual(groupDefaults.bool(forKey: "widget_hide_text"), false)
+        XCTAssertEqual(groupDefaults.string(forKey: "widget_illust_type"), "recom")
+
+        storeA.widgetHideText = true
+        storeA.widgetIllustType = "rank"
+        XCTAssertTrue(storeA.widgetHideText)
+        XCTAssertTrue(GlanceIllustStore.isWidgetHideTextEnabled(appGroupIdentifier: groupSuite))
+        XCTAssertEqual(groupDefaults.string(forKey: "widget_illust_type"), "rank")
+
+        let backup = try storeA.exportFullBackupJSON()
+        let storeB = AppSettingsStore(defaults: defaultsB, appGroupDefaults: groupDefaults, isDemoMode: false)
+        _ = try storeB.importFullBackupJSON(backup)
+        XCTAssertTrue(storeB.widgetHideText)
+        XCTAssertEqual(storeB.widgetIllustType, "rank")
+
+        // Explicit `false` in backup must overwrite a target store that previously had `widgetHideText == true`,
+        // while a legacy backup missing `widgetHideText` leaves default / existing compatibility intact.
+        storeA.widgetHideText = false
+        let explicitFalseBackup = try storeA.exportFullBackupJSON()
+        XCTAssertTrue(storeB.widgetHideText)
+        _ = try storeB.importFullBackupJSON(explicitFalseBackup)
+        XCTAssertFalse(storeB.widgetHideText, "Explicit false in V3 backup must restore widgetHideText = false")
+
+        var rawJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: backup) as? [String: Any])
+        if var v3Dict = rawJSON["v3Fields"] as? [String: Any] {
+            v3Dict.removeValue(forKey: "widgetHideText")
+            rawJSON["v3Fields"] = v3Dict
+        }
+        let legacyBackupData = try JSONSerialization.data(withJSONObject: rawJSON)
+        let suiteC = "com.duke486.pixap.widgetprefs.c.\(UUID().uuidString)"
+        let defaultsC = UserDefaults(suiteName: suiteC)!
+        defer { defaultsC.removePersistentDomain(forName: suiteC) }
+        let storeC = AppSettingsStore(defaults: defaultsC, appGroupDefaults: groupDefaults, isDemoMode: false)
+        _ = try storeC.importFullBackupJSON(legacyBackupData)
+        XCTAssertFalse(storeC.widgetHideText)
+
+        // Verify CMS-wrapped `embedded.mobileprovision` entitlement extraction (including leading decoy XML plist).
+        let mockCMS = Data([0x30, 0x82, 0x01, 0x00])
+            + Data("""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <plist version="1.0"><dict><key>Decoy</key><string>ignore</string></dict></plist>
+            """.utf8)
+            + Data([0x12, 0x34])
+            + Data("""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+            <plist version="1.0">
+            <dict>
+                <key>Entitlements</key>
+                <dict>
+                    <key>com.apple.security.application-groups</key>
+                    <array>
+                        <string>group.com.duke486.pixez.ipad.TEAM9988</string>
+                        <string>group.custom.fallback</string>
+                    </array>
+                </dict>
+            </dict>
+            </plist>
+            """.utf8)
+            + Data([0x00, 0xFF])
+        let extracted = StorageLocations.extractAppGroupsFromProvisioningProfileData(mockCMS)
+        XCTAssertEqual(extracted, ["group.com.duke486.pixez.ipad.TEAM9988", "group.custom.fallback"])
+
+        // Verify deterministic intersection & anti-leak App Group selection across Main App and Widget Extension.
+        let appSide = ["group.pixap.mainonly", "group.other.unrelated", "group.com.duke486.pixez.ipad.TEAM1"]
+        let extSideReversed = ["group.com.duke486.pixez.ipad.TEAM1", "group.pixap.widgetonly", "group.other.unrelated"]
+        let pickedFromApp = StorageLocations.selectSharedAppGroupIdentifier(
+            appCandidates: appSide,
+            extensionCandidates: extSideReversed,
+            isAccessible: { _ in true }
+        )
+        let pickedFromExt = StorageLocations.selectSharedAppGroupIdentifier(
+            appCandidates: extSideReversed,
+            extensionCandidates: appSide,
+            isAccessible: { _ in true }
+        )
+        XCTAssertEqual(pickedFromApp, "group.com.duke486.pixez.ipad.TEAM1")
+        XCTAssertEqual(pickedFromExt, pickedFromApp, "Both processes must converge on the exact same group regardless of order")
+
+        // Single-sided unrelated group MUST NOT be selected to prevent leaking artwork/account data.
+        let unrelatedSingleSide = StorageLocations.selectSharedAppGroupIdentifier(
+            appCandidates: ["group.unrelated.thirdparty"],
+            extensionCandidates: [],
+            isAccessible: { _ in true }
+        )
+        XCTAssertNil(unrelatedSingleSide)
+
+        // Disjoint app vs extension groups MUST return nil rather than silently writing to mismatched containers.
+        let disjoint = StorageLocations.selectSharedAppGroupIdentifier(
+            appCandidates: ["group.com.duke486.pixez.ipad.a"],
+            extensionCandidates: ["group.com.duke486.pixez.ipad.b"],
+            isAccessible: { _ in true }
+        )
+        XCTAssertNil(disjoint)
+
+        // Two sides intersecting ONLY on an unrelated shared profile group MUST return nil (no leak into unrelated group).
+        let onlyUnrelatedIntersection = StorageLocations.selectSharedAppGroupIdentifier(
+            appCandidates: ["group.com.duke486.pixez.ipad.a", "group.other.shared"],
+            extensionCandidates: ["group.com.duke486.pixez.ipad.b", "group.other.shared"],
+            isAccessible: { _ in true }
+        )
+        XCTAssertNil(onlyUnrelatedIntersection, "Unrelated shared profile groups must never be selected")
+
+        // Official group present ONLY on one side while the other side lists a different group MUST return nil.
+        let oneSidedOfficial = StorageLocations.selectSharedAppGroupIdentifier(
+            appCandidates: [StorageLocations.defaultAppGroupIdentifier],
+            extensionCandidates: ["group.com.duke486.pixez.ipad.OTHERTEAM"],
+            isAccessible: { $0 == StorageLocations.defaultAppGroupIdentifier }
+        )
+        XCTAssertNil(oneSidedOfficial, "One-sided official group must not bypass intersection check")
+
+        // Explicit sideload ALTAppGroups present on BOTH app and extension is trusted and selected deterministically.
+        let explicitAltMapped = StorageLocations.selectSharedAppGroupIdentifier(
+            appCandidates: .init(altAppGroups: ["group.sidestore.mapped.xyz"], profileAppGroups: ["group.unrelated.a"]),
+            extensionCandidates: .init(altAppGroups: ["group.sidestore.mapped.xyz"], profileAppGroups: ["group.unrelated.b"]),
+            isAccessible: { _ in true }
+        )
+        XCTAssertEqual(explicitAltMapped, "group.sidestore.mapped.xyz")
+
+        // Single-sided missing metadata MUST NOT trust a non-official candidate from the other side.
+        let singleSideNonOfficial = StorageLocations.selectSharedAppGroupIdentifier(
+            appCandidates: ["group.com.duke486.pixez.ipad.TEAM1"],
+            extensionCandidates: [],
+            isAccessible: { _ in true }
+        )
+        XCTAssertNil(singleSideNonOfficial, "Missing extension metadata must reject non-official single-sided candidates")
+
+        // Spoofed substring containing `com.duke486.pixez` MUST be rejected even if present on both sides.
+        let spoofedSubstring = StorageLocations.selectSharedAppGroupIdentifier(
+            appCandidates: ["group.evil.com.duke486.pixez.spoof"],
+            extensionCandidates: ["group.evil.com.duke486.pixez.spoof"],
+            isAccessible: { _ in true }
+        )
+        XCTAssertNil(spoofedSubstring, "Spoofed substring groups must be rejected")
+
+        // Valid single-segment team-prefixed canonical variant on both sides is accepted.
+        let teamPrefixedCanonical = StorageLocations.selectSharedAppGroupIdentifier(
+            appCandidates: ["group.TEAM123.com.duke486.pixez.ipad"],
+            extensionCandidates: ["group.TEAM123.com.duke486.pixez.ipad"],
+            isAccessible: { _ in true }
+        )
+        XCTAssertEqual(teamPrefixedCanonical, "group.TEAM123.com.duke486.pixez.ipad")
+
+        // Verify 8 artworks across all 5 WidgetFamily slots produce 5 distinct leading artworks at any 30-min slot,
+        // and tapping manual refresh AFTER advancing to the 2nd entry (slot + 1) strictly moves away from entry #2!
+        let eightIds = [101, 202, 303, 404, 505, 606, 707, 808]
+        var leadingSet = Set<Int>()
+        for slot in 0..<5 {
+            let timelineAtSlot100 = GlanceIllustStore.rotateWidgetCandidates(
+                eightIds,
+                idExtractor: { $0 },
+                familySlot: slot,
+                familyCount: 5,
+                slot30Min: 100,
+                manualRefreshNonce: 0
+            )
+            // After 30 minutes (slot 101), the widget is displaying entry #2 of the slot-100 timeline: `timelineAtSlot100[1]`.
+            let currentlyDisplayedAtSlot101 = timelineAtSlot100[1]
+            let afterManualRefreshAtSlot101 = GlanceIllustStore.rotateWidgetCandidates(
+                eightIds,
+                idExtractor: { $0 },
+                familySlot: slot,
+                familyCount: 5,
+                slot30Min: 101,
+                manualRefreshNonce: 1
+            )
+            leadingSet.insert(timelineAtSlot100[0])
+            XCTAssertNotEqual(
+                afterManualRefreshAtSlot101[0],
+                currentlyDisplayedAtSlot101,
+                "Manual refresh after 30 min (when entry #2 is on screen) must strictly advance away from the displayed artwork"
+            )
+            XCTAssertEqual(
+                afterManualRefreshAtSlot101[0],
+                timelineAtSlot100[2],
+                "Absolute 30-min slot + nonce must step deterministically from entry #2 to entry #3"
+            )
+        }
+        XCTAssertEqual(leadingSet.count, 5, "All 5 WidgetFamily sizes must display distinct leading artworks when 8 thumbnails exist")
+
+        // Cross-UTC-day boundary verification (slot 47 -> 48 and 95 -> 96):
+        // Evaluating each entry at its own absolute 30-min slot keeps all 5 widget families distinct
+        // and guarantees manual refresh strictly advances even right across UTC midnight.
+        for boundarySlot in [Int64(48), Int64(96)] {
+            var crossMidnightLeading = Set<Int>()
+            for familySlot in 0..<5 {
+                let atBoundary = GlanceIllustStore.rotateWidgetCandidates(
+                    eightIds,
+                    idExtractor: { $0 },
+                    familySlot: familySlot,
+                    familyCount: 5,
+                    slot30Min: boundarySlot,
+                    manualRefreshNonce: 0
+                )
+                let afterRefreshAtBoundary = GlanceIllustStore.rotateWidgetCandidates(
+                    eightIds,
+                    idExtractor: { $0 },
+                    familySlot: familySlot,
+                    familyCount: 5,
+                    slot30Min: boundarySlot,
+                    manualRefreshNonce: 1
+                )
+                crossMidnightLeading.insert(atBoundary[0])
+                XCTAssertNotEqual(
+                    afterRefreshAtBoundary[0],
+                    atBoundary[0],
+                    "Manual refresh at UTC midnight boundary slot \(boundarySlot) must strictly advance"
+                )
+            }
+            XCTAssertEqual(
+                crossMidnightLeading.count,
+                5,
+                "All 5 WidgetFamily sizes must remain distinct at UTC midnight boundary slot \(boundarySlot)"
+            )
+        }
+
+        // Verify `BucketThumbnailState`, 0-byte BLOB rejection, settings-parity commit token, and `retire()`.
+        let dbPath = tempRoot.appendingPathComponent("widget_thumb_check.db").path
+        let glance = GlanceIllustStore(databasePath: dbPath, appGroupDefaults: groupDefaults)
+        GlanceIllustStore.syncSharedActiveOwner(userId: "1", glanceDatabasePath: dbPath, appGroupDefaults: groupDefaults)
+        XCTAssertEqual(glance.bucketThumbnailState(type: "rank"), .empty)
+
+        // 0-byte BLOB must still count as `.empty` so seeding heals it.
+        try glance.replaceSource(
+            type: "rank",
+            entries: [
+                GlanceIllustRecord(
+                    illustId: 101,
+                    userId: 1,
+                    pictureUrl: "https://i.pximg.net/a.jpg",
+                    type: "rank",
+                    title: "T",
+                    thumbnail: Data()
+                )
+            ],
+            ownerScope: "u:1"
+        )
+        XCTAssertEqual(glance.bucketThumbnailState(type: "rank"), .empty)
+        XCTAssertFalse(glance.hasThumbnailRecords(type: "rank"))
+
+        try glance.replaceSource(
+            type: "rank",
+            entries: [
+                GlanceIllustRecord(
+                    illustId: 102,
+                    userId: 1,
+                    pictureUrl: "https://i.pximg.net/b.jpg",
+                    type: "rank",
+                    title: "T2",
+                    thumbnail: Data([0xFF, 0xD8, 0xFF, 0xD9])
+                )
+            ],
+            ownerScope: "u:1"
+        )
+        XCTAssertEqual(glance.bucketThumbnailState(type: "rank"), .populated)
+        XCTAssertTrue(glance.hasThumbnailRecords(type: "rank"))
+
+        // Timeline commit token must enforce `widget_hide_text` and (when following app setting) `widget_illust_type`.
+        groupDefaults.set("rank", forKey: "widget_illust_type")
+        groupDefaults.set(false, forKey: "widget_hide_text")
+        let followToken = glance.withWidgetReadSessionValidatingCommit(
+            type: "rank",
+            followsAppSource: true,
+            hideText: false
+        ) { _, _, token in token }
+        let pinnedToken = glance.withWidgetReadSessionValidatingCommit(
+            type: "rank",
+            followsAppSource: false,
+            hideText: false
+        ) { _, _, token in token }
+        XCTAssertTrue(glance.isTimelineCommitAuthorized(followToken))
+        XCTAssertTrue(glance.isTimelineCommitAuthorized(pinnedToken))
+
+        // Changing global source invalidates `followsAppSource` token, while pinned widget remains valid!
+        groupDefaults.set("recom", forKey: "widget_illust_type")
+        XCTAssertFalse(glance.isTimelineCommitAuthorized(followToken))
+        XCTAssertTrue(glance.isTimelineCommitAuthorized(pinnedToken))
+
+        // Changing `widget_hide_text` invalidates BOTH follow-app and pinned tokens!
+        groupDefaults.set(true, forKey: "widget_hide_text")
+        XCTAssertFalse(glance.isTimelineCommitAuthorized(pinnedToken))
+
+        // Retiring `GlanceIllustStore` blocks reopening or mutating the database.
+        glance.retire()
+        XCTAssertEqual(glance.bucketThumbnailState(type: "rank"), .unavailable)
+        XCTAssertThrowsError(try glance.replaceSource(type: "rank", entries: [], ownerScope: "u:1"))
+    }
 }

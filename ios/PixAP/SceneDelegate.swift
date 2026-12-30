@@ -146,7 +146,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 if !rt.isDemoMode {
                     let latestScope = rt.auth.activeScopeSnapshot
                     Task {
-                        await rt.widgetPublisher.handleAccountDidChange(newScope: latestScope)
+                        let purged = await rt.widgetPublisher.handleAccountDidChange(newScope: latestScope)
+                        if purged {
+                            await rt.widgetPublisher.seedMissingSourcesIfNeeded()
+                        }
                     }
                 }
             }

@@ -661,27 +661,13 @@ struct NativeOOBEView: View {
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 3) {
-                            Text(model.l10n("oobe_stats_privacy_prefix", fallback: "数据仅保存在本机，隐私"))
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: true, vertical: false)
-                            statsPrivacyHighlightButton
-                        }
-
-                        VStack(spacing: 4) {
-                            Text(model.l10n("oobe_stats_privacy_prefix", fallback: "数据仅保存在本机，隐私"))
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.center)
-                                .fixedSize(horizontal: false, vertical: true)
-                            statsPrivacyHighlightButton
-                        }
-                    }
-                    .popover(isPresented: $showStatsPrivacyTip, arrowEdge: .top) {
-                        OOBEStatsPrivacyTipView(language: model.currentLanguage)
-                            .presentationCompactAdaptation(.popover)
+                    PixAPCenteredWrapLayout(horizontalSpacing: 3, verticalSpacing: 4) {
+                        Text(model.l10n("oobe_stats_privacy_prefix", fallback: "数据仅保存在本机，隐私"))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                        statsPrivacyHighlightButton
                     }
                 }
                 .padding(.top, 10)
@@ -705,10 +691,15 @@ struct NativeOOBEView: View {
             HStack(spacing: 3) {
                 Text(model.l10n("oobe_stats_privacy_highlight", fallback: "安全无虞"))
                     .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
                 Image(systemName: "questionmark.circle")
                     .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .popover(isPresented: $showStatsPrivacyTip, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+                        OOBEStatsPrivacyTipView(language: model.currentLanguage)
+                            .presentationCompactAdaptation(.popover)
+                    }
             }
-            .foregroundStyle(Color.accentColor)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("oobe-stats-privacy-tip-button")
@@ -737,7 +728,7 @@ struct OOBEStatsPrivacyTipView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text(l10n("oobe_stats_tip_title", "隐私安全说明"))
                 .font(.headline.weight(.bold))
-                .foregroundStyle(.primary)
+                .foregroundStyle(Color(uiColor: .label))
                 .multilineTextAlignment(.leading)
 
             tipRow(
@@ -773,11 +764,11 @@ struct OOBEStatsPrivacyTipView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(Color(uiColor: .label))
                     .multilineTextAlignment(.leading)
                 Text(detail)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color(uiColor: .secondaryLabel))
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
             }

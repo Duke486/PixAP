@@ -956,11 +956,11 @@ private struct CommentKeywordRuleEditorView: View {
                         Text(isRegex
                             ? model.l10n(
                                 "comment_rule_regex_hint",
-                                fallback: "正则大小写不敏感，最多 200 字；嵌套量词、被量化的分支组、反向引用与过多的可变长片段组合会被拒绝以防卡死。"
+                                fallback: "正则不区分大小写，最多 200 字；嵌套量词、被量化的分支组、反向引用与过多的可变长片段组合会被拒绝以防卡死。"
                             )
                             : model.l10n(
                                 "comment_rule_keyword_hint",
-                                fallback: "关键词大小写不敏感，评论正文包含即整条隐藏，最多 100 字。"
+                                fallback: "关键词不区分大小写，评论正文包含即整条隐藏，最多 100 字。"
                             ))
                     }
                 }

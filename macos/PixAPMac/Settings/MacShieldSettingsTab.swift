@@ -930,8 +930,8 @@ private struct MacCommentKeywordRuleEditor: View {
                     .foregroundStyle(.red)
             } else {
                 Text(isRegex
-                    ? t("comment_rule_regex_hint", "正则大小写不敏感，最多 200 字；嵌套量词、被量化的分支组、反向引用与过多的可变长片段组合会被拒绝以防卡死。")
-                    : t("comment_rule_keyword_hint", "关键词大小写不敏感，评论正文包含即整条隐藏，最多 100 字。"))
+                    ? t("comment_rule_regex_hint", "正则不区分大小写，最多 200 字；嵌套量词、被量化的分支组、反向引用与过多的可变长片段组合会被拒绝以防卡死。")
+                    : t("comment_rule_keyword_hint", "关键词不区分大小写，评论正文包含即整条隐藏，最多 100 字。"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }

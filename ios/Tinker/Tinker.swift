@@ -12,42 +12,136 @@ import PixAPCore
 import SwiftUI
 import WidgetKit
 
-struct Provider: TimelineProvider {
+enum TinkerSourceOption: String, AppEnum {
+    case followApp = "follow_app"
+    case recommend = "recom"
+    case ranking = "rank"
+    case following = "follow_illust"
+
+    static var typeDisplayRepresentation: TypeDisplayRepresentation {
+        TypeDisplayRepresentation(name: "Content Source")
+    }
+
+    static var caseDisplayRepresentations: [TinkerSourceOption: DisplayRepresentation] {
+        [
+            .followApp: DisplayRepresentation(title: "Follow App Setting"),
+            .recommend: DisplayRepresentation(title: "Recommended"),
+            .ranking: DisplayRepresentation(title: "Rankings"),
+            .following: DisplayRepresentation(title: "Following"),
+        ]
+    }
+
+    var overrideSourceType: String? {
+        switch self {
+        case .followApp: return nil
+        case .recommend, .ranking, .following: return rawValue
+        }
+    }
+}
+
+struct TinkerConfigurationIntent: WidgetConfigurationIntent {
+    static var title: LocalizedStringResource = "Content Source"
+    static var description = IntentDescription("Choose which artwork feed to display.")
+
+    @Parameter(title: "Content Source", default: .followApp)
+    var source: TinkerSourceOption
+
+    init() {
+        self.source = .followApp
+    }
+
+    init(source: TinkerSourceOption) {
+        self.source = source
+    }
+}
+
+struct Provider: AppIntentTimelineProvider {
     var placeHolderEntry: SimpleEntry {
-        return SimpleEntry(date: .now, uiImage: nil, id: 1, illustId: 1, userId: 1, pictureUrl: "https://pixiv.net//", title: nil, userName: nil, time: 0, type: "empty")
+        SimpleEntry(
+            date: .now,
+            uiImage: nil,
+            id: 1,
+            illustId: 1,
+            userId: 1,
+            pictureUrl: "https://pixiv.net//",
+            title: nil,
+            userName: nil,
+            time: 0,
+            type: "empty",
+            hideText: false
+        )
     }
 
     func placeholder(in context: Context) -> SimpleEntry {
         placeHolderEntry
     }
 
-    func getSnapshot(in context: Context, completion: @escaping (SimpleEntry) -> ()) {
+    func snapshot(for configuration: TinkerConfigurationIntent, in context: Context) async -> SimpleEntry {
         let displaySize = context.displaySize
-        Task.detached(priority: .utility) {
-            let (commitToken, _, entries) = resolveCachedEntries(displaySize: displaySize, maxEntries: 1)
-            let authorizedEntry = AppWidgetDBManager.isTimelineCommitAuthorized(commitToken) ? entries.first : nil
-            completion(authorizedEntry ?? placeHolderEntry)
-        }
+        let family = context.family
+        let overrideType = configuration.source.overrideSourceType
+        return await Task.detached(priority: .utility) {
+            for _ in 0..<2 {
+                let (commitToken, _, entries) = resolveCachedEntries(
+                    overrideType: overrideType,
+                    displaySize: displaySize,
+                    family: family,
+                    maxEntries: 1
+                )
+                if AppWidgetDBManager.isTimelineCommitAuthorized(commitToken) {
+                    return entries.first ?? placeHolderEntry
+                }
+                if !commitToken.isAuthorizedAtRead {
+                    break
+                }
+            }
+            return placeHolderEntry
+        }.value
     }
 
-    func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> ()) {
+    func timeline(for configuration: TinkerConfigurationIntent, in context: Context) async -> Timeline<SimpleEntry> {
         let displaySize = context.displaySize
-        Task.detached(priority: .utility) {
-            let (commitToken, illusts, cachedEntries) = resolveCachedEntries(displaySize: displaySize, maxEntries: 8)
-            if !cachedEntries.isEmpty, AppWidgetDBManager.isTimelineCommitAuthorized(commitToken) {
-                completion(Timeline(entries: cachedEntries, policy: .atEnd))
-                return
+        let family = context.family
+        let overrideType = configuration.source.overrideSourceType
+        return await Task.detached(priority: .utility) {
+            for _ in 0..<2 {
+                let baseDate = Date.now
+                let (commitToken, illusts, cachedEntries) = resolveCachedEntries(
+                    overrideType: overrideType,
+                    displaySize: displaySize,
+                    family: family,
+                    baseDate: baseDate,
+                    maxEntries: 8
+                )
+                if !cachedEntries.isEmpty {
+                    if AppWidgetDBManager.isTimelineCommitAuthorized(commitToken) {
+                        // Align reload to the exact boundary after the last 30-minute slot completes.
+                        let currentSlot = Int64(floor(baseDate.timeIntervalSince1970 / (30 * 60)))
+                        let nextReload = Date(timeIntervalSince1970: Double(currentSlot + Int64(cachedEntries.count)) * 30 * 60)
+                        return Timeline(entries: cachedEntries, policy: .after(max(nextReload, baseDate.addingTimeInterval(60))))
+                    }
+                    // Settings (`hideText` or global source) or content revision mutated during ImageIO decode: retry once on latest state.
+                    continue
+                }
+                guard commitToken.isAuthorizedAtRead else {
+                    break
+                }
+                if AppWidgetDBManager.isTimelineCommitAuthorized(commitToken),
+                   let entry = await downloadedEntry(
+                       from: illusts,
+                       displaySize: displaySize,
+                       family: family,
+                       commitToken: commitToken
+                   ),
+                   AppWidgetDBManager.isTimelineCommitAuthorized(commitToken) {
+                    return Timeline(entries: [entry], policy: .after(Date.now.addingTimeInterval(30 * 60)))
+                }
+                if AppWidgetDBManager.isTimelineCommitAuthorized(commitToken) {
+                    break
+                }
             }
-            var entry: SimpleEntry?
-            if AppWidgetDBManager.isTimelineCommitAuthorized(commitToken) {
-                entry = await downloadedEntry(from: illusts, displaySize: displaySize, commitToken: commitToken)
-            }
-            if !AppWidgetDBManager.isTimelineCommitAuthorized(commitToken) {
-                entry = nil
-            }
-            let refreshDate = Date.now.addingTimeInterval(entry == nil ? 15 * 60 : 30 * 60)
-            completion(Timeline(entries: [entry ?? placeHolderEntry], policy: .after(refreshDate)))
-        }
+            return Timeline(entries: [placeHolderEntry], policy: .after(Date.now.addingTimeInterval(15 * 60)))
+        }.value
     }
 
     private static let sourceOptions: CFDictionary = [kCGImageSourceShouldCache: false] as CFDictionary
@@ -60,16 +154,56 @@ struct Provider: TimelineProvider {
         return URLSession(configuration: cfg)
     }()
 
+    private static let supportedFamilyCount = 5
+
+    private static func familySlotIndex(for family: WidgetFamily) -> Int {
+        switch family {
+        case .systemSmall: return 0
+        case .systemMedium: return 1
+        case .systemLarge: return 2
+        case .systemExtraLarge: return 3
+        default: return 4
+        }
+    }
+
+    private static func rotatedCandidates<T>(
+        _ items: [T],
+        idExtractor: (T) -> Int,
+        family: WidgetFamily,
+        referenceDate: Date = .now,
+        manualRefreshNonce: Int = AppWidgetDBManager.currentManualRefreshNonce()
+    ) -> [T] {
+        let slot30Min = Int64(floor(referenceDate.timeIntervalSince1970 / (30 * 60)))
+        return GlanceIllustStore.rotateWidgetCandidates(
+            items,
+            idExtractor: idExtractor,
+            familySlot: familySlotIndex(for: family),
+            familyCount: supportedFamilyCount,
+            slot30Min: slot30Min,
+            manualRefreshNonce: manualRefreshNonce
+        )
+    }
+
+    private static func timelineEntryDate(baseDate: Date, slotIndex: Int) -> Date {
+        guard slotIndex > 0 else { return baseDate }
+        let baseSlot = Int64(floor(baseDate.timeIntervalSince1970 / (30 * 60)))
+        return Date(timeIntervalSince1970: Double(baseSlot + Int64(slotIndex)) * 30 * 60)
+    }
+
     private func resolveCachedEntries(
+        overrideType: String?,
         displaySize: CGSize,
+        family: WidgetFamily,
+        baseDate: Date = .now,
         maxEntries: Int = 8
     ) -> (GlanceIllustStore.WidgetReadCommitToken, [AppWidgetIllust], [SimpleEntry]) {
         let clampedMax = max(1, min(maxEntries, 8))
+        let refreshNonce = AppWidgetDBManager.currentManualRefreshNonce()
         // Copy raw JPEG BLOBs inside the read transaction and close the SQLite SHARED lock immediately
         // BEFORE running ImageIO Lanczos decoding so Main App `.rollbackFull` writes never hit SQLITE_BUSY.
-        let (commitToken, illusts, rawCandidates): (GlanceIllustStore.WidgetReadCommitToken, [AppWidgetIllust], [(AppWidgetIllust, Data)]) = AppWidgetDBManager.withReadSession { illusts, readThumbnail, token in
+        let (commitToken, illusts, rawCandidates): (GlanceIllustStore.WidgetReadCommitToken, [AppWidgetIllust], [(AppWidgetIllust, Data)]) = AppWidgetDBManager.withReadSession(overrideType: overrideType) { illusts, readThumbnail, token in
             var pairs: [(AppWidgetIllust, Data)] = []
-            pairs.reserveCapacity(clampedMax)
+            pairs.reserveCapacity(10)
             for illust in illusts {
                 guard let data = readThumbnail(illust) else {
                     // Metadata query orders `(thumbnail IS NOT NULL) DESC`, so the first nil ends BLOB rows.
@@ -77,55 +211,118 @@ struct Provider: TimelineProvider {
                 }
                 if !data.isEmpty {
                     pairs.append((illust, data))
-                    if pairs.count >= clampedMax { break }
+                    if pairs.count >= 10 { break }
                 }
             }
             return (token, illusts, pairs)
         }
-        guard AppWidgetDBManager.isTimelineCommitAuthorized(commitToken) else {
+        guard commitToken.isAuthorizedAtRead else {
             return (commitToken, [], [])
         }
-        let baseDate = Date.now
+        let hideText = commitToken.hideText
+        // Rotate each future 30-min entry using its OWN `entryDate` slot/dayBucket so timelines spanning
+        // a UTC midnight boundary stay aligned with independently refreshed widget families and manual refreshes.
         var entries: [SimpleEntry] = []
         entries.reserveCapacity(clampedMax)
-        for (illust, data) in rawCandidates {
-            if let found: SimpleEntry = autoreleasepool(invoking: {
-                guard let source = CGImageSourceCreateWithData(data as CFData, Self.sourceOptions),
-                      let image = thumbnail(from: source, displaySize: displaySize) else {
-                    return nil
+        if !rawCandidates.isEmpty {
+            var decodedImages: [Int: UIImage] = [:]
+            var corruptIds = Set<Int>()
+            let slotCount = min(clampedMax, rawCandidates.count)
+            for slotIndex in 0..<slotCount {
+                let entryDate = Self.timelineEntryDate(baseDate: baseDate, slotIndex: slotIndex)
+                let ordered = Self.rotatedCandidates(
+                    rawCandidates,
+                    idExtractor: { $0.0.illustId },
+                    family: family,
+                    referenceDate: entryDate,
+                    manualRefreshNonce: refreshNonce
+                )
+                var picked: SimpleEntry?
+                for (illust, data) in ordered {
+                    guard !corruptIds.contains(illust.illustId) else { continue }
+                    if let cached = decodedImages[illust.illustId] {
+                        picked = illust.toSimple(uiImage: cached, date: entryDate, hideText: hideText)
+                        break
+                    }
+                    let decoded: UIImage? = autoreleasepool {
+                        guard let source = CGImageSourceCreateWithData(data as CFData, Self.sourceOptions) else {
+                            return nil
+                        }
+                        return thumbnail(from: source, displaySize: displaySize)
+                    }
+                    if let decoded {
+                        decodedImages[illust.illustId] = decoded
+                        picked = illust.toSimple(uiImage: decoded, date: entryDate, hideText: hideText)
+                        break
+                    } else {
+                        corruptIds.insert(illust.illustId)
+                    }
                 }
-                let entryDate = baseDate.addingTimeInterval(TimeInterval(entries.count) * 30 * 60)
-                return illust.toSimple(uiImage: image, date: entryDate)
-            }) {
-                entries.append(found)
-                if entries.count >= clampedMax { break }
+                guard let picked else { break }
+                entries.append(picked)
+                if rawCandidates.count - corruptIds.count <= 1 { break }
             }
         }
         if !entries.isEmpty {
             return (commitToken, illusts, entries)
         }
-        guard let folder = AppWidgetDBManager.illustFolder() else { return (commitToken, illusts, []) }
-        for illust in illusts {
-            let url = illust.largeUrl ?? illust.pictureUrl
-            let suffix = url.split(separator: ".").last ?? "png"
-            let path = folder.appendingPathComponent("\(illust.id).\(suffix)")
-            if let source = CGImageSourceCreateWithURL(path as CFURL, Self.sourceOptions),
-               let image = thumbnail(from: source, displaySize: displaySize) {
-                let entryDate = baseDate.addingTimeInterval(TimeInterval(entries.count) * 30 * 60)
-                entries.append(illust.toSimple(uiImage: image, date: entryDate))
-                if entries.count >= clampedMax { break }
-            }
+        let rotatedIllusts = Self.rotatedCandidates(
+            illusts,
+            idExtractor: \.illustId,
+            family: family,
+            referenceDate: baseDate,
+            manualRefreshNonce: refreshNonce
+        )
+        guard let folder = AppWidgetDBManager.illustFolder(), !illusts.isEmpty else {
+            return (commitToken, rotatedIllusts, [])
         }
-        return (commitToken, illusts, entries)
+        var decodedFolderImages: [Int: UIImage] = [:]
+        var missingOrCorruptIds = Set<Int>()
+        let folderSlotCount = min(clampedMax, illusts.count)
+        for slotIndex in 0..<folderSlotCount {
+            let entryDate = Self.timelineEntryDate(baseDate: baseDate, slotIndex: slotIndex)
+            let ordered = Self.rotatedCandidates(
+                illusts,
+                idExtractor: \.illustId,
+                family: family,
+                referenceDate: entryDate,
+                manualRefreshNonce: refreshNonce
+            )
+            var picked: SimpleEntry?
+            for illust in ordered {
+                guard !missingOrCorruptIds.contains(illust.illustId) else { continue }
+                if let cached = decodedFolderImages[illust.illustId] {
+                    picked = illust.toSimple(uiImage: cached, date: entryDate, hideText: hideText)
+                    break
+                }
+                let url = illust.largeUrl ?? illust.pictureUrl
+                let suffix = url.split(separator: ".").last ?? "png"
+                let path = folder.appendingPathComponent("\(illust.id).\(suffix)")
+                if let source = CGImageSourceCreateWithURL(path as CFURL, Self.sourceOptions),
+                   let image = thumbnail(from: source, displaySize: displaySize) {
+                    decodedFolderImages[illust.illustId] = image
+                    picked = illust.toSimple(uiImage: image, date: entryDate, hideText: hideText)
+                    break
+                } else {
+                    missingOrCorruptIds.insert(illust.illustId)
+                }
+            }
+            guard let picked else { break }
+            entries.append(picked)
+            if illusts.count - missingOrCorruptIds.count <= 1 { break }
+        }
+        return (commitToken, rotatedIllusts, entries)
     }
 
     private func downloadedEntry(
         from illusts: [AppWidgetIllust],
         displaySize: CGSize,
+        family: WidgetFamily,
         commitToken: GlanceIllustStore.WidgetReadCommitToken
     ) async -> SimpleEntry? {
         // Compatible with databases written before the app began sharing thumbnails.
-        for illust in illusts.prefix(2) {
+        let ordered = Self.rotatedCandidates(illusts, idExtractor: \.illustId, family: family)
+        for illust in ordered.prefix(2) {
             guard AppWidgetDBManager.isTimelineCommitAuthorized(commitToken) else { return nil }
             guard let url = URL(string: illust.pictureUrl) else { continue }
             var request = URLRequest(url: url, timeoutInterval: 4)
@@ -138,7 +335,7 @@ struct Provider: TimelineProvider {
                   let source = CGImageSourceCreateWithData(data as CFData, Self.sourceOptions),
                   let image = thumbnail(from: source, displaySize: displaySize)
             else { continue }
-            return illust.toSimple(uiImage: image)
+            return illust.toSimple(uiImage: image, hideText: commitToken.hideText)
         }
         return nil
     }
@@ -198,8 +395,8 @@ struct Provider: TimelineProvider {
 }
 
 extension AppWidgetIllust {
-    func toSimple(uiImage: UIImage, date: Date = .now) -> SimpleEntry {
-        SimpleEntry(date: date, uiImage: uiImage, id: id, illustId: illustId, userId: userId, pictureUrl: pictureUrl, title: title, userName: userName, time: time, type: type)
+    func toSimple(uiImage: UIImage, date: Date = .now, hideText: Bool = false) -> SimpleEntry {
+        SimpleEntry(date: date, uiImage: uiImage, id: id, illustId: illustId, userId: userId, pictureUrl: pictureUrl, title: title, userName: userName, time: time, type: type, hideText: hideText)
     }
 }
 
@@ -214,6 +411,7 @@ struct SimpleEntry: TimelineEntry {
     let userName: String?
     let time: Int
     let type: String
+    let hideText: Bool
 }
 
 struct SuperCharge: AppIntent {
@@ -221,6 +419,7 @@ struct SuperCharge: AppIntent {
     static var description = IntentDescription("Refresh recommend illust")
 
     func perform() async throws -> some IntentResult {
+        AppWidgetDBManager.bumpManualRefreshNonce()
         WidgetCenter.shared.reloadTimelines(ofKind: "Tinker")
         return .result()
     }
@@ -253,18 +452,32 @@ private enum TinkerScrimAssets {
         ]
     )
 
-    static let darkRefreshBadge: UIImage = makeRefreshCircleBadge(
-        fillWhite: 0.0,
-        fillAlpha: 0.44,
-        strokeWhite: 1.0,
-        strokeAlpha: 0.24
+    static let darkRefreshShadowSmall: UIImage = makeRefreshIconShadow(
+        pointSize: 16,
+        canvasPt: 38,
+        shadowWhite: 0.0,
+        shadowAlpha: 0.55
     )
 
-    static let lightRefreshBadge: UIImage = makeRefreshCircleBadge(
-        fillWhite: 1.0,
-        fillAlpha: 0.64,
-        strokeWhite: 0.0,
-        strokeAlpha: 0.14
+    static let lightRefreshShadowSmall: UIImage = makeRefreshIconShadow(
+        pointSize: 16,
+        canvasPt: 38,
+        shadowWhite: 1.0,
+        shadowAlpha: 0.72
+    )
+
+    static let darkRefreshShadowLarge: UIImage = makeRefreshIconShadow(
+        pointSize: 18.5,
+        canvasPt: 42,
+        shadowWhite: 0.0,
+        shadowAlpha: 0.55
+    )
+
+    static let lightRefreshShadowLarge: UIImage = makeRefreshIconShadow(
+        pointSize: 18.5,
+        canvasPt: 42,
+        shadowWhite: 1.0,
+        shadowAlpha: 0.72
     )
 
     private static func makeVerticalScrim(white: CGFloat, stops: [(CGFloat, CGFloat)]) -> UIImage {
@@ -302,46 +515,80 @@ private enum TinkerScrimAssets {
         return UIImage(cgImage: cgImage, scale: 1, orientation: .up).withRenderingMode(.alwaysOriginal)
     }
 
-    private static func makeRefreshCircleBadge(
-        fillWhite: CGFloat,
-        fillAlpha: CGFloat,
-        strokeWhite: CGFloat,
-        strokeAlpha: CGFloat
+    /// Renders only the soft inverse-color glyph shadow of `arrow.clockwise` into a 32-bit sRGB
+    /// image (punching out the glyph interior via `.destinationOut`), so `.accented` widgets show
+    /// a subtle contrasting drop shadow without being monochrome-re-tinted to match the icon.
+    private static func makeRefreshIconShadow(
+        pointSize: CGFloat,
+        canvasPt: CGFloat,
+        shadowWhite: CGFloat,
+        shadowAlpha: CGFloat
     ) -> UIImage {
-        let size = 64
+        let scale: CGFloat = 2
+        let config = UIImage.SymbolConfiguration(pointSize: pointSize, weight: .semibold)
+        guard let symbol = UIImage(systemName: "arrow.clockwise", withConfiguration: config) else {
+            return UIImage()
+        }
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        format.opaque = false
+        format.preferredRange = .standard
+        let renderedSymbol = UIGraphicsImageRenderer(
+            size: CGSize(width: canvasPt, height: canvasPt),
+            format: format
+        ).image { _ in
+            let drawRect = CGRect(
+                x: (canvasPt - symbol.size.width) / 2,
+                y: (canvasPt - symbol.size.height) / 2,
+                width: symbol.size.width,
+                height: symbol.size.height
+            )
+            symbol.withTintColor(.black, renderingMode: .alwaysOriginal).draw(in: drawRect)
+        }
+        guard let symbolCGImage = renderedSymbol.cgImage else { return UIImage() }
+
+        let pxSize = Int(round(canvasPt * scale))
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)
         guard let ctx = CGContext(
             data: nil,
-            width: size,
-            height: size,
+            width: pxSize,
+            height: pxSize,
             bitsPerComponent: 8,
-            bytesPerRow: size * 4,
+            bytesPerRow: pxSize * 4,
             space: colorSpace,
             bitmapInfo: bitmapInfo.rawValue
         ) else {
             return UIImage()
         }
 
-        let bounds = CGRect(x: 0, y: 0, width: size, height: size)
+        let fullRect = CGRect(x: 0, y: 0, width: pxSize, height: pxSize)
         ctx.setAllowsAntialiasing(true)
         ctx.setShouldAntialias(true)
 
-        let fillRect = bounds.insetBy(dx: 1, dy: 1)
-        if let fillColor = CGColor(colorSpace: colorSpace, components: [fillWhite, fillWhite, fillWhite, fillAlpha]) {
-            ctx.setFillColor(fillColor)
-            ctx.fillEllipse(in: fillRect)
-        }
+        if let shadowColor = CGColor(
+            colorSpace: colorSpace,
+            components: [shadowWhite, shadowWhite, shadowWhite, shadowAlpha]
+        ) {
+            ctx.saveGState()
+            // Unflipped CGContext: negative y shifts shadow downward visually.
+            ctx.setShadow(
+                offset: CGSize(width: 0, height: -0.75 * scale),
+                blur: 2.5 * scale,
+                color: shadowColor
+            )
+            ctx.draw(symbolCGImage, in: fullRect)
+            ctx.restoreGState()
 
-        let strokeRect = bounds.insetBy(dx: 1.5, dy: 1.5)
-        if let strokeColor = CGColor(colorSpace: colorSpace, components: [strokeWhite, strokeWhite, strokeWhite, strokeAlpha]) {
-            ctx.setStrokeColor(strokeColor)
-            ctx.setLineWidth(1.0)
-            ctx.strokeEllipse(in: strokeRect)
+            ctx.saveGState()
+            ctx.setBlendMode(.destinationOut)
+            ctx.draw(symbolCGImage, in: fullRect)
+            ctx.restoreGState()
         }
 
         guard let cgImage = ctx.makeImage() else { return UIImage() }
-        return UIImage(cgImage: cgImage, scale: 2, orientation: .up).withRenderingMode(.alwaysOriginal)
+        return UIImage(cgImage: cgImage, scale: scale, orientation: .up).withRenderingMode(.alwaysOriginal)
     }
 }
 
@@ -372,9 +619,14 @@ private struct TinkerModernEntryView: View {
         }
     }
 
+    private var isSmallCanvas: Bool {
+        family == .systemSmall
+    }
+
     private var edgePadding: CGFloat { isLargeCanvas ? 18 : 14 }
-    private var refreshButtonSize: CGFloat { isLargeCanvas ? 32 : 28 }
-    private var refreshIconSize: CGFloat { isLargeCanvas ? 14 : 12.5 }
+    private var refreshButtonSize: CGFloat { isLargeCanvas ? 34 : 30 }
+    private var refreshIconSize: CGFloat { isLargeCanvas ? 18.5 : 16 }
+    private var refreshShadowCanvasSize: CGFloat { isLargeCanvas ? 42 : 38 }
 
     var body: some View {
         GeometryReader { geo in
@@ -390,12 +642,13 @@ private struct TinkerModernEntryView: View {
                     Color.clear
                 }
 
-                // 用户决策：小组件底部幕布与刷新钮圆徽必须与当前模式文字颜色反向高对比：
-                // - 全彩（fullColor）：使用原生深色 LinearGradient + 深底圆徽 + 文字阴影；
-                // - 透明/色调（accented）：严禁使用会被系统单色重染成白底/黑底的 SwiftUI Gradient/Shape/Shadow，
-                //   改用显式 32-bit sRGB `UIImage` + `.widgetAccentedRenderingMode(.fullColor)`，深色透明（白字）叠柔黑幕布，浅色透明（黑字）叠柔白幕布；
-                // - 锁屏/vibrant：不绘制任何深色渐变或阴影防止被染成与文字同色的色块。
-                if entry.uiImage != nil {
+                // 用户决策：小组件底部幕布与刷新图标阴影必须与当前模式前景颜色反向高对比：
+                // - 全彩（fullColor）：使用原生深色 LinearGradient + 刷新图标柔和深色阴影 + 文字阴影；
+                // - 透明/色调（accented）：严禁使用会被系统单色重染成同色块的 SwiftUI Gradient/Shape/Shadow，
+                //   改用显式 32-bit sRGB `UIImage` + `.widgetAccentedRenderingMode(.fullColor)`，深色透明（白图标/字）叠柔黑幕布与柔黑反色阴影，浅色透明（黑图标/字）叠柔白幕布与柔白反色阴影；
+                // - 锁屏/vibrant：不绘制任何深色渐变或阴影防止被染成与文字同色的色块；
+                // - 开启「小组件隐藏文字」且已有作品图时：不绘制底部幕布与文字，仅保留右上角无背景刷新图标。
+                if entry.uiImage != nil, !entry.hideText {
                     if isFullColor {
                         LinearGradient(
                             stops: [
@@ -425,31 +678,38 @@ private struct TinkerModernEntryView: View {
                         .accessibilityLabel("Refresh artwork")
                     }
                     Spacer()
-                    HStack {
-                        let needsStandByEmptyPlate = !showsContainerBackground && entry.uiImage == nil && isFullColor
-                        VStack(alignment: .leading, spacing: isLargeCanvas ? 3 : 2) {
-                            widgetText(
-                                entry.title ?? String(localized: "Open PixAP to load artworks"),
-                                font: isLargeCanvas ? .title3.weight(.semibold) : .headline.weight(.semibold),
-                                opacity: 1.0
-                            )
-                            if let userName = entry.userName, !userName.isEmpty {
+                    if entry.uiImage == nil || !entry.hideText {
+                        HStack {
+                            let isPlaceholder = (entry.uiImage == nil)
+                            let needsStandByEmptyPlate = !showsContainerBackground && isPlaceholder && isFullColor
+                            VStack(alignment: .leading, spacing: isLargeCanvas ? 3 : 2) {
                                 widgetText(
-                                    "@" + userName,
-                                    font: isLargeCanvas ? .subheadline.weight(.medium) : .caption.weight(.medium),
-                                    opacity: 0.92
+                                    entry.title ?? String(localized: "Open PixAP to load artworks"),
+                                    font: isLargeCanvas
+                                        ? .title3.weight(.semibold)
+                                        : (isPlaceholder && isSmallCanvas ? .subheadline.weight(.semibold) : .headline.weight(.semibold)),
+                                    opacity: 1.0,
+                                    lineLimit: isPlaceholder ? 2 : 1
                                 )
+                                if !isPlaceholder, let userName = entry.userName, !userName.isEmpty {
+                                    widgetText(
+                                        "@" + userName,
+                                        font: isLargeCanvas ? .subheadline.weight(.medium) : .caption.weight(.medium),
+                                        opacity: 0.92,
+                                        lineLimit: 1
+                                    )
+                                }
                             }
-                        }
-                        .padding(.horizontal, needsStandByEmptyPlate ? 10 : 0)
-                        .padding(.vertical, needsStandByEmptyPlate ? 6 : 0)
-                        .background {
-                            if needsStandByEmptyPlate {
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(Color.black.opacity(0.55))
+                            .padding(.horizontal, needsStandByEmptyPlate ? 10 : 0)
+                            .padding(.vertical, needsStandByEmptyPlate ? 6 : 0)
+                            .background {
+                                if needsStandByEmptyPlate {
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(Color.black.opacity(0.55))
+                                }
                             }
+                            Spacer()
                         }
-                        Spacer()
                     }
                 }
                 .padding(edgePadding)
@@ -479,24 +739,24 @@ private struct TinkerModernEntryView: View {
             .font(.system(size: refreshIconSize, weight: .semibold))
             .foregroundStyle(.white)
             .frame(width: refreshButtonSize, height: refreshButtonSize)
+            .contentShape(Rectangle())
 
         if isFullColor {
             icon
-                .background(
-                    Circle()
-                        .fill(Color.black.opacity(0.42))
-                )
-                .overlay(
-                    Circle()
-                        .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.5)
-                )
-                .shadow(color: .black.opacity(0.35), radius: 2, x: 0, y: 1)
-        } else if isAccented, entry.uiImage != nil {
+                .shadow(color: .black.opacity(0.55), radius: 2.5, x: 0, y: 0.75)
+        } else if isAccented {
+            let shadowImage: UIImage = {
+                if colorScheme == .light {
+                    return isLargeCanvas ? TinkerScrimAssets.lightRefreshShadowLarge : TinkerScrimAssets.lightRefreshShadowSmall
+                }
+                return isLargeCanvas ? TinkerScrimAssets.darkRefreshShadowLarge : TinkerScrimAssets.darkRefreshShadowSmall
+            }()
             icon
                 .background(
-                    Image(uiImage: colorScheme == .light ? TinkerScrimAssets.lightRefreshBadge : TinkerScrimAssets.darkRefreshBadge)
+                    Image(uiImage: shadowImage)
                         .resizable()
                         .widgetAccentedRenderingMode(.fullColor)
+                        .frame(width: refreshShadowCanvasSize, height: refreshShadowCanvasSize)
                 )
         } else {
             icon
@@ -504,11 +764,13 @@ private struct TinkerModernEntryView: View {
     }
 
     @ViewBuilder
-    private func widgetText(_ text: String, font: Font, opacity: Double) -> some View {
+    private func widgetText(_ text: String, font: Font, opacity: Double, lineLimit: Int = 1) -> some View {
         let base = Text(text)
             .font(font)
             .foregroundStyle(opacity >= 0.99 ? Color.white : Color.white.opacity(opacity))
-            .lineLimit(1)
+            .lineLimit(lineLimit)
+            .minimumScaleFactor(lineLimit > 1 ? 0.88 : 1.0)
+            .multilineTextAlignment(.leading)
 
         if isFullColor {
             base.shadow(color: .black.opacity(0.82), radius: 2, x: 0, y: 1)
@@ -543,7 +805,7 @@ struct Tinker: Widget {
     }
 
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: kind, provider: Provider()) { entry in
+        AppIntentConfiguration(kind: kind, intent: TinkerConfigurationIntent.self, provider: Provider()) { entry in
             TinkerModernEntryView(entry: entry)
         }
         .configurationDisplayName("PixAP Artworks")
@@ -555,7 +817,7 @@ struct Tinker: Widget {
 
 struct Tinker_Previews: PreviewProvider {
     static var previews: some View {
-        let entry = SimpleEntry(date: .now, uiImage: nil, id: 1, illustId: 1, userId: 1, pictureUrl: "https://pixiv.net//", title: "Title", userName: "User", time: 0, type: "")
+        let entry = SimpleEntry(date: .now, uiImage: nil, id: 1, illustId: 1, userId: 1, pictureUrl: "https://pixiv.net//", title: "Title", userName: "User", time: 0, type: "", hideText: false)
         Group {
             TinkerModernEntryView(entry: entry)
                 .previewContext(WidgetPreviewContext(family: .systemSmall))

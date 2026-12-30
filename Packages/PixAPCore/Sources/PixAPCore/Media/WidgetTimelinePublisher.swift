@@ -1,5 +1,6 @@
 import Foundation
 import ImageIO
+import os
 import UniformTypeIdentifiers
 #if canImport(WidgetKit)
 import WidgetKit
@@ -9,11 +10,26 @@ import WidgetKit
 /// Writes filtered artworks & 1024px JPEG thumbnails into `<AppGroup>/DB/glanceillustpersist.db`
 /// and triggers `WidgetCenter.shared.reloadTimelines(ofKind: "Tinker")`.
 public actor WidgetTimelinePublisher {
+    public typealias SeedPageFetcher = @Sendable (_ source: String, _ nextURL: String?) async throws -> PixivIllustsResponse
+
+    private struct SeedPrecondition: Equatable {
+        let publishEpoch: UInt64
+        let fullPurgeEpoch: UInt64
+        let sourceGeneration: UInt64
+    }
+
     private let glanceStore: GlanceIllustStore
     private let settings: AppSettingsStore
     private let muteStore: MuteStore
     private let imagePipeline: PixAPImagePipeline
     private let auth: AuthSessionManager?
+    private let api: PixivAPIClient?
+    private let seedPageFetcherOverride: SeedPageFetcher?
+    private let imageFileFetcherOverride: (@Sendable (String) async throws -> URL)?
+    private let sharedGroupAvailabilityCheck: @Sendable () -> Bool
+    private let retiredState = OSAllocatedUnfairLock<Bool>(initialState: false)
+    private let observerLock = OSAllocatedUnfairLock<(settings: NSObjectProtocol?, mute: NSObjectProtocol?)>(initialState: (nil, nil))
+
     /// Tracks the last account scope whose personalized widget records are confirmed clean/owned in SQLite.
     /// Starts `nil` on initialization so persisted `glance_meta` ownership is verified before trusting the
     /// active login session (protecting against an app termination after an unpurged account switch).
@@ -21,66 +37,101 @@ public actor WidgetTimelinePublisher {
     private var publishEpoch: UInt64 = 0
     private var fullPurgeEpoch: UInt64 = 0
     private var pendingFilterPurge = false
+    private var isSeedingActive = false
+    private var hasPendingSeedPass = false
+    private var pendingSeedPreferredType: String?
+    private var seedRequestSequence: UInt64 = 0
+    private var lastPurgedSeedRequestSequence: UInt64 = 0
+    private var activeForegroundPublishCounts: [String: Int] = [:]
+    private var seedCooldownUntilByKey: [String: Date] = [:]
+    private static let seedFailureCooldownSeconds: TimeInterval = 180
     private var sourcePublishGeneration: [String: UInt64] = [:]
     private var lastAppliedWidgetPolicy: WidgetNsfwPolicy
     private var lastAppliedHideSpoiler: Bool
     private var lastAppliedHideAI: Bool
     private var lastAppliedWidgetType: String
+    private var lastAppliedWidgetHideText: Bool
     private var lastPurgedForPolicy: WidgetNsfwPolicy?
-    nonisolated(unsafe) private var settingsObserver: NSObjectProtocol?
-    nonisolated(unsafe) private var muteObserver: NSObjectProtocol?
 
     public init(
         glanceStore: GlanceIllustStore,
         settings: AppSettingsStore,
         muteStore: MuteStore,
         imagePipeline: PixAPImagePipeline,
-        auth: AuthSessionManager? = nil
+        auth: AuthSessionManager? = nil,
+        api: PixivAPIClient? = nil,
+        seedPageFetcher: SeedPageFetcher? = nil,
+        imageFileFetcher: (@Sendable (String) async throws -> URL)? = nil,
+        isSharedAppGroupAvailable: @escaping @Sendable () -> Bool = { StorageLocations.isWidgetAppGroupAvailable }
     ) {
         self.glanceStore = glanceStore
         self.settings = settings
         self.muteStore = muteStore
         self.imagePipeline = imagePipeline
         self.auth = auth
+        self.api = api
+        self.seedPageFetcherOverride = seedPageFetcher
+        self.imageFileFetcherOverride = imageFileFetcher
+        self.sharedGroupAvailabilityCheck = isSharedAppGroupAvailable
         self.lastConfirmedAccountScope = nil
         self.lastAppliedWidgetPolicy = settings.widgetNsfwPolicy
         self.lastAppliedHideSpoiler = settings.spoilerFilterRule != .show
         self.lastAppliedHideAI = settings.banAIIllust || settings.aiFilterRule != .show
         self.lastAppliedWidgetType = settings.widgetIllustType
+        self.lastAppliedWidgetHideText = settings.widgetHideText
         self.lastPurgedForPolicy = nil
         #if !targetEnvironment(macCatalyst)
-        self.settingsObserver = NotificationCenter.default.addObserver(
+        let sObs = NotificationCenter.default.addObserver(
             forName: .pixapSettingsDidChange,
             object: settings,
             queue: nil
         ) { [weak self] notification in
             let category = AppSettingsStore.changeCategory(from: notification)
             guard !category.intersection([.contentFilter, .other]).isEmpty else { return }
-            guard let self else { return }
+            guard let self, !self.isRetired else { return }
             Task {
                 _ = await self.reconcileWithCurrentSettings()
             }
         }
-        self.muteObserver = NotificationCenter.default.addObserver(
+        let mObs = NotificationCenter.default.addObserver(
             forName: .pixapMuteDidChange,
             object: nil,
             queue: nil
         ) { [weak self] _ in
-            guard let self else { return }
+            guard let self, !self.isRetired else { return }
             Task {
                 await self.reconcileWithCurrentMuteRules()
             }
         }
+        observerLock.withLock { $0 = (sObs, mObs) }
         #endif
     }
 
+    public nonisolated var isRetired: Bool {
+        retiredState.withLock { $0 }
+    }
+
+    /// Permanently retires this publisher when `PixAPRuntime.resetShared` tears down an old runtime,
+    /// blocking any in-flight network/thumbnail task from reopening `GlanceIllustStore` or reloading WidgetKit.
+    public nonisolated func retire() {
+        retiredState.withLock { $0 = true }
+        let removed = observerLock.withLock { state -> (NSObjectProtocol?, NSObjectProtocol?) in
+            let cur = state
+            state = (nil, nil)
+            return cur
+        }
+        if let s = removed.0 { NotificationCenter.default.removeObserver(s) }
+        if let m = removed.1 { NotificationCenter.default.removeObserver(m) }
+    }
+
     deinit {
-        if let settingsObserver {
-            NotificationCenter.default.removeObserver(settingsObserver)
+        let removed = observerLock.withLock { state -> (NSObjectProtocol?, NSObjectProtocol?) in
+            let cur = state
+            state = (nil, nil)
+            return cur
         }
-        if let muteObserver {
-            NotificationCenter.default.removeObserver(muteObserver)
-        }
+        if let s = removed.0 { NotificationCenter.default.removeObserver(s) }
+        if let m = removed.1 { NotificationCenter.default.removeObserver(m) }
     }
 
     private static func persistedOwnerKey(for snapshot: AuthSessionManager.ActiveAccountScopeSnapshot?) -> String {
@@ -98,6 +149,7 @@ public actor WidgetTimelinePublisher {
     }
 
     private func isScopeStillValid(_ expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot?) -> Bool {
+        guard !isRetired else { return false }
         guard let expectedScope, let auth else { return true }
         return auth.activeScopeSnapshot.matchesActiveSession(expectedScope)
     }
@@ -106,7 +158,7 @@ public actor WidgetTimelinePublisher {
     /// Returns `false` if cleanup is required and fails, blocking `publish()` from refreshing timelines
     /// while stale personalized rows remain in SQLite.
     private func ensureAccountTransitionPurgedIfNeeded() async -> Bool {
-        guard !settings.isDemoMode, let auth else { return true }
+        guard !isRetired, !settings.isDemoMode, let auth else { return !isRetired }
         let live = auth.activeScopeSnapshot
         let liveOwner = Self.persistedOwnerKey(for: live)
         if let confirmed = lastConfirmedAccountScope,
@@ -128,18 +180,84 @@ public actor WidgetTimelinePublisher {
         illusts: [PixivIllust],
         expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil
     ) async {
-        #if targetEnvironment(macCatalyst)
-        return
-        #endif
-        guard !settings.isDemoMode, isScopeStillValid(expectedScope) else { return }
-        if pendingFilterPurge {
-            guard await reconcileWithCurrentSettings() else { return }
+        await publishInternal(
+            sourceType: sourceType,
+            illusts: illusts,
+            expectedScope: expectedScope,
+            seedPrecondition: nil
+        )
+    }
+
+    private func isSeedPreconditionStillValid(_ pre: SeedPrecondition, sourceType: String) -> Bool {
+        guard !isRetired,
+              publishEpoch == pre.publishEpoch,
+              fullPurgeEpoch == pre.fullPurgeEpoch,
+              (activeForegroundPublishCounts[sourceType] ?? 0) == 0,
+              (sourcePublishGeneration[sourceType] ?? 0) == pre.sourceGeneration,
+              glanceStore.bucketThumbnailState(type: sourceType) == .empty else {
+            return false
         }
-        guard await ensureAccountTransitionPurgedIfNeeded() else { return }
-        guard !settings.isDemoMode, isScopeStillValid(expectedScope) else { return }
+        return true
+    }
+
+    private enum PublishOutcome {
+        case committed
+        case noThumbnails
+        case writeFailed
+        case cancelledOrStale
+    }
+
+    @discardableResult
+    private func publishInternal(
+        sourceType: String,
+        illusts: [PixivIllust],
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot?,
+        seedPrecondition: SeedPrecondition?
+    ) async -> PublishOutcome {
+        #if targetEnvironment(macCatalyst)
+        return .cancelledOrStale
+        #endif
+        guard !isRetired, !settings.isDemoMode, isScopeStillValid(expectedScope) else { return .cancelledOrStale }
+
+        let isForegroundPublish = (seedPrecondition == nil)
+        if isForegroundPublish {
+            activeForegroundPublishCounts[sourceType, default: 0] += 1
+        }
+        defer {
+            if isForegroundPublish {
+                let remaining = (activeForegroundPublishCounts[sourceType] ?? 1) - 1
+                if remaining <= 0 {
+                    activeForegroundPublishCounts.removeValue(forKey: sourceType)
+                } else {
+                    activeForegroundPublishCounts[sourceType] = remaining
+                }
+            }
+        }
+
+        if let seedPrecondition, !isSeedPreconditionStillValid(seedPrecondition, sourceType: sourceType) {
+            return .cancelledOrStale
+        }
+        if pendingFilterPurge {
+            guard await reconcileWithCurrentSettings() else { return .writeFailed }
+        }
+        guard await ensureAccountTransitionPurgedIfNeeded() else { return .writeFailed }
+        guard !isRetired, !settings.isDemoMode, isScopeStillValid(expectedScope) else { return .cancelledOrStale }
+        if let seedPrecondition, !isSeedPreconditionStillValid(seedPrecondition, sourceType: sourceType) {
+            return .cancelledOrStale
+        }
+
         let expectedEpoch = publishEpoch
-        let nextSourceGen = (sourcePublishGeneration[sourceType] ?? 0) &+ 1
-        sourcePublishGeneration[sourceType] = nextSourceGen
+        let expectedFullPurge = fullPurgeEpoch
+        // Foreground publishes advance `sourcePublishGeneration` to supersede older foreground writes;
+        // background seeds NEVER bump `sourcePublishGeneration` so they cannot preempt an in-flight foreground publish.
+        let targetSourceGen: UInt64
+        if isForegroundPublish {
+            let nextGen = (sourcePublishGeneration[sourceType] ?? 0) &+ 1
+            sourcePublishGeneration[sourceType] = nextGen
+            targetSourceGen = nextGen
+        } else {
+            targetSourceGen = seedPrecondition!.sourceGeneration
+        }
         let muteSnapshot = muteStore.snapshot()
         let banAI = settings.banAIIllust
         let widgetPolicy = settings.widgetNsfwPolicy
@@ -156,33 +274,48 @@ public actor WidgetTimelinePublisher {
         )
 
         guard !filtered.isEmpty else {
-            // Clear stale/sensitive records for this source so previously published NSFW items never linger.
+            guard isForegroundPublish else { return .noThumbnails }
+            // Clear stale/sensitive records for this source so previously published NSFW items never linger,
+            // then schedule a background seed pass to probe page 2 if available.
             let ownerKey = currentOwnerScopeKey(fallback: expectedScope)
             let committed = await executeStoreWriteWithRetry(
                 expectedEpoch: expectedEpoch,
+                expectedFullPurgeEpoch: expectedFullPurge,
                 sourceType: sourceType,
-                expectedSourceGen: nextSourceGen,
+                expectedSourceGen: targetSourceGen,
                 expectedScope: expectedScope
             ) { [glanceStore] in
                 try glanceStore.replaceSource(type: sourceType, entries: [], ownerScope: ownerKey)
             }
-            if committed && publishEpoch == expectedEpoch && sourcePublishGeneration[sourceType] == nextSourceGen && isScopeStillValid(expectedScope) {
-                reloadWidgetTimelines(selectedSourceType: settings.widgetIllustType)
+            if committed && !isRetired && publishEpoch == expectedEpoch && sourcePublishGeneration[sourceType] == targetSourceGen && isScopeStillValid(expectedScope) {
+                reloadWidgetTimelines()
+                Task {
+                    await self.seedMissingSourcesIfNeeded(prioritizing: sourceType)
+                }
+                return .committed
             }
-            return
+            return committed ? .cancelledOrStale : .writeFailed
         }
 
         let candidates = Array(filtered.prefix(40))
-        let sample = Array(candidates.shuffled().prefix(6))
+        let sample = Array(candidates.shuffled().prefix(8))
         let pipeline = self.imagePipeline
+        let customImageFetcher = self.imageFileFetcherOverride
 
-        // Concurrently fetch & compress up to 6 thumbnails BEFORE touching SQLite so widgets never see an empty-thumbnail window.
+        // Concurrently fetch & compress up to 8 thumbnails BEFORE touching SQLite so widgets never see an empty-thumbnail window.
         let thumbnails: [Int: Data] = await withTaskGroup(of: (Int, Data?).self) { group in
             for ill in sample {
                 let illustId = ill.id
                 let url = ill.imageUrls.large.isEmpty ? ill.imageUrls.medium : ill.imageUrls.large
                 group.addTask(priority: .utility) {
-                    guard let fileURL = try? await pipeline.fetchImageFileURL(for: url) else {
+                    guard !Task.isCancelled else { return (illustId, nil) }
+                    let fileURL: URL?
+                    if let customImageFetcher {
+                        fileURL = try? await customImageFetcher(url)
+                    } else {
+                        fileURL = try? await pipeline.fetchImageFileURL(for: url)
+                    }
+                    guard let fileURL else {
                         return (illustId, nil)
                     }
                     let jpeg = Self.makeThumbnailJPEG(at: fileURL, maxPixelSize: 1024, quality: 0.82)
@@ -191,21 +324,27 @@ public actor WidgetTimelinePublisher {
             }
             var map: [Int: Data] = [:]
             for await (illustId, jpeg) in group {
-                if let jpeg {
+                if let jpeg, !jpeg.isEmpty {
                     map[illustId] = jpeg
                 }
             }
             return map
         }
 
-        // Guard against actor reentrancy: abort if policy tightened, cache cleared, newer same-source publish started, or account switched.
-        guard publishEpoch == expectedEpoch,
-              sourcePublishGeneration[sourceType] == nextSourceGen,
+        // Guard against actor reentrancy: abort if retired, policy tightened, cache cleared, newer same-source publish started, or account switched.
+        guard !isRetired,
+              publishEpoch == expectedEpoch,
+              fullPurgeEpoch == expectedFullPurge,
+              (sourcePublishGeneration[sourceType] ?? 0) == targetSourceGen,
               !Task.isCancelled,
               !settings.isDemoMode,
               isScopeStillValid(expectedScope) else {
-            return
+            return .cancelledOrStale
         }
+        if let seedPrecondition, !isSeedPreconditionStillValid(seedPrecondition, sourceType: sourceType) {
+            return .cancelledOrStale
+        }
+
         let postAwaitCandidates = Self.filterCandidates(
             candidates,
             widgetPolicy: settings.widgetNsfwPolicy,
@@ -215,19 +354,32 @@ public actor WidgetTimelinePublisher {
             muteSnapshot: muteStore.snapshot()
         )
         guard !postAwaitCandidates.isEmpty else {
+            guard isForegroundPublish else { return .noThumbnails }
             let ownerKey = currentOwnerScopeKey(fallback: expectedScope)
             let committed = await executeStoreWriteWithRetry(
                 expectedEpoch: expectedEpoch,
+                expectedFullPurgeEpoch: expectedFullPurge,
                 sourceType: sourceType,
-                expectedSourceGen: nextSourceGen,
+                expectedSourceGen: targetSourceGen,
                 expectedScope: expectedScope
             ) { [glanceStore] in
                 try glanceStore.replaceSource(type: sourceType, entries: [], ownerScope: ownerKey)
             }
-            if committed && publishEpoch == expectedEpoch && sourcePublishGeneration[sourceType] == nextSourceGen && isScopeStillValid(expectedScope) {
-                reloadWidgetTimelines(selectedSourceType: settings.widgetIllustType)
+            if committed && !isRetired && publishEpoch == expectedEpoch && (sourcePublishGeneration[sourceType] ?? 0) == targetSourceGen && isScopeStillValid(expectedScope) {
+                reloadWidgetTimelines()
+                Task {
+                    await self.seedMissingSourcesIfNeeded(prioritizing: sourceType)
+                }
+                return .committed
             }
-            return
+            return committed ? .cancelledOrStale : .writeFailed
+        }
+
+        // Background seeding requires at least one usable thumbnail; when every image download failed
+        // (e.g. image CDN unreachable), skip writing thumbnail-less rows so the caller enters cooldown
+        // instead of hammering the image host on every subsequent seed trigger.
+        if !isForegroundPublish, !postAwaitCandidates.contains(where: { thumbnails[$0.id] != nil }) {
+            return .noThumbnails
         }
 
         let nowMicros = Int64(Date().timeIntervalSince1970 * 1_000_000)
@@ -251,15 +403,33 @@ public actor WidgetTimelinePublisher {
         let ownerKey = currentOwnerScopeKey(fallback: expectedScope)
         let committed = await executeStoreWriteWithRetry(
             expectedEpoch: expectedEpoch,
+            expectedFullPurgeEpoch: expectedFullPurge,
             sourceType: sourceType,
-            expectedSourceGen: nextSourceGen,
-            expectedScope: expectedScope
+            expectedSourceGen: targetSourceGen,
+            expectedScope: expectedScope,
+            requireNoActiveForegroundForSource: !isForegroundPublish
         ) { [glanceStore] in
             try glanceStore.replaceSource(type: sourceType, entries: records, ownerScope: ownerKey)
         }
-        if committed && publishEpoch == expectedEpoch && sourcePublishGeneration[sourceType] == nextSourceGen && isScopeStillValid(expectedScope) {
-            reloadWidgetTimelines(selectedSourceType: settings.widgetIllustType)
+        if committed && !isRetired && publishEpoch == expectedEpoch && (sourcePublishGeneration[sourceType] ?? 0) == targetSourceGen && isScopeStillValid(expectedScope) {
+            reloadWidgetTimelines()
+            return .committed
         }
+        if committed {
+            return .cancelledOrStale
+        }
+        if let seedPrecondition, !isSeedPreconditionStillValid(seedPrecondition, sourceType: sourceType) {
+            return .cancelledOrStale
+        }
+        guard !isRetired,
+              !Task.isCancelled,
+              publishEpoch == expectedEpoch,
+              fullPurgeEpoch == expectedFullPurge,
+              (sourcePublishGeneration[sourceType] ?? 0) == targetSourceGen,
+              isScopeStillValid(expectedScope) else {
+            return .cancelledOrStale
+        }
+        return .writeFailed
     }
 
     private static func filterCandidates(
@@ -291,6 +461,52 @@ public actor WidgetTimelinePublisher {
         }
     }
 
+    private func executeStoreWriteReturningWithRetry<T: Sendable>(
+        expectedEpoch: UInt64? = nil,
+        expectedFullPurgeEpoch: UInt64? = nil,
+        sourceType: String? = nil,
+        expectedSourceGen: UInt64? = nil,
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil,
+        allowInDemoMode: Bool = false,
+        requireNoActiveForegroundForSource: Bool = false,
+        _ op: @Sendable () throws -> T
+    ) async -> T? {
+        for attempt in 0..<3 {
+            let sourceGenMatches: Bool
+            if let sourceType, let expectedSourceGen {
+                sourceGenMatches = ((sourcePublishGeneration[sourceType] ?? 0) == expectedSourceGen)
+            } else {
+                sourceGenMatches = true
+            }
+            let foregroundClear: Bool
+            if requireNoActiveForegroundForSource, let sourceType {
+                foregroundClear = (activeForegroundPublishCounts[sourceType] ?? 0) == 0
+            } else {
+                foregroundClear = true
+            }
+            let publishEpochMatches = expectedEpoch.map { publishEpoch == $0 } ?? true
+            let fullPurgeMatches = expectedFullPurgeEpoch.map { fullPurgeEpoch == $0 } ?? true
+            guard !isRetired,
+                  publishEpochMatches,
+                  fullPurgeMatches,
+                  sourceGenMatches,
+                  foregroundClear,
+                  !Task.isCancelled,
+                  (allowInDemoMode || !settings.isDemoMode),
+                  isScopeStillValid(expectedScope) else {
+                return nil
+            }
+            do {
+                return try op()
+            } catch {
+                if attempt < 2 {
+                    try? await Task.sleep(nanoseconds: 60_000_000)
+                }
+            }
+        }
+        return nil
+    }
+
     @discardableResult
     private func executeStoreWriteWithRetry(
         expectedEpoch: UInt64? = nil,
@@ -299,41 +515,261 @@ public actor WidgetTimelinePublisher {
         expectedSourceGen: UInt64? = nil,
         expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil,
         allowInDemoMode: Bool = false,
+        requireNoActiveForegroundForSource: Bool = false,
         _ op: @Sendable () throws -> Void
     ) async -> Bool {
-        for attempt in 0..<3 {
-            let sourceGenMatches: Bool
-            if let sourceType, let expectedSourceGen {
-                sourceGenMatches = (sourcePublishGeneration[sourceType] == expectedSourceGen)
-            } else {
-                sourceGenMatches = true
-            }
-            let publishEpochMatches = expectedEpoch.map { publishEpoch == $0 } ?? true
-            let fullPurgeMatches = expectedFullPurgeEpoch.map { fullPurgeEpoch == $0 } ?? true
-            guard publishEpochMatches,
-                  fullPurgeMatches,
-                  sourceGenMatches,
-                  !Task.isCancelled,
-                  (allowInDemoMode || !settings.isDemoMode),
-                  isScopeStillValid(expectedScope) else {
-                return false
-            }
-            do {
-                try op()
-                return true
-            } catch {
-                if attempt < 2 {
-                    try? await Task.sleep(nanoseconds: 60_000_000)
-                }
-            }
+        let outcome: Bool? = await executeStoreWriteReturningWithRetry(
+            expectedEpoch: expectedEpoch,
+            expectedFullPurgeEpoch: expectedFullPurgeEpoch,
+            sourceType: sourceType,
+            expectedSourceGen: expectedSourceGen,
+            expectedScope: expectedScope,
+            allowInDemoMode: allowInDemoMode,
+            requireNoActiveForegroundForSource: requireNoActiveForegroundForSource
+        ) {
+            try op()
+            return true
         }
-        return false
+        return outcome == true
     }
 
-    public func setRecommendType(_ type: String) {
-        lastAppliedWidgetType = type
-        settings.widgetIllustType = type
-        reloadWidgetTimelines(selectedSourceType: type)
+    private func seedCooldownKey(
+        source: String,
+        scope: AuthSessionManager.ActiveAccountScopeSnapshot
+    ) -> String {
+        let policy = settings.widgetNsfwPolicy.rawValue
+        let hideSpoiler = settings.spoilerFilterRule != .show ? "1" : "0"
+        let hideAI = (settings.banAIIllust || settings.aiFilterRule != .show) ? "1" : "0"
+        return "\(scope.userId ?? ""):\(scope.epoch):\(policy):\(hideSpoiler):\(hideAI):\(source)"
+    }
+
+    /// Proactively seeds any empty widget source buckets (`recom`, `rank`, `follow_illust`) in the background
+    /// when a logged-in session is active so widgets never stay stuck on placeholder text merely because the user
+    /// hasn't manually opened the Rankings or Following tab yet (or when page 1 had all items filtered out).
+    /// Coalesces concurrent requests (e.g. account switches or filter tightening mid-flight) without dropping them.
+    public func seedMissingSourcesIfNeeded(prioritizing preferredType: String? = nil) async {
+        #if targetEnvironment(macCatalyst)
+        return
+        #else
+        guard !isRetired,
+              !settings.isDemoMode,
+              sharedGroupAvailabilityCheck(),
+              (api != nil || seedPageFetcherOverride != nil),
+              auth != nil else {
+            return
+        }
+
+        seedRequestSequence &+= 1
+        let requestSeq = seedRequestSequence
+
+        if isSeedingActive {
+            hasPendingSeedPass = true
+            if let preferredType {
+                pendingSeedPreferredType = preferredType
+            }
+            return
+        }
+
+        // Claim execution before ANY suspension point so concurrent callers coalesce cleanly into `hasPendingSeedPass`.
+        isSeedingActive = true
+        var nextPreferred = preferredType
+        var handoffPreferred: String?
+        var shouldScheduleHandoff = false
+
+        var passCount = 0
+        while !isRetired && !Task.isCancelled && !settings.isDemoMode && passCount < 4 {
+            passCount += 1
+            hasPendingSeedPass = false
+            let currentPreferred = nextPreferred ?? pendingSeedPreferredType
+            nextPreferred = nil
+            pendingSeedPreferredType = nil
+
+            await runSingleSeedPass(prioritizing: currentPreferred)
+
+            if !hasPendingSeedPass {
+                break
+            }
+        }
+
+        // If a newer request arrived during the 4th pass (and wasn't superseded by `purgeAll()`),
+        // hand it off cleanly to a fresh task instead of dropping it on loop cap exit.
+        if hasPendingSeedPass && seedRequestSequence > lastPurgedSeedRequestSequence && requestSeq <= seedRequestSequence && !isRetired && !Task.isCancelled && !settings.isDemoMode {
+            shouldScheduleHandoff = true
+            handoffPreferred = pendingSeedPreferredType
+        }
+
+        isSeedingActive = false
+        hasPendingSeedPass = false
+        pendingSeedPreferredType = nil
+
+        if shouldScheduleHandoff {
+            let preferred = handoffPreferred
+            Task {
+                await self.seedMissingSourcesIfNeeded(prioritizing: preferred)
+            }
+        }
+        #endif
+    }
+
+    private func runSingleSeedPass(prioritizing preferredType: String?) async {
+        guard !isRetired,
+              !settings.isDemoMode,
+              sharedGroupAvailabilityCheck(),
+              let auth else {
+            return
+        }
+        let scope = auth.activeScopeSnapshot
+        guard !scope.isDemoMode,
+              let uid = scope.userId?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !uid.isEmpty else {
+            return
+        }
+        guard await ensureAccountTransitionPurgedIfNeeded(),
+              !isRetired,
+              isScopeStillValid(scope) else {
+            return
+        }
+
+        let allSources = ["recom", "rank", "follow_illust"]
+        var orderedSources: [String] = []
+        if let preferredType, allSources.contains(preferredType) {
+            orderedSources.append(preferredType)
+        }
+        if allSources.contains(settings.widgetIllustType), !orderedSources.contains(settings.widgetIllustType) {
+            orderedSources.append(settings.widgetIllustType)
+        }
+        for s in allSources where !orderedSources.contains(s) {
+            orderedSources.append(s)
+        }
+
+        let passStartFullPurgeEpoch = fullPurgeEpoch
+        let now = Date()
+        seedCooldownUntilByKey = seedCooldownUntilByKey.filter { $0.value > now }
+
+        for source in orderedSources {
+            guard !isRetired,
+                  !Task.isCancelled,
+                  !settings.isDemoMode,
+                  fullPurgeEpoch == passStartFullPurgeEpoch,
+                  isScopeStillValid(scope) else {
+                break
+            }
+            // Yield to any in-flight foreground publish for this source.
+            guard (activeForegroundPublishCounts[source] ?? 0) == 0 else {
+                continue
+            }
+            // Only seed genuinely empty buckets; skip both `.populated` and transient `.unavailable` SQLite states.
+            guard glanceStore.bucketThumbnailState(type: source) == .empty else {
+                continue
+            }
+            let cooldownKey = seedCooldownKey(source: source, scope: scope)
+            if let cooldownUntil = seedCooldownUntilByKey[cooldownKey], cooldownUntil > Date() {
+                continue
+            }
+
+            let precondition = SeedPrecondition(
+                publishEpoch: publishEpoch,
+                fullPurgeEpoch: fullPurgeEpoch,
+                sourceGeneration: sourcePublishGeneration[source] ?? 0
+            )
+
+            let illusts = await fetchEligibleCandidatesForSeeding(
+                source: source,
+                expectedScope: scope,
+                precondition: precondition
+            )
+            guard !isRetired,
+                  !Task.isCancelled,
+                  isScopeStillValid(scope),
+                  isSeedPreconditionStillValid(precondition, sourceType: source) else {
+                continue
+            }
+
+            if let illusts, !illusts.isEmpty {
+                let outcome = await publishInternal(
+                    sourceType: source,
+                    illusts: illusts,
+                    expectedScope: scope,
+                    seedPrecondition: precondition
+                )
+                if outcome == .noThumbnails || outcome == .writeFailed {
+                    seedCooldownUntilByKey[cooldownKey] = Date().addingTimeInterval(Self.seedFailureCooldownSeconds)
+                }
+            } else {
+                seedCooldownUntilByKey[cooldownKey] = Date().addingTimeInterval(Self.seedFailureCooldownSeconds)
+            }
+        }
+    }
+
+    private func fetchSeedPage(source: String, nextURL: String?) async throws -> PixivIllustsResponse {
+        if let seedPageFetcherOverride {
+            return try await seedPageFetcherOverride(source, nextURL)
+        }
+        guard let api else {
+            throw CancellationError()
+        }
+        switch source {
+        case "recom":
+            return try await api.getRecommend(nextURL: nextURL)
+        case "rank":
+            return try await api.getIllustRanking(mode: "day", date: nil, nextURL: nextURL)
+        case "follow_illust":
+            return try await api.getFollowIllusts(restrict: "all", nextURL: nextURL)
+        default:
+            throw CancellationError()
+        }
+    }
+
+    private func fetchEligibleCandidatesForSeeding(
+        source: String,
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot,
+        precondition: SeedPrecondition
+    ) async -> [PixivIllust]? {
+        var accumulated: [PixivIllust] = []
+        var cursor: String?
+        // Probe up to 2 pages in case page 1 happens to be entirely filtered out by strict content/mute rules.
+        for pageIndex in 0..<2 {
+            guard !isRetired,
+                  !Task.isCancelled,
+                  !settings.isDemoMode,
+                  isScopeStillValid(expectedScope),
+                  isSeedPreconditionStillValid(precondition, sourceType: source) else {
+                return nil
+            }
+            let resp: PixivIllustsResponse
+            do {
+                resp = try await fetchSeedPage(source: source, nextURL: pageIndex == 0 ? nil : cursor)
+            } catch {
+                break
+            }
+            guard !isRetired,
+                  isScopeStillValid(expectedScope),
+                  isSeedPreconditionStillValid(precondition, sourceType: source) else {
+                return nil
+            }
+            accumulated.append(contentsOf: resp.illusts)
+            let eligible = Self.filterCandidates(
+                accumulated,
+                widgetPolicy: settings.widgetNsfwPolicy,
+                spoilerRule: settings.spoilerFilterRule,
+                aiRule: settings.aiFilterRule,
+                banAI: settings.banAIIllust,
+                muteSnapshot: muteStore.snapshot()
+            )
+            if eligible.count >= 4 || resp.nextUrl == nil || resp.nextUrl?.isEmpty == true {
+                return eligible.isEmpty ? nil : eligible
+            }
+            cursor = resp.nextUrl
+        }
+        let eligible = Self.filterCandidates(
+            accumulated,
+            widgetPolicy: settings.widgetNsfwPolicy,
+            spoilerRule: settings.spoilerFilterRule,
+            aiRule: settings.aiFilterRule,
+            banAI: settings.banAIIllust,
+            muteSnapshot: muteStore.snapshot()
+        )
+        return eligible.isEmpty ? nil : eligible
     }
 
     /// Evaluates whether an artwork may appear on the Home Screen widget under the dedicated
@@ -375,17 +811,23 @@ public actor WidgetTimelinePublisher {
         #if targetEnvironment(macCatalyst)
         return true
         #endif
-        guard !settings.isDemoMode else { return true }
+        guard !isRetired, !settings.isDemoMode else { return !isRetired }
         let newPolicy = settings.widgetNsfwPolicy
         let newHideSpoiler = settings.spoilerFilterRule != .show
         let newHideAI = settings.banAIIllust || settings.aiFilterRule != .show
         let newType = settings.widgetIllustType
+        let newHideText = settings.widgetHideText
 
         let policyTightened = Self.isPolicyTightened(from: lastAppliedWidgetPolicy, to: newPolicy)
         let filterTightened = (!lastAppliedHideSpoiler && newHideSpoiler) || (!lastAppliedHideAI && newHideAI)
+        let filterRelaxed = (!policyTightened && newPolicy != lastAppliedWidgetPolicy)
+            || (lastAppliedHideSpoiler && !newHideSpoiler)
+            || (lastAppliedHideAI && !newHideAI)
         let typeChanged = (newType != lastAppliedWidgetType)
+        let hideTextChanged = (newHideText != lastAppliedWidgetHideText)
+        let didPurgeAll = policyTightened || filterTightened || pendingFilterPurge
 
-        if policyTightened || filterTightened || pendingFilterPurge {
+        if didPurgeAll {
             pendingFilterPurge = true
             publishEpoch &+= 1
             fullPurgeEpoch &+= 1
@@ -403,13 +845,23 @@ public actor WidgetTimelinePublisher {
             lastPurgedForPolicy = nil
         }
 
+        if filterRelaxed {
+            seedCooldownUntilByKey.removeAll()
+        }
+
         lastAppliedWidgetPolicy = newPolicy
         lastAppliedHideSpoiler = newHideSpoiler
         lastAppliedHideAI = newHideAI
         lastAppliedWidgetType = newType
+        lastAppliedWidgetHideText = newHideText
 
-        if policyTightened || filterTightened || typeChanged {
-            reloadWidgetTimelines(selectedSourceType: newType)
+        if didPurgeAll || typeChanged || hideTextChanged {
+            reloadWidgetTimelines()
+        }
+        if didPurgeAll || typeChanged || filterRelaxed {
+            Task {
+                await self.seedMissingSourcesIfNeeded(prioritizing: newType)
+            }
         }
         return true
     }
@@ -420,11 +872,12 @@ public actor WidgetTimelinePublisher {
         #if targetEnvironment(macCatalyst)
         return
         #endif
-        guard !settings.isDemoMode else { return }
+        guard !isRetired, !settings.isDemoMode else { return }
+        seedCooldownUntilByKey.removeAll()
         // Always ensure any pending account transition purge completes first so stale personalized rows
         // from a prior account are never inspected or retained under the new account.
         let clean = await handleAccountDidChange(newScope: auth?.activeScopeSnapshot)
-        guard clean else { return }
+        guard clean, !isRetired else { return }
 
         let expectedScope = auth?.activeScopeSnapshot
         let ownerKey = currentOwnerScopeKey(fallback: expectedScope)
@@ -436,14 +889,13 @@ public actor WidgetTimelinePublisher {
         for sourceType in sources {
             let expectedEpoch = publishEpoch
             let expectedSourceGen = sourcePublishGeneration[sourceType]
-            var deletedInSource = 0
-            let committed = await executeStoreWriteWithRetry(
+            let deletedCount = await executeStoreWriteReturningWithRetry(
                 expectedEpoch: expectedEpoch,
                 sourceType: sourceType,
                 expectedSourceGen: expectedSourceGen,
                 expectedScope: expectedScope
             ) { [glanceStore] in
-                deletedInSource = try glanceStore.deleteRowsMatching(
+                try glanceStore.deleteRowsMatching(
                     type: sourceType,
                     expectedPersonalizedOwner: ownerKey
                 ) { rec in
@@ -470,13 +922,16 @@ public actor WidgetTimelinePublisher {
                     )
                 }
             }
-            if committed && deletedInSource > 0 {
+            if let deletedCount, deletedCount > 0 {
                 didChangeAny = true
             }
         }
 
         if didChangeAny {
-            reloadWidgetTimelines(selectedSourceType: settings.widgetIllustType)
+            reloadWidgetTimelines()
+            Task {
+                await self.seedMissingSourcesIfNeeded()
+            }
         }
     }
 
@@ -486,7 +941,7 @@ public actor WidgetTimelinePublisher {
         #if targetEnvironment(macCatalyst)
         return
         #endif
-        guard !settings.isDemoMode else { return }
+        guard !isRetired, !settings.isDemoMode else { return }
         if Self.isPolicyTightened(from: oldPolicy, to: newPolicy) {
             if lastAppliedWidgetPolicy == newPolicy && lastPurgedForPolicy == newPolicy {
                 return
@@ -495,9 +950,10 @@ public actor WidgetTimelinePublisher {
             _ = await reconcileWithCurrentSettings()
             return
         }
+        seedCooldownUntilByKey.removeAll()
         lastAppliedWidgetPolicy = newPolicy
         lastPurgedForPolicy = nil
-        reloadWidgetTimelines(selectedSourceType: settings.widgetIllustType)
+        reloadWidgetTimelines()
     }
 
     /// Invalidates in-flight widget publishes and purges all cached widget feeds (called on cache clear).
@@ -506,6 +962,10 @@ public actor WidgetTimelinePublisher {
         #if targetEnvironment(macCatalyst)
         return true
         #endif
+        guard !isRetired else { return false }
+        lastPurgedSeedRequestSequence = seedRequestSequence
+        hasPendingSeedPass = false
+        pendingSeedPreferredType = nil
         publishEpoch &+= 1
         fullPurgeEpoch &+= 1
         let targetEpoch = publishEpoch
@@ -518,12 +978,12 @@ public actor WidgetTimelinePublisher {
             let owner = auth.map { Self.persistedOwnerKey(for: $0.activeScopeSnapshot) }
             try glanceStore.deleteAll(ownerScope: owner)
         }
-        if ok {
+        if ok && !isRetired {
             pendingFilterPurge = false
             if publishEpoch == targetEpoch {
                 lastConfirmedAccountScope = liveScope
             }
-            reloadWidgetTimelines(selectedSourceType: settings.widgetIllustType)
+            reloadWidgetTimelines()
         }
         return ok
     }
@@ -539,8 +999,12 @@ public actor WidgetTimelinePublisher {
         #if targetEnvironment(macCatalyst)
         return true
         #endif
-        guard !settings.isDemoMode else { return true }
-        let resolvedScope = newScope ?? auth?.activeScopeSnapshot
+        guard !isRetired, !settings.isDemoMode else { return !isRetired }
+        if let newScope, let auth, !auth.activeScopeSnapshot.matchesActiveSession(newScope) {
+            // Reject stale account-change notifications superseded by a newer switch (e.g. rapid A -> B -> C).
+            return false
+        }
+        let resolvedScope = auth?.activeScopeSnapshot ?? newScope
         if let prev = lastConfirmedAccountScope,
            let cur = resolvedScope,
            prev.isDemoMode == cur.isDemoMode,
@@ -560,32 +1024,43 @@ public actor WidgetTimelinePublisher {
     private func performAccountPurge(
         targetScope: AuthSessionManager.ActiveAccountScopeSnapshot?
     ) async -> Bool {
+        guard !isRetired else { return false }
+        if let targetScope, let auth, !auth.activeScopeSnapshot.matchesActiveSession(targetScope) {
+            return false
+        }
         if pendingFilterPurge {
             // Drain any pending full NSFW/filter purge so disallowed public feeds (e.g. `rank`)
             // are never left behind when an account switch interleaves with a policy tightening.
             let fullOK = await reconcileWithCurrentSettings()
             if !fullOK { return false }
         }
+        let resolvedTarget = auth?.activeScopeSnapshot ?? targetScope
+        if let targetScope, let resolvedTarget, !resolvedTarget.matchesActiveSession(targetScope) {
+            return false
+        }
         publishEpoch &+= 1
         let targetEpoch = publishEpoch
-        let resolvedTarget = targetScope ?? auth?.activeScopeSnapshot
-        let owner = (auth != nil || targetScope != nil) ? Self.persistedOwnerKey(for: resolvedTarget) : nil
-        let ok = await executeStoreWriteWithRetry(expectedEpoch: targetEpoch) { [glanceStore] in
+        let owner = (auth != nil || resolvedTarget != nil) ? Self.persistedOwnerKey(for: resolvedTarget) : nil
+        let ok = await executeStoreWriteWithRetry(
+            expectedEpoch: targetEpoch,
+            expectedScope: resolvedTarget
+        ) { [glanceStore] in
             try glanceStore.purgePersonalizedSources(ownerScope: owner)
         }
-        if ok {
-            if publishEpoch == targetEpoch {
+        if ok && !isRetired {
+            if publishEpoch == targetEpoch && isScopeStillValid(resolvedTarget) {
                 lastConfirmedAccountScope = resolvedTarget
             }
-            reloadWidgetTimelines(selectedSourceType: settings.widgetIllustType)
+            reloadWidgetTimelines()
         }
         return ok
     }
 
-    private func reloadWidgetTimelines(selectedSourceType: String) {
+    /// Shared widget preferences (`widget_illust_type`, `widget_hide_text`) are exclusively mirrored
+    /// by `AppSettingsStore`; this helper only notifies WidgetKit when the publisher is still live.
+    private func reloadWidgetTimelines() {
         #if !targetEnvironment(macCatalyst)
-        guard !settings.isDemoMode else { return }
-        settings.appGroupDefaults?.set(selectedSourceType, forKey: "widget_illust_type")
+        guard !isRetired, !settings.isDemoMode else { return }
         #if canImport(WidgetKit)
         WidgetCenter.shared.reloadTimelines(ofKind: "Tinker")
         #endif

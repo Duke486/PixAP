@@ -22,6 +22,7 @@ public struct AppSettingsV3BackupFields: Codable, Equatable, Sendable {
     public var filterJunkContentEnabled: Bool?
     public var filterOffensiveContentEnabled: Bool?
     public var aiFilterEngineEnabled: Bool?
+    public var widgetHideText: Bool?
 
     public init(
         illustRankingModeList: [String]? = nil,
@@ -40,7 +41,8 @@ public struct AppSettingsV3BackupFields: Codable, Equatable, Sendable {
         subscriptionListsJSONBase64: String? = nil,
         filterJunkContentEnabled: Bool? = nil,
         filterOffensiveContentEnabled: Bool? = nil,
-        aiFilterEngineEnabled: Bool? = nil
+        aiFilterEngineEnabled: Bool? = nil,
+        widgetHideText: Bool? = nil
     ) {
         self.illustRankingModeList = illustRankingModeList
         self.mangaRankingModeList = mangaRankingModeList
@@ -59,6 +61,7 @@ public struct AppSettingsV3BackupFields: Codable, Equatable, Sendable {
         self.filterJunkContentEnabled = filterJunkContentEnabled
         self.filterOffensiveContentEnabled = filterOffensiveContentEnabled
         self.aiFilterEngineEnabled = aiFilterEngineEnabled
+        self.widgetHideText = widgetHideText
     }
 }
 

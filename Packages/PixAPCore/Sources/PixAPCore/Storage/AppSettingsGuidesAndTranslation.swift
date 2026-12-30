@@ -11,7 +11,8 @@ extension AppSettingsStore {
         #if targetEnvironment(macCatalyst) || os(macOS)
         return nil
         #else
-        return UserDefaults(suiteName: StorageLocations.appGroupIdentifier)
+        guard let groupId = StorageLocations.resolvedSharedAppGroupIdentifier else { return nil }
+        return UserDefaults(suiteName: groupId)
         #endif
     }
 

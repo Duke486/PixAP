@@ -234,6 +234,8 @@ public final class PixAPRuntime: @unchecked Sendable {
             old.retiredState.withLock { $0 = true }
             old.historyStore.retire()
             old.subscriptionListStore.retire()
+            old.glanceStore.retire()
+            old.widgetPublisher.retire()
             old.closeAllDatabases()
             Task.detached(priority: .utility) {
                 await old.downloads.cancelAllActive()
@@ -368,7 +370,8 @@ public final class PixAPRuntime: @unchecked Sendable {
             settings: settings,
             muteStore: muteStore,
             imagePipeline: imagePipeline,
-            auth: auth
+            auth: auth,
+            api: api
         )
     }
 
@@ -408,6 +411,11 @@ public final class PixAPRuntime: @unchecked Sendable {
                 Task.detached(priority: .background) {
                     await imagePipeline.pruneDiskCacheIfNeeded()
                 }
+                Task.detached(priority: .utility) { [weak self] in
+                    try? await Task.sleep(nanoseconds: 2_500_000_000)
+                    guard let self, !self.isRetired else { return }
+                    await self.widgetPublisher.seedMissingSourcesIfNeeded()
+                }
             }
         }
     }
@@ -438,6 +446,11 @@ public final class PixAPRuntime: @unchecked Sendable {
             }
             Task.detached(priority: .background) { [imagePipeline] in
                 await imagePipeline.pruneDiskCacheIfNeeded()
+            }
+            Task.detached(priority: .utility) { [weak self] in
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                guard let self, !self.isRetired else { return }
+                await self.widgetPublisher.seedMissingSourcesIfNeeded()
             }
         }
     }

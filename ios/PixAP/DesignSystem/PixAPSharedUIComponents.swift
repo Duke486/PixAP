@@ -296,6 +296,69 @@ final class ScrollDirectionBarVisibilityController {
     }
 }
 
+// MARK: - Centered Inline Wrap Layout
+
+/// Single-pass centered layout that keeps inline text and a trailing action button on one row
+/// when space allows, or stacks them centered on two rows without duplicating child view identity
+/// (so popovers attached to the trailing `?` icon keep a single exact anchor).
+struct PixAPCenteredWrapLayout: Layout {
+    var horizontalSpacing: CGFloat = 3
+    var verticalSpacing: CGFloat = 4
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard !subviews.isEmpty else { return .zero }
+        let maxWidth = proposal.width ?? .infinity
+        let idealSizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let singleLineWidth = idealSizes.reduce(0) { $0 + $1.width }
+            + horizontalSpacing * CGFloat(max(0, subviews.count - 1))
+
+        if singleLineWidth <= maxWidth {
+            let maxHeight = idealSizes.map(\.height).max() ?? 0
+            return CGSize(width: singleLineWidth, height: maxHeight)
+        }
+
+        let constrained = ProposedViewSize(width: maxWidth.isFinite ? maxWidth : nil, height: nil)
+        let stackedSizes = subviews.map { $0.sizeThatFits(constrained) }
+        let width = stackedSizes.map(\.width).max() ?? 0
+        let height = stackedSizes.reduce(0) { $0 + $1.height }
+            + verticalSpacing * CGFloat(max(0, subviews.count - 1))
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard !subviews.isEmpty else { return }
+        let idealSizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let singleLineWidth = idealSizes.reduce(0) { $0 + $1.width }
+            + horizontalSpacing * CGFloat(max(0, subviews.count - 1))
+
+        if singleLineWidth <= bounds.width + 0.5 {
+            var x = bounds.midX - singleLineWidth / 2
+            let centerY = bounds.midY
+            for (subview, size) in zip(subviews, idealSizes) {
+                subview.place(
+                    at: CGPoint(x: x, y: centerY),
+                    anchor: .leading,
+                    proposal: ProposedViewSize(width: size.width, height: size.height)
+                )
+                x += size.width + horizontalSpacing
+            }
+            return
+        }
+
+        let constrained = ProposedViewSize(width: bounds.width, height: nil)
+        var y = bounds.minY
+        for subview in subviews {
+            let size = subview.sizeThatFits(constrained)
+            subview.place(
+                at: CGPoint(x: bounds.midX, y: y),
+                anchor: .top,
+                proposal: ProposedViewSize(width: size.width, height: size.height)
+            )
+            y += size.height + verticalSpacing
+        }
+    }
+}
+
 // MARK: - Privacy Promise Popover
 
 struct PrivacyPromisePopoverItem: Identifiable {
@@ -368,7 +431,7 @@ struct PrivacyPromisePopoverView: View {
         VStack(alignment: .leading, spacing: spacing) {
             Text(title)
                 .font(.headline.weight(.bold))
-                .foregroundStyle(.primary)
+                .foregroundStyle(Color(uiColor: .label))
                 .multilineTextAlignment(.leading)
 
             ForEach(items) { item in
@@ -380,13 +443,13 @@ struct PrivacyPromisePopoverView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(item.title)
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(Color(uiColor: .label))
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
                         if !item.detail.isEmpty {
                             Text(item.detail)
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color(uiColor: .secondaryLabel))
                                 .multilineTextAlignment(.leading)
                                 .fixedSize(horizontal: false, vertical: true)
                         }

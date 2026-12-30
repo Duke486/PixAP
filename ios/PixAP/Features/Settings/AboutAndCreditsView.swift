@@ -44,6 +44,54 @@ struct AnonymousCountPrivacyTipView: View {
     }
 }
 
+// MARK: - Widget Unavailable Troubleshooting Tip
+
+struct WidgetUnavailableTipView: View {
+    let language: AppLanguage
+
+    private func l10n(_ key: String, _ fallback: String) -> String {
+        PixAPL10n.text(key, language: language, fallback: fallback)
+    }
+
+    var body: some View {
+        let appGroupAvailable = StorageLocations.isWidgetAppGroupAvailable
+        let signatureItem: PrivacyPromisePopoverItem = appGroupAvailable
+            ? PrivacyPromisePopoverItem(
+                icon: "signature",
+                tint: .blue,
+                title: l10n("widget_tip_sign_general_title", "签名缺少小组件权限"),
+                detail: l10n("widget_tip_sign_general_detail", "部分自签工具会移除权限，更换签名方式即可。")
+            )
+            : PrivacyPromisePopoverItem(
+                icon: "exclamationmark.triangle.fill",
+                tint: .orange,
+                title: l10n("widget_tip_sign_missing_title", "当前签名缺少小组件权限"),
+                detail: l10n("widget_tip_sign_missing_detail", "请更换支持小组件的签名方式重装。")
+            )
+        PrivacyPromisePopoverView(
+            title: l10n("widget_unavailable_tip_title", "常见原因"),
+            items: [
+                signatureItem,
+                PrivacyPromisePopoverItem(
+                    icon: "faceid",
+                    tint: .purple,
+                    title: l10n("widget_tip_faceid_title", "开启了「需要面容 ID」"),
+                    detail: l10n("widget_tip_faceid_detail", "系统锁定应用时，iOS 会自动停用小组件。")
+                ),
+                PrivacyPromisePopoverItem(
+                    icon: "arrow.clockwise",
+                    tint: .green,
+                    title: l10n("widget_tip_system_throttle_title", "系统暂缓了刷新"),
+                    detail: l10n("widget_tip_system_throttle_detail", "点击小组件右上角刷新，或移除后重新添加。")
+                ),
+            ],
+            fixedWidth: 276,
+            spacing: 12,
+            padding: 16
+        )
+    }
+}
+
 // MARK: - About & Credits Settings
 
 private enum AboutDebugPendingAction {

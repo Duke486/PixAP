@@ -26,14 +26,29 @@ struct AppWidgetIllust {
 /// Pure `libsqlite3` widget database reader powered by `PixAPCore.GlanceIllustStore`
 /// (replaces `FMDB` with zero third-party dependencies).
 enum AppWidgetDBManager {
+    private static let manualRefreshNonceKey = "widget_manual_refresh_nonce"
+
     /// Reads lightweight metadata candidates, on-demand thumbnails, and the captured account-ownership
     /// commit token within ONE consistent SQLite read transaction so concurrent main-app refreshes or
     /// account switches during async image downloads cannot leak stale personalized entries to WidgetKit.
     static func withReadSession<Result>(
+        overrideType: String? = nil,
         _ body: ([AppWidgetIllust], (AppWidgetIllust) -> Data?, GlanceIllustStore.WidgetReadCommitToken) -> Result
     ) -> Result {
-        GlanceIllustStore.withWidgetReadSessionValidatingCommit(
-            appGroupIdentifier: StorageLocations.appGroupIdentifier,
+        guard let groupId = StorageLocations.resolvedSharedAppGroupIdentifier else {
+            let emptyToken = GlanceIllustStore.WidgetReadCommitToken(
+                sourceType: overrideType ?? "recom",
+                activeOwner: nil,
+                isAuthorizedAtRead: false,
+                followsAppSource: overrideType == nil,
+                hideText: false
+            )
+            return body([], { _ in nil }, emptyToken)
+        }
+        return GlanceIllustStore.withWidgetReadSessionValidatingCommit(
+            appGroupIdentifier: groupId,
+            overrideType: overrideType,
+            markExtensionVerified: true,
             limit: 40
         ) { records, reader, commitToken in
             let illusts = records.map { rec in
@@ -60,16 +75,36 @@ enum AppWidgetDBManager {
         }
     }
 
+    private static let refreshNonceLock = NSLock()
+
+    static func currentManualRefreshNonce() -> Int {
+        refreshNonceLock.withLock {
+            guard let groupId = StorageLocations.resolvedSharedAppGroupIdentifier else { return 0 }
+            return UserDefaults(suiteName: groupId)?.integer(forKey: manualRefreshNonceKey) ?? 0
+        }
+    }
+
+    static func bumpManualRefreshNonce() {
+        refreshNonceLock.withLock {
+            guard let groupId = StorageLocations.resolvedSharedAppGroupIdentifier,
+                  let defaults = UserDefaults(suiteName: groupId) else { return }
+            let next = (defaults.integer(forKey: manualRefreshNonceKey) &+ 1) & 0x3fffffff
+            defaults.set(next, forKey: manualRefreshNonceKey)
+        }
+    }
+
     static func isTimelineCommitAuthorized(_ token: GlanceIllustStore.WidgetReadCommitToken) -> Bool {
-        GlanceIllustStore.isWidgetTimelineCommitAuthorized(
+        guard let groupId = StorageLocations.resolvedSharedAppGroupIdentifier else { return false }
+        return GlanceIllustStore.isWidgetTimelineCommitAuthorized(
             token,
-            appGroupIdentifier: StorageLocations.appGroupIdentifier
+            appGroupIdentifier: groupId
         )
     }
 
     static func illustFolder() -> URL? {
-        FileManager.default
-            .containerURL(forSecurityApplicationGroupIdentifier: StorageLocations.appGroupIdentifier)?
+        guard let groupId = StorageLocations.resolvedSharedAppGroupIdentifier else { return nil }
+        return FileManager.default
+            .containerURL(forSecurityApplicationGroupIdentifier: groupId)?
             .appendingPathComponent("Illusts", isDirectory: true)
     }
 }

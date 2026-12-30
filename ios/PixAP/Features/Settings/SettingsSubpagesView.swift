@@ -73,6 +73,7 @@ struct QualitySettingsView: View {
     @State private var showCustomHostPrompt = false
     @State private var customHostInput = ""
     @State private var showAnonymousCountPrivacyTip = false
+    @State private var showWidgetUnavailableTip = false
     @State private var showAppLockUnavailableAlert = false
     @State private var isAuthenticatingAppLockChange = false
 
@@ -151,6 +152,7 @@ struct QualitySettingsView: View {
                 }
 
                 privacySection(s: s)
+                widgetSection(s: s)
                 otherSection(s: s)
             }
             .alert(model.l10n("custom_host"), isPresented: $showCustomHostPrompt) {
@@ -581,6 +583,54 @@ struct QualitySettingsView: View {
     }
 
     @ViewBuilder
+    private func widgetSection(s: AppSettingsStore) -> some View {
+        Section {
+            qualityPicker(
+                id: "widget_type",
+                title: model.l10n("appwidget_recommend_type"),
+                detail: model.l10n("appwidget_long_press_source_hint", fallback: "长按桌面小组件可单独切换来源"),
+                options: [model.l10n("recommend"), model.l10n("rank"), model.l10n("news")],
+                selection: Binding(get: { widgetTypes.firstIndex(of: s.widgetIllustType) ?? 0 }, set: { idx in
+                    if widgetTypes.indices.contains(idx) { model.setWidgetRecommendType(widgetTypes[idx]) }
+                })
+            )
+
+            settingsToggle(
+                id: "widget_hide_text",
+                title: model.l10n("widget_hide_text_title", fallback: "小组件隐藏文字"),
+                get: { s.widgetHideText },
+                set: { model.setWidgetHideText($0) }
+            )
+        } header: {
+            Text(model.l10n("widget_nsfw_policy_title", fallback: "桌面小组件"))
+        } footer: {
+            Button {
+                model.triggerHaptic()
+                showWidgetUnavailableTip = true
+            } label: {
+                HStack(alignment: .center, spacing: 4) {
+                    Text(model.l10n("widget_unavailable_help_link", fallback: "小组件无法显示内容？"))
+                        .font(.footnote)
+                        .foregroundStyle(.blue)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Image(systemName: "questionmark.circle")
+                        .font(.footnote)
+                        .foregroundStyle(.blue)
+                        .popover(isPresented: $showWidgetUnavailableTip, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                            WidgetUnavailableTipView(language: s.language)
+                                .presentationCompactAdaptation(.popover)
+                        }
+                }
+                .padding(.vertical, 2)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("settings-quality-widget_unavailable_tip_button")
+        }
+    }
+
+    @ViewBuilder
     private func otherSection(s: AppSettingsStore) -> some View {
         Section(header: Text(model.l10n("other", fallback: "其他"))) {
             // 用户决策：设置 → 其他 新增「节日氛围」选择项（自动 / 禁用 / 各具体节日），与同组设置项保持一致不加左侧图标。
@@ -599,17 +649,6 @@ struct QualitySettingsView: View {
             .settingsRowBackground()
             .accessibilityIdentifier("settings-quality-holiday_atmosphere")
 
-            // 用户决策：偏好设置 → 小组件推荐内容增加小字提示：iOS 开启「需要 Face ID」会禁用小组件。
-            qualityPicker(
-                id: "widget_type",
-                title: model.l10n("appwidget_recommend_type"),
-                detail: model.l10n("appwidget_face_id_note", fallback: "iOS开启'需要Face ID'会禁用小组件"),
-                options: [model.l10n("recommend"), model.l10n("rank"), model.l10n("news")],
-                selection: Binding(get: { widgetTypes.firstIndex(of: s.widgetIllustType) ?? 0 }, set: { idx in
-                    if widgetTypes.indices.contains(idx) { model.setWidgetRecommendType(widgetTypes[idx]) }
-                })
-            )
-
             // 用户决策：偏好设置 → 其他 → 演示模式上方新增默认开启的「允许将我计入APP用户量」开关；
             // 下方小字提示完全匿名计数并附蓝色问号图标，点击弹出类「安全无虞」匿名隐私说明气泡。
             HStack(alignment: .center, spacing: 12) {
@@ -621,21 +660,24 @@ struct QualitySettingsView: View {
                         model.triggerHaptic()
                         showAnonymousCountPrivacyTip = true
                     } label: {
-                        (
-                            Text(model.l10n("anonymous_user_count_subtitle", fallback: "不会上传任何数据")).foregroundStyle(.secondary)
-                            + Text(" ")
-                            + Text(Image(systemName: "questionmark.circle")).foregroundStyle(.blue)
-                        )
-                        .font(.caption)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
+                        HStack(alignment: .center, spacing: 4) {
+                            Text(model.l10n("anonymous_user_count_subtitle", fallback: "不会上传任何数据"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Image(systemName: "questionmark.circle")
+                                .font(.caption)
+                                .foregroundStyle(.blue)
+                                .popover(isPresented: $showAnonymousCountPrivacyTip, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                                    AnonymousCountPrivacyTipView(language: s.language)
+                                        .presentationCompactAdaptation(.popover)
+                                }
+                        }
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("settings-quality-anonymous_count_tip_button")
-                    .popover(isPresented: $showAnonymousCountPrivacyTip, arrowEdge: .bottom) {
-                        AnonymousCountPrivacyTipView(language: s.language)
-                            .presentationCompactAdaptation(.popover)
-                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 

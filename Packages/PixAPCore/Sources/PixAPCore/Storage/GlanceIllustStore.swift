@@ -82,6 +82,7 @@ public final class GlanceIllustStore: @unchecked Sendable {
     private let appGroupDefaults: UserDefaults?
     private let connLock = NSLock()
     private var connection: SQLiteConnection?
+    private var isRetired = false
 
     public init(locations: StorageLocations, appGroupDefaults: UserDefaults? = nil) {
         self.path = locations.glanceDatabasePath
@@ -137,24 +138,30 @@ public final class GlanceIllustStore: @unchecked Sendable {
         )
     }
 
-    /// Captures the source type and verified active account owner observed during a widget read session
-    /// so `Tinker` can re-verify authorization right before submitting an entry to WidgetKit (even after async image downloads).
+    /// Captures the source type, display preferences, and verified active account owner observed during a widget read session
+    /// so `Tinker` can re-verify authorization and settings parity right before submitting an entry to WidgetKit.
     public struct WidgetReadCommitToken: Equatable, Sendable {
         public let sourceType: String
         public let activeOwner: String?
         public let isAuthorizedAtRead: Bool
         public let contentRevision: Int64
+        public let followsAppSource: Bool
+        public let hideText: Bool
 
         public init(
             sourceType: String,
             activeOwner: String?,
             isAuthorizedAtRead: Bool,
-            contentRevision: Int64 = 0
+            contentRevision: Int64 = 0,
+            followsAppSource: Bool = false,
+            hideText: Bool = false
         ) {
             self.sourceType = sourceType
             self.activeOwner = activeOwner
             self.isAuthorizedAtRead = isAuthorizedAtRead
             self.contentRevision = contentRevision
+            self.followsAppSource = followsAppSource
+            self.hideText = hideText
         }
     }
 
@@ -217,10 +224,16 @@ public final class GlanceIllustStore: @unchecked Sendable {
     }
 
     private func db(readOnly: Bool = false) throws -> SQLiteConnection {
+        if connLock.withLock({ isRetired }) {
+            throw SQLiteError.openFailed(path: path, message: "GlanceIllustStore has been retired")
+        }
         if readOnly {
             return try SQLiteConnection(path: path, readOnly: true, enableWAL: false, busyTimeoutMs: 500)
         }
         return try connLock.withLock {
+            if isRetired {
+                throw SQLiteError.openFailed(path: path, message: "GlanceIllustStore has been retired")
+            }
             if let connection { return connection }
             let c = try SQLiteConnection(path: path, readOnly: false, enableWAL: false)
             try c.migrate(to: 5, onCreate: { db in
@@ -501,6 +514,16 @@ public final class GlanceIllustStore: @unchecked Sendable {
         }
     }
 
+    public func retire() {
+        let old: SQLiteConnection? = connLock.withLock {
+            isRetired = true
+            let existing = connection
+            connection = nil
+            return existing
+        }
+        old?.close()
+    }
+
     public func close() {
         let old: SQLiteConnection? = connLock.withLock {
             let existing = connection
@@ -680,23 +703,136 @@ public final class GlanceIllustStore: @unchecked Sendable {
         return storedOwner == activeOwner
     }
 
+    public enum BucketThumbnailState: Equatable, Sendable {
+        case populated
+        case empty
+        case unavailable
+    }
+
+    /// Distinguishes non-empty thumbnail buckets, genuinely empty buckets, and transient SQLite busy/retired states
+    /// so background seeding never wastes network calls on locked databases or gets blocked by 0-byte BLOBs.
+    public func bucketThumbnailState(type: String) -> BucketThumbnailState {
+        if connLock.withLock({ isRetired }) {
+            return .unavailable
+        }
+        guard FileManager.default.fileExists(atPath: path) else {
+            return .empty
+        }
+        guard let c = try? db(readOnly: true) else {
+            return .unavailable
+        }
+        defer { c.close() }
+        guard let tableRows = try? c.query(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1;",
+            params: [.text(Self.table)]
+        ) else {
+            return .unavailable
+        }
+        guard !tableRows.isEmpty else {
+            return .empty
+        }
+        guard let colRows = try? c.query("PRAGMA table_info(\(Self.table));") else {
+            return .unavailable
+        }
+        let cols = Set(colRows.compactMap { $0.string("name") })
+        guard cols.contains("thumbnail") else {
+            return .empty
+        }
+        guard let rows = try? c.query(
+            "SELECT 1 FROM \(Self.table) WHERE type = ? AND thumbnail IS NOT NULL AND length(thumbnail) > 0 LIMIT 1;",
+            params: [.text(type)]
+        ) else {
+            return .unavailable
+        }
+        return rows.isEmpty ? .empty : .populated
+    }
+
+    /// Checks whether the specified source bucket already holds at least one record with a non-empty embedded thumbnail BLOB.
+    public func hasThumbnailRecords(type: String) -> Bool {
+        bucketThumbnailState(type: type) == .populated
+    }
+
     private static func makeWidgetStore(
-        appGroupIdentifier: String
-    ) -> (store: GlanceIllustStore?, selectedType: String) {
+        appGroupIdentifier: String,
+        overrideType: String? = nil,
+        markExtensionVerified: Bool = false
+    ) -> (store: GlanceIllustStore?, selectedType: String, followsAppSource: Bool, hideText: Bool) {
         let groupDefaults = UserDefaults(suiteName: appGroupIdentifier)
-        let selectedType = groupDefaults?.string(forKey: "widget_illust_type") ?? "recom"
+        let trimmedOverride = overrideType?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasExplicitOverride = (trimmedOverride?.isEmpty == false)
+        let selectedType = (hasExplicitOverride ? trimmedOverride : nil)
+            ?? groupDefaults?.string(forKey: "widget_illust_type")
+            ?? "recom"
+        let hideText = groupDefaults?.bool(forKey: "widget_hide_text") ?? false
         guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier) else {
-            return (nil, selectedType)
+            return (nil, selectedType, !hasExplicitOverride, hideText)
+        }
+        if markExtensionVerified {
+            let sig = StorageLocations.currentAppInstallSignature
+            if groupDefaults?.string(forKey: StorageLocations.widgetExtensionVerifiedInstallSigKey) != sig {
+                groupDefaults?.set(sig, forKey: StorageLocations.widgetExtensionVerifiedInstallSigKey)
+            }
         }
         let dbPath = container.appendingPathComponent("DB/glanceillustpersist.db").path
-        return (GlanceIllustStore(databasePath: dbPath, appGroupDefaults: groupDefaults), selectedType)
+        return (GlanceIllustStore(databasePath: dbPath, appGroupDefaults: groupDefaults), selectedType, !hasExplicitOverride, hideText)
+    }
+
+    public static func isWidgetHideTextEnabled(
+        appGroupIdentifier: String = StorageLocations.appGroupIdentifier
+    ) -> Bool {
+        UserDefaults(suiteName: appGroupIdentifier)?.bool(forKey: "widget_hide_text") ?? false
+    }
+
+    /// Deterministically orders candidates per calendar day and selects the artwork for an absolute
+    /// 30-minute time slot (`floor(date / 1800)`) combined with the WidgetFamily offset and manual refresh nonce.
+    /// Using the absolute 30-minute slot guarantees:
+    /// 1) All 5 widget sizes remain mutually disjoint at any wall-clock moment even when refreshed independently;
+    /// 2) Tapping the manual refresh button (`nonce + 1`) advances strictly away from whichever artwork is
+    ///    currently displayed at that 30-minute slot (never repeating entry #2 after 30 minutes elapsed).
+    public static func rotateWidgetCandidates<T>(
+        _ items: [T],
+        idExtractor: (T) -> Int,
+        familySlot: Int,
+        familyCount: Int = 5,
+        slot30Min: Int64,
+        manualRefreshNonce: Int
+    ) -> [T] {
+        let count = items.count
+        guard count > 1 else { return items }
+        let dayBucket = UInt64(max(0, slot30Min / 48))
+        let seed = dayBucket &* 0x9E37_79B9_7F4A_7C15 ^ 0xBF58_476D_1CE4_E5B9
+
+        let ordered = items.sorted { lhs, rhs in
+            func mix(_ id: Int) -> UInt64 {
+                var x = UInt64(bitPattern: Int64(id)) ^ seed
+                x = (x ^ (x >> 30)) &* 0xBF58_476D_1CE4_E5B9
+                x = (x ^ (x >> 27)) &* 0x94D0_49BB_1331_11EB
+                return x ^ (x >> 31)
+            }
+            let mL = mix(idExtractor(lhs))
+            let mR = mix(idExtractor(rhs))
+            if mL != mR { return mL < mR }
+            return idExtractor(lhs) < idExtractor(rhs)
+        }
+
+        let safeFamilyCount = max(1, familyCount)
+        let normalizedSlot = ((familySlot % safeFamilyCount) + safeFamilyCount) % safeFamilyCount
+        let baseOffset = count >= safeFamilyCount
+            ? (normalizedSlot * count) / safeFamilyCount
+            : (normalizedSlot % count)
+        let slotMod = Int(((slot30Min % Int64(count)) + Int64(count)) % Int64(count))
+        let nonceMod = ((manualRefreshNonce % count) + count) % count
+        let offset = (baseOffset + slotMod + nonceMod) % count
+        guard offset > 0 else { return ordered }
+        return Array(ordered[offset...]) + Array(ordered[..<offset])
     }
 
     public static func fetchMetadataForWidget(
         appGroupIdentifier: String = StorageLocations.appGroupIdentifier,
+        overrideType: String? = nil,
         limit: Int = 40
     ) -> [GlanceIllustRecord] {
-        let (store, selectedType) = makeWidgetStore(appGroupIdentifier: appGroupIdentifier)
+        let (store, selectedType, _, _) = makeWidgetStore(appGroupIdentifier: appGroupIdentifier, overrideType: overrideType)
         guard let store else { return [] }
         return (try? store.fetchWidgetMetadata(type: selectedType, limit: limit, readOnly: true)) ?? []
     }
@@ -737,12 +873,20 @@ public final class GlanceIllustStore: @unchecked Sendable {
     /// metadata candidates, and passes `(candidates, reader, commitToken)` to `body` on the exact same read snapshot.
     public func withWidgetReadSessionValidatingCommit<Result>(
         type: String,
+        followsAppSource: Bool = false,
+        hideText: Bool = false,
         limit: Int = 40,
         _ body: ([GlanceIllustRecord], WidgetThumbnailReader, WidgetReadCommitToken) -> Result
     ) -> Result {
         guard FileManager.default.fileExists(atPath: path),
               let c = try? db(readOnly: true) else {
-            let emptyToken = WidgetReadCommitToken(sourceType: type, activeOwner: nil, isAuthorizedAtRead: false)
+            let emptyToken = WidgetReadCommitToken(
+                sourceType: type,
+                activeOwner: nil,
+                isAuthorizedAtRead: false,
+                followsAppSource: followsAppSource,
+                hideText: hideText
+            )
             return body([], WidgetThumbnailReader(connection: nil, activeOwner: nil), emptyToken)
         }
         let beganTx = (try? c.execute("BEGIN DEFERRED;")) != nil
@@ -759,7 +903,9 @@ public final class GlanceIllustStore: @unchecked Sendable {
                 sourceType: type,
                 activeOwner: activeOwner,
                 isAuthorizedAtRead: false,
-                contentRevision: Self.currentContentRevision(on: c, type: type)
+                contentRevision: Self.currentContentRevision(on: c, type: type),
+                followsAppSource: followsAppSource,
+                hideText: hideText
             )
             return body([], reader, deniedToken)
         }
@@ -768,18 +914,32 @@ public final class GlanceIllustStore: @unchecked Sendable {
             sourceType: type,
             activeOwner: activeOwner,
             isAuthorizedAtRead: true,
-            contentRevision: rev
+            contentRevision: rev,
+            followsAppSource: followsAppSource,
+            hideText: hideText
         )
         let candidates = (try? Self.queryWidgetMetadata(on: c, type: type, limit: limit)) ?? []
         return body(candidates, reader, token)
     }
 
     /// Re-verifies right before submitting a timeline/snapshot entry to WidgetKit that:
-    /// 1. The persisted per-source `contentRevision` has NOT changed since the read snapshot (for ALL sources,
+    /// 1. Shared display settings (`widget_hide_text` and, when following app settings, `widget_illust_type`) still match;
+    /// 2. The persisted per-source `contentRevision` has NOT changed since the read snapshot (for ALL sources,
     ///    including public `rank`, so muted/purged rows can never be committed by an in-flight timeline task);
-    /// 2. For personalized sources, account ownership is still active and valid in both marker and SQLite.
+    /// 3. For personalized sources, account ownership is still active and valid in both marker and SQLite.
     public func isTimelineCommitAuthorized(_ token: WidgetReadCommitToken) -> Bool {
         guard token.isAuthorizedAtRead else { return false }
+        if let appGroupDefaults {
+            if appGroupDefaults.bool(forKey: "widget_hide_text") != token.hideText {
+                return false
+            }
+            if token.followsAppSource {
+                let currentSelected = appGroupDefaults.string(forKey: "widget_illust_type") ?? "recom"
+                if currentSelected != token.sourceType {
+                    return false
+                }
+            }
+        }
         let isPersonalized = Self.personalizedSourceTypes.contains(token.sourceType)
         var verifiedOwner: String?
         if isPersonalized {
@@ -840,15 +1000,33 @@ public final class GlanceIllustStore: @unchecked Sendable {
 
     public static func withWidgetReadSessionValidatingCommit<Result>(
         appGroupIdentifier: String = StorageLocations.appGroupIdentifier,
+        overrideType: String? = nil,
+        markExtensionVerified: Bool = false,
         limit: Int = 40,
         _ body: ([GlanceIllustRecord], WidgetThumbnailReader, WidgetReadCommitToken) -> Result
     ) -> Result {
-        let (store, selectedType) = makeWidgetStore(appGroupIdentifier: appGroupIdentifier)
+        let (store, selectedType, followsAppSource, hideText) = makeWidgetStore(
+            appGroupIdentifier: appGroupIdentifier,
+            overrideType: overrideType,
+            markExtensionVerified: markExtensionVerified
+        )
         guard let store else {
-            let emptyToken = WidgetReadCommitToken(sourceType: selectedType, activeOwner: nil, isAuthorizedAtRead: false)
+            let emptyToken = WidgetReadCommitToken(
+                sourceType: selectedType,
+                activeOwner: nil,
+                isAuthorizedAtRead: false,
+                followsAppSource: followsAppSource,
+                hideText: hideText
+            )
             return body([], WidgetThumbnailReader(connection: nil, activeOwner: nil), emptyToken)
         }
-        return store.withWidgetReadSessionValidatingCommit(type: selectedType, limit: limit, body)
+        return store.withWidgetReadSessionValidatingCommit(
+            type: selectedType,
+            followsAppSource: followsAppSource,
+            hideText: hideText,
+            limit: limit,
+            body
+        )
     }
 
     public static func isWidgetTimelineCommitAuthorized(

@@ -1693,4 +1693,409 @@ final class PixAPMediaTests: XCTestCase {
         XCTAssertEqual(readGIFDesc, gifDesc, "ImageIO must read back UTF-8 CJK/Emoji/XML-escaped description from GIF XMP extension")
         #endif
     }
+
+    func testWidgetSeedingConcurrencyAccountSwitchPurgeFilterAndRetirement() async throws {
+        let suite = "com.duke486.pixap.widgetseed.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        actor SeedFetchController {
+            struct SuspendedCall {
+                let id: Int
+                let source: String
+                let nextURL: String?
+                let continuation: CheckedContinuation<PixivIllustsResponse, Error>
+            }
+
+            private var nextCallId = 1
+            private var holdSource: String?
+            private var suspended: [SuspendedCall] = []
+            private var waitEnteredCont: CheckedContinuation<Void, Never>?
+            private var cannedResponses: [String: [PixivIllustsResponse]] = [:]
+            private(set) var callLog: [String] = []
+
+            func setHold(source: String?) {
+                holdSource = source
+            }
+
+            func setPages(for source: String, pages: [PixivIllustsResponse]) {
+                cannedResponses[source] = pages
+            }
+
+            func waitUntilSuspended(timeoutSeconds: Double = 5.0) async throws {
+                let deadline = Date().addingTimeInterval(timeoutSeconds)
+                while suspended.isEmpty {
+                    if Date() >= deadline {
+                        throw NSError(domain: "SeedFetchController", code: 1, userInfo: [NSLocalizedDescriptionKey: "Timed out waiting for suspended seed call"])
+                    }
+                    try await Task.sleep(nanoseconds: 10_000_000)
+                }
+            }
+
+            func releaseAllSuspended(returning responseForSource: (String) -> PixivIllustsResponse) {
+                let pending = suspended
+                suspended.removeAll()
+                for item in pending {
+                    item.continuation.resume(returning: responseForSource(item.source))
+                }
+            }
+
+            func fetch(source: String, nextURL: String?) async throws -> PixivIllustsResponse {
+                callLog.append("\(source):\(nextURL ?? "p1")")
+                if holdSource == source || holdSource == "*" {
+                    let id = nextCallId
+                    nextCallId += 1
+                    return try await withCheckedThrowingContinuation { cont in
+                        suspended.append(SuspendedCall(id: id, source: source, nextURL: nextURL, continuation: cont))
+                        waitEnteredCont?.resume()
+                        waitEnteredCont = nil
+                    }
+                }
+                let pages = cannedResponses[source] ?? []
+                if nextURL == nil {
+                    return pages.first ?? PixivIllustsResponse(illusts: [], nextUrl: nil)
+                }
+                return pages.count > 1 ? pages[1] : PixivIllustsResponse(illusts: [], nextUrl: nil)
+            }
+        }
+
+        let locations = StorageLocations(
+            documentsDirectory: tempRoot.appendingPathComponent("ws_docs"),
+            demoMode: false,
+            appGroupDirectory: tempRoot.appendingPathComponent("ws_group"),
+            cachesDirectory: tempRoot.appendingPathComponent("ws_caches")
+        )
+        try FileManager.default.createDirectory(
+            at: locations.appGroupDirectory!.appendingPathComponent("DB"),
+            withIntermediateDirectories: true
+        )
+
+        let settings = AppSettingsStore(defaults: defaults, appGroupDefaults: defaults, isDemoMode: false)
+        let net = PixivNetworkEngine(settings: settings, hoster: HosterStore(settings: settings))
+        let pipeline = PixAPImagePipeline(locations: locations, settings: settings, network: net)
+        let vault = InMemoryAccountCredentialVault()
+        let accountStore = AccountStore(locations: locations, credentialVault: vault)
+        _ = try accountStore.insert(AccountRecord(
+            accessToken: "tok_a", refreshToken: "ref_a", userId: "1001", userImage: "",
+            name: "UserA", account: "ua", mailAddress: "", isPremium: 0, xRestrict: 0, isMailAuthorized: 1
+        ))
+        _ = try accountStore.insert(AccountRecord(
+            accessToken: "tok_b", refreshToken: "ref_b", userId: "2002", userImage: "",
+            name: "UserB", account: "ub", mailAddress: "", isPremium: 0, xRestrict: 0, isMailAuthorized: 1
+        ))
+        let auth = AuthSessionManager(accountStore: accountStore, settings: settings, network: net)
+        let glance = GlanceIllustStore(locations: locations, appGroupDefaults: defaults)
+        let mute = MuteStore(locations: locations)
+        defer {
+            accountStore.close()
+            glance.close()
+            mute.close()
+        }
+
+        actor ImageFetchGate {
+            private var heldURL: String?
+            private var suspended: [CheckedContinuation<URL, Error>] = []
+
+            func setHold(url: String?) {
+                heldURL = url
+            }
+
+            func waitUntilSuspended(timeoutSeconds: Double = 5.0) async throws {
+                let deadline = Date().addingTimeInterval(timeoutSeconds)
+                while suspended.isEmpty {
+                    if Date() >= deadline {
+                        throw NSError(domain: "ImageFetchGate", code: 1, userInfo: [NSLocalizedDescriptionKey: "Timed out waiting for foreground thumbnail fetch"])
+                    }
+                    try await Task.sleep(nanoseconds: 10_000_000)
+                }
+            }
+
+            func releaseAll(url: URL) {
+                let pending = suspended
+                suspended.removeAll()
+                for cont in pending {
+                    cont.resume(returning: url)
+                }
+            }
+
+            func fetch(_ reference: String, defaultURL: URL) async throws -> URL {
+                if heldURL == reference {
+                    return try await withCheckedThrowingContinuation { cont in
+                        suspended.append(cont)
+                    }
+                }
+                return defaultURL
+            }
+        }
+
+        let bundledAssetURL = try XCTUnwrap(DemoAssetBundle.urlForIndex(0))
+        let bundledAsset = bundledAssetURL.path
+        func makeIllust(id: Int, title: String, xRestrict: Int = 0, imageRef: String? = nil) -> PixivIllust {
+            let ref = imageRef ?? bundledAsset
+            return PixivIllust(
+                id: id,
+                title: title,
+                imageUrls: PixivImageUrls(squareMedium: ref, medium: ref, large: ref),
+                user: PixivUser(id: 99, name: "Artist"),
+                xRestrict: xRestrict,
+                metaSinglePage: PixivMetaSinglePage(originalImageUrl: ref)
+            )
+        }
+
+        let controller = SeedFetchController()
+        let imageGate = ImageFetchGate()
+        let publisher = WidgetTimelinePublisher(
+            glanceStore: glance,
+            settings: settings,
+            muteStore: mute,
+            imagePipeline: pipeline,
+            auth: auth,
+            seedPageFetcher: { source, nextURL in
+                try await controller.fetch(source: source, nextURL: nextURL)
+            },
+            imageFileFetcher: { ref in
+                try await imageGate.fetch(ref, defaultURL: bundledAssetURL)
+            },
+            isSharedAppGroupAvailable: { true }
+        )
+
+        // 0) Reverse race: Foreground `publish("rank")` starts first & suspends during thumbnail download while DB is empty;
+        //    background seed runs & finishes first -> background seed MUST yield and NEVER preempt the in-flight foreground publish!
+        await controller.setPages(for: "rank", pages: [PixivIllustsResponse(illusts: [makeIllust(id: 88, title: "BackgroundSeedRank")], nextUrl: nil)])
+        await controller.setPages(for: "recom", pages: [PixivIllustsResponse(illusts: [makeIllust(id: 11, title: "SeedRecom")], nextUrl: nil)])
+        await controller.setPages(for: "follow_illust", pages: [PixivIllustsResponse(illusts: [makeIllust(id: 12, title: "SeedFollow")], nextUrl: nil)])
+        await imageGate.setHold(url: "https://held.foreground.rank/img.jpg")
+        let fgTask = Task {
+            await publisher.publish(
+                sourceType: "rank",
+                illusts: [makeIllust(id: 900, title: "InFlightForegroundRank", imageRef: "https://held.foreground.rank/img.jpg")]
+            )
+        }
+        try await imageGate.waitUntilSuspended()
+
+        // Background seed runs to completion while foreground is downloading its thumbnail
+        await publisher.seedMissingSourcesIfNeeded(prioritizing: "rank")
+        XCTAssertEqual(glance.bucketThumbnailState(type: "rank"), .empty, "Background seed must yield while foreground publish is in flight")
+
+        await imageGate.setHold(url: nil)
+        await imageGate.releaseAll(url: bundledAssetURL)
+        await fgTask.value
+        let rankAfterReverseRace = glance.withWidgetReadSession(type: "rank") { recs, _ in recs.map(\.illustId) }
+        XCTAssertEqual(rankAfterReverseRace, [900], "In-flight foreground publish must complete and never be preempted by background seed")
+        _ = await publisher.purgeAll()
+
+        // 1) Seeding suspended while foreground `publish()` writes fresh `rank` -> stale seed MUST NOT overwrite foreground data!
+        await controller.setHold(source: "rank")
+
+        let seedTask1 = Task {
+            await publisher.seedMissingSourcesIfNeeded(prioritizing: "rank")
+        }
+        try await controller.waitUntilSuspended()
+
+        // Foreground publishes fresh `rank` (id 999) while background seed is still waiting on network
+        await publisher.publish(sourceType: "rank", illusts: [makeIllust(id: 999, title: "LiveForegroundRank")])
+        await controller.setHold(source: nil)
+        await controller.releaseAllSuspended { _ in
+            PixivIllustsResponse(illusts: [makeIllust(id: 111, title: "StaleSeedRank")], nextUrl: nil)
+        }
+        await seedTask1.value
+
+        let rankIdsAfterLiveWin = glance.withWidgetReadSession(type: "rank") { recs, _ in recs.map(\.illustId) }
+        XCTAssertEqual(rankIdsAfterLiveWin, [999], "Background seeding must never overwrite a newer foreground publish")
+
+        // 2) Seeding suspended while `purgeAll()` clears everything -> stale seed MUST NOT repopulate purged DB!
+        _ = await publisher.purgeAll()
+        XCTAssertEqual(glance.bucketThumbnailState(type: "rank"), .empty)
+        await controller.setHold(source: "rank")
+        let seedTask2 = Task {
+            await publisher.seedMissingSourcesIfNeeded(prioritizing: "rank")
+        }
+        try await controller.waitUntilSuspended()
+        _ = await publisher.purgeAll()
+        await controller.setHold(source: nil)
+        await controller.releaseAllSuspended { _ in
+            PixivIllustsResponse(illusts: [makeIllust(id: 222, title: "PostPurgeStale")], nextUrl: nil)
+        }
+        await seedTask2.value
+        XCTAssertEqual(glance.bucketThumbnailState(type: "rank"), .empty, "In-flight seed started before purgeAll() must abort")
+        XCTAssertEqual(glance.bucketThumbnailState(type: "recom"), .empty, "purgeAll() must also stop the in-flight seed loop from populating subsequent buckets")
+
+        // 3) Account A seed suspended -> switch to Account B & request Account B seed -> Account A dropped, Account B automatically seeded!
+        await controller.setHold(source: "recom")
+        let seedTaskAccountSwitch = Task {
+            await publisher.seedMissingSourcesIfNeeded(prioritizing: "recom")
+        }
+        try await controller.waitUntilSuspended()
+
+        await auth.selectAccount(at: 1)
+        XCTAssertEqual(auth.activeScopeSnapshot.userId, "2002")
+        let bScope = auth.activeScopeSnapshot
+        _ = await publisher.handleAccountDidChange(newScope: bScope)
+        await controller.setPages(for: "recom", pages: [PixivIllustsResponse(illusts: [makeIllust(id: 301, title: "AccountBRecom")], nextUrl: nil)])
+        await controller.setPages(for: "rank", pages: [PixivIllustsResponse(illusts: [makeIllust(id: 302, title: "AccountBRank")], nextUrl: nil)])
+        await controller.setPages(for: "follow_illust", pages: [PixivIllustsResponse(illusts: [makeIllust(id: 303, title: "AccountBFollow")], nextUrl: nil)])
+
+        // Request seeding for Account B while Account A's task is still winding down (coalesced pass!)
+        await publisher.seedMissingSourcesIfNeeded(prioritizing: "recom")
+        await controller.setHold(source: nil)
+        await controller.releaseAllSuspended { _ in
+            PixivIllustsResponse(illusts: [makeIllust(id: 199, title: "StaleAccountARecom")], nextUrl: nil)
+        }
+        await seedTaskAccountSwitch.value
+
+        let bRecomIds = glance.withWidgetReadSession(type: "recom") { recs, _ in recs.map(\.illustId) }
+        let bFollowIds = glance.withWidgetReadSession(type: "follow_illust") { recs, _ in recs.map(\.illustId) }
+        XCTAssertEqual(bRecomIds, [301], "Coalesced seed pass must populate Account B's recom without leaking Account A's response")
+        XCTAssertEqual(bFollowIds, [303])
+
+        // 4) Foreground `publish()` where page 1 is 100% filtered out (xRestrict=1 under .never) automatically probes page 2 via seeding!
+        settings.widgetNsfwPolicy = .never
+        await controller.setPages(
+            for: "follow_illust",
+            pages: [
+                PixivIllustsResponse(illusts: [makeIllust(id: 401, title: "RestrictedP1", xRestrict: 1)], nextUrl: "https://app-api.pixiv.net/p2"),
+                PixivIllustsResponse(illusts: [makeIllust(id: 402, title: "SafePage2", xRestrict: 0)], nextUrl: nil),
+            ]
+        )
+        await publisher.publish(
+            sourceType: "follow_illust",
+            illusts: [makeIllust(id: 401, title: "RestrictedP1", xRestrict: 1)],
+            expectedScope: bScope
+        )
+        var page2Healed = false
+        for _ in 0..<60 {
+            let ids = glance.withWidgetReadSession(type: "follow_illust") { recs, _ in recs.map(\.illustId) }
+            if ids == [402] {
+                page2Healed = true
+                break
+            }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        XCTAssertTrue(page2Healed, "When page 1 is completely filtered out, automatic background seeding must probe page 2 and populate safe artworks")
+
+        // 4.5) Exceeding the 4-pass coalescing cap during rapid successive account switches hands off the trailing request cleanly!
+        for round in 0..<5 {
+            let targetIdx = round % 2
+            let expectedUid = targetIdx == 0 ? "1001" : "2002"
+            let expectedId = 500 + round
+            await controller.setPages(for: "recom", pages: [PixivIllustsResponse(illusts: [makeIllust(id: expectedId, title: "Round\(round)")], nextUrl: nil)])
+            await controller.setPages(for: "rank", pages: [PixivIllustsResponse(illusts: [makeIllust(id: 600 + round, title: "Rank\(round)")], nextUrl: nil)])
+            await controller.setPages(for: "follow_illust", pages: [PixivIllustsResponse(illusts: [makeIllust(id: 700 + round, title: "Follow\(round)")], nextUrl: nil)])
+            await auth.selectAccount(at: targetIdx)
+            XCTAssertEqual(auth.activeScopeSnapshot.userId, expectedUid)
+            _ = await publisher.handleAccountDidChange(newScope: auth.activeScopeSnapshot)
+            await publisher.seedMissingSourcesIfNeeded(prioritizing: "recom")
+        }
+        var finalHandoffApplied = false
+        for _ in 0..<60 {
+            let ids = glance.withWidgetReadSession(type: "recom") { recs, _ in recs.map(\.illustId) }
+            if ids == [504] {
+                finalHandoffApplied = true
+                break
+            }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        XCTAssertTrue(finalHandoffApplied, "Trailing seed pass after rapid multi-account switches must not be dropped")
+
+        // 5) Retiring publisher + GlanceIllustStore mid-seed permanently blocks writes from the old runtime!
+        _ = await publisher.purgeAll()
+        await controller.setHold(source: "rank")
+        let retiredSeedTask = Task {
+            await publisher.seedMissingSourcesIfNeeded(prioritizing: "rank")
+        }
+        try await controller.waitUntilSuspended()
+        publisher.retire()
+        glance.retire()
+        await controller.setHold(source: nil)
+        await controller.releaseAllSuspended { _ in
+            PixivIllustsResponse(illusts: [makeIllust(id: 777, title: "PostRetireWrite")], nextUrl: nil)
+        }
+        await retiredSeedTask.value
+
+        let freshInspectionGlance = GlanceIllustStore(databasePath: glance.path, appGroupDefaults: defaults)
+        defer { freshInspectionGlance.close() }
+        XCTAssertEqual(freshInspectionGlance.bucketThumbnailState(type: "rank"), .empty, "Retired publisher must never write to SQLite after runtime teardown")
+    }
+
+    func testWidgetBackgroundSeedEntersCooldownWhenAllThumbnailDownloadsFail() async throws {
+        let suite = "com.duke486.pixap.widgetseedcooldown.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let locations = StorageLocations(
+            documentsDirectory: tempRoot.appendingPathComponent("ws_cool_docs"),
+            demoMode: false,
+            appGroupDirectory: tempRoot.appendingPathComponent("ws_cool_group"),
+            cachesDirectory: tempRoot.appendingPathComponent("ws_cool_caches")
+        )
+        try FileManager.default.createDirectory(
+            at: locations.appGroupDirectory!.appendingPathComponent("DB"),
+            withIntermediateDirectories: true
+        )
+        let settings = AppSettingsStore(defaults: defaults, appGroupDefaults: defaults, isDemoMode: false)
+        settings.widgetNsfwPolicy = .never
+        let mute = MuteStore(locations: locations)
+        let net = PixivNetworkEngine(settings: settings, hoster: HosterStore(settings: settings))
+        let pipeline = PixAPImagePipeline(locations: locations, settings: settings, network: net)
+        let vault = InMemoryAccountCredentialVault()
+        let accountStore = AccountStore(locations: locations, credentialVault: vault)
+        _ = try accountStore.insert(AccountRecord(
+            accessToken: "tok_cool", refreshToken: "ref_cool", userId: "3003", userImage: "",
+            name: "UserCool", account: "uc", mailAddress: "", isPremium: 0, xRestrict: 0, isMailAuthorized: 1
+        ))
+        let auth = AuthSessionManager(accountStore: accountStore, settings: settings, network: net)
+        let glance = GlanceIllustStore(locations: locations, appGroupDefaults: defaults)
+        defer {
+            accountStore.close()
+            mute.close()
+            glance.close()
+        }
+
+        actor FetchCounter {
+            var countBySource: [String: Int] = [:]
+            func record(_ source: String) { countBySource[source, default: 0] += 1 }
+            func count(for source: String) -> Int { countBySource[source, default: 0] }
+        }
+        let counter = FetchCounter()
+
+        let sampleIllust = PixivIllust(
+            id: 888,
+            title: "UnreachableThumb",
+            imageUrls: PixivImageUrls(
+                squareMedium: "https://i.pximg.net/888_sq.jpg",
+                medium: "https://i.pximg.net/888_m.jpg",
+                large: "https://i.pximg.net/888_l.jpg"
+            ),
+            user: PixivUser(id: 88, name: "Author88"),
+            xRestrict: 0,
+            metaSinglePage: PixivMetaSinglePage(originalImageUrl: "https://i.pximg.net/888_o.jpg")
+        )
+
+        let publisher = WidgetTimelinePublisher(
+            glanceStore: glance,
+            settings: settings,
+            muteStore: mute,
+            imagePipeline: pipeline,
+            auth: auth,
+            seedPageFetcher: { source, _ in
+                await counter.record(source)
+                return PixivIllustsResponse(illusts: [sampleIllust], nextUrl: nil)
+            },
+            imageFileFetcher: { _ in
+                throw URLError(.cannotConnectToHost)
+            },
+            isSharedAppGroupAvailable: { true }
+        )
+
+        await publisher.seedMissingSourcesIfNeeded(prioritizing: "rank")
+        let firstCount = await counter.count(for: "rank")
+        XCTAssertEqual(firstCount, 1)
+        XCTAssertEqual(glance.bucketThumbnailState(type: "rank"), .empty, "Failed thumbnail downloads must not leave thumbnail-less rows marked populated")
+        XCTAssertTrue(try glance.fetch(type: "rank").isEmpty, "Background seed must skip writing empty-thumbnail rows when all downloads fail")
+
+        // Immediate second seed must respect the 180s failure cooldown instead of hammering the image host.
+        await publisher.seedMissingSourcesIfNeeded(prioritizing: "rank")
+        let secondCount = await counter.count(for: "rank")
+        XCTAssertEqual(secondCount, 1, "Source must stay in cooldown after all thumbnail downloads fail")
+    }
 }

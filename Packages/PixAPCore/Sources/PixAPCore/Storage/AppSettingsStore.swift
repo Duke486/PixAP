@@ -374,6 +374,16 @@ public final class AppSettingsStore: @unchecked Sendable {
         runMigrationsIfNeeded()
         if demo {
             seedDemoDefaultsIfNeeded()
+        } else if let appGroupDefaults {
+            let currentWidgetType = defaults.string(forKey: k("widget_illust_type")) ?? "recom"
+            if appGroupDefaults.string(forKey: "widget_illust_type") != currentWidgetType {
+                appGroupDefaults.set(currentWidgetType, forKey: "widget_illust_type")
+            }
+            let currentHideText = defaults.bool(forKey: k("widget_hide_text"))
+            if appGroupDefaults.object(forKey: "widget_hide_text") == nil
+                || appGroupDefaults.bool(forKey: "widget_hide_text") != currentHideText {
+                appGroupDefaults.set(currentHideText, forKey: "widget_hide_text")
+            }
         }
     }
 
@@ -1817,6 +1827,24 @@ public final class AppSettingsStore: @unchecked Sendable {
         }
     }
 
+    public var widgetHideText: Bool {
+        get { lock.withLock { defaults.bool(forKey: k("widget_hide_text")) } }
+        set {
+            let changed = lock.withLock { () -> Bool in
+                let old = defaults.bool(forKey: k("widget_hide_text"))
+                guard old != newValue else { return false }
+                defaults.set(newValue, forKey: k("widget_hide_text"))
+                if !isDemoMode {
+                    appGroupDefaults?.set(newValue, forKey: "widget_hide_text")
+                }
+                return true
+            }
+            if changed {
+                notifyChange()
+            }
+        }
+    }
+
     public var demoCacheMB: Int {
         get { defaults.object(forKey: k("demo_cache_mb")) != nil ? defaults.integer(forKey: k("demo_cache_mb")) : 24 }
         set { defaults.set(max(0, newValue), forKey: k("demo_cache_mb")); notifyChange() }
@@ -2254,7 +2282,8 @@ extension AppSettingsStore {
             subscriptionListsJSONBase64: subListsB64,
             filterJunkContentEnabled: filterJunkContentEnabled,
             filterOffensiveContentEnabled: filterOffensiveContentEnabled,
-            aiFilterEngineEnabled: aiFilterEngineEnabled
+            aiFilterEngineEnabled: aiFilterEngineEnabled,
+            widgetHideText: widgetHideText
         )
     }
 
@@ -2299,6 +2328,7 @@ extension AppSettingsStore {
         if let junkFilter = v3.filterJunkContentEnabled { filterJunkContentEnabled = junkFilter }
         if let offensiveFilter = v3.filterOffensiveContentEnabled { filterOffensiveContentEnabled = offensiveFilter }
         if let aiFilter = v3.aiFilterEngineEnabled { aiFilterEngineEnabled = aiFilter }
+        if let hideWidgetText = v3.widgetHideText { widgetHideText = hideWidgetText }
     }
 }
 

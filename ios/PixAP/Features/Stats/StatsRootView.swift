@@ -711,27 +711,13 @@ struct StatsRootView: View {
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 3) {
-                            Text(l10n("oobe_stats_privacy_prefix", "数据仅保存在本机，隐私"))
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: true, vertical: false)
-                            oobePrivacyHighlightButton
-                        }
-
-                        VStack(spacing: 4) {
-                            Text(l10n("oobe_stats_privacy_prefix", "数据仅保存在本机，隐私"))
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.center)
-                                .fixedSize(horizontal: false, vertical: true)
-                            oobePrivacyHighlightButton
-                        }
-                    }
-                    .popover(isPresented: $showOOBEPrivacyTip, arrowEdge: .top) {
-                        OOBEStatsPrivacyTipView(language: language)
-                            .presentationCompactAdaptation(.popover)
+                    PixAPCenteredWrapLayout(horizontalSpacing: 3, verticalSpacing: 4) {
+                        Text(l10n("oobe_stats_privacy_prefix", "数据仅保存在本机，隐私"))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                        oobePrivacyHighlightButton
                     }
                 }
                 .padding(.top, 8)
@@ -770,10 +756,15 @@ struct StatsRootView: View {
             HStack(spacing: 3) {
                 Text(l10n("oobe_stats_privacy_highlight", "安全无虞"))
                     .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
                 Image(systemName: "questionmark.circle")
                     .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .popover(isPresented: $showOOBEPrivacyTip, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+                        OOBEStatsPrivacyTipView(language: language)
+                            .presentationCompactAdaptation(.popover)
+                    }
             }
-            .foregroundStyle(Color.accentColor)
         }
         .buttonStyle(.plain)
     }
