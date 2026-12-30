@@ -103,15 +103,25 @@
           "NSFaceIDUsageDescription": "Protect your app, browsing history, and local statistics with Face ID."
         }
       },
-      "version": "3.0.3",
-      "buildVersion": "580",
-      "date": "2026-12-27T13:09:17Z",
-      "versionDate": "2026-12-27T13:09:17Z",
+      "version": "3.0.4",
+      "buildVersion": "581",
+      "date": "2026-12-30T15:14:11Z",
+      "versionDate": "2026-12-30T15:14:11Z",
       "minOSVersion": "26.0",
-      "versionDescription": "- iOS & iPadOS: Single-tap Share in the image viewer, tap comment avatars to open creator profiles, drag-to-reorder Subscription Lists, and history clear confirmation.\n- Native macOS: Added keyboard shortcuts, `⌘+Click` new windows & context menus, full-window/sleep App Lock, and one-click offline translation download.\n- Fixes & Polish: Improved multi-provider AI translation isolation, novel reader progress & ruby text rendering, widget mute sync, and overall stability.",
-      "downloadURL": "https://github.com/Duke486/PixAP/releases/download/v3.0.3/PixAP-iOS.ipa",
-      "size": 31751580,
+      "versionDescription": "- Widgets now support long-press per-widget sources (Recommended / Rankings / Following) with distinct rotation across sizes; fixed sideload loading and small-widget text truncation.\n- Added a Home Screen Widget section and \"Hide Widget Text\" toggle in Preferences, plus a cleaner refresh icon.\n- Fixed help tooltip arrow alignment and text color in Settings and onboarding.",
+      "downloadURL": "https://github.com/Duke486/PixAP/releases/download/v3.0.4/PixAP-iOS.ipa",
+      "size": 31854532,
       "versions": [
+        {
+          "version": "3.0.4",
+          "buildVersion": "581",
+          "date": "2026-12-30T15:14:11Z",
+          "versionDate": "2026-12-30T15:14:11Z",
+          "minOSVersion": "26.0",
+          "localizedDescription": "- Widgets now support long-press per-widget sources (Recommended / Rankings / Following) with distinct rotation across sizes; fixed sideload loading and small-widget text truncation.\n- Added a Home Screen Widget section and \"Hide Widget Text\" toggle in Preferences, plus a cleaner refresh icon.\n- Fixed help tooltip arrow alignment and text color in Settings and onboarding.",
+          "downloadURL": "https://github.com/Duke486/PixAP/releases/download/v3.0.4/PixAP-iOS.ipa",
+          "size": 31854532
+        },
         {
           "version": "3.0.3",
           "buildVersion": "580",
@@ -151,26 +161,16 @@
           "localizedDescription": "### The Next Step in Browsing\n\n- Redesigned navigation uniting Illustrations, Manga, Novels, and Artists across Home, Rankings, Feed, Me, and Search\n- Added smooth zoom transitions across the app with edge-swipe and pull-down dismissal\n- Added Recommended Artists in Home and Continue Reading shelves for Manga and Novels\n- Added per-category Ranking customization with drag-to-reorder\n- Unified Feed across followed works and Watchlist with quick filtering via the top artist bar\n- Reorganized Bookmarks into Illustrations·Manga, Novels, and Watchlist with local tag filtering, exclusion, and standalone import/export\n- Added inline media-type switching, trending tags, and floating history/suggestions in Search\n- Streamlined AI translation settings with 20 built-in providers and optional separate routing for restricted content\n- Added a direct \"Show Restricted Content\" switch in Stats; legacy comment blocking is temporarily retired for a future redesign",
           "downloadURL": "https://github.com/Duke486/PixAP/releases/download/v3.0.0/PixAP-iOS.ipa",
           "size": 18336024
-        },
-        {
-          "version": "2.4.4",
-          "buildVersion": "576",
-          "date": "2026-12-20T17:30:08Z",
-          "versionDate": "2026-12-20T17:30:08Z",
-          "minOSVersion": "26.0",
-          "localizedDescription": "- Official Mac beta release (experimental — download the DMG from GitHub Releases)\n- Improved horizontal sub-tab swipe gesture isolation to prevent accidental touches on underlying cards and buttons\n- Refined adaptive layouts and transitions for wide screens and unfolded foldable displays\n- Improved Pixivision article formatting and automatically filtered promotional footer blocks\n- Upgraded multi-platform update checking to match device-specific packages and release history cleanly",
-          "downloadURL": "https://github.com/Duke486/PixAP/releases/download/v2.4.4/PixAP-iOS.ipa",
-          "size": 17240268
         }
       ]
     }
   ],
   "news": [
     {
-      "title": "PixAP 3.0.3",
-      "identifier": "pixap-release-3.0.3-580",
-      "caption": "PixAP 3.0.3 is out.",
-      "date": "2026-12-27T13:09:17Z",
+      "title": "PixAP 3.0.4",
+      "identifier": "pixap-release-3.0.4-581",
+      "caption": "PixAP 3.0.4 is out.",
+      "date": "2026-12-30T15:14:11Z",
       "tintColor": "#42A5F5",
       "imageURL": "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/posters/v3-01-hero-home.jpg",
       "notify": false,
